@@ -316,6 +316,7 @@ func (a *app) newRunCmd() *cobra.Command {
 				if host == "" {
 					host = r.RequestedHost
 				}
+				host = model.HostDisplayName(host, nil)
 				allRows = append(allRows, []string{
 					r.ID,
 					r.Project,

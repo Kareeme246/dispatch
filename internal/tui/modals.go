@@ -1489,14 +1489,23 @@ func (m *harnessSettingsModal) view(st styles, maxWidth int, spinnerFrame string
 type hostModalStep int
 
 const (
-	hostStepAlias hostModalStep = iota
+	hostStepPick hostModalStep = iota
+	hostStepAlias
 	hostStepEndpoint
 	hostStepProjectsRoot
 )
 
+type hostsDiscoveredMsg struct {
+	candidates []hosts.Candidate
+}
+
 type registerHostModal struct {
 	mgr           *hosts.Manager
 	step          hostModalStep
+	candidates    []hosts.Candidate
+	discovering   bool
+	pickCursor    int
+	picked        bool
 	aliasInput    textinput.Model
 	endpointInput textinput.Model
 	rootInput     textinput.Model
@@ -1510,7 +1519,6 @@ func newRegisterHostModal(mgr *hosts.Manager) *registerHostModal {
 	aliasIn.Placeholder = "e.g. mac-studio"
 	aliasIn.CharLimit = 64
 	aliasIn.Width = 54
-	aliasIn.Focus()
 
 	endpointIn := textinput.New()
 	endpointIn.Placeholder = "e.g. ssh://user@host or https://host-rex.ts.net"
@@ -1524,7 +1532,8 @@ func newRegisterHostModal(mgr *hosts.Manager) *registerHostModal {
 
 	return &registerHostModal{
 		mgr:           mgr,
-		step:          hostStepAlias,
+		step:          hostStepPick,
+		discovering:   mgr != nil,
 		aliasInput:    aliasIn,
 		endpointInput: endpointIn,
 		rootInput:     rootIn,
@@ -1550,8 +1559,54 @@ func (m *registerHostModal) focusCurrentInput() tea.Cmd {
 	return nil
 }
 
+func (m *registerHostModal) discoverCmd(existing []string) tea.Cmd {
+	mgr := m.mgr
+	if mgr == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		return hostsDiscoveredMsg{candidates: mgr.Discover(ctx, existing)}
+	}
+}
+
+func (m *registerHostModal) pickRows() int {
+	return len(m.candidates) + 1
+}
+
+func (m *registerHostModal) updatePick(msg tea.KeyMsg) (closed bool, cmd tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		return true, nil
+	case "j", "down":
+		m.pickCursor = minInt(m.pickCursor+1, m.pickRows()-1)
+	case "k", "up":
+		m.pickCursor = maxInt(m.pickCursor-1, 0)
+	case "enter":
+		if m.pickCursor < len(m.candidates) {
+			c := m.candidates[m.pickCursor]
+			m.aliasInput.SetValue(c.Alias)
+			m.endpointInput.SetValue(c.Endpoint)
+			m.setupRex = c.NeedsRexSetup
+			m.picked = true
+			m.step = hostStepProjectsRoot
+			return false, m.focusCurrentInput()
+		}
+		m.picked = false
+		m.step = hostStepAlias
+		return false, m.focusCurrentInput()
+	}
+	return false, nil
+}
+
 func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.RegisterResult, cmd tea.Cmd) {
 	switch msg := msg.(type) {
+	case hostsDiscoveredMsg:
+		m.discovering = false
+		m.candidates = msg.candidates
+		m.pickCursor = minInt(m.pickCursor, m.pickRows()-1)
+		return false, nil, nil
 	case hostRegisteredMsg:
 		m.busy = false
 		if msg.err != nil {
@@ -1566,10 +1621,14 @@ func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.Regi
 		}
 		m.errText = ""
 		switch m.step {
+		case hostStepPick:
+			closed, cmd := m.updatePick(msg)
+			return closed, nil, cmd
 		case hostStepAlias:
 			switch msg.String() {
 			case "esc":
-				return true, nil, nil
+				m.step = hostStepPick
+				return false, nil, m.focusCurrentInput()
 			case "enter":
 				if strings.TrimSpace(m.aliasInput.Value()) == "" {
 					m.errText = "Host alias is required"
@@ -1605,6 +1664,9 @@ func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.Regi
 			switch msg.String() {
 			case "esc":
 				m.step = hostStepEndpoint
+				if m.picked {
+					m.step = hostStepPick
+				}
 				return false, nil, m.focusCurrentInput()
 			case "tab":
 				m.setupRex = !m.setupRex
@@ -1637,7 +1699,33 @@ func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.Regi
 	return false, nil, nil
 }
 
-func (m *registerHostModal) view(st styles, maxWidth int) string {
+func (m *registerHostModal) viewPick(st styles, innerWidth int, spinnerFrame string) ([]string, string) {
+	body := []string{st.modalSubtitle.Render("Choose a machine, or enter its address yourself:"), ""}
+	for i, c := range m.candidates {
+		name := fmt.Sprintf("%-14s", truncateText(c.Alias, 14))
+		meta := c.Source + " · " + c.Detail + " · " + c.Endpoint
+		line := name + " " + truncateText(meta, maxInt(8, innerWidth-19))
+		if i == m.pickCursor {
+			body = append(body, st.rowSelected.Width(innerWidth).Render("▸ "+line))
+		} else {
+			body = append(body, "  "+st.rowNormal.Render(name)+" "+st.rowMuted.Render(truncateText(meta, maxInt(8, innerWidth-19))))
+		}
+	}
+	if m.discovering {
+		body = append(body, "  "+st.rowMuted.Render(spinnerFrame+" Looking for machines on Rex and Tailscale..."))
+	} else if len(m.candidates) == 0 {
+		body = append(body, "  "+st.rowMuted.Render("No new machines found on Rex or Tailscale."))
+	}
+	manual := "Enter an address manually"
+	if m.pickCursor == len(m.candidates) {
+		body = append(body, st.rowAddSelected.Width(innerWidth).Render("▸ "+manual))
+	} else {
+		body = append(body, "  "+st.rowAdd.Render(manual))
+	}
+	return body, "Enter choose · j/k move · Esc cancel"
+}
+
+func (m *registerHostModal) view(st styles, maxWidth int, spinnerFrame string) string {
 	boxWidth := 72
 	if maxWidth > 0 && maxWidth-6 < boxWidth {
 		boxWidth = maxWidth - 6
@@ -1650,17 +1738,24 @@ func (m *registerHostModal) view(st styles, maxWidth int) string {
 	m.endpointInput.Width = innerWidth - 4
 	m.rootInput.Width = innerWidth - 4
 
-	stepNum := int(m.step) + 1
-	header := st.modalTitle.Render(fmt.Sprintf("Register Rex Host - Step %d/3", stepNum))
+	titles := map[hostModalStep]string{
+		hostStepPick:         "Add Host",
+		hostStepAlias:        "Add Host - Name",
+		hostStepEndpoint:     "Add Host - Address",
+		hostStepProjectsRoot: "Add Host - Confirm",
+	}
+	header := st.modalTitle.Render(titles[m.step])
 
 	var body []string
 	var hint string
 
 	switch m.step {
+	case hostStepPick:
+		body, hint = m.viewPick(st, innerWidth, spinnerFrame)
 	case hostStepAlias:
 		body = append(body,
 			st.stepDone.Render("transport:rex"),
-			st.modalSubtitle.Render("Host alias (short name used by dispatch & rex):"),
+			st.modalSubtitle.Render("Name for this machine (used everywhere in dispatch and Rex):"),
 			"",
 			m.aliasInput.View(),
 		)
@@ -1669,7 +1764,7 @@ func (m *registerHostModal) view(st styles, maxWidth int) string {
 	case hostStepEndpoint:
 		body = append(body,
 			st.stepDone.Render(fmt.Sprintf("transport:rex · alias:%s", strings.TrimSpace(m.aliasInput.Value()))),
-			st.modalSubtitle.Render("Rex endpoint (e.g. ssh://user@host or https://host-rex.ts.net):"),
+			st.modalSubtitle.Render("Address (ssh://user@host, or a Rex endpoint like https://host-rex.ts.net):"),
 			"",
 			m.endpointInput.View(),
 		)
@@ -1692,9 +1787,9 @@ func (m *registerHostModal) view(st styles, maxWidth int) string {
 			setupBadge,
 		)
 		if m.busy {
-			body = append(body, "", st.modalSubtitle.Render("Registering Rex host..."))
+			body = append(body, "", st.modalSubtitle.Render(spinnerFrame+" Adding host..."))
 		}
-		hint = "Enter register Rex host · Tab toggle setup · Esc back"
+		hint = "Enter add host · Tab toggle Rex install · Esc back"
 	}
 
 	if m.errText != "" {
@@ -1705,17 +1800,8 @@ func (m *registerHostModal) view(st styles, maxWidth int) string {
 	return st.modalBox.Width(boxWidth).Render(lipgloss.JoinVertical(lipgloss.Left, sections...))
 }
 
-type runDetailAction int
-
-const (
-	runDetailNone runDetailAction = iota
-	runDetailClose
-	runDetailResume
-	runDetailCancelOrCleanup
-	runDetailFocus
-)
-
 type runDetailView struct {
+	hosts      []model.HostMetrics
 	run        model.Run
 	events     []model.RunEvent
 	extraErr   string
@@ -1751,61 +1837,18 @@ func (m *runDetailView) canFocus() bool {
 	return strings.TrimSpace(m.run.RexSessionID) != ""
 }
 
-func (m *runDetailView) update(msg tea.Msg) runDetailAction {
-	switch msg := msg.(type) {
-	case tea.MouseMsg:
-		switch msg.Button {
+func (m *runDetailView) update(msg tea.Msg) {
+	if mouse, ok := msg.(tea.MouseMsg); ok {
+		switch mouse.Button {
 		case tea.MouseButtonWheelUp:
-			if m.scroll > 0 {
-				m.scroll--
-			}
+			m.scroll = maxInt(0, m.scroll-1)
 		case tea.MouseButtonWheelDown:
 			m.scroll++
 		}
-		return runDetailNone
-
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "esc", "enter", "q":
-			return runDetailClose
-		case "j", "down":
-			m.scroll++
-			return runDetailNone
-		case "k", "up":
-			if m.scroll > 0 {
-				m.scroll--
-			}
-			return runDetailNone
-		case "pgdown", "ctrl+d":
-			m.scroll += 8
-			return runDetailNone
-		case "pgup", "ctrl+u":
-			m.scroll = maxInt(0, m.scroll-8)
-			return runDetailNone
-		case "g":
-			m.scroll = 0
-			return runDetailNone
-		case "G":
-			m.scroll = 1 << 20
-			return runDetailNone
-		case "R":
-			if m.canResume() {
-				return runDetailResume
-			}
-			return runDetailNone
-		case "x":
-			return runDetailCancelOrCleanup
-		case "b", "f":
-			if m.canFocus() {
-				return runDetailFocus
-			}
-			return runDetailNone
-		}
 	}
-	return runDetailNone
 }
 
-func (m *runDetailView) render(st styles, innerWidth int, height int, spinnerFrame string) []string {
+func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int, spinnerFrame string) []string {
 
 	titleText := formatIssueBadge(m.run.Source, m.run.IssueID)
 	if m.run.Project != "" {
@@ -1861,10 +1904,10 @@ func (m *runDetailView) render(st styles, innerWidth int, height int, spinnerFra
 
 	hostParts := make([]string, 0, 2)
 	if m.run.RequestedHost != "" {
-		hostParts = append(hostParts, "requested:"+m.run.RequestedHost)
+		hostParts = append(hostParts, "requested:"+model.HostDisplayName(m.run.RequestedHost, m.hosts))
 	}
 	if m.run.AssignedHost != "" {
-		hostParts = append(hostParts, "assigned:"+m.run.AssignedHost)
+		hostParts = append(hostParts, "assigned:"+model.HostDisplayName(m.run.AssignedHost, m.hosts))
 	}
 	if len(hostParts) > 0 {
 		addField("Host", strings.Join(hostParts, " · "))
@@ -1924,17 +1967,17 @@ func (m *runDetailView) render(st styles, innerWidth int, height int, spinnerFra
 
 	hints := make([]string, 0, 3)
 	if m.canFocus() {
-		hints = append(hints, "b jump to block")
+		hints = append(hints, km.hint(ctxDetail, actJumpToBlock, "jump to block"))
 	}
 	if m.canResume() {
-		hints = append(hints, "R resume")
+		hints = append(hints, km.hint(ctxDetail, actResume, "resume"))
 	}
 	if m.run.Status.IsTerminal() {
-		hints = append(hints, "x cleanup")
+		hints = append(hints, km.hint(ctxDetail, actCancelOrCleanup, "cleanup"))
 	} else {
-		hints = append(hints, "x cancel")
+		hints = append(hints, km.hint(ctxDetail, actCancelOrCleanup, "cancel"))
 	}
-	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll, hints)
+	return layoutDetailPane(st, km, innerWidth, height, headerLines, body, &m.scroll, hints)
 }
 
 func (m *runDetailView) renderEvents(st styles, innerWidth int) []string {
@@ -1989,14 +2032,6 @@ func (m *runDetailView) renderEvents(st styles, innerWidth int) []string {
 	return body
 }
 
-type issueDetailAction int
-
-const (
-	issueDetailNone issueDetailAction = iota
-	issueDetailClose
-	issueDetailDispatch
-)
-
 type issueDetailView struct {
 	project  string
 	source   string
@@ -2019,51 +2054,18 @@ func newIssueDetailView(project, source, cacheKey string, issue model.Issue, det
 	}
 }
 
-func (m *issueDetailView) update(msg tea.Msg) issueDetailAction {
-	switch msg := msg.(type) {
-	case tea.MouseMsg:
-		switch msg.Button {
+func (m *issueDetailView) update(msg tea.Msg) {
+	if mouse, ok := msg.(tea.MouseMsg); ok {
+		switch mouse.Button {
 		case tea.MouseButtonWheelUp:
-			if m.scroll > 0 {
-				m.scroll--
-			}
+			m.scroll = maxInt(0, m.scroll-1)
 		case tea.MouseButtonWheelDown:
 			m.scroll++
 		}
-		return issueDetailNone
-
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "esc", "q":
-			return issueDetailClose
-		case "d":
-			return issueDetailDispatch
-		case "j", "down":
-			m.scroll++
-			return issueDetailNone
-		case "k", "up":
-			if m.scroll > 0 {
-				m.scroll--
-			}
-			return issueDetailNone
-		case "pgdown", "ctrl+d":
-			m.scroll += 8
-			return issueDetailNone
-		case "pgup", "ctrl+u":
-			m.scroll = maxInt(0, m.scroll-8)
-			return issueDetailNone
-		case "g":
-			m.scroll = 0
-			return issueDetailNone
-		case "G":
-			m.scroll = 1 << 20
-			return issueDetailNone
-		}
 	}
-	return issueDetailNone
 }
 
-func (m *issueDetailView) render(st styles, innerWidth int, height int, spinnerFrame string) []string {
+func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height int, spinnerFrame string) []string {
 
 	issue := m.issue
 	title := issue.Title
@@ -2193,7 +2195,7 @@ func (m *issueDetailView) render(st styles, innerWidth int, height int, spinnerF
 		}
 	}
 
-	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll, []string{"d dispatch"})
+	return layoutDetailPane(st, km, innerWidth, height, headerLines, body, &m.scroll, []string{km.hint(ctxDetail, actDispatch, "dispatch")})
 }
 
 type projectInfoView struct {
@@ -2227,43 +2229,18 @@ func newProjectInfoView(proj model.Project, runs []model.Run) *projectInfoView {
 	}
 }
 
-func (m *projectInfoView) update(msg tea.Msg) bool {
-	switch msg := msg.(type) {
-	case tea.MouseMsg:
-		switch msg.Button {
+func (m *projectInfoView) update(msg tea.Msg) {
+	if mouse, ok := msg.(tea.MouseMsg); ok {
+		switch mouse.Button {
 		case tea.MouseButtonWheelUp:
-			if m.scroll > 0 {
-				m.scroll--
-			}
+			m.scroll = maxInt(0, m.scroll-1)
 		case tea.MouseButtonWheelDown:
 			m.scroll++
 		}
-		return false
-
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "esc", "enter", "q":
-			return true
-		case "j", "down":
-			m.scroll++
-		case "k", "up":
-			if m.scroll > 0 {
-				m.scroll--
-			}
-		case "pgdown", "ctrl+d":
-			m.scroll += 6
-		case "pgup", "ctrl+u":
-			m.scroll = maxInt(0, m.scroll-6)
-		case "g":
-			m.scroll = 0
-		case "G":
-			m.scroll = 1 << 20
-		}
 	}
-	return false
 }
 
-func (m *projectInfoView) render(st styles, innerWidth int, height int) []string {
+func (m *projectInfoView) render(st styles, km keyMap, innerWidth int, height int) []string {
 
 	headerLines := []string{
 		st.modalTitle.Render(truncateText("Project Info · "+m.project.Name, innerWidth)),
@@ -2312,10 +2289,10 @@ func (m *projectInfoView) render(st styles, innerWidth int, height int) []string
 		}
 	}
 
-	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll, nil)
+	return layoutDetailPane(st, km, innerWidth, height, headerLines, body, &m.scroll, nil)
 }
 
-func layoutDetailPane(st styles, width int, height int, header []string, body []string, scroll *int, hints []string) []string {
+func layoutDetailPane(st styles, km keyMap, width int, height int, header []string, body []string, scroll *int, hints []string) []string {
 	bodyRows := maxInt(1, height-len(header)-2)
 	maxScroll := maxInt(0, len(body)-bodyRows)
 	*scroll = maxInt(0, minInt(*scroll, maxScroll))
@@ -2323,9 +2300,12 @@ func layoutDetailPane(st styles, width int, height int, header []string, body []
 
 	allHints := append([]string{}, hints...)
 	if maxScroll > 0 {
-		allHints = append(allHints, fmt.Sprintf("j/k scroll (%d-%d/%d)", *scroll+1, end, len(body)))
+		down, up := km.keysFor(ctxDetail, actScrollDown), km.keysFor(ctxDetail, actScrollUp)
+		if len(down) > 0 && len(up) > 0 {
+			allHints = append(allHints, fmt.Sprintf("%s/%s scroll (%d-%d/%d)", down[0], up[0], *scroll+1, end, len(body)))
+		}
 	}
-	allHints = append(allHints, "Esc back")
+	allHints = append(allHints, km.hint(ctxDetail, actBack, "back"))
 
 	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
 	lines := make([]string, 0, height)
@@ -2338,55 +2318,65 @@ func layoutDetailPane(st styles, width int, height int, header []string, body []
 	for len(lines) < height-1 {
 		lines = append(lines, "")
 	}
-	lines = append(lines[:height-1], clamp.Render(st.modalHint.Render(truncateText(strings.Join(allHints, " · "), width))))
+	lines = append(lines[:height-1], clamp.Render(st.modalHint.Render(truncateText(joinHints(allHints...), width))))
 	return lines
 }
 
-func renderHelpOverlay(st styles, maxWidth int) string {
-	boxWidth := 78
-	if maxWidth > 0 && maxWidth-6 < boxWidth {
-		boxWidth = maxWidth - 6
+func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string {
+	keyCol := 18
+	section := func(title string, ctx keyContext, width int) []string {
+		rows := []string{st.sectionLabel.Render(title)}
+		for _, doc := range keyBindingDocs[ctx] {
+			keys := km.keysFor(ctx, doc.action)
+			if len(keys) == 0 {
+				continue
+			}
+			shown := make([]string, len(keys))
+			for i, k := range keys {
+				shown[i] = displayKey(k)
+			}
+			label := truncateText(strings.Join(shown, " / "), keyCol-1)
+			rows = append(rows, st.badgeAuto.Render(fmt.Sprintf("%-*s", keyCol, label))+st.rowNormal.Render(truncateText(doc.about, maxInt(10, width-keyCol))))
+		}
+		return rows
 	}
-	if boxWidth < 40 {
-		boxWidth = 40
+	notes := []string{
+		"Add projects and hosts from the sidebar.",
+		"Detail views release the mouse so you",
+		"can select text.",
+		"",
+		"Override keys in ~/.dispatch/keys.toml:",
+		"[keys.main] or [keys.detail], key = action;",
+		"\"no_op\" unbinds a key.",
 	}
-	rows := []string{
-		st.modalTitle.Render("Dispatch Keybindings"),
-		"",
-		st.sectionLabel.Render("Navigation"),
-		"  h / l, Left / Right, Tab / Shift+Tab   Switch Projects / Workspace pane",
-		"  j / k, Up / Down, g / G                Move selection / top / bottom",
-		"  q / e, [ / ]                           Switch Agents / Issues tabs",
-		"  Mouse click / wheel                    Focus pane, select tab/row, scroll",
-		"  Esc / q (detail view)                  Back to the tab's list",
-		"",
-		st.sectionLabel.Render("Context Actions"),
-		"  Enter (Projects)                       Open Explorer ([+ Add]) or select project",
-		"  Enter (Agents)                         Jump to the agent's Rex block (or show finished run)",
-		"  b (Agents / run view)                  Jump to the agent's Rex block",
-		"  Enter (Issues)                         Show issue body & comments in the tab",
-		"",
-		st.rowMuted.Render("  Finished runs leave Agents once you have seen them."),
-		"  d (Issues / Issue view)                Launch Horizontal Chain Dispatch Wizard",
-		"  i (Project / Agent / Issue)            Show highlighted item's details in the tab",
-		"",
-		st.rowMuted.Render("  Detail views release the mouse, so drag selects text."),
-		"  R (Agents)                             Resume interrupted/failed run",
-		"  p (Agents)                             Proxy / open remote run locally",
-		"  x (Agents)                             Cancel active/queued or cleanup run",
-		"  f (Agents)                             Toggle Agents project filter (project/all)",
-		"",
-		st.sectionLabel.Render("Global"),
-		"  a                                      Add Project (Directory Explorer)",
-		"  H                                      Register Rex Host",
-		"  s                                      Settings (Harnesses, Tools & Updates)",
-		"  r                                      Refresh issues, hosts & daemon snapshot",
-		"  ?                                      Toggle this help overlay",
-		"  Q / Ctrl+C                             Quit Dispatch TUI",
-		"",
-		st.modalHint.Render("Press ?, Esc, or Enter to close"),
+
+	colWidth := 58
+	twoCol := maxWidth >= 2*colWidth+12
+	var body string
+	if twoCol {
+		left := section("Lists", ctxMain, colWidth)
+		right := section("Detail views", ctxDetail, colWidth)
+		right = append(right, "")
+		for _, n := range notes {
+			right = append(right, st.rowMuted.Render(n))
+		}
+		body = lipgloss.JoinHorizontal(lipgloss.Top,
+			lipgloss.NewStyle().Width(colWidth).Render(strings.Join(left, "\n")),
+			"    ",
+			lipgloss.NewStyle().Width(colWidth).Render(strings.Join(right, "\n")),
+		)
+	} else {
+		colWidth = maxInt(30, maxWidth-12)
+		rows := append(section("Lists", ctxMain, colWidth), "")
+		rows = append(rows, section("Detail views", ctxDetail, colWidth)...)
+		rows = append(rows, "", st.rowMuted.Render(strings.Join(notes, " ")))
+		if maxHeight > 8 && len(rows) > maxHeight-8 {
+			rows = append(rows[:maxHeight-9], st.rowMuted.Render("... widen the window to see every binding"))
+		}
+		body = strings.Join(rows, "\n")
 	}
-	return st.modalBox.Width(boxWidth).Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
+	content := lipgloss.JoinVertical(lipgloss.Left, st.modalTitle.Render("Key bindings"), "", body, "", st.modalHint.Render("Esc or Enter to close"))
+	return st.modalBox.Render(content)
 }
 
 func expandTilde(p string) string {

@@ -169,6 +169,9 @@ func TestProgramStatusMappingAndProcessFallback(t *testing.T) {
 		{"working", model.RunWorking},
 		{"blocked", model.RunBlocked},
 		{"idle", model.RunIdle},
+		{"done", model.RunIdle},
+		{"error", model.RunBlocked},
+		{"something-new", model.RunIdle},
 		{"finished", model.RunFinished},
 		{"failed", model.RunFailed},
 	}
@@ -193,13 +196,27 @@ func TestProgramStatusMappingAndProcessFallback(t *testing.T) {
 		}
 	}
 
+	doneRunner := &fakeRunner{responses: []response{
+		{stdout: []byte(`{"records":[{"state":"done","app":"claude-code","updated_at":"2026-12-14T12:35:04-06:00"}]}`)},
+	}}
+	st, msg, _, err := NewClient(doneRunner).ProgramStatus(context.Background(), "pro16", "block:9")
+	if err != nil || st != model.RunIdle || msg != "done, waiting for you" || len(doneRunner.calls) != 1 {
+		t.Fatalf("expected a done agent with its terminal still open to read as idle without a process fallback, got st=%v msg=%q calls=%d err=%v", st, msg, len(doneRunner.calls), err)
+	}
+	questionRunner := &fakeRunner{responses: []response{
+		{stdout: []byte(`{"records":[{"state":"blocked","blocked_on":"question","app":"claude-code"}]}`)},
+	}}
+	if st, msg, _, _ := NewClient(questionRunner).ProgramStatus(context.Background(), "pro16", "block:9"); st != model.RunBlocked || msg != "waiting for your answer" {
+		t.Fatalf("expected a blocked question to explain what the agent waits for, got st=%v msg=%q", st, msg)
+	}
+
 	runnerFinished := &fakeRunner{
 		responses: []response{
 			{stdout: []byte(`{"records":[]}`)},
 			{stdout: []byte(`{"running":false,"last_exit":0}`)},
 		},
 	}
-	st, _, _, err := NewClient(runnerFinished).ProgramStatus(context.Background(), "", "block:2")
+	st, _, _, err = NewClient(runnerFinished).ProgramStatus(context.Background(), "", "block:2")
 	if err != nil || st != model.RunFinished {
 		t.Fatalf("expected RunFinished from process fallback, got st=%v err=%v", st, err)
 	}
@@ -285,6 +302,18 @@ func TestFocusRunPrefersTheViewersAppOnARemoteHost(t *testing.T) {
 	if !reflect.DeepEqual(runner.calls[2].args, wantSelect) {
 		t.Fatalf("expected the jump to target the viewer's own app, got %v", runner.calls[2].args)
 	}
+
+	refusal := errors.New("exit status 1")
+	refusing := &fakeRunner{responses: []response{
+		{stdout: []byte(remoteClients)},
+		{stdout: []byte(localClients)},
+		{err: refusal, stderr: []byte("Error: Rex.app is not accepting actions.")},
+		{err: refusal, stderr: []byte("Error: Rex.app is not accepting actions.")},
+	}}
+	err := NewClient(refusing).FocusRun(context.Background(), "pro16", "session:s1", "", "")
+	if err == nil || !strings.Contains(err.Error(), "Rex.app on this machine, so dispatch cannot jump to the agent on pro16") || strings.Contains(err.Error(), "macbook24") {
+		t.Fatalf("expected the error to call the viewer's app 'this machine' and name the agent's host, got %v", err)
+	}
 }
 
 func TestFocusRunFallsBackWhenAnAppRefusesActions(t *testing.T) {
@@ -313,7 +342,7 @@ func TestFocusRunFallsBackWhenAnAppRefusesActions(t *testing.T) {
 		{stdout: []byte(``)},
 	}}
 	err := NewClient(allRefuse).FocusRun(context.Background(), "pro16", "session:s1", "", "block:b1")
-	if err == nil || !strings.Contains(err.Error(), "remote control is off in Rex.app on pro16") {
+	if err == nil || !strings.Contains(err.Error(), "remote control is off in Rex.app on pro16, so dispatch cannot jump to the agent on pro16") {
 		t.Fatalf("expected an actionable Remote Control error naming the preferred app, got %v", err)
 	}
 	if got := allRefuse.calls[4].args; !reflect.DeepEqual(got, []string{"-S", "pro16", "focus", "-s", "session:s1", "block:b1"}) {
