@@ -70,4 +70,7 @@ git clone https://github.com/Kareeme246/dispatch.git
 cd dispatch
 make build    # produces ./dispatch
 make check    # format check, vet, lint and tests
+make dev      # install your working tree to ~/.local/bin/dispatch and restart the daemon
 ```
+
+`make dev` is the quickest way to try a change before pushing it. The version it reports (`dispatch version`) ends in `-dirty` when it includes uncommitted changes, and `dispatch update` puts the latest release back.

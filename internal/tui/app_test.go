@@ -20,6 +20,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/store"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 )
 
@@ -337,6 +338,11 @@ func pumpCmd(m *Model, cmd tea.Cmd) {
 }
 
 func TestKeyboardNavigationAndTabs(t *testing.T) {
+	prevProfile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() {
+		lipgloss.SetColorProfile(prevProfile)
+	})
 	m, daemon, _, _ := newTestHarnessModel(t)
 
 	if m.activePane != paneProjects {
@@ -346,26 +352,33 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 		t.Fatalf("expected initial mainTabIdx 0 (Agents), got %d", m.mainTabIdx)
 	}
 
-	sendKey(m, "l")
+	for _, key := range []string{"l", "right", "tab", "shift+tab", "e", "q"} {
+		sendKey(m, key)
+		if m.activePane != paneProjects || m.mainTabIdx != 0 {
+			t.Fatalf("expected %s to do nothing in the Projects sidebar, got pane=%v tab=%d", key, m.activePane, m.mainTabIdx)
+		}
+	}
+	if strings.Contains(m.View(), m.styles.tabActive.Render(m.agentsTabLabel())) {
+		t.Fatalf("expected no workspace tab selected while the sidebar is focused")
+	}
+	pumpCmd(m, sendKey(m, "enter"))
 	if m.activePane != paneMain {
-		t.Fatalf("expected paneMain after l, got %v", m.activePane)
+		t.Fatalf("expected Enter on a project to drill into its workspace, got %v", m.activePane)
 	}
-	sendKey(m, "h")
-	if m.activePane != paneProjects {
-		t.Fatalf("expected paneProjects after h, got %v", m.activePane)
+	if !strings.Contains(m.View(), m.styles.tabActive.Render(m.agentsTabLabel())) {
+		t.Fatalf("expected the Agents tab selected once inside the workspace")
 	}
-	sendKey(m, "tab")
-	if m.activePane != paneMain {
-		t.Fatalf("expected paneMain after tab, got %v", m.activePane)
+	for _, key := range []string{"h", "left", "tab"} {
+		sendKey(m, key)
+		if m.activePane != paneMain {
+			t.Fatalf("expected %s not to leave the workspace, got %v", key, m.activePane)
+		}
 	}
-	sendKey(m, "shift+tab")
-	if m.activePane != paneProjects {
-		t.Fatalf("expected paneProjects after shift+tab, got %v", m.activePane)
+	sendKey(m, "esc")
+	if m.activePane != paneProjects || m.projectCursor != 1 {
+		t.Fatalf("expected Esc to go back up to Projects on the selected project, got pane=%v cursor=%d", m.activePane, m.projectCursor)
 	}
-	sendKey(m, "right")
-	if m.activePane != paneMain {
-		t.Fatalf("expected paneMain after right, got %v", m.activePane)
-	}
+	pumpCmd(m, sendKey(m, "enter"))
 
 	sendKey(m, "j")
 	if m.agentCursor != 1 {
@@ -423,6 +436,9 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 	}
 	if len(m.visibleRuns()) != 3 {
 		t.Fatalf("expected all 3 runs visible when filter off, got %d", len(m.visibleRuns()))
+	}
+	if !strings.Contains(m.View(), "· all projects") {
+		t.Fatalf("expected the header to say when agents from all projects are shown")
 	}
 	enterCmd := sendKey(m, "enter")
 	pumpCmd(m, enterCmd)
@@ -2577,7 +2593,10 @@ func TestIssuesTabMergesEverySourceWithBadges(t *testing.T) {
 		t.Fatalf("expected issues from both sources merged into one list, got %d", len(m.issues))
 	}
 	view := m.View()
-	for _, want := range []string{"[Issues]", "GitHub + Tracker", "gh#42", "tracker#T-9", "Tracker sourced issue"} {
+	if strings.Contains(view, "GitHub + Tracker") || strings.Contains(view, "· GitHub") {
+		t.Fatalf("expected no source names in the tab header; sources become tabs later:\n%s", view)
+	}
+	for _, want := range []string{"[Issues]", "gh#42", "tracker#T-9", "Tracker sourced issue"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q on the merged Issues tab:\n%s", want, view)
 		}
@@ -2703,5 +2722,67 @@ func TestReboundKeysDriveTheTUIAndHelp(t *testing.T) {
 	help := m.View()
 	if !strings.Contains(help, "Jump to the agent's Rex block") || !strings.Contains(help, "keys.toml") {
 		t.Fatalf("expected the help screen generated from the keymap:\n%s", help)
+	}
+}
+
+func TestIssueDescriptionAndCommentsRenderAsMarkdown(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	m.issueDetailCache[issueDetailKey("alpha", "github", "42")] = &model.IssueDetail{
+		Issue: model.Issue{Source: "github", ID: "42", Title: "Implement TUI dashboard", State: "open"},
+		Body:  "## Steps\n\n- **Bold** item\n- run `make test`\n\n```go\nfmt.Println(\"hi\")\n```\n\nSee [the docs](https://example.com/docs).",
+		Comments: []model.IssueComment{
+			{Author: "bob", Created: "1h ago", Body: "_Looks_ **great**"},
+		},
+	}
+	m.activePane = paneMain
+	pumpCmd(m, sendKey(m, "e"))
+	m.issueCursor = 0
+
+	preview := xansi.Strip(m.View())
+	if !strings.Contains(preview, "Steps") || strings.Contains(preview, "**Bold**") {
+		t.Fatalf("expected the issue preview rendered as markdown:\n%s", preview)
+	}
+
+	pumpCmd(m, sendKey(m, "i"))
+	if m.issueDetail == nil {
+		t.Fatalf("expected the issue detail view open")
+	}
+	view := xansi.Strip(m.View())
+	for _, want := range []string{"Steps", "• Bold item", "make test", "fmt.Println", "the docs", "Looks great"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("expected %q in the rendered issue:\n%s", want, view)
+		}
+	}
+	for _, raw := range []string{"**Bold**", "```", "- **", "_Looks_"} {
+		if strings.Contains(view, raw) {
+			t.Fatalf("expected markdown syntax %q to be rendered, not shown:\n%s", raw, view)
+		}
+	}
+	for i, line := range strings.Split(view, "\n") {
+		if w := lipgloss.Width(line); w > m.width {
+			t.Fatalf("line %d is %d wide, over the %d-column window: %q", i, w, m.width, line)
+		}
+	}
+}
+
+func TestRenderMarkdownFitsTheWidthAndFallsBackToPlainText(t *testing.T) {
+	long := strings.Repeat("word ", 40) + "\n\n\n\n" + "```\n" + strings.Repeat("x", 200) + "\n```"
+	lines := renderMarkdown(long, 30)
+	if len(lines) < 3 {
+		t.Fatalf("expected wrapped markdown, got %q", lines)
+	}
+	prevBlank := false
+	for _, line := range lines {
+		if w := lipgloss.Width(line); w > 30 {
+			t.Fatalf("expected every line within 30 columns, got %d: %q", w, line)
+		}
+		blank := strings.TrimSpace(line) == ""
+		if blank && prevBlank {
+			t.Fatalf("expected runs of blank lines collapsed: %q", lines)
+		}
+		prevBlank = blank
+	}
+	if renderMarkdown("   \n ", 30) != nil {
+		t.Fatalf("expected no lines for an empty body")
 	}
 }

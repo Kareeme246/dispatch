@@ -361,7 +361,7 @@ func (a *app) inspectLocalOrchestrator(ctx context.Context) doctorReport {
 		{
 			name:     "resource-monitor-axi",
 			required: false,
-			hint:     "Install resource-monitor-axi and ensure it is in PATH (optional, orchestrator-only — not needed on remote workers; enables multi-host CPU/memory scheduling)",
+			hint:     "Install resource-monitor-axi and ensure it is in PATH (optional, orchestrator-only - not needed on remote workers; enables multi-host CPU/memory scheduling)",
 		},
 		{
 			name:     "lavish-axi",

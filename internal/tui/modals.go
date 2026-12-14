@@ -2154,9 +2154,7 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 	case m.detail == nil && m.loading:
 		body = append(body, renderStatusIcon(model.RunWorking, spinnerFrame)+" "+st.rowMuted.Render("Loading full issue details..."))
 	case m.detail != nil && strings.TrimSpace(m.detail.Body) != "":
-		for _, line := range wrapText(m.detail.Body, innerWidth) {
-			body = append(body, st.detailValue.Render(line))
-		}
+		body = append(body, renderMarkdown(m.detail.Body, innerWidth)...)
 	case m.detail != nil:
 		body = append(body, st.rowMuted.Render("(No description)"))
 	default:
@@ -2187,8 +2185,8 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 				if cBody == "" {
 					body = append(body, "  "+st.rowMuted.Render("(empty comment)"))
 				} else {
-					for _, line := range wrapText(cBody, maxInt(10, innerWidth-2)) {
-						body = append(body, "  "+st.detailValue.Render(line))
+					for _, line := range renderMarkdown(cBody, maxInt(10, innerWidth-2)) {
+						body = append(body, "  "+line)
 					}
 				}
 			}
