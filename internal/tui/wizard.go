@@ -40,21 +40,6 @@ type wizardModelsLoadedMsg struct {
 	models  []string
 }
 
-type wizardOptionHit struct {
-	idx    int
-	y      int
-	startX int
-	endX   int
-}
-
-type wizardColHit struct {
-	stepIdx int
-	startX  int
-	endX    int
-	topY    int
-	bottomY int
-}
-
 type dispatchWizard struct {
 	cfg        *config.Config
 	harnesses  []harness.HarnessInfo
@@ -77,9 +62,6 @@ type dispatchWizard struct {
 
 	req   model.DispatchRequest
 	issue model.Issue
-
-	optionHits []wizardOptionHit
-	colHits    []wizardColHit
 }
 
 func newDispatchWizard(
@@ -503,10 +485,6 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 		return false, false, model.DispatchRequest{}, nil
 	}
 
-	if mouseMsg, ok := msg.(tea.MouseMsg); ok {
-		return w.handleMouse(mouseMsg)
-	}
-
 	keyMsg, ok := msg.(tea.KeyMsg)
 	if !ok {
 		if w.editingCustomModel {
@@ -607,44 +585,6 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 			return w.selectOption(opts[idx])
 		}
 		return false, false, model.DispatchRequest{}, nil
-	}
-	return false, false, model.DispatchRequest{}, nil
-}
-
-func (w *dispatchWizard) handleMouse(msg tea.MouseMsg) (done bool, cancelled bool, req model.DispatchRequest, cmd tea.Cmd) {
-	_, isClick := msg.(tea.MouseClickMsg)
-	ev := msg.Mouse()
-	if w.editingCustomModel || w.editingSubagentNote {
-		return false, false, model.DispatchRequest{}, nil
-	}
-	opts := w.optionsForStep(w.currentStep())
-	switch {
-	case ev.Button == tea.MouseWheelUp:
-		if w.cursor > 0 {
-			w.cursor--
-		}
-		return false, false, model.DispatchRequest{}, nil
-	case ev.Button == tea.MouseWheelDown:
-		if w.cursor < len(opts)-1 {
-			w.cursor++
-		}
-		return false, false, model.DispatchRequest{}, nil
-	case isClick && ev.Button == tea.MouseLeft:
-		for _, hit := range w.optionHits {
-			if ev.Y == hit.y && ev.X >= hit.startX && ev.X <= hit.endX {
-				if hit.idx >= 0 && hit.idx < len(opts) {
-					w.cursor = hit.idx
-					return w.selectOption(opts[hit.idx])
-				}
-			}
-		}
-		for _, ch := range w.colHits {
-			if ch.stepIdx < w.stepIdx && ev.X >= ch.startX && ev.X <= ch.endX && ev.Y >= ch.topY && ev.Y <= ch.bottomY {
-				w.stepIdx = ch.stepIdx
-				w.syncCursorForCurrentStep()
-				return false, false, model.DispatchRequest{}, nil
-			}
-		}
 	}
 	return false, false, model.DispatchRequest{}, nil
 }
@@ -851,8 +791,7 @@ func (w *dispatchWizard) view(st styles, width int, height int, spinnerFrame str
 	bottomHeight := 1 + len(cliLines) + 1
 	bodyH := maxInt(6, height-topHeight-bottomHeight-1)
 
-	chainStartY := topHeight + 1
-	chainBlock := w.renderHorizontalChain(st, innerW, bodyH, padX, chainStartY, spinnerFrame)
+	chainBlock := w.renderHorizontalChain(st, innerW, bodyH, spinnerFrame)
 
 	allSections := make([]string, 0, topHeight+bottomHeight+4)
 	allSections = append(allSections, indentLine(headerLine, padX))
@@ -993,40 +932,28 @@ func (w *dispatchWizard) computeVisibleColumns(availW int) (startCol int, endCol
 	return startCol, endCol, widths
 }
 
-func (w *dispatchWizard) renderHorizontalChain(st styles, availW int, bodyH int, baseX int, startY int, spinnerFrame string) string {
-	w.optionHits = nil
-	w.colHits = nil
-
+func (w *dispatchWizard) renderHorizontalChain(st styles, availW int, bodyH int, spinnerFrame string) string {
 	startCol, endCol, colWidths := w.computeVisibleColumns(availW)
 	if endCol < startCol {
 		return ""
 	}
 
 	blocks := make([]string, 0, (endCol-startCol+1)*2)
-	curX := baseX
 
 	for i := startCol; i <= endCol; i++ {
 		colW := colWidths[i]
 		step := w.steps[i]
-		w.colHits = append(w.colHits, wizardColHit{
-			stepIdx: i,
-			startX:  curX,
-			endX:    curX + colW - 1,
-			topY:    startY,
-			bottomY: startY + bodyH - 1,
-		})
 
 		var colBlock string
 		switch {
 		case i < w.stepIdx:
 			colBlock = w.renderCompletedColumn(st, step, colW, bodyH)
 		case i == w.stepIdx:
-			colBlock = w.renderActiveColumn(st, step, colW, bodyH, curX, startY, spinnerFrame)
+			colBlock = w.renderActiveColumn(st, step, colW, bodyH, spinnerFrame)
 		default:
 			colBlock = w.renderUpcomingColumn(st, step, colW, bodyH)
 		}
 		blocks = append(blocks, colBlock)
-		curX += colW
 
 		if i < endCol {
 			arrowStyle := st.chainArrowMuted
@@ -1039,7 +966,6 @@ func (w *dispatchWizard) renderHorizontalChain(st styles, availW int, bodyH int,
 				arrowLines[r] = "   "
 			}
 			blocks = append(blocks, strings.Join(arrowLines, "\n"))
-			curX += 3
 		}
 	}
 
@@ -1073,7 +999,7 @@ func (w *dispatchWizard) renderCompletedColumn(st styles, step wizardStep, colW 
 	return lipgloss.NewStyle().Width(colW).Render(strings.Join(lines[:bodyH], "\n"))
 }
 
-func (w *dispatchWizard) renderActiveColumn(st styles, step wizardStep, colW int, bodyH int, colX int, startY int, spinnerFrame string) string {
+func (w *dispatchWizard) renderActiveColumn(st styles, step wizardStep, colW int, bodyH int, spinnerFrame string) string {
 	lines := make([]string, 0, bodyH)
 	headerText := "▸ " + w.stepTitle(step)
 	if step == stepModel && w.loadingModel {
@@ -1111,14 +1037,6 @@ func (w *dispatchWizard) renderActiveColumn(st styles, step wizardStep, colW int
 			}
 		}
 		line = truncateText(line, maxInt(4, colW-2))
-
-		rowY := startY + len(lines)
-		w.optionHits = append(w.optionHits, wizardOptionHit{
-			idx:    i,
-			y:      rowY,
-			startX: colX,
-			endX:   colX + colW - 1,
-		})
 
 		if i == w.cursor {
 			lines = append(lines, st.rowSelected.Width(colW).Render("▸ "+line))

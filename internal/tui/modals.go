@@ -1836,17 +1836,6 @@ func (m *runDetailView) canFocus() bool {
 	return strings.TrimSpace(m.run.RexSessionID) != ""
 }
 
-func (m *runDetailView) update(msg tea.Msg) {
-	if mouse, ok := msg.(tea.MouseWheelMsg); ok {
-		switch mouse.Button {
-		case tea.MouseWheelUp:
-			m.scroll = maxInt(0, m.scroll-1)
-		case tea.MouseWheelDown:
-			m.scroll++
-		}
-	}
-}
-
 func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int, spinnerFrame string) []string {
 
 	titleText := formatIssueBadge(m.run.Source, m.run.IssueID)
@@ -2053,17 +2042,6 @@ func newIssueDetailView(project, source, cacheKey string, issue model.Issue, det
 	}
 }
 
-func (m *issueDetailView) update(msg tea.Msg) {
-	if mouse, ok := msg.(tea.MouseWheelMsg); ok {
-		switch mouse.Button {
-		case tea.MouseWheelUp:
-			m.scroll = maxInt(0, m.scroll-1)
-		case tea.MouseWheelDown:
-			m.scroll++
-		}
-	}
-}
-
 func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height int, spinnerFrame string) []string {
 
 	issue := m.issue
@@ -2226,17 +2204,6 @@ func newProjectInfoView(proj model.Project, runs []model.Run) *projectInfoView {
 	}
 }
 
-func (m *projectInfoView) update(msg tea.Msg) {
-	if mouse, ok := msg.(tea.MouseWheelMsg); ok {
-		switch mouse.Button {
-		case tea.MouseWheelUp:
-			m.scroll = maxInt(0, m.scroll-1)
-		case tea.MouseWheelDown:
-			m.scroll++
-		}
-	}
-}
-
 func (m *projectInfoView) render(st styles, km keyMap, innerWidth int, height int) []string {
 
 	headerLines := []string{
@@ -2339,9 +2306,6 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string
 	}
 	notes := []string{
 		"Add projects and hosts from the sidebar.",
-		"Detail views release the mouse so you",
-		"can select text.",
-		"",
 		"Override keys in ~/.dispatch/keys.toml:",
 		"[keys.main] or [keys.detail], key = action;",
 		"\"no_op\" unbinds a key.",

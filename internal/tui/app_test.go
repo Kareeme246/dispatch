@@ -473,84 +473,6 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 	}
 }
 
-func TestMouseClickFocusTabAndWheel(t *testing.T) {
-	m, _, _, _ := newTestHarnessModel(t)
-	lay := m.computeLayout()
-
-	if len(lay.tabs) != 2 {
-		t.Fatalf("expected exactly 2 workspace tabs (Agents, Issues), got %d", len(lay.tabs))
-	}
-	githubTab := lay.tabs[1]
-	_, ghCmd := m.Update(tea.MouseClickMsg{
-		X:      githubTab.startX + 1,
-		Y:      lay.mainTabY,
-		Button: tea.MouseLeft,
-	})
-	pumpCmd(m, ghCmd)
-	if m.activePane != paneMain {
-		t.Fatalf("expected clicking GitHub tab to focus paneMain, got %v", m.activePane)
-	}
-	if m.mainTabIdx != 1 {
-		t.Fatalf("expected clicking GitHub tab to switch mainTabIdx to 1, got %d", m.mainTabIdx)
-	}
-
-	m.activePane = paneProjects
-	_, _ = m.Update(tea.MouseClickMsg{
-		X:      lay.mainX + 3,
-		Y:      lay.issuesListStartY + 1,
-		Button: tea.MouseLeft,
-	})
-	if m.activePane != paneMain {
-		t.Fatalf("expected left-click inside right pane to focus paneMain, got %v", m.activePane)
-	}
-	if m.issueCursor != 1 {
-		t.Fatalf("expected issueCursor 1 from clicking second row, got %d", m.issueCursor)
-	}
-	if m.issueDetail != nil {
-		t.Fatalf("first click focusing pane should not open issue detail modal yet")
-	}
-
-	_, _ = m.Update(tea.MouseClickMsg{
-		X:      lay.mainX + 3,
-		Y:      lay.issuesListStartY + 1,
-		Button: tea.MouseLeft,
-	})
-	if m.issueDetail == nil {
-		t.Fatalf("clicking already-selected issue row should trigger Enter and open expanded issueDetailView")
-	}
-	sendKey(m, "esc")
-	if m.issueDetail != nil {
-		t.Fatalf("esc should close issueDetailView")
-	}
-
-	agentsTab := lay.tabs[0]
-	_, _ = m.Update(tea.MouseClickMsg{
-		X:      agentsTab.startX + 1,
-		Y:      lay.mainTabY,
-		Button: tea.MouseLeft,
-	})
-	if m.mainTabIdx != 0 {
-		t.Fatalf("expected clicking Agents tab to switch mainTabIdx to 0, got %d", m.mainTabIdx)
-	}
-
-	_, _ = m.Update(tea.MouseWheelMsg{
-		X:      lay.mainX + 2,
-		Y:      lay.agentsListStartY,
-		Button: tea.MouseWheelDown,
-	})
-	if m.agentCursor != 1 {
-		t.Fatalf("expected wheel down over agents workspace to move agentCursor to 1, got %d", m.agentCursor)
-	}
-	_, _ = m.Update(tea.MouseWheelMsg{
-		X:      lay.mainX + 2,
-		Y:      lay.agentsListStartY,
-		Button: tea.MouseWheelUp,
-	})
-	if m.agentCursor != 0 {
-		t.Fatalf("expected wheel up over agents workspace to move agentCursor to 0, got %d", m.agentCursor)
-	}
-}
-
 func TestDispatchWizardDesignNativePlan(t *testing.T) {
 	m, daemon, _, _ := newTestHarnessModel(t)
 	m.activePane = paneMain
@@ -1101,14 +1023,11 @@ func TestTopLeftAddProjectAndDirectoryExplorer(t *testing.T) {
 		t.Fatalf("unexpected saved project: %+v", saved1)
 	}
 
-	lay := m.computeLayout()
-	_, _ = m.Update(tea.MouseClickMsg{
-		X:      lay.leftX + 3,
-		Y:      lay.projectsListStartY,
-		Button: tea.MouseLeft,
-	})
+	m.activePane = paneProjects
+	m.projectCursor = 0
+	sendKey(m, "enter")
 	if m.addProjModal == nil {
-		t.Fatalf("expected direct mouse click on top-left index 0 to open Directory Explorer")
+		t.Fatalf("expected Enter on [+ Add Project] to open Directory Explorer")
 	}
 	for i, e := range m.addProjModal.entries {
 		if e.name == "quick-repo" {
@@ -1639,17 +1558,15 @@ func TestNoHeaderBarAndBorderlessLayout(t *testing.T) {
 	m.height = 36
 
 	lay := m.computeLayout()
-	if lay.paneTopY != 0 {
-		t.Fatalf("expected paneTopY=0 with no top header bar, got %d", lay.paneTopY)
-	}
 	if lay.paneOuterH != m.height-1 {
 		t.Fatalf("expected body height m.height-1 (%d), got %d", m.height-1, lay.paneOuterH)
 	}
-	if lay.mainTabY != 0 {
-		t.Fatalf("expected mainTabY=0, got %d", lay.mainTabY)
+	rows := strings.Split(viewText(m), "\n")
+	if !strings.Contains(rows[0], "PROJECTS") || !strings.Contains(rows[0], "[Agents") {
+		t.Fatalf("expected the pane titles and tabs on the first row with no header bar, got %q", rows[0])
 	}
-	if lay.projectsListStartY != 2 || lay.agentsListStartY != 2 || lay.issuesListStartY != 2 {
-		t.Fatalf("expected list start Y=2 for borderless panes, got proj=%d agents=%d issues=%d", lay.projectsListStartY, lay.agentsListStartY, lay.issuesListStartY)
+	if !strings.Contains(rows[2], "[+ Add Project]") {
+		t.Fatalf("expected lists to start on the third row of borderless panes, got %q", rows[2])
 	}
 	if lay.leftOuterW < 22 || lay.leftOuterW > 34 {
 		t.Fatalf("expected leftOuterW within [22,34], got %d", lay.leftOuterW)
@@ -2079,27 +1996,11 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 		t.Fatalf("expected stepEffort after confirming custom model, got %v", m.wizard.currentStep())
 	}
 
-	_ = viewText(m)
-	if len(m.wizard.colHits) < 2 {
-		t.Fatalf("expected completed column hits recorded for mouse back-navigation, got %+v", m.wizard.colHits)
+	for i := 0; i < 5 && m.wizard.currentStep() != stepHarness; i++ {
+		sendKey(m, "left")
 	}
-	var harnessHit *wizardColHit
-	for i := range m.wizard.colHits {
-		if m.wizard.colHits[i].stepIdx == 1 {
-			harnessHit = &m.wizard.colHits[i]
-			break
-		}
-	}
-	if harnessHit == nil {
-		t.Fatalf("expected completed Harness column hit, got %+v", m.wizard.colHits)
-	}
-	_, _ = m.Update(tea.MouseClickMsg{
-		X:      harnessHit.startX + 1,
-		Y:      harnessHit.topY,
-		Button: tea.MouseLeft,
-	})
 	if m.wizard.currentStep() != stepHarness {
-		t.Fatalf("expected clicking completed Harness column to jump back to stepHarness, got %v", m.wizard.currentStep())
+		t.Fatalf("expected left to step back to stepHarness, got %v", m.wizard.currentStep())
 	}
 	agyCmd := sendKey(m, "2")
 	if !m.wizard.loadingModel {
@@ -2441,15 +2342,15 @@ func TestInfoShortcutOnProjectAgentAndIssue(t *testing.T) {
 	}
 }
 
-func TestFocusViewsRenderInWorkspaceTabAndReleaseMouse(t *testing.T) {
+func TestFocusViewsRenderInWorkspaceTabWithoutMouseCapture(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
 	m.width = 120
 	m.height = 36
 	m.activePane = paneMain
 	m.mainTabIdx = 1
 	pumpCmd(m, m.loadIssuesCmd())
-	if m.View().MouseMode != tea.MouseModeCellMotion {
-		t.Fatalf("expected mouse capture enabled on the list view")
+	if m.View().MouseMode != tea.MouseModeNone {
+		t.Fatalf("expected no mouse capture so the terminal can select text")
 	}
 
 	sendKey(m, "enter")
@@ -2457,7 +2358,7 @@ func TestFocusViewsRenderInWorkspaceTabAndReleaseMouse(t *testing.T) {
 		t.Fatalf("expected Enter on issue to open the issue focus view")
 	}
 	if m.View().MouseMode != tea.MouseModeNone {
-		t.Fatalf("expected mouse capture released while a focus view is open so text is selectable")
+		t.Fatalf("expected no mouse capture in focus views")
 	}
 	view := viewText(m)
 	lines := strings.Split(view, "\n")
@@ -2475,8 +2376,8 @@ func TestFocusViewsRenderInWorkspaceTabAndReleaseMouse(t *testing.T) {
 	}
 
 	sendKey(m, "esc")
-	if m.hasFocusView() || m.View().MouseMode != tea.MouseModeCellMotion {
-		t.Fatalf("expected esc to return to the issue list and recapture the mouse")
+	if m.hasFocusView() {
+		t.Fatalf("expected esc to return to the issue list")
 	}
 	if m.mainTabIdx != 1 {
 		t.Fatalf("expected esc to stay on the GitHub tab, got %d", m.mainTabIdx)
@@ -2796,9 +2697,6 @@ func TestOverviewListsEveryAgentWhenNoProjectIsSelected(t *testing.T) {
 			t.Fatalf("overview must not show the %q tab, got:\n%s", unwanted, view)
 		}
 	}
-	if lay := m.computeLayout(); len(lay.tabs) != 0 {
-		t.Fatalf("expected no clickable tabs in the overview, got %d", len(lay.tabs))
-	}
 
 	sendKey(m, "l")
 	if m.activePane != paneMain {
@@ -2813,10 +2711,9 @@ func TestOverviewListsEveryAgentWhenNoProjectIsSelected(t *testing.T) {
 		t.Fatalf("expected d in the overview to ask for a project, got %q", m.toastText)
 	}
 
-	lay := m.computeLayout()
-	_, _ = m.Update(tea.MouseClickMsg{X: lay.mainX + 4, Y: lay.agentsListStartY + 3, Button: tea.MouseLeft})
+	sendKey(m, "j")
 	if m.agentCursor != 1 {
-		t.Fatalf("expected a click on the second agent's subheading to select it, got cursor %d", m.agentCursor)
+		t.Fatalf("expected j to select the second agent, got cursor %d", m.agentCursor)
 	}
 	pumpCmd(m, sendKey(m, "enter"))
 	if len(daemon.focusedIDs) != 1 || daemon.focusedIDs[0] != "run-2" {
