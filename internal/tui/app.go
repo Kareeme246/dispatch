@@ -19,7 +19,6 @@ import (
 	"github.com/Kareeme246/dispatch/internal/store"
 	"github.com/Kareeme246/dispatch/internal/tools"
 	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
@@ -176,6 +175,8 @@ type Model struct {
 
 	seenRuns map[string]bool
 
+	keys keyMap
+
 	onboardingModal *onboardingModal
 	wizard          *dispatchWizard
 	addProjModal    *addProjectModal
@@ -271,6 +272,11 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 	m.loadRunsFromStore()
 	m.loadSeenRuns()
 	m.seedHostsFallback()
+	var keyWarnings []string
+	m.keys, keyWarnings = loadKeyMap(filepath.Join(cfg.BaseDir, "keys.toml"))
+	if len(keyWarnings) > 0 {
+		m.setToast(strings.Join(keyWarnings, " · "), true)
+	}
 	if !cfg.OnboardingCompleted && len(m.projects) == 0 {
 		m.onboardingModal = newOnboardingModal(cfg, toolMgr, harnessReg)
 	}
@@ -573,6 +579,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case hostsDiscoveredMsg:
+		if m.addHostModal != nil {
+			m.addHostModal.update(msg)
+		}
+		return m, nil
+
 	case toolActionDoneMsg:
 		switch msg.source {
 		case "onboarding":
@@ -639,10 +651,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		if m.showHelp {
-			switch msg.String() {
-			case "?", "esc", "enter":
+			key := msg.String()
+			switch {
+			case key == "esc" || key == "enter" || m.keys.action(ctxMain, key) == actHelp:
 				m.showHelp = false
-			case "Q":
+			case m.keys.action(ctxMain, key) == actQuit:
 				m.quitting = true
 				m.close()
 				return m, tea.Quit
@@ -683,47 +696,88 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleFocusViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "?", "Q", "a", "s", "H", "r":
-		return m.handleKey(msg)
-	case "h", "l", "left", "right", "tab", "shift+tab", "e", "[", "]":
-		m.closeFocusView()
-		return m.handleKey(msg)
+	key := msg.String()
+	if action := m.keys.action(ctxDetail, key); action != "" {
+		return m.runDetailAction(action)
 	}
+	switch action := m.keys.action(ctxMain, key); action {
+	case actHelp, actQuit, actRefresh, actSettings, actAddHost:
+		return m.runMainAction(action)
+	case actPaneLeft, actPaneRight, actSwitchPane, actPrevTab, actNextTab:
+		m.closeFocusView()
+		return m.runMainAction(action)
+	}
+	return m, nil
+}
+
+func (m *Model) scrollFocusView(apply func(scroll int) int) {
+	switch {
+	case m.runDetail != nil:
+		m.runDetail.scroll = maxInt(0, apply(m.runDetail.scroll))
+	case m.issueDetail != nil:
+		m.issueDetail.scroll = maxInt(0, apply(m.issueDetail.scroll))
+	case m.projectInfo != nil:
+		m.projectInfo.scroll = maxInt(0, apply(m.projectInfo.scroll))
+	}
+}
+
+func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
+	switch action {
+	case actScrollDown:
+		m.scrollFocusView(func(s int) int { return s + 1 })
+		return m, nil
+	case actScrollUp:
+		m.scrollFocusView(func(s int) int { return s - 1 })
+		return m, nil
+	case actPageDown:
+		m.scrollFocusView(func(s int) int { return s + 8 })
+		return m, nil
+	case actPageUp:
+		m.scrollFocusView(func(s int) int { return s - 8 })
+		return m, nil
+	case actScrollTop:
+		m.scrollFocusView(func(int) int { return 0 })
+		return m, nil
+	case actScrollBottom:
+		m.scrollFocusView(func(int) int { return 1 << 20 })
+		return m, nil
+	}
+
 	switch {
 	case m.runDetail != nil:
 		run := m.runDetail.run
-		switch m.runDetail.update(msg) {
-		case runDetailClose:
+		switch action {
+		case actBack:
 			m.runDetail = nil
 			m.markRunSeenByID(run.ID)
 			m.clampAgentCursor()
-		case runDetailResume:
-			m.runDetail = nil
-			return m, m.resumeRun(run)
-		case runDetailCancelOrCleanup:
+		case actResume:
+			if m.runDetail.canResume() {
+				m.runDetail = nil
+				return m, m.resumeRun(run)
+			}
+		case actCancelOrCleanup:
 			m.runDetail = nil
 			return m, m.cancelOrCleanupRun(run)
-		case runDetailFocus:
-			m.runDetail = nil
-			return m, m.focusRunCmd(run.ID)
+		case actJumpToBlock:
+			if m.runDetail.canFocus() {
+				m.runDetail = nil
+				return m, m.focusRunCmd(run.ID)
+			}
 		}
-		return m, nil
 	case m.issueDetail != nil:
 		issue := m.issueDetail.issue
-		switch m.issueDetail.update(msg) {
-		case issueDetailClose:
+		switch action {
+		case actBack:
 			m.issueDetail = nil
-		case issueDetailDispatch:
+		case actDispatch:
 			m.issueDetail = nil
 			return m, m.openDispatchWizardForIssue(issue)
 		}
-		return m, nil
 	case m.projectInfo != nil:
-		if m.projectInfo.update(msg) {
+		if action == actBack {
 			m.projectInfo = nil
 		}
-		return m, nil
 	}
 	return m, nil
 }
@@ -801,6 +855,7 @@ func (m *Model) closeFocusView() {
 func (m *Model) openRunDetail(run model.Run, extraErr string) {
 	m.closeFocusView()
 	m.runDetail = newRunDetailView(run, m.store, extraErr)
+	m.runDetail.hosts = m.hosts
 	m.activePane = paneMain
 	m.markRunSeen(run)
 }
@@ -867,51 +922,58 @@ func (m *Model) openProjectInfo(proj model.Project) {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "Q":
+	return m.runMainAction(m.keys.action(ctxMain, msg.String()))
+}
+
+func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
+	switch action {
+	case actQuit:
 		m.quitting = true
 		m.close()
 		return m, tea.Quit
 
-	case "?":
+	case actHelp:
 		m.showHelp = true
 		return m, nil
 
-	case "h", "left", "shift+tab", "l", "right", "tab":
+	case actPaneLeft:
+		m.activePane = paneProjects
+		return m, nil
+
+	case actPaneRight:
+		m.activePane = paneMain
+		return m, nil
+
+	case actSwitchPane:
 		m.activePane = (m.activePane + 1) % 2
 		return m, nil
 
-	case "j", "down":
+	case actMoveDown:
 		return m, m.moveCursor(m.activePane, 1)
 
-	case "k", "up":
+	case actMoveUp:
 		return m, m.moveCursor(m.activePane, -1)
 
-	case "g":
+	case actTop:
 		return m, m.jumpCursor(m.activePane, false)
 
-	case "G":
+	case actBottom:
 		return m, m.jumpCursor(m.activePane, true)
 
-	case "q", "[":
+	case actPrevTab:
 		return m, m.cycleMainTab(-1)
 
-	case "e", "]":
+	case actNextTab:
 		return m, m.cycleMainTab(1)
 
-	case "a":
-		m.addProjModal = newAddProjectModal(m.runner, m.store)
-		return m, nil
-
-	case "s":
+	case actSettings:
 		m.settingsModal = newHarnessSettingsModal(m.harnessReg, m.toolMgr)
 		return m, nil
 
-	case "H":
-		m.addHostModal = newRegisterHostModal(m.hostsMgr)
-		return m, textinput.Blink
+	case actAddHost:
+		return m, m.openAddHost()
 
-	case "d":
+	case actDispatch:
 		if m.activePane == paneMain && !m.isAgentsTab() {
 			if m.issueCursor >= 0 && m.issueCursor < len(m.issues) {
 				return m, m.openDispatchWizardForIssue(m.issues[m.issueCursor])
@@ -919,10 +981,10 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.setToast("No issue selected to dispatch", true)
 			return m, nil
 		}
-		m.setToast("Select an issue on an issue tab (q/e) to dispatch", true)
+		m.setToast("Select an issue on the Issues tab to dispatch", true)
 		return m, nil
 
-	case "i":
+	case actInfo:
 		switch m.activePane {
 		case paneProjects:
 			if m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
@@ -945,20 +1007,20 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case "b":
+	case actJumpToBlock:
 		if m.activePane == paneMain && m.isAgentsTab() {
 			return m, m.jumpToSelectedRunBlock()
 		}
 		m.setToast("Select an agent on the Agents tab to jump to its Rex block", true)
 		return m, nil
 
-	case "R":
+	case actResume:
 		return m, m.resumeSelectedRun()
 
-	case "p":
+	case actProxy:
 		return m, m.proxySelectedRun()
 
-	case "f":
+	case actToggleFilter:
 		m.filterAgentsByProject = !m.filterAgentsByProject
 		m.agentCursor = 0
 		m.agentOffset = 0
@@ -973,7 +1035,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case "r":
+	case actRefresh:
 		m.snapshotCurrentIssuesSelection()
 		m.setToast("Refreshing issues, hosts, and daemon snapshot...", false)
 		m.loadProjectsFromStore()
@@ -983,14 +1045,26 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 
-	case "x":
+	case actCancelOrCleanup:
 		return m, m.cancelOrCleanupSelectedRun()
 
-	case "enter":
+	case actOpen:
 		return m, m.triggerEnter()
 	}
 
 	return m, nil
+}
+
+func (m *Model) openAddHost() tea.Cmd {
+	m.addHostModal = newRegisterHostModal(m.hostsMgr)
+	existing := make([]string, 0, len(m.hosts)+len(m.cfg.Hosts))
+	for _, h := range m.hosts {
+		existing = append(existing, h.Alias)
+	}
+	for _, h := range m.cfg.Hosts {
+		existing = append(existing, h.Alias)
+	}
+	return m.addHostModal.discoverCmd(existing)
 }
 
 func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
@@ -1017,6 +1091,10 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 		switch pane {
 		case paneProjects:
+			if msg.Y == lay.paneTopY+lay.paneInnerH-1 {
+				m.projectCursor = m.sidebarAddHostIdx()
+				return m, m.openAddHost()
+			}
 			if msg.Y >= lay.projectsListStartY && msg.Y < lay.projectsListStartY+lay.projectsListRows {
 				idx := m.projectOffset + (msg.Y - lay.projectsListStartY)
 				total := len(m.projects) + 1
@@ -1112,7 +1190,7 @@ func (m *Model) jumpCursor(pane paneID, bottom bool) tea.Cmd {
 	switch pane {
 	case paneProjects:
 		if bottom {
-			m.projectCursor = len(m.projects)
+			m.projectCursor = m.sidebarAddHostIdx()
 		} else {
 			m.projectCursor = 0
 		}
@@ -1246,6 +1324,9 @@ func (m *Model) triggerEnter() tea.Cmd {
 		if m.projectCursor == 0 {
 			m.addProjModal = newAddProjectModal(m.runner, m.store)
 			return nil
+		}
+		if m.projectCursor == m.sidebarAddHostIdx() {
+			return m.openAddHost()
 		}
 		if m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
 			proj := m.projects[m.projectCursor-1]
@@ -1722,16 +1803,20 @@ func (m *Model) clampAllOffsets() {
 	m.clampIssueCursor()
 }
 
+func (m *Model) sidebarAddHostIdx() int {
+	return len(m.projects) + 1
+}
+
 func (m *Model) clampProjectCursor() {
-	total := len(m.projects) + 1
 	if m.projectCursor < 0 {
 		m.projectCursor = 0
 	}
-	if m.projectCursor >= total {
-		m.projectCursor = total - 1
+	if m.projectCursor > m.sidebarAddHostIdx() {
+		m.projectCursor = m.sidebarAddHostIdx()
 	}
 	rows := m.computeLayout().projectsListRows
-	m.projectOffset = adjustOffset(m.projectCursor, m.projectOffset, rows, total)
+	listCursor := minInt(m.projectCursor, len(m.projects))
+	m.projectOffset = adjustOffset(listCursor, m.projectOffset, rows, len(m.projects)+1)
 }
 
 func (m *Model) clampAgentCursor() {
@@ -1878,11 +1963,11 @@ const sidebarHostRowsPerHost = 2
 
 func (m *Model) sidebarHostSectionRows(paneInnerH int) int {
 	hostRows := maxInt(1, len(m.hosts)*sidebarHostRowsPerHost)
-	maxHostRows := maxInt(sidebarHostRowsPerHost, (paneInnerH-4)/2)
+	maxHostRows := maxInt(sidebarHostRowsPerHost, (paneInnerH-5)/2)
 	if hostRows > maxHostRows {
 		hostRows = maxHostRows - maxHostRows%sidebarHostRowsPerHost
 	}
-	return hostRows + 2
+	return hostRows + 3
 }
 
 func (l layoutMetrics) paneAtX(x int) paneID {
@@ -1911,11 +1996,11 @@ func (m *Model) View() string {
 		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, modal)
 	}
 	if m.addHostModal != nil {
-		modal := m.addHostModal.view(m.styles, lay.width)
+		modal := m.addHostModal.view(m.styles, lay.width, m.spinner.View())
 		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, modal)
 	}
 	if m.showHelp {
-		modal := renderHelpOverlay(m.styles, lay.width)
+		modal := renderHelpOverlay(m.styles, m.keys, lay.width, lay.height)
 		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, modal)
 	}
 
@@ -2109,11 +2194,11 @@ func (m *Model) focusViewCrumb() string {
 func (m *Model) renderFocusView(width, height int) []string {
 	switch {
 	case m.runDetail != nil:
-		return m.runDetail.render(m.styles, width, height, m.spinner.View())
+		return m.runDetail.render(m.styles, m.keys, width, height, m.spinner.View())
 	case m.issueDetail != nil:
-		return m.issueDetail.render(m.styles, width, height, m.spinner.View())
+		return m.issueDetail.render(m.styles, m.keys, width, height, m.spinner.View())
 	case m.projectInfo != nil:
-		return m.projectInfo.render(m.styles, width, height)
+		return m.projectInfo.render(m.styles, m.keys, width, height)
 	}
 	return nil
 }
@@ -2121,18 +2206,6 @@ func (m *Model) renderFocusView(width, height int) []string {
 func (m *Model) renderAgentRow(run model.Run, width int, highlighted bool, cursorMark bool) string {
 	statusBadge := renderRunStatusBadge(run, m.spinner.View(), m.styles)
 	issueBadge := formatIssueBadge(run.Source, run.IssueID)
-
-	hm := run.Harness
-	if run.Model != "" {
-		hm += "/" + run.Model
-	}
-
-	loc := run.AssignedHost
-	if run.Status == model.RunQueued {
-		loc = "queue"
-	} else if loc == "" {
-		loc = run.RequestedHost
-	}
 
 	msg := strings.TrimSpace(run.StatusMsg)
 	if run.Status == model.RunFailed && strings.TrimSpace(run.ErrorMsg) != "" {
@@ -2142,7 +2215,7 @@ func (m *Model) renderAgentRow(run model.Run, width int, highlighted bool, curso
 		msg = string(run.Status)
 	}
 
-	rest := fmt.Sprintf("%s %s %s %s", issueBadge, hm, loc, msg)
+	rest := issueBadge + "  " + msg
 	badgeW := lipgloss.Width(statusBadge)
 	restW := maxInt(1, width-badgeW-1)
 	trimmedRest := truncateText(rest, restW)
@@ -2175,11 +2248,17 @@ func (m *Model) renderSidebarHosts(width int, rows int) []string {
 		m.styles.sectionLabel.MaxWidth(width).MaxHeight(1).Render(truncateText("ADDED HOSTS", width)),
 	}
 	if len(m.hosts) == 0 {
-		return append(lines, m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText("No hosts added (H)", width)))
+		lines = append(lines, m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText("No hosts added yet", width)))
 	}
-	limit := minInt(len(m.hosts), maxInt(0, rows-2)/sidebarHostRowsPerHost)
+	limit := minInt(len(m.hosts), maxInt(0, rows-3)/sidebarHostRowsPerHost)
 	for i := 0; i < limit; i++ {
 		lines = append(lines, m.renderSidebarHost(m.hosts[i], width)...)
+	}
+	label := truncateText("[+ Add Host]", width-2)
+	if m.activePane == paneProjects && m.projectCursor == m.sidebarAddHostIdx() {
+		lines = append(lines, m.styles.rowAddSelected.Width(width).MaxWidth(width).MaxHeight(1).Render("▸ "+label))
+	} else {
+		lines = append(lines, m.styles.rowAdd.MaxWidth(width).MaxHeight(1).Render("  "+label))
 	}
 	return lines
 }
@@ -2337,10 +2416,27 @@ func (m *Model) renderFooter(width int) string {
 	case m.toastCLI != "":
 		line = " " + m.styles.toastCLI.Render(truncateText("CLI: "+m.toastCLI, avail))
 	case m.hasFocusView():
-		keys := "Mouse released: drag to select text · j/k scroll · Esc back · h/l pane · q/e tabs · ? help · Q quit"
+		keys := joinHints(
+			"Mouse released: drag to select text",
+			m.keys.hint(ctxDetail, actBack, "back"),
+			m.keys.hint(ctxMain, actPaneLeft, "sidebar"),
+			m.keys.hint(ctxMain, actNextTab, "next tab"),
+			m.keys.hint(ctxMain, actHelp, "keys"),
+		)
 		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
 	default:
-		keys := "h/l pane · j/k move · q/e tabs · Enter open · b block · d dispatch · i info · a project · H host · s settings · R resume · p proxy · x cancel/clean · f filter · r refresh · ? help · Q quit"
+		keys := joinHints(
+			m.keys.hint(ctxMain, actOpen, "open"),
+			m.keys.hint(ctxMain, actJumpToBlock, "jump to block"),
+			m.keys.hint(ctxMain, actInfo, "info"),
+			m.keys.hint(ctxMain, actDispatch, "dispatch"),
+			m.keys.hint(ctxMain, actNextTab, "next tab"),
+			m.keys.hint(ctxMain, actSwitchPane, "switch pane"),
+			m.keys.hint(ctxMain, actRefresh, "refresh"),
+			m.keys.hint(ctxMain, actSettings, "settings"),
+			m.keys.hint(ctxMain, actHelp, "all keys"),
+			m.keys.hint(ctxMain, actQuit, "quit"),
+		)
 		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
 	}
 	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(line)

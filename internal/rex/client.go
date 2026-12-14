@@ -252,6 +252,7 @@ func (c *Client) OpenAgentWindow(ctx context.Context, rexHost, sessionID, window
 
 type programStatusRecord struct {
 	State        string `json:"state"`
+	BlockedOn    string `json:"blocked_on"`
 	App          string `json:"app"`
 	EffectiveApp string `json:"effective_app"`
 	Msg          string `json:"msg"`
@@ -295,9 +296,12 @@ func (c *Client) ProgramStatus(ctx context.Context, rexHost, blockID string) (mo
 		if app == "" {
 			app = rec.EffectiveApp
 		}
-		if status, ok := mapProgramState(rec.State); ok {
-			return status, rec.Msg, app, nil
+		status, fallbackMsg := mapProgramState(rec.State, rec.BlockedOn)
+		msg := strings.TrimSpace(rec.Msg)
+		if msg == "" {
+			msg = fallbackMsg
 		}
+		return status, msg, app, nil
 	}
 
 	procOut, err := c.run(ctx, rexHost, "block", "call", "-b", blockID, "process")
@@ -344,20 +348,31 @@ func selectLatestRecord(records []programStatusRecord) programStatusRecord {
 	return best
 }
 
-func mapProgramState(state string) (model.RunStatus, bool) {
+func mapProgramState(state string, blockedOn string) (model.RunStatus, string) {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "working":
-		return model.RunWorking, true
+		return model.RunWorking, ""
 	case "blocked":
-		return model.RunBlocked, true
-	case "idle":
-		return model.RunIdle, true
+		switch strings.ToLower(strings.TrimSpace(blockedOn)) {
+		case "permission":
+			return model.RunBlocked, "waiting for permission"
+		case "question":
+			return model.RunBlocked, "waiting for your answer"
+		case "auth":
+			return model.RunBlocked, "waiting for credentials"
+		default:
+			return model.RunBlocked, "waiting for you"
+		}
+	case "error":
+		return model.RunBlocked, "agent reported an error"
+	case "done":
+		return model.RunIdle, "done, waiting for you"
 	case "finished":
-		return model.RunFinished, true
+		return model.RunFinished, ""
 	case "failed":
-		return model.RunFailed, true
+		return model.RunFailed, ""
 	default:
-		return "", false
+		return model.RunIdle, ""
 	}
 }
 
@@ -452,7 +467,11 @@ func (c *Client) FocusRun(ctx context.Context, rexHost, sessionID, windowID, blo
 	}
 	focusBlock()
 	if allRefusedRemoteControl {
-		return fmt.Errorf("remote control is off in Rex.app on %s, so dispatch cannot switch it to the agent's block. Turn on Remote Control in Rex.app Settings under General, then jump again", candidates[0].displayName())
+		where := "on " + candidates[0].displayName()
+		if viewerLabels[strings.ToLower(candidates[0].label())] || isLocalRexHost(rexHost) {
+			where = "on this machine"
+		}
+		return fmt.Errorf("remote control is off in Rex.app %s, so dispatch cannot jump to the agent on %s. Turn on Remote Control in Rex.app Settings under General, then jump again", where, rexHostDisplay(rexHost))
 	}
 	return fmt.Errorf("no Rex app on %s accepted the jump: %s", rexHostDisplay(rexHost), strings.Join(failures, "; "))
 }

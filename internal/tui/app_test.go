@@ -13,6 +13,7 @@ import (
 
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/execx"
+	"github.com/Kareeme246/dispatch/internal/hosts"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/issues"
 	"github.com/Kareeme246/dispatch/internal/model"
@@ -830,8 +831,14 @@ func TestAddProjectAndRegisterHostModals(t *testing.T) {
 	}
 
 	sendKey(m, "a")
+	if m.addProjModal != nil {
+		t.Fatalf("expected a to no longer open Add Project; projects are added from the sidebar")
+	}
+	m.activePane = paneProjects
+	sendKey(m, "g")
+	sendKey(m, "enter")
 	if m.addProjModal == nil {
-		t.Fatalf("expected addProjectModal open after a")
+		t.Fatalf("expected Enter on the sidebar's [+ Add Project] to open the Directory Explorer")
 	}
 	if m.addProjModal.manualMode {
 		t.Fatalf("expected addProjectModal to open in Directory Explorer mode by default")
@@ -856,12 +863,16 @@ func TestAddProjectAndRegisterHostModals(t *testing.T) {
 		t.Fatalf("unexpected project metadata: %+v", saved)
 	}
 
-	sendKey(m, "H")
+	pumpCmd(m, sendKey(m, "H"))
 	if m.addHostModal == nil {
-		t.Fatalf("expected registerHostModal open after H")
+		t.Fatalf("expected Add Host open after H")
 	}
+	if m.addHostModal.step != hostStepPick || m.addHostModal.discovering {
+		t.Fatalf("expected Add Host to start on the finished machine picker, got step=%v discovering=%v", m.addHostModal.step, m.addHostModal.discovering)
+	}
+	sendKey(m, "enter")
 	if m.addHostModal.step != hostStepAlias {
-		t.Fatalf("expected Rex-only host modal to start at hostStepAlias, got %v", m.addHostModal.step)
+		t.Fatalf("expected Enter on 'Enter an address manually' to ask for a name, got %v", m.addHostModal.step)
 	}
 	for _, ch := range "mini" {
 		sendKey(m, string(ch))
@@ -2591,7 +2602,106 @@ func TestAddedHostsSitAtTheBottomOfTheSidebar(t *testing.T) {
 			t.Fatalf("expected %q bottom-aligned in the sidebar, got:\n%s", want, tail)
 		}
 	}
-	if !strings.Contains(lines[footer-1], "1 run") {
-		t.Fatalf("expected the last host line directly above the footer, got %q", lines[footer-1])
+	if !strings.Contains(lines[footer-2], "1 run") || !strings.Contains(lines[footer-1], "[+ Add Host]") {
+		t.Fatalf("expected the hosts then [+ Add Host] directly above the footer, got %q / %q", lines[footer-2], lines[footer-1])
+	}
+}
+
+func TestSidebarAddHostPicksADiscoveredMachine(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	m.activePane = paneProjects
+	sendKey(m, "G")
+	if m.projectCursor != m.sidebarAddHostIdx() {
+		t.Fatalf("expected G in the sidebar to land on [+ Add Host], got cursor %d", m.projectCursor)
+	}
+	if !strings.Contains(m.View(), "▸ [+ Add Host]") {
+		t.Fatalf("expected [+ Add Host] highlighted in the sidebar")
+	}
+	sendKey(m, "enter")
+	if m.addHostModal == nil || m.addHostModal.step != hostStepPick {
+		t.Fatalf("expected Enter on [+ Add Host] to open the machine picker")
+	}
+	m.Update(hostsDiscoveredMsg{candidates: []hosts.Candidate{
+		{Alias: "gpu-box", Endpoint: "ssh://gpu-box.example.ts.net", Source: "Tailscale", Detail: "linux · online", NeedsRexSetup: true},
+	}})
+	view := m.View()
+	if !strings.Contains(view, "gpu-box") || !strings.Contains(view, "Enter an address manually") {
+		t.Fatalf("expected discovered machines and the manual option in the picker:\n%s", view)
+	}
+	sendKey(m, "enter")
+	if m.addHostModal.step != hostStepProjectsRoot || m.addHostModal.aliasInput.Value() != "gpu-box" || m.addHostModal.endpointInput.Value() != "ssh://gpu-box.example.ts.net" || !m.addHostModal.setupRex {
+		t.Fatalf("expected picking a machine to prefill its name and address and go to confirm, got step=%v alias=%q endpoint=%q", m.addHostModal.step, m.addHostModal.aliasInput.Value(), m.addHostModal.endpointInput.Value())
+	}
+	sendKey(m, "esc")
+	if m.addHostModal.step != hostStepPick {
+		t.Fatalf("expected Esc on confirm to return to the picker for a picked machine, got %v", m.addHostModal.step)
+	}
+}
+
+func TestKeyBindingsLoadFromTOMLOverrides(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "keys.toml")
+	if err := os.WriteFile(path, []byte(`
+[keys.main]
+o = "jump_to_block"
+b = "no_op"
+z = "launch_rockets"
+
+[keys.detail]
+c = "back"
+
+[keys.sidebar]
+x = "quit"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	km, warnings := loadKeyMap(path)
+	if km.action(ctxMain, "o") != actJumpToBlock || km.action(ctxMain, "b") != "" {
+		t.Fatalf("expected o rebound to jump_to_block and b unbound")
+	}
+	if km.action(ctxDetail, "c") != actBack || km.action(ctxDetail, "esc") != actBack {
+		t.Fatalf("expected c added to back while defaults stay")
+	}
+	if km.action(ctxMain, "a") != "" {
+		t.Fatalf("expected no default binding for a")
+	}
+	joined := strings.Join(warnings, "\n")
+	if !strings.Contains(joined, "launch_rockets") || !strings.Contains(joined, "[keys.sidebar]") {
+		t.Fatalf("expected warnings for the unknown action and section, got %v", warnings)
+	}
+
+	if _, missing := loadKeyMap(filepath.Join(t.TempDir(), "absent.toml")); len(missing) != 0 {
+		t.Fatalf("expected no warnings when there is no keys.toml, got %v", missing)
+	}
+}
+
+func TestReboundKeysDriveTheTUIAndHelp(t *testing.T) {
+	m, daemon, _, _ := newTestHarnessModel(t)
+	path := filepath.Join(m.cfg.BaseDir, "keys.toml")
+	if err := os.WriteFile(path, []byte("[keys.main]\no = \"jump_to_block\"\nb = \"no_op\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.keys, _ = loadKeyMap(path)
+	m.activePane = paneMain
+	m.mainTabIdx = 0
+	m.agentCursor = 0
+
+	pumpCmd(m, sendKey(m, "b"))
+	if len(daemon.focusedIDs) != 0 {
+		t.Fatalf("expected the unbound b to do nothing, got %v", daemon.focusedIDs)
+	}
+	pumpCmd(m, sendKey(m, "o"))
+	if len(daemon.focusedIDs) != 1 {
+		t.Fatalf("expected o to jump to the agent block after rebinding")
+	}
+	m.toastText, m.toastCLI = "", ""
+	if !strings.Contains(m.View(), "o jump to block") {
+		t.Fatalf("expected the footer hint to follow the rebinding:\n%s", m.View())
+	}
+	m.width = 140
+	m.height = 40
+	sendKey(m, "?")
+	help := m.View()
+	if !strings.Contains(help, "Jump to the agent's Rex block") || !strings.Contains(help, "keys.toml") {
+		t.Fatalf("expected the help screen generated from the keymap:\n%s", help)
 	}
 }
