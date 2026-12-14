@@ -100,11 +100,11 @@ func (d *fakeDaemon) StartRun(_ context.Context, req model.DispatchRequest) (mod
 	}, nil
 }
 
-func (d *fakeDaemon) FocusRun(_ context.Context, id string) error {
+func (d *fakeDaemon) FocusRun(_ context.Context, id, _ string) (ipc.FocusRunResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.focusedIDs = append(d.focusedIDs, id)
-	return d.focusErr
+	return ipc.FocusRunResult{}, d.focusErr
 }
 
 func (d *fakeDaemon) CancelRun(_ context.Context, id string) (model.Run, error) {
@@ -281,6 +281,7 @@ func newTestHarnessModel(t *testing.T) (*Model, *fakeDaemon, *fakeRunner, *store
 	m.width = 120
 	m.height = 36
 	m.applySnapshot(&daemon.snapshot)
+	m.selectProjectByName("alpha")
 	m.issuesCache[issuesCacheKey("alpha", "github")] = append([]model.Issue(nil), gh.items...)
 	m.rebuildIssueList()
 	return m, daemon, runner, st
@@ -1723,6 +1724,7 @@ func TestStaleWhileRevalidateIssuesCache(t *testing.T) {
 	m := newModelWithDeps(cfg, st, &fakeRunner{}, &fakeDaemon{}, reg)
 	m.width = 120
 	m.height = 36
+	m.selectProjectByName("alpha")
 	m.mainTabIdx = 1
 
 	initCmd := m.loadIssuesCmd()
@@ -2765,5 +2767,82 @@ func TestRenderMarkdownFitsTheWidthAndFallsBackToPlainText(t *testing.T) {
 	}
 	if renderMarkdown("   \n ", 30) != nil {
 		t.Fatalf("expected no lines for an empty body")
+	}
+}
+
+func TestOverviewListsEveryAgentWhenNoProjectIsSelected(t *testing.T) {
+	m, daemon, _, _ := newTestHarnessModel(t)
+	if m.inOverview() {
+		t.Fatalf("the harness selects alpha")
+	}
+
+	sendKey(m, "esc")
+	if m.activePane != paneProjects {
+		t.Fatalf("esc from main should go to Projects first")
+	}
+	sendKey(m, "esc")
+	if !m.inOverview() || m.selectedProjectName != "" {
+		t.Fatalf("esc on Projects should clear the project selection, got %q", m.selectedProjectName)
+	}
+
+	view := viewText(m)
+	for _, want := range []string{"AGENTS", "3 agents running on 2 projects", "gh#42", "alpha · Editing app.go", "beta · Queued"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("expected overview to contain %q, got:\n%s", want, view)
+		}
+	}
+	for _, unwanted := range []string{"[Issues]", "[Agents"} {
+		if strings.Contains(view, unwanted) {
+			t.Fatalf("overview must not show the %q tab, got:\n%s", unwanted, view)
+		}
+	}
+	if lay := m.computeLayout(); len(lay.tabs) != 0 {
+		t.Fatalf("expected no clickable tabs in the overview, got %d", len(lay.tabs))
+	}
+
+	sendKey(m, "l")
+	if m.activePane != paneMain {
+		t.Fatalf("expected l to move from Projects into the agent list")
+	}
+	sendKey(m, "e")
+	if !m.isAgentsTab() {
+		t.Fatalf("tab keys must not leave the overview")
+	}
+	sendKey(m, "d")
+	if !strings.Contains(m.toastText, "Select a project") {
+		t.Fatalf("expected d in the overview to ask for a project, got %q", m.toastText)
+	}
+
+	lay := m.computeLayout()
+	_, _ = m.Update(tea.MouseClickMsg{X: lay.mainX + 4, Y: lay.agentsListStartY + 3, Button: tea.MouseLeft})
+	if m.agentCursor != 1 {
+		t.Fatalf("expected a click on the second agent's subheading to select it, got cursor %d", m.agentCursor)
+	}
+	pumpCmd(m, sendKey(m, "enter"))
+	if len(daemon.focusedIDs) != 1 || daemon.focusedIDs[0] != "run-2" {
+		t.Fatalf("expected enter in the overview to jump to run-2, got %v", daemon.focusedIDs)
+	}
+
+	m.activePane = paneProjects
+	m.projectCursor = 2
+	sendKey(m, "enter")
+	if m.inOverview() || m.selectedProjectName != "beta" || !strings.Contains(viewText(m), "[Issues]") {
+		t.Fatalf("selecting a project should leave the overview for its tabs")
+	}
+}
+
+func TestStartupShowsTheOverview(t *testing.T) {
+	m, _, _, st := newTestHarnessModel(t)
+	reopened := newModelWithDeps(m.cfg, st, &fakeRunner{}, &fakeDaemon{}, issues.NewRegistry())
+	if !reopened.inOverview() || reopened.projectCursor != 1 {
+		t.Fatalf("expected startup in the overview with the cursor on the first project, got selected=%q cursor=%d", reopened.selectedProjectName, reopened.projectCursor)
+	}
+}
+
+func TestJumpToastSaysWhenTheTabWasBroughtHere(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	_, _ = m.Update(runFocusedMsg{runID: "run-1", broughtHere: true})
+	if !strings.Contains(m.toastText, "in this session") || m.toastErr {
+		t.Fatalf("expected a toast saying the tab moved here, got %q err=%v", m.toastText, m.toastErr)
 	}
 }

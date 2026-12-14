@@ -260,7 +260,7 @@ func TestFocusRunAndCloseBlock(t *testing.T) {
 	}
 	client := NewClient(runner)
 
-	if err := client.FocusRun(context.Background(), "worker1", "session:s1", "window:w1", "block:b1"); err != nil {
+	if _, err := client.FocusRun(context.Background(), FocusTarget{RexHost: "worker1", SessionID: "session:s1", WindowID: "window:w1", BlockID: "block:b1"}); err != nil {
 		t.Fatalf("FocusRun should succeed when session.select succeeds even if secondary focus fails: %v", err)
 	}
 	wantClientLs := []string{"-S", "worker1", "client", "ls", "--json"}
@@ -295,7 +295,7 @@ func TestFocusRunPrefersTheViewersAppOnARemoteHost(t *testing.T) {
 		{stdout: []byte(`null`)},
 		{stdout: []byte(``)},
 	}}
-	if err := NewClient(runner).FocusRun(context.Background(), "pro16", "session:s1", "window:w1", "block:b1"); err != nil {
+	if _, err := NewClient(runner).FocusRun(context.Background(), FocusTarget{RexHost: "pro16", SessionID: "session:s1", WindowID: "window:w1", BlockID: "block:b1"}); err != nil {
 		t.Fatalf("FocusRun error: %v", err)
 	}
 	wantSelect := []string{"-S", "pro16", "-C", "client:mac-app", "do", "session.select", "session_id=session:s1", "window_id=window:w1"}
@@ -310,7 +310,7 @@ func TestFocusRunPrefersTheViewersAppOnARemoteHost(t *testing.T) {
 		{err: refusal, stderr: []byte("Error: Rex.app is not accepting actions.")},
 		{err: refusal, stderr: []byte("Error: Rex.app is not accepting actions.")},
 	}}
-	err := NewClient(refusing).FocusRun(context.Background(), "pro16", "session:s1", "", "")
+	_, err := NewClient(refusing).FocusRun(context.Background(), FocusTarget{RexHost: "pro16", SessionID: "session:s1", ViewerBlock: "block:viewer"})
 	if err == nil || !strings.Contains(err.Error(), "Rex.app on this machine, so dispatch cannot jump to the agent on pro16") || strings.Contains(err.Error(), "macbook24") {
 		t.Fatalf("expected the error to call the viewer's app 'this machine' and name the agent's host, got %v", err)
 	}
@@ -327,7 +327,7 @@ func TestFocusRunFallsBackWhenAnAppRefusesActions(t *testing.T) {
 		{err: refusal, stderr: []byte("Error: Rex.app is not accepting actions. Turn on Remote Control in its Settings under General.")},
 		{stdout: []byte(`null`)},
 	}}
-	if err := NewClient(runner).FocusRun(context.Background(), "pro16", "session:s1", "", ""); err != nil {
+	if _, err := NewClient(runner).FocusRun(context.Background(), FocusTarget{RexHost: "pro16", SessionID: "session:s1"}); err != nil {
 		t.Fatalf("expected fallback to the next app to succeed, got %v", err)
 	}
 	if got := runner.calls[3].args; got[3] != "client:b" {
@@ -341,7 +341,7 @@ func TestFocusRunFallsBackWhenAnAppRefusesActions(t *testing.T) {
 		{err: refusal, stderr: []byte("Error: Rex.app is not accepting actions. Turn on Remote Control in its Settings under General.")},
 		{stdout: []byte(``)},
 	}}
-	err := NewClient(allRefuse).FocusRun(context.Background(), "pro16", "session:s1", "", "block:b1")
+	_, err := NewClient(allRefuse).FocusRun(context.Background(), FocusTarget{RexHost: "pro16", SessionID: "session:s1", BlockID: "block:b1", ViewerBlock: "block:viewer"})
 	if err == nil || !strings.Contains(err.Error(), "remote control is off in Rex.app on pro16, so dispatch cannot jump to the agent on pro16") {
 		t.Fatalf("expected an actionable Remote Control error naming the preferred app, got %v", err)
 	}
@@ -355,9 +355,89 @@ func TestFocusRunFallsBackWhenAnAppRefusesActions(t *testing.T) {
 		{err: refusal, stderr: []byte("Remote Control off")},
 		{err: refusal, stderr: []byte("session not found")},
 	}}
-	err = NewClient(mixed).FocusRun(context.Background(), "pro16", "session:s1", "", "")
+	_, err = NewClient(mixed).FocusRun(context.Background(), FocusTarget{RexHost: "pro16", SessionID: "session:s1"})
 	if err == nil || !strings.Contains(err.Error(), "pro16:") || !strings.Contains(err.Error(), "studio:") {
 		t.Fatalf("expected an error naming every app that failed for mixed reasons, got %v", err)
+	}
+}
+
+func TestFocusRunBringsTheAgentTabToTheViewerWhenRemoteControlIsOff(t *testing.T) {
+	refusal := errors.New("exit status 1")
+	appRefuses := response{err: refusal, stderr: []byte("Error: Rex.app is not accepting actions. Turn on Remote Control in its Settings under General.")}
+	clients := response{stdout: []byte(`{"clients":[{"client_id":"client:app","info":{"kind":"app","label":"macbook24"},"connection_state":"connected"}]}`)}
+	viewer := response{stdout: []byte(`{"session_id":"session:viewer","block":{"block_id":"block:viewer","window_id":"window:tui"}}`)}
+
+	runner := &fakeRunner{responses: []response{
+		clients,
+		appRefuses,
+		{},
+		viewer,
+		{stdout: []byte(`{"session_id":"session:agent","block":{"block_id":"block:b1","window_id":"window:w1"}}`)},
+		{},
+		{},
+	}}
+	res, err := NewClient(runner).FocusRun(context.Background(), FocusTarget{SessionID: "session:agent", WindowID: "window:stale", BlockID: "block:b1", ViewerBlock: "block:viewer"})
+	if err != nil {
+		t.Fatalf("expected the tab to be brought to the viewer, got %v", err)
+	}
+	if !res.BroughtToViewer || res.SessionID != "session:viewer" || res.WindowID != "window:w1" {
+		t.Fatalf("expected the agent's window reported in the viewer's session, got %+v", res)
+	}
+	wantMove := []string{"window", "move", "window:w1", "-s", "session:agent", "--to", "session:viewer", "--focus"}
+	if got := runner.calls[5].args; !reflect.DeepEqual(got, wantMove) {
+		t.Fatalf("expected %v, got %v", wantMove, got)
+	}
+	wantFocus := []string{"focus", "-s", "session:viewer", "block:b1"}
+	if got := runner.calls[6].args; !reflect.DeepEqual(got, wantFocus) {
+		t.Fatalf("expected %v, got %v", wantFocus, got)
+	}
+
+	alreadyHere := &fakeRunner{responses: []response{
+		clients,
+		appRefuses,
+		{},
+		viewer,
+		{stdout: []byte(`{"session_id":"session:viewer","block":{"block_id":"block:b1","window_id":"window:w1"}}`)},
+		{},
+		{},
+	}}
+	if _, err := NewClient(alreadyHere).FocusRun(context.Background(), FocusTarget{SessionID: "session:viewer", BlockID: "block:b1", ViewerBlock: "block:viewer"}); err != nil {
+		t.Fatalf("expected a tab already in the viewer's session to be focused, got %v", err)
+	}
+	wantWindowFocus := []string{"window", "focus", "window:w1", "-s", "session:viewer"}
+	if got := alreadyHere.calls[5].args; !reflect.DeepEqual(got, wantWindowFocus) {
+		t.Fatalf("expected %v, got %v", wantWindowFocus, got)
+	}
+
+	remote := &fakeRunner{responses: []response{clients, {}, appRefuses, {}}}
+	_, err = NewClient(remote).FocusRun(context.Background(), FocusTarget{RexHost: "pro16", SessionID: "session:agent", BlockID: "block:b1", ViewerBlock: "block:viewer"})
+	if err == nil || !strings.Contains(err.Error(), "remote control is off") {
+		t.Fatalf("expected the Remote Control error for an agent on another server, got %v", err)
+	}
+	for _, c := range remote.calls {
+		if len(c.args) > 2 && c.args[2] == "window" {
+			t.Fatalf("must not move windows across Rex servers, got %v", c.args)
+		}
+	}
+}
+
+type envRecordingRunner struct {
+	fakeRunner
+	unset [][]string
+}
+
+func (r *envRecordingRunner) RunWithoutEnv(ctx context.Context, dir string, unset []string, name string, args ...string) ([]byte, []byte, error) {
+	r.unset = append(r.unset, append([]string(nil), unset...))
+	return r.Run(ctx, dir, name, args...)
+}
+
+func TestRexCommandsIgnoreTheAmbientRexBlock(t *testing.T) {
+	runner := &envRecordingRunner{}
+	if _, err := NewClient(runner).Capture(context.Background(), "", "block:b1"); err != nil {
+		t.Fatalf("Capture error: %v", err)
+	}
+	if len(runner.unset) != 1 || !reflect.DeepEqual(runner.unset[0], []string{"REX_BLOCK"}) {
+		t.Fatalf("expected REX_BLOCK dropped so blocks resolve across sessions, got %v", runner.unset)
 	}
 }
 

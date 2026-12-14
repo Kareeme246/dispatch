@@ -52,6 +52,15 @@ type RunIDParams struct {
 	ID string `json:"id"`
 }
 
+type FocusRunParams struct {
+	ID          string `json:"id"`
+	ViewerBlock string `json:"viewer_block,omitempty"`
+}
+
+type FocusRunResult struct {
+	BroughtToViewer bool `json:"brought_to_viewer,omitempty"`
+}
+
 type ReprioritizeParams struct {
 	ID       string         `json:"id"`
 	Priority model.Priority `json:"priority"`
@@ -190,8 +199,10 @@ func (c *Client) GetRun(ctx context.Context, id string) (model.Run, error) {
 	return out, err
 }
 
-func (c *Client) FocusRun(ctx context.Context, id string) error {
-	return c.call(ctx, "run.focus", RunIDParams{ID: id}, nil)
+func (c *Client) FocusRun(ctx context.Context, id, viewerBlock string) (FocusRunResult, error) {
+	var out FocusRunResult
+	err := c.call(ctx, "run.focus", FocusRunParams{ID: id, ViewerBlock: viewerBlock}, &out)
+	return out, err
 }
 
 func (c *Client) CancelRun(ctx context.Context, id string) (model.Run, error) {

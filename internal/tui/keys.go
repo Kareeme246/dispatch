@@ -41,6 +41,7 @@ const (
 	actCancelOrCleanup keyAction = "cancel_or_cleanup"
 	actToggleFilter    keyAction = "toggle_filter"
 	actBack            keyAction = "back"
+	actFocusList       keyAction = "focus_list"
 	actScrollDown      keyAction = "scroll_down"
 	actScrollUp        keyAction = "scroll_up"
 	actPageDown        keyAction = "page_down"
@@ -56,7 +57,8 @@ type keyBindingDoc struct {
 
 var keyBindingDocs = map[keyContext][]keyBindingDoc{
 	ctxMain: {
-		{actBack, "Back up to Projects"},
+		{actBack, "Back up to Projects; from Projects, show every project's agents"},
+		{actFocusList, "With no project selected, move from Projects into the agent list"},
 		{actPrevTab, "Previous workspace tab"},
 		{actNextTab, "Next workspace tab"},
 		{actMoveDown, "Move down"},
@@ -95,7 +97,8 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 var defaultKeyBindings = map[keyContext]map[string]keyAction{
 	ctxMain: {
 		"esc": actBack,
-		"q":   actPrevTab, "[": actPrevTab,
+		"l":   actFocusList, "right": actFocusList, "tab": actFocusList,
+		"q": actPrevTab, "[": actPrevTab,
 		"e": actNextTab, "]": actNextTab,
 		"j": actMoveDown, "down": actMoveDown,
 		"k": actMoveUp, "up": actMoveUp,

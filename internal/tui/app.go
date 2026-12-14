@@ -33,7 +33,7 @@ const (
 type daemonAPI interface {
 	Snapshot(ctx context.Context) (ipc.StateSnapshot, error)
 	StartRun(ctx context.Context, req model.DispatchRequest) (model.Run, error)
-	FocusRun(ctx context.Context, id string) error
+	FocusRun(ctx context.Context, id, viewerBlock string) (ipc.FocusRunResult, error)
 	CancelRun(ctx context.Context, id string) (model.Run, error)
 	CleanupRun(ctx context.Context, id string) (model.Run, error)
 	ResumeRun(ctx context.Context, id string) (model.Run, error)
@@ -79,8 +79,9 @@ type runStartedMsg struct {
 }
 
 type runFocusedMsg struct {
-	runID string
-	err   error
+	runID       string
+	broughtHere bool
+	err         error
 }
 
 type runActionMsg struct {
@@ -127,15 +128,16 @@ type layoutMetrics struct {
 }
 
 type Model struct {
-	cfg        *config.Config
-	store      *store.Store
-	runner     execx.Runner
-	daemon     daemonAPI
-	issueReg   *issues.Registry
-	harnessReg *harness.Registry
-	hostsMgr   *hosts.Manager
-	rexClient  *rex.Client
-	toolMgr    *tools.Manager
+	cfg         *config.Config
+	store       *store.Store
+	runner      execx.Runner
+	daemon      daemonAPI
+	issueReg    *issues.Registry
+	harnessReg  *harness.Registry
+	hostsMgr    *hosts.Manager
+	rexClient   *rex.Client
+	toolMgr     *tools.Manager
+	viewerBlock string
 
 	styles  styles
 	spinner spinner.Model
@@ -250,6 +252,7 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 		hostsMgr:              hostsMgr,
 		rexClient:             rexClient,
 		toolMgr:               toolMgr,
+		viewerBlock:           strings.TrimSpace(os.Getenv("REX_BLOCK")),
 		styles:                defaultStyles(),
 		spinner:               sp,
 		width:                 120,
@@ -304,8 +307,9 @@ func (m *Model) loadProjectsFromStore() {
 		return
 	}
 	if m.selectedProjectName == "" {
-		m.selectedProjectName = m.projects[0].Name
-		m.projectCursor = 1
+		if m.projectCursor == 0 {
+			m.projectCursor = 1
+		}
 		m.clampProjectCursor()
 		return
 	}
@@ -320,8 +324,7 @@ func (m *Model) loadProjectsFromStore() {
 		}
 	}
 	if !found {
-		m.selectedProjectName = m.projects[0].Name
-		m.projectCursor = 1
+		m.selectedProjectName = ""
 	}
 	m.clampProjectCursor()
 }
@@ -491,7 +494,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.openRunDetail(run, msg.err.Error())
 			}
 		} else {
-			m.setToast(fmt.Sprintf("Jumped to the agent's Rex block for run %s", msg.runID), false)
+			text := fmt.Sprintf("Jumped to the agent's Rex block for run %s", msg.runID)
+			if msg.broughtHere {
+				text = fmt.Sprintf("Showing run %s's tab in this session (Rex.app Remote Control is off)", msg.runID)
+			}
+			m.setToast(text, false)
 			if run, ok := m.findRunByID(msg.runID); ok {
 				m.markRunSeen(run)
 			}
@@ -922,12 +929,23 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case actBack:
+		if m.activePane == paneProjects && !m.inOverview() {
+			m.clearProjectSelection()
+			return m, nil
+		}
 		if m.activePane == paneMain {
 			m.activePane = paneProjects
 			if proj, ok := m.selectedProject(); ok {
 				m.selectProjectByName(proj.Name)
 				m.clampProjectCursor()
 			}
+		}
+		return m, nil
+
+	case actFocusList:
+		if m.activePane == paneProjects && m.inOverview() {
+			m.activePane = paneMain
+			m.clampAgentCursor()
 		}
 		return m, nil
 
@@ -965,6 +983,10 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 				return m, m.openDispatchWizardForIssue(m.issues[m.issueCursor])
 			}
 			m.setToast("No issue selected to dispatch", true)
+			return m, nil
+		}
+		if m.inOverview() {
+			m.setToast("Select a project to browse its issues and dispatch", true)
 			return m, nil
 		}
 		m.setToast("Select an issue on the Issues tab to dispatch", true)
@@ -1109,8 +1131,9 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		case paneMain:
 			if m.isAgentsTab() {
 				runs := m.visibleRuns()
-				if ev.Y >= lay.agentsListStartY && ev.Y < lay.agentsListStartY+lay.agentsListRows {
-					idx := m.agentOffset + (ev.Y - lay.agentsListStartY)
+				rowH := m.agentRowHeight()
+				if ev.Y >= lay.agentsListStartY && ev.Y < lay.agentsListStartY+lay.agentsListRows*rowH {
+					idx := m.agentOffset + (ev.Y-lay.agentsListStartY)/rowH
 					if idx >= 0 && idx < len(runs) {
 						sameRow := wasActive && idx == m.agentCursor
 						m.agentCursor = idx
@@ -1212,11 +1235,21 @@ func (m *Model) jumpCursor(pane paneID, bottom bool) tea.Cmd {
 }
 
 func (m *Model) mainTabCount() int {
+	if m.inOverview() {
+		return 1
+	}
 	return 2
 }
 
 func (m *Model) isAgentsTab() bool {
-	return m.mainTabIdx == 0
+	return m.inOverview() || m.mainTabIdx == 0
+}
+
+func (m *Model) agentRowHeight() int {
+	if m.inOverview() {
+		return 2
+	}
+	return 1
 }
 
 func (m *Model) activeAgentCount() int {
@@ -1692,11 +1725,12 @@ func (m *Model) focusRunCmd(runID string) tea.Cmd {
 		return nil
 	}
 	api := m.daemon
+	viewerBlock := m.viewerBlock
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		err := api.FocusRun(ctx, runID)
-		return runFocusedMsg{runID: runID, err: err}
+		res, err := api.FocusRun(ctx, runID, viewerBlock)
+		return runFocusedMsg{runID: runID, broughtHere: res.BroughtToViewer, err: err}
 	}
 }
 
@@ -1747,10 +1781,21 @@ func (m *Model) selectedProject() (model.Project, bool) {
 			return p, true
 		}
 	}
-	if len(m.projects) > 0 {
-		return m.projects[0], true
-	}
 	return model.Project{}, false
+}
+
+func (m *Model) inOverview() bool {
+	_, ok := m.selectedProject()
+	return !ok
+}
+
+func (m *Model) clearProjectSelection() {
+	m.snapshotCurrentIssuesSelection()
+	m.selectedProjectName = ""
+	m.issues = nil
+	m.agentCursor = 0
+	m.agentOffset = 0
+	m.clampAgentCursor()
 }
 
 func (m *Model) selectProjectByName(name string) {
@@ -1895,30 +1940,33 @@ func (m *Model) computeLayout() layoutMetrics {
 	hostSectionRows := m.sidebarHostSectionRows(paneInnerH)
 	projectsListRows := maxInt(1, paneInnerH-2-hostSectionRows)
 	agentsListRows := maxInt(2, paneInnerH-2)
+	if m.inOverview() {
+		agentsListRows = maxInt(1, (paneInnerH-2)/2)
+	}
 
 	previewRows := maxInt(5, paneInnerH/3)
 	issuesListRows := maxInt(2, paneInnerH-2-previewRows)
 
 	mainX := leftOuterW + 1
 	mainContentX := mainX + 1
-	tabs := make([]tabRect, 0, m.mainTabCount())
-	curX := mainContentX
+	var tabs []tabRect
+	if !m.inOverview() {
+		curX := mainContentX
+		agentsTabW := lipgloss.Width(m.agentsTabLabel()) + 2
+		tabs = append(tabs, tabRect{
+			idx:    0,
+			startX: curX,
+			endX:   curX + agentsTabW - 1,
+		})
+		curX += agentsTabW + 1
 
-	agentsLbl := m.agentsTabLabel()
-	agentsTabW := lipgloss.Width(agentsLbl) + 2
-	tabs = append(tabs, tabRect{
-		idx:    0,
-		startX: curX,
-		endX:   curX + agentsTabW - 1,
-	})
-	curX += agentsTabW + 1
-
-	issuesTabW := lipgloss.Width(issuesTabLabel) + 2
-	tabs = append(tabs, tabRect{
-		idx:    1,
-		startX: curX,
-		endX:   curX + issuesTabW - 1,
-	})
+		issuesTabW := lipgloss.Width(issuesTabLabel) + 2
+		tabs = append(tabs, tabRect{
+			idx:    1,
+			startX: curX,
+			endX:   curX + issuesTabW - 1,
+		})
+	}
 
 	return layoutMetrics{
 		width:              w,
@@ -1944,6 +1992,8 @@ func (m *Model) computeLayout() layoutMetrics {
 		tabs:               tabs,
 	}
 }
+
+const overviewListMaxWidth = 72
 
 const issuesTabLabel = "[Issues]"
 
@@ -2084,6 +2134,9 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 	if focused {
 		divStyle = m.styles.dividerActive
 	}
+	if m.inOverview() && !m.hasFocusView() {
+		return m.renderOverviewPane(lay, focused, divStyle)
+	}
 
 	_, hasProj := m.selectedProject()
 	sources := m.availableIssueSources()
@@ -2160,6 +2213,104 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 	}
 	content := strings.Join(lines[:lay.paneInnerH], "\n")
 	return lipgloss.NewStyle().Padding(0, 1).Width(lay.mainOuterW).MaxWidth(lay.mainOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
+}
+
+func (m *Model) renderOverviewPane(lay layoutMetrics, focused bool, divStyle lipgloss.Style) string {
+	titleStyle := m.styles.paneTitleInact
+	if focused {
+		titleStyle = m.styles.paneTitleAct
+	}
+	runs := m.visibleRuns()
+	header := titleStyle.Render("AGENTS")
+	if summary := overviewSummary(runs); summary != "" {
+		header += "  " + m.styles.syncTag.Render(summary)
+	}
+
+	lines := make([]string, 0, lay.paneInnerH)
+	lines = append(lines, lipgloss.NewStyle().MaxWidth(lay.mainInnerW).MaxHeight(1).Render(header))
+	lines = append(lines, divStyle.Render(strings.Repeat("─", lay.mainInnerW)))
+
+	listW := minInt(lay.mainInnerW, overviewListMaxWidth)
+	if len(runs) == 0 {
+		lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText("No agents running. Select a project to browse its issues and dispatch one.", lay.mainInnerW)))
+	} else {
+		end := minInt(len(runs), m.agentOffset+lay.agentsListRows)
+		for i := m.agentOffset; i < end; i++ {
+			isCursor := i == m.agentCursor
+			lines = append(lines, m.renderOverviewAgent(runs[i], listW, focused && isCursor, !focused && isCursor)...)
+		}
+	}
+
+	for len(lines) < lay.paneInnerH {
+		lines = append(lines, "")
+	}
+	content := strings.Join(lines[:lay.paneInnerH], "\n")
+	return lipgloss.NewStyle().Padding(0, 1).Width(lay.mainOuterW).MaxWidth(lay.mainOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
+}
+
+func overviewSummary(runs []model.Run) string {
+	active := 0
+	projects := make(map[string]bool)
+	for _, r := range runs {
+		if r.Status.IsActive() || r.Status == model.RunQueued {
+			active++
+			projects[r.Project] = true
+		}
+	}
+	if active == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s running on %s", plural(active, "agent", "agents"), plural(len(projects), "project", "projects"))
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+func (m *Model) renderOverviewAgent(run model.Run, width int, highlighted bool, cursorMark bool) []string {
+	statusBadge := renderRunStatusBadge(run, m.spinner.View(), m.styles)
+	badgeW := lipgloss.Width(statusBadge)
+	restW := maxInt(1, width-badgeW-1)
+
+	title := strings.TrimSpace(run.IssueTitle)
+	if title == "" {
+		title = string(run.Task)
+	}
+	head := formatIssueBadge(run.Source, run.IssueID)
+	if title != "" {
+		head += "  " + title
+	}
+
+	msg := strings.TrimSpace(run.StatusMsg)
+	if run.Status == model.RunFailed && strings.TrimSpace(run.ErrorMsg) != "" {
+		msg = strings.TrimSpace(run.ErrorMsg)
+	}
+	if msg == "" {
+		msg = string(run.Status)
+	}
+	sub := run.Project + " · " + msg
+
+	indent := strings.Repeat(" ", badgeW+1)
+	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
+	switch {
+	case highlighted:
+		return []string{
+			statusBadge + " " + m.styles.rowSelected.Width(restW).MaxWidth(restW).MaxHeight(1).Render(truncateText(head, restW)),
+			indent + m.styles.rowSelected.Width(restW).MaxWidth(restW).MaxHeight(1).Render(truncateText(sub, restW)),
+		}
+	case cursorMark && restW > 2:
+		return []string{
+			clamp.Render(statusBadge + " " + m.styles.rowMuted.Render("› ") + m.styles.rowNormal.Render(truncateText(head, restW-2))),
+			clamp.Render(indent + "  " + m.styles.rowMuted.Render(truncateText(sub, restW-2))),
+		}
+	}
+	return []string{
+		clamp.Render(statusBadge + " " + m.styles.rowNormal.Render(truncateText(head, restW))),
+		clamp.Render(indent + m.styles.rowMuted.Render(truncateText(sub, restW))),
+	}
 }
 
 func (m *Model) focusViewCrumb() string {
@@ -2402,8 +2553,13 @@ func (m *Model) renderFooter(width int) string {
 		)
 		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
 	case m.activePane == paneProjects:
+		overview := m.keys.hint(ctxMain, actBack, "all agents")
+		if m.inOverview() {
+			overview = m.keys.hint(ctxMain, actFocusList, "agents")
+		}
 		keys := joinHints(
 			m.keys.hint(ctxMain, actOpen, "open"),
+			overview,
 			m.keys.hint(ctxMain, actInfo, "info"),
 			m.keys.hint(ctxMain, actRefresh, "refresh"),
 			m.keys.hint(ctxMain, actSettings, "settings"),
@@ -2416,11 +2572,15 @@ func (m *Model) renderFooter(width int) string {
 		if m.isAgentsTab() {
 			action = m.keys.hint(ctxMain, actJumpToBlock, "jump to block")
 		}
+		nextTab := ""
+		if !m.inOverview() {
+			nextTab = m.keys.hint(ctxMain, actNextTab, "next tab")
+		}
 		keys := joinHints(
 			m.keys.hint(ctxMain, actOpen, "open"),
 			action,
 			m.keys.hint(ctxMain, actInfo, "info"),
-			m.keys.hint(ctxMain, actNextTab, "next tab"),
+			nextTab,
 			m.keys.hint(ctxMain, actBack, "projects"),
 			m.keys.hint(ctxMain, actRefresh, "refresh"),
 			m.keys.hint(ctxMain, actSettings, "settings"),
