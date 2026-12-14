@@ -357,6 +357,7 @@ func (w *dispatchWizard) optionsForStep(step wizardStep) []wizardOption {
 		return []wizardOption{
 			{Value: "adversarial", Label: "Adversarial Review (no-mistakes)"},
 			{Value: "human-review", Label: "Human Review (Open PR)"},
+			{Value: "direct-pr", Label: "Direct PR (merge when CI passes)"},
 		}
 	default:
 		return nil

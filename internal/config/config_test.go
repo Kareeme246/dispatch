@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -88,5 +89,24 @@ harnesses:
 	}
 	if !reflect.DeepEqual(reloaded.Harnesses["claude-work"], sec) {
 		t.Errorf("round-trip mismatch:\ngot:  %+v\nwant: %+v", reloaded.Harnesses["claude-work"], sec)
+	}
+}
+
+func TestDirectPRDeliveryReachesConfigsSavedBeforeItExisted(t *testing.T) {
+	dir := t.TempDir()
+	saved := "hooks:\n    default_delivery: adversarial\n    delivery:\n        - name: adversarial\n          label: Adversarial Review (no-mistakes)\n        - name: human-review\n          label: Human Review (Open PR)\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(saved), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	hook, ok := cfg.FindDeliveryHook("direct-pr")
+	if !ok || !strings.Contains(hook.Prompt, "Do not wait for a code review") {
+		t.Fatalf("expected the direct-pr delivery hook available to an older config, got %+v ok=%v", hook, ok)
+	}
+	if cfg.Hooks.DefaultDelivery != "adversarial" {
+		t.Fatalf("expected the saved default delivery kept, got %q", cfg.Hooks.DefaultDelivery)
 	}
 }

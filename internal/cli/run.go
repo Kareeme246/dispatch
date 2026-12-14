@@ -258,7 +258,7 @@ func (a *app) newRunCmd() *cobra.Command {
 	startCmd.Flags().StringVar(&startSubagentsNote, "subagents-note", "", "Special workflow guidance for sub-agents")
 	startCmd.Flags().StringVar(&startHost, "host", "auto", "Target host alias or auto (default=auto)")
 	startCmd.Flags().StringVar(&startPriority, "priority", string(model.PriorityNormal), "Queue priority (critical|high|normal|low, default=normal)")
-	startCmd.Flags().StringVar(&startDelivery, "delivery", "", "Delivery hook (adversarial|human-review)")
+	startCmd.Flags().StringVar(&startDelivery, "delivery", "", "Delivery hook (adversarial|human-review|direct-pr)")
 	startCmd.Flags().StringVar(&startIdempotencyKey, "idempotency-key", "", "Client-supplied idempotency key for safe retries")
 	startCmd.Flags().BoolVar(&startForce, "force", false, "Force creating a new run even if a non-terminal run already exists for the same issue and task")
 	startCmd.Flags().BoolVar(&startNoDaemon, "no-daemon", false, "Queue directly in SQLite without contacting or starting the daemon")
