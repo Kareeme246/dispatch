@@ -97,34 +97,19 @@ type runProxiedMsg struct {
 	err    error
 }
 
-type tabRect struct {
-	idx    int
-	startX int
-	endX   int
-}
-
 type layoutMetrics struct {
-	width              int
-	height             int
-	paneTopY           int
-	paneOuterH         int
-	paneInnerH         int
-	leftX              int
-	leftOuterW         int
-	leftInnerW         int
-	mainX              int
-	mainOuterW         int
-	mainInnerW         int
-	projectsListStartY int
-	projectsListRows   int
-	mainTabY           int
-	agentsListStartY   int
-	agentsListRows     int
-	hostSectionRows    int
-	issuesListStartY   int
-	issuesListRows     int
-	previewRows        int
-	tabs               []tabRect
+	width            int
+	height           int
+	paneOuterH       int
+	paneInnerH       int
+	leftOuterW       int
+	leftInnerW       int
+	mainOuterW       int
+	mainInnerW       int
+	projectsListRows int
+	agentsListRows   int
+	hostSectionRows  int
+	issuesListRows   int
 }
 
 type Model struct {
@@ -601,41 +586,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case tea.MouseMsg:
-		if m.wizard != nil {
-			done, cancelled, req, cmd := m.wizard.update(msg)
-			if cancelled {
-				m.wizard = nil
-				return m, nil
-			}
-			if done {
-				m.wizard = nil
-				return m, tea.Batch(cmd, m.startRunCmd(req))
-			}
-			return m, cmd
-		}
-		if m.hasOpenModal() {
-			return m, nil
-		}
-		if m.hasFocusView() {
-			if _, ok := msg.(tea.MouseWheelMsg); ok {
-				switch {
-				case m.runDetail != nil:
-					m.runDetail.update(msg)
-				case m.issueDetail != nil:
-					m.issueDetail.update(msg)
-				case m.projectInfo != nil:
-					m.projectInfo.update(msg)
-				}
-				return m, nil
-			}
-			if _, ok := msg.(tea.MouseClickMsg); !ok {
-				return m, nil
-			}
-			m.closeFocusView()
-		}
-		return m.handleMouse(msg)
-
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			m.quitting = true
@@ -1075,93 +1025,6 @@ func (m *Model) openAddHost() tea.Cmd {
 	return m.addHostModal.discoverCmd(existing)
 }
 
-func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	_, isClick := msg.(tea.MouseClickMsg)
-	ev := msg.Mouse()
-	lay := m.computeLayout()
-	pane := lay.paneAtX(ev.X)
-
-	switch {
-	case ev.Button == tea.MouseWheelUp:
-		return m, m.moveCursor(pane, -1)
-	case ev.Button == tea.MouseWheelDown:
-		return m, m.moveCursor(pane, 1)
-	case isClick && ev.Button == tea.MouseLeft:
-		if pane == paneMain && ev.Y == lay.mainTabY {
-			for _, tr := range lay.tabs {
-				if ev.X >= tr.startX && ev.X <= tr.endX {
-					m.activePane = paneMain
-					return m, m.selectMainTab(tr.idx)
-				}
-			}
-		}
-
-		wasActive := m.activePane == pane
-		m.activePane = pane
-
-		switch pane {
-		case paneProjects:
-			if ev.Y == lay.paneTopY+lay.paneInnerH-1 {
-				m.projectCursor = m.sidebarAddHostIdx()
-				return m, m.openAddHost()
-			}
-			if ev.Y >= lay.projectsListStartY && ev.Y < lay.projectsListStartY+lay.projectsListRows {
-				idx := m.projectOffset + (ev.Y - lay.projectsListStartY)
-				total := len(m.projects) + 1
-				if idx >= 0 && idx < total {
-					sameRow := wasActive && idx == m.projectCursor
-					m.projectCursor = idx
-					m.clampProjectCursor()
-					if idx == 0 {
-						m.addProjModal = newAddProjectModal(m.runner, m.store)
-						return m, nil
-					}
-					if sameRow {
-						return m, m.triggerEnter()
-					}
-					proj := m.projects[idx-1]
-					if proj.Name != m.selectedProjectName {
-						m.snapshotCurrentIssuesSelection()
-						m.selectedProjectName = proj.Name
-						m.clampAgentCursor()
-						return m, m.refreshIssuesForCurrentProjectCmd()
-					}
-				}
-			}
-		case paneMain:
-			if m.isAgentsTab() {
-				runs := m.visibleRuns()
-				rowH := m.agentRowHeight()
-				if ev.Y >= lay.agentsListStartY && ev.Y < lay.agentsListStartY+lay.agentsListRows*rowH {
-					idx := m.agentOffset + (ev.Y-lay.agentsListStartY)/rowH
-					if idx >= 0 && idx < len(runs) {
-						sameRow := wasActive && idx == m.agentCursor
-						m.agentCursor = idx
-						m.clampAgentCursor()
-						if sameRow {
-							return m, m.triggerEnter()
-						}
-					}
-				}
-			} else if ev.Y >= lay.issuesListStartY && ev.Y < lay.issuesListStartY+lay.issuesListRows {
-				idx := m.issueOffset + (ev.Y - lay.issuesListStartY)
-				if idx >= 0 && idx < len(m.issues) {
-					sameRow := wasActive && idx == m.issueCursor
-					m.issueCursor = idx
-					m.clampIssueCursor()
-					m.recordSelectedIssueID()
-					if sameRow {
-						return m, m.triggerEnter()
-					}
-					return m, m.maybeLoadIssueDetailCmd()
-				}
-			}
-		}
-	}
-
-	return m, nil
-}
-
 func (m *Model) moveCursor(pane paneID, delta int) tea.Cmd {
 	switch pane {
 	case paneProjects:
@@ -1243,13 +1106,6 @@ func (m *Model) mainTabCount() int {
 
 func (m *Model) isAgentsTab() bool {
 	return m.inOverview() || m.mainTabIdx == 0
-}
-
-func (m *Model) agentRowHeight() int {
-	if m.inOverview() {
-		return 2
-	}
-	return 1
 }
 
 func (m *Model) activeAgentCount() int {
@@ -1929,7 +1785,6 @@ func (m *Model) computeLayout() layoutMetrics {
 	}
 	mainOuterW := usableW - leftOuterW
 
-	paneTopY := 0
 	bodyH := h - 1
 	if bodyH < 10 {
 		bodyH = 10
@@ -1947,49 +1802,19 @@ func (m *Model) computeLayout() layoutMetrics {
 	previewRows := maxInt(5, paneInnerH/3)
 	issuesListRows := maxInt(2, paneInnerH-2-previewRows)
 
-	mainX := leftOuterW + 1
-	mainContentX := mainX + 1
-	var tabs []tabRect
-	if !m.inOverview() {
-		curX := mainContentX
-		agentsTabW := lipgloss.Width(m.agentsTabLabel()) + 2
-		tabs = append(tabs, tabRect{
-			idx:    0,
-			startX: curX,
-			endX:   curX + agentsTabW - 1,
-		})
-		curX += agentsTabW + 1
-
-		issuesTabW := lipgloss.Width(issuesTabLabel) + 2
-		tabs = append(tabs, tabRect{
-			idx:    1,
-			startX: curX,
-			endX:   curX + issuesTabW - 1,
-		})
-	}
-
 	return layoutMetrics{
-		width:              w,
-		height:             h,
-		paneTopY:           paneTopY,
-		paneOuterH:         paneOuterH,
-		paneInnerH:         paneInnerH,
-		leftX:              0,
-		leftOuterW:         leftOuterW,
-		leftInnerW:         maxInt(1, leftOuterW-2),
-		mainX:              mainX,
-		mainOuterW:         mainOuterW,
-		mainInnerW:         maxInt(1, mainOuterW-2),
-		projectsListStartY: paneTopY + 2,
-		projectsListRows:   projectsListRows,
-		mainTabY:           paneTopY,
-		agentsListStartY:   paneTopY + 2,
-		agentsListRows:     agentsListRows,
-		hostSectionRows:    hostSectionRows,
-		issuesListStartY:   paneTopY + 2,
-		issuesListRows:     issuesListRows,
-		previewRows:        previewRows,
-		tabs:               tabs,
+		width:            w,
+		height:           h,
+		paneOuterH:       paneOuterH,
+		paneInnerH:       paneInnerH,
+		leftOuterW:       leftOuterW,
+		leftInnerW:       maxInt(1, leftOuterW-2),
+		mainOuterW:       mainOuterW,
+		mainInnerW:       maxInt(1, mainOuterW-2),
+		projectsListRows: projectsListRows,
+		agentsListRows:   agentsListRows,
+		hostSectionRows:  hostSectionRows,
+		issuesListRows:   issuesListRows,
 	}
 }
 
@@ -2008,20 +1833,9 @@ func (m *Model) sidebarHostSectionRows(paneInnerH int) int {
 	return hostRows + 3
 }
 
-func (l layoutMetrics) paneAtX(x int) paneID {
-	if x < l.mainX {
-		return paneProjects
-	}
-	return paneMain
-}
-
 func (m *Model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
-	v.MouseMode = tea.MouseModeCellMotion
-	if m.hasFocusView() {
-		v.MouseMode = tea.MouseModeNone
-	}
 	return v
 }
 
@@ -2546,7 +2360,6 @@ func (m *Model) renderFooter(width int) string {
 		line = " " + m.styles.toastCLI.Render(truncateText("CLI: "+m.toastCLI, avail))
 	case m.hasFocusView():
 		keys := joinHints(
-			"Mouse released: drag to select text",
 			m.keys.hint(ctxDetail, actBack, "back"),
 			m.keys.hint(ctxMain, actNextTab, "next tab"),
 			m.keys.hint(ctxMain, actHelp, "keys"),
