@@ -1,0 +1,345 @@
+package ipc
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Kareeme246/dispatch/internal/config"
+	"github.com/Kareeme246/dispatch/internal/model"
+)
+
+type Request struct {
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+type Response struct {
+	OK    bool            `json:"ok"`
+	Data  json.RawMessage `json:"data,omitempty"`
+	Error string          `json:"error,omitempty"`
+}
+
+type StateSnapshot struct {
+	Daemon      model.DaemonStatus  `json:"daemon"`
+	Hosts       []model.HostMetrics `json:"hosts"`
+	Runs        []model.Run         `json:"runs"`
+	ResourceErr string              `json:"resource_err,omitempty"`
+}
+
+type Event struct {
+	Type     string         `json:"type"`
+	Snapshot *StateSnapshot `json:"snapshot,omitempty"`
+	Run      *model.Run     `json:"run,omitempty"`
+}
+
+type ListRunsParams struct {
+	Project string          `json:"project,omitempty"`
+	Status  model.RunStatus `json:"status,omitempty"`
+}
+
+type RunIDParams struct {
+	ID string `json:"id"`
+}
+
+type ReprioritizeParams struct {
+	ID       string         `json:"id"`
+	Priority model.Priority `json:"priority"`
+}
+
+type Client struct {
+	socketPath string
+}
+
+func NewClient(socketPath string) *Client {
+	return &Client{socketPath: socketPath}
+}
+
+func (c *Client) call(ctx context.Context, method string, params any, out any) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "unix", c.socketPath)
+	if err != nil {
+		return fmt.Errorf("connect daemon socket %s: %w", c.socketPath, err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-done:
+		}
+	}()
+	defer close(done)
+
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	} else {
+		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	}
+
+	req := Request{Method: method}
+	if params != nil {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			return fmt.Errorf("marshal params for %s: %w", method, err)
+		}
+		req.Params = raw
+	}
+
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("marshal request for %s: %w", method, err)
+	}
+	payload = append(payload, '\n')
+	if _, err := conn.Write(payload); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("write request %s: %w", method, err)
+	}
+
+	reader := bufio.NewReader(conn)
+	line, err := reader.ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("read response %s: %w", method, err)
+	}
+	line = []byte(strings.TrimSpace(string(line)))
+	if len(line) == 0 {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("empty response for %s", method)
+	}
+
+	var resp Response
+	if err := json.Unmarshal(line, &resp); err != nil {
+		return fmt.Errorf("decode response %s: %w", method, err)
+	}
+	if !resp.OK {
+		if resp.Error != "" {
+			return errors.New(resp.Error)
+		}
+		return fmt.Errorf("rpc %s failed", method)
+	}
+	if out != nil && len(resp.Data) > 0 {
+		if err := json.Unmarshal(resp.Data, out); err != nil {
+			return fmt.Errorf("decode data for %s: %w", method, err)
+		}
+	}
+	return nil
+}
+
+func (c *Client) Ping(ctx context.Context) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	status, err := c.Status(pingCtx)
+	return err == nil && status.Running
+}
+
+func (c *Client) Status(ctx context.Context) (model.DaemonStatus, error) {
+	var out model.DaemonStatus
+	err := c.call(ctx, "status", nil, &out)
+	return out, err
+}
+
+func (c *Client) Snapshot(ctx context.Context) (StateSnapshot, error) {
+	var out StateSnapshot
+	err := c.call(ctx, "snapshot", nil, &out)
+	return out, err
+}
+
+func (c *Client) StartRun(ctx context.Context, req model.DispatchRequest) (model.Run, error) {
+	var out model.Run
+	err := c.call(ctx, "run.start", req, &out)
+	return out, err
+}
+
+func (c *Client) ListRuns(ctx context.Context, project string, status model.RunStatus) ([]model.Run, error) {
+	var out []model.Run
+	err := c.call(ctx, "run.list", ListRunsParams{Project: project, Status: status}, &out)
+	if out == nil && err == nil {
+		out = []model.Run{}
+	}
+	return out, err
+}
+
+func (c *Client) GetRun(ctx context.Context, id string) (model.Run, error) {
+	var out model.Run
+	err := c.call(ctx, "run.get", RunIDParams{ID: id}, &out)
+	return out, err
+}
+
+func (c *Client) FocusRun(ctx context.Context, id string) error {
+	return c.call(ctx, "run.focus", RunIDParams{ID: id}, nil)
+}
+
+func (c *Client) CancelRun(ctx context.Context, id string) (model.Run, error) {
+	var out model.Run
+	err := c.call(ctx, "run.cancel", RunIDParams{ID: id}, &out)
+	return out, err
+}
+
+func (c *Client) CleanupRun(ctx context.Context, id string) (model.Run, error) {
+	var out model.Run
+	err := c.call(ctx, "run.cleanup", RunIDParams{ID: id}, &out)
+	return out, err
+}
+
+func (c *Client) ResumeRun(ctx context.Context, id string) (model.Run, error) {
+	var out model.Run
+	err := c.call(ctx, "run.resume", RunIDParams{ID: id}, &out)
+	return out, err
+}
+
+func (c *Client) ReprioritizeRun(ctx context.Context, id string, priority model.Priority) (model.Run, error) {
+	var out model.Run
+	err := c.call(ctx, "queue.reprioritize", ReprioritizeParams{ID: id, Priority: priority}, &out)
+	return out, err
+}
+
+func (c *Client) Tick(ctx context.Context) error {
+	return c.call(ctx, "tick", nil, nil)
+}
+
+func (c *Client) Stop(ctx context.Context) error {
+	return c.call(ctx, "stop", nil, nil)
+}
+
+func (c *Client) Subscribe(ctx context.Context) (<-chan Event, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "unix", c.socketPath)
+	if err != nil {
+		return nil, fmt.Errorf("connect daemon socket %s: %w", c.socketPath, err)
+	}
+
+	payload, err := json.Marshal(Request{Method: "subscribe"})
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	payload = append(payload, '\n')
+	if _, err := conn.Write(payload); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("send subscribe request: %w", err)
+	}
+
+	ch := make(chan Event, 32)
+	done := make(chan struct{})
+
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-done:
+		}
+	}()
+
+	go func() {
+		defer close(done)
+		defer close(ch)
+		defer func() { _ = conn.Close() }()
+
+		reader := bufio.NewReader(conn)
+		for {
+			line, err := reader.ReadBytes('\n')
+			trimmed := strings.TrimSpace(string(line))
+			if trimmed != "" {
+				var ev Event
+				if uerr := json.Unmarshal([]byte(trimmed), &ev); uerr == nil {
+					select {
+					case ch <- ev:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	return ch, nil
+}
+
+func (c *Client) EnsureRunning(ctx context.Context, cfg *config.Config) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if cfg == nil {
+		cfg = config.DefaultConfig("")
+	}
+	if c.Ping(ctx) {
+		return nil
+	}
+	if err := cfg.EnsureDirs(); err != nil {
+		return fmt.Errorf("ensure dispatch dirs: %w", err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("resolve executable: %w", err)
+	}
+	logPath := filepath.Join(cfg.BaseDir, "daemon.log")
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return fmt.Errorf("open daemon log: %w", err)
+	}
+
+	cmd := exec.Command(exe, "daemon", "start", "--foreground")
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if cfg.BaseDir != "" {
+		cmd.Env = append(os.Environ(), "DISPATCH_HOME="+cfg.BaseDir)
+	}
+	startErr := cmd.Start()
+	_ = logFile.Close()
+	if startErr != nil {
+		return fmt.Errorf("start daemon: %w", startErr)
+	}
+	if cmd.Process != nil {
+		_ = cmd.Process.Release()
+	}
+
+	deadline := time.NewTimer(4 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		if c.Ping(ctx) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("timed out waiting for daemon on %s", c.socketPath)
+		case <-ticker.C:
+		}
+	}
+}

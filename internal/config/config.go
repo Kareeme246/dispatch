@@ -1,0 +1,359 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+type Thresholds struct {
+	MaxCPUPct          float64  `yaml:"max_cpu_pct" json:"max_cpu_pct"`
+	MaxMemPct          float64  `yaml:"max_mem_pct" json:"max_mem_pct"`
+	DisallowedVerdicts []string `yaml:"disallowed_verdicts" json:"disallowed_verdicts"`
+}
+
+type SchedulerConfig struct {
+	PollInterval         string     `yaml:"poll_interval" json:"poll_interval"`
+	StatusPollInterval   string     `yaml:"status_poll_interval" json:"status_poll_interval"`
+	MaxConcurrentPerHost int        `yaml:"max_concurrent_per_host" json:"max_concurrent_per_host"`
+	AllowBusyForCritical bool       `yaml:"allow_busy_for_critical" json:"allow_busy_for_critical"`
+	Thresholds           Thresholds `yaml:"thresholds" json:"thresholds"`
+}
+
+func (s SchedulerConfig) PollDuration() time.Duration {
+	d, err := time.ParseDuration(s.PollInterval)
+	if err != nil || d <= 0 {
+		return 15 * time.Second
+	}
+	return d
+}
+
+func (s SchedulerConfig) StatusPollDuration() time.Duration {
+	d, err := time.ParseDuration(s.StatusPollInterval)
+	if err != nil || d <= 0 {
+		return 3 * time.Second
+	}
+	return d
+}
+
+type HostConfig struct {
+	Alias        string `yaml:"alias" json:"alias"`
+	Transport    string `yaml:"transport,omitempty" json:"transport,omitempty"`
+	SSH          string `yaml:"ssh,omitempty" json:"ssh,omitempty"`
+	RexHost      string `yaml:"rex_host,omitempty" json:"rex_host,omitempty"`
+	ResourceHost string `yaml:"resource_host,omitempty" json:"resource_host,omitempty"`
+	ProjectsRoot string `yaml:"projects_root,omitempty" json:"projects_root,omitempty"`
+}
+
+type HarnessConfig struct {
+	Adapter      string            `yaml:"adapter,omitempty" json:"adapter,omitempty"`
+	Binary       string            `yaml:"binary,omitempty" json:"binary,omitempty"`
+	DefaultModel string            `yaml:"default_model,omitempty" json:"default_model,omitempty"`
+	Models       []string          `yaml:"models,omitempty" json:"models,omitempty"`
+	Efforts      []string          `yaml:"efforts,omitempty" json:"efforts,omitempty"`
+	ExtraArgs    []string          `yaml:"extra_args,omitempty" json:"extra_args,omitempty"`
+	Env          map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
+	Disabled     bool              `yaml:"disabled,omitempty" json:"disabled,omitempty"`
+}
+
+type HookConfig struct {
+	Name        string `yaml:"name" json:"name"`
+	Label       string `yaml:"label" json:"label"`
+	Description string `yaml:"description,omitempty" json:"description,omitempty"`
+	Prompt      string `yaml:"prompt" json:"prompt"`
+	OnComplete  string `yaml:"on_complete,omitempty" json:"on_complete,omitempty"`
+}
+
+type HooksConfig struct {
+	DefaultDesign   string       `yaml:"default_design" json:"default_design"`
+	DefaultDelivery string       `yaml:"default_delivery" json:"default_delivery"`
+	Design          []HookConfig `yaml:"design,omitempty" json:"design,omitempty"`
+	Delivery        []HookConfig `yaml:"delivery,omitempty" json:"delivery,omitempty"`
+}
+
+type LinearConfig struct {
+	Enabled bool   `yaml:"enabled" json:"enabled"`
+	APIKey  string `yaml:"api_key,omitempty" json:"api_key,omitempty"`
+}
+
+type Config struct {
+	BaseDir             string                   `yaml:"-" json:"base_dir"`
+	OnboardingCompleted bool                     `yaml:"onboarding_completed,omitempty" json:"onboarding_completed,omitempty"`
+	Scheduler           SchedulerConfig          `yaml:"scheduler" json:"scheduler"`
+	Hosts               []HostConfig             `yaml:"hosts,omitempty" json:"hosts,omitempty"`
+	Harnesses           map[string]HarnessConfig `yaml:"harnesses,omitempty" json:"harnesses,omitempty"`
+	Hooks               HooksConfig              `yaml:"hooks" json:"hooks"`
+	Linear              LinearConfig             `yaml:"linear,omitempty" json:"linear,omitempty"`
+}
+
+func DefaultBaseDir() string {
+	if env := strings.TrimSpace(os.Getenv("DISPATCH_HOME")); env != "" {
+		return env
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ".dispatch"
+	}
+	return filepath.Join(home, ".dispatch")
+}
+
+func DefaultConfig(baseDir string) *Config {
+	if baseDir == "" {
+		baseDir = DefaultBaseDir()
+	}
+	return &Config{
+		BaseDir: baseDir,
+		Scheduler: SchedulerConfig{
+			PollInterval:         "15s",
+			StatusPollInterval:   "3s",
+			MaxConcurrentPerHost: 3,
+			AllowBusyForCritical: true,
+			Thresholds: Thresholds{
+				MaxCPUPct:          80,
+				MaxMemPct:          85,
+				DisallowedVerdicts: []string{"saturated", "unreachable"},
+			},
+		},
+		Harnesses: map[string]HarnessConfig{
+			"claude": {
+				Binary:  "claude",
+				Efforts: []string{"low", "medium", "high", "max"},
+			},
+			"agy": {
+				Binary:  "agy",
+				Efforts: []string{"none", "low", "medium", "high", "xhigh", "max"},
+			},
+			"codex": {
+				Binary:  "codex",
+				Efforts: []string{"low", "medium", "high", "xhigh"},
+			},
+			"pi": {
+				Binary:  "pi",
+				Efforts: []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"},
+			},
+			"opencode": {
+				Binary:  "opencode",
+				Efforts: []string{"low", "medium", "high"},
+			},
+		},
+		Hooks: HooksConfig{
+			DefaultDesign:   "lavish-axi",
+			DefaultDelivery: "adversarial",
+			Design: []HookConfig{
+				{
+					Name:        "lavish-axi",
+					Label:       "Lavish Board (lavish-axi)",
+					Description: "Interactive HTML design board reviewed via lavish-axi",
+					Prompt:      "Load and follow the `lavish-axi` skill to build and iterate on an interactive HTML design board with the user. Save the board inside `$DISPATCH_ARTIFACT_DIR` ({{ARTIFACT_DIR}}), write the live Lavish session URL to `$DISPATCH_ARTIFACT_DIR/board-url.txt`, and write a concise `design-summary.md` into `$DISPATCH_ARTIFACT_DIR` once the design is approved.",
+				},
+				{
+					Name:        "native-plan",
+					Label:       "Native Plan (Harness Planning Mode)",
+					Description: "Use the agent's built-in planning workflow and wait for user approval in the session",
+					Prompt:      "Use your native planning mode/workflow to research the codebase and produce a thorough implementation plan for the user. Stop and wait for explicit user approval in this session, then save the finalized plan as `plan.md` inside `$DISPATCH_ARTIFACT_DIR` ({{ARTIFACT_DIR}}).",
+				},
+			},
+			Delivery: []HookConfig{
+				{
+					Name:        "adversarial",
+					Label:       "Adversarial Review (no-mistakes)",
+					Description: "Commit changes on the worktree branch and run the no-mistakes validation pipeline",
+					Prompt:      "When implementation is complete, commit all changes cleanly on the current feature branch and load and follow the `no-mistakes` skill to validate and deliver the branch through all required gates.",
+				},
+				{
+					Name:        "human-review",
+					Label:       "Human Review (Open PR)",
+					Description: "Commit, push branch, and open a pull request for human review",
+					Prompt:      "When implementation is complete, run relevant tests, commit cleanly on the current feature branch, push the branch, and use the `gh-axi` skill (`gh-axi pr create`) to open a pull request for human review without merging.",
+				},
+			},
+		},
+	}
+}
+
+func (c *Config) ConfigPath() string {
+	return filepath.Join(c.BaseDir, "config.yaml")
+}
+
+func (c *Config) StatePath() string {
+	return filepath.Join(c.BaseDir, "state.json")
+}
+
+func (c *Config) DBPath() string {
+	return c.StatePath()
+}
+
+func (c *Config) SocketPath() string {
+	return filepath.Join(c.BaseDir, "daemon.sock")
+}
+
+func (c *Config) PIDPath() string {
+	return filepath.Join(c.BaseDir, "daemon.pid")
+}
+
+func (c *Config) RunsDir() string {
+	return filepath.Join(c.BaseDir, "runs")
+}
+
+func (c *Config) EnsureDirs() error {
+	if err := os.MkdirAll(c.BaseDir, 0o755); err != nil {
+		return err
+	}
+	return os.MkdirAll(c.RunsDir(), 0o755)
+}
+
+func Load(baseDir string) (*Config, error) {
+	cfg := DefaultConfig(baseDir)
+	if err := cfg.EnsureDirs(); err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(cfg.ConfigPath())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if saveErr := cfg.Save(); saveErr != nil {
+				return nil, saveErr
+			}
+			return cfg, nil
+		}
+		return nil, err
+	}
+	var userCfg Config
+	if err := yaml.Unmarshal(data, &userCfg); err != nil {
+		return nil, err
+	}
+	mergeConfig(cfg, &userCfg)
+	return cfg, nil
+}
+
+func (c *Config) Save() error {
+	if err := c.EnsureDirs(); err != nil {
+		return err
+	}
+	data, err := yaml.Marshal(c)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(c.ConfigPath(), data, 0o644)
+}
+
+func mergeConfig(dst, src *Config) {
+	if src.OnboardingCompleted {
+		dst.OnboardingCompleted = true
+	}
+	if src.Scheduler.PollInterval != "" {
+		dst.Scheduler.PollInterval = src.Scheduler.PollInterval
+	}
+	if src.Scheduler.StatusPollInterval != "" {
+		dst.Scheduler.StatusPollInterval = src.Scheduler.StatusPollInterval
+	}
+	if src.Scheduler.MaxConcurrentPerHost > 0 {
+		dst.Scheduler.MaxConcurrentPerHost = src.Scheduler.MaxConcurrentPerHost
+	}
+	if src.Scheduler.Thresholds.MaxCPUPct > 0 {
+		dst.Scheduler.Thresholds.MaxCPUPct = src.Scheduler.Thresholds.MaxCPUPct
+	}
+	if src.Scheduler.Thresholds.MaxMemPct > 0 {
+		dst.Scheduler.Thresholds.MaxMemPct = src.Scheduler.Thresholds.MaxMemPct
+	}
+	if len(src.Scheduler.Thresholds.DisallowedVerdicts) > 0 {
+		dst.Scheduler.Thresholds.DisallowedVerdicts = src.Scheduler.Thresholds.DisallowedVerdicts
+	}
+	if len(src.Hosts) > 0 {
+		dst.Hosts = src.Hosts
+	}
+	for k, v := range src.Harnesses {
+		existing := dst.Harnesses[k]
+		if v.Adapter != "" {
+			existing.Adapter = v.Adapter
+		}
+		if v.Binary != "" {
+			existing.Binary = v.Binary
+		}
+		if v.DefaultModel != "" {
+			existing.DefaultModel = v.DefaultModel
+		}
+		if len(v.Models) > 0 {
+			existing.Models = v.Models
+		}
+		if len(v.Efforts) > 0 {
+			existing.Efforts = v.Efforts
+		}
+		if len(v.ExtraArgs) > 0 {
+			existing.ExtraArgs = v.ExtraArgs
+		}
+		if len(v.Env) > 0 {
+			if existing.Env == nil {
+				existing.Env = make(map[string]string, len(v.Env))
+			}
+			for ek, ev := range v.Env {
+				existing.Env[ek] = ev
+			}
+		}
+		existing.Disabled = v.Disabled
+		dst.Harnesses[k] = existing
+	}
+	if src.Hooks.DefaultDesign != "" {
+		dst.Hooks.DefaultDesign = src.Hooks.DefaultDesign
+	}
+	if src.Hooks.DefaultDelivery != "" {
+		dst.Hooks.DefaultDelivery = src.Hooks.DefaultDelivery
+	}
+	if len(src.Hooks.Design) > 0 {
+		dst.Hooks.Design = mergeHooks(dst.Hooks.Design, src.Hooks.Design)
+	}
+	if len(src.Hooks.Delivery) > 0 {
+		dst.Hooks.Delivery = mergeHooks(dst.Hooks.Delivery, src.Hooks.Delivery)
+	}
+	if src.Linear.Enabled {
+		dst.Linear.Enabled = true
+	}
+	if src.Linear.APIKey != "" {
+		dst.Linear.APIKey = src.Linear.APIKey
+	}
+}
+
+func mergeHooks(defaults, overrides []HookConfig) []HookConfig {
+	out := make([]HookConfig, 0, len(defaults)+len(overrides))
+	idxByName := make(map[string]int, len(defaults))
+	for _, h := range defaults {
+		idxByName[h.Name] = len(out)
+		out = append(out, h)
+	}
+	for _, h := range overrides {
+		if idx, ok := idxByName[h.Name]; ok {
+			out[idx] = h
+		} else {
+			idxByName[h.Name] = len(out)
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func (c *Config) FindDesignHook(name string) (HookConfig, bool) {
+	if name == "" {
+		name = c.Hooks.DefaultDesign
+	}
+	for _, h := range c.Hooks.Design {
+		if h.Name == name {
+			return h, true
+		}
+	}
+	return HookConfig{}, false
+}
+
+func (c *Config) FindDeliveryHook(name string) (HookConfig, bool) {
+	if name == "" {
+		name = c.Hooks.DefaultDelivery
+	}
+	for _, h := range c.Hooks.Delivery {
+		if h.Name == name {
+			return h, true
+		}
+	}
+	return HookConfig{}, false
+}

@@ -1,0 +1,295 @@
+package model
+
+import "time"
+
+type TaskType string
+
+const (
+	TaskDesign          TaskType = "design"
+	TaskImplement       TaskType = "implement"
+	TaskDesignImplement TaskType = "design+implement"
+)
+
+func ValidTaskType(v TaskType) bool {
+	switch v {
+	case TaskDesign, TaskImplement, TaskDesignImplement:
+		return true
+	default:
+		return false
+	}
+}
+
+type Priority string
+
+const (
+	PriorityCritical Priority = "critical"
+	PriorityHigh     Priority = "high"
+	PriorityNormal   Priority = "normal"
+	PriorityLow      Priority = "low"
+)
+
+func (p Priority) Rank() int {
+	switch p {
+	case PriorityCritical:
+		return 0
+	case PriorityHigh:
+		return 1
+	case PriorityNormal:
+		return 2
+	case PriorityLow:
+		return 3
+	default:
+		return 2
+	}
+}
+
+func (p Priority) Badge() string {
+	switch p {
+	case PriorityCritical:
+		return "P0"
+	case PriorityHigh:
+		return "P1"
+	case PriorityNormal:
+		return "P2"
+	case PriorityLow:
+		return "P3"
+	default:
+		return "P2"
+	}
+}
+
+func ValidPriority(v Priority) bool {
+	switch v {
+	case PriorityCritical, PriorityHigh, PriorityNormal, PriorityLow:
+		return true
+	default:
+		return false
+	}
+}
+
+type SubagentTier string
+
+const (
+	SubagentsNone   SubagentTier = "0"
+	SubagentsSmall  SubagentTier = "2-5"
+	SubagentsMedium SubagentTier = "5-10"
+	SubagentsLarge  SubagentTier = "10+"
+)
+
+func ValidSubagentTier(v SubagentTier) bool {
+	switch v {
+	case SubagentsNone, SubagentsSmall, SubagentsMedium, SubagentsLarge:
+		return true
+	default:
+		return false
+	}
+}
+
+type RunStatus string
+
+const (
+	RunQueued       RunStatus = "queued"
+	RunProvisioning RunStatus = "provisioning"
+	RunWorking      RunStatus = "working"
+	RunBlocked      RunStatus = "blocked"
+	RunIdle         RunStatus = "idle"
+	RunFinished     RunStatus = "finished"
+	RunFailed       RunStatus = "failed"
+	RunCancelled    RunStatus = "cancelled"
+)
+
+func (s RunStatus) IsTerminal() bool {
+	switch s {
+	case RunFinished, RunFailed, RunCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s RunStatus) IsActive() bool {
+	switch s {
+	case RunProvisioning, RunWorking, RunBlocked, RunIdle:
+		return true
+	default:
+		return false
+	}
+}
+
+type Project struct {
+	Name       string            `json:"name"`
+	LocalPath  string            `json:"local_path"`
+	RemoteURL  string            `json:"remote_url"`
+	GitHost    string            `json:"git_host"`
+	Owner      string            `json:"owner"`
+	Repo       string            `json:"repo"`
+	HostPaths  map[string]string `json:"host_paths,omitempty"`
+	LinearTeam string            `json:"linear_team,omitempty"`
+	CreatedAt  time.Time         `json:"created_at"`
+	UpdatedAt  time.Time         `json:"updated_at"`
+}
+
+func (p Project) RepoSlug() string {
+	if p.Owner != "" && p.Repo != "" {
+		return p.Owner + "/" + p.Repo
+	}
+	return p.Name
+}
+
+type Issue struct {
+	Source  string   `json:"source"`
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	State   string   `json:"state"`
+	Author  string   `json:"author"`
+	Created string   `json:"created"`
+	Labels  []string `json:"labels,omitempty"`
+	URL     string   `json:"url,omitempty"`
+	Project string   `json:"project,omitempty"`
+}
+
+type IssueComment struct {
+	Author  string `json:"author"`
+	Created string `json:"created"`
+	Body    string `json:"body"`
+}
+
+type IssueDetail struct {
+	Issue
+	Type     string         `json:"type,omitempty"`
+	Body     string         `json:"body"`
+	Comments []IssueComment `json:"comments,omitempty"`
+}
+
+type HostMetrics struct {
+	Host        string  `json:"host"`
+	Alias       string  `json:"alias"`
+	IsLocal     bool    `json:"is_local"`
+	Verdict     string  `json:"verdict"`
+	CPUPct      float64 `json:"cpuPct"`
+	MemPct      float64 `json:"memPct"`
+	MemPressure string  `json:"memPressure"`
+	GPUPct      float64 `json:"gpuPct"`
+	Load1       float64 `json:"load1"`
+	Load5       float64 `json:"load5"`
+	Cores       int     `json:"cores"`
+	DiskFreeGB  float64 `json:"diskFreeGB"`
+	SimsFree    int     `json:"simsFree"`
+	Reason      string  `json:"reason"`
+	RexHost     string  `json:"rex_host,omitempty"`
+	ActiveRuns  int     `json:"active_runs"`
+}
+
+type ResourceSnapshot struct {
+	Header      string        `json:"header"`
+	GeneratedAt string        `json:"generatedAt"`
+	Local       *HostMetrics  `json:"local,omitempty"`
+	Hosts       []HostMetrics `json:"hosts"`
+	Summary     string        `json:"summary"`
+}
+
+func (s *ResourceSnapshot) AllHosts() []HostMetrics {
+	if s == nil {
+		return nil
+	}
+	out := make([]HostMetrics, 0, len(s.Hosts)+1)
+	if s.Local != nil {
+		localCopy := *s.Local
+		localCopy.IsLocal = true
+		if localCopy.Alias == "" {
+			localCopy.Alias = "local"
+		}
+		out = append(out, localCopy)
+	}
+	for _, h := range s.Hosts {
+		if h.Alias == "" {
+			h.Alias = h.Host
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
+type DispatchRequest struct {
+	Project        string       `json:"project"`
+	Source         string       `json:"source"`
+	IssueID        string       `json:"issue_id"`
+	IssueTitle     string       `json:"issue_title,omitempty"`
+	Task           TaskType     `json:"task"`
+	DesignHook     string       `json:"design_hook,omitempty"`
+	Harness        string       `json:"harness"`
+	Model          string       `json:"model"`
+	Effort         string       `json:"effort"`
+	Subagents      SubagentTier `json:"subagents"`
+	SubagentsNote  string       `json:"subagents_note,omitempty"`
+	TargetHost     string       `json:"target_host"`
+	Priority       Priority     `json:"priority"`
+	DeliveryMethod string       `json:"delivery_method"`
+	IdempotencyKey string       `json:"idempotency_key,omitempty"`
+	Force          bool         `json:"force,omitempty"`
+}
+
+type Run struct {
+	ID             string       `json:"id"`
+	IdempotencyKey string       `json:"idempotency_key,omitempty"`
+	Project        string       `json:"project"`
+	Source         string       `json:"source"`
+	IssueID        string       `json:"issue_id"`
+	IssueTitle     string       `json:"issue_title"`
+	Task           TaskType     `json:"task"`
+	DesignHook     string       `json:"design_hook,omitempty"`
+	Harness        string       `json:"harness"`
+	Model          string       `json:"model"`
+	Effort         string       `json:"effort"`
+	Subagents      SubagentTier `json:"subagents"`
+	SubagentsNote  string       `json:"subagents_note,omitempty"`
+	RequestedHost  string       `json:"requested_host"`
+	AssignedHost   string       `json:"assigned_host,omitempty"`
+	Priority       Priority     `json:"priority"`
+	DeliveryMethod string       `json:"delivery_method"`
+	Status         RunStatus    `json:"status"`
+	StatusMsg      string       `json:"status_msg,omitempty"`
+	ErrorMsg       string       `json:"error_msg,omitempty"`
+	Branch         string       `json:"branch,omitempty"`
+	WorktreePath   string       `json:"worktree_path,omitempty"`
+	RexHost        string       `json:"rex_host,omitempty"`
+	RexSessionID   string       `json:"rex_session_id,omitempty"`
+	RexWindowID    string       `json:"rex_window_id,omitempty"`
+	RexBlockID     string       `json:"rex_block_id,omitempty"`
+	RunDir         string       `json:"run_dir,omitempty"`
+	ArtifactDir    string       `json:"artifact_dir,omitempty"`
+	CreatedAt      time.Time    `json:"created_at"`
+	StartedAt      *time.Time   `json:"started_at,omitempty"`
+	FinishedAt     *time.Time   `json:"finished_at,omitempty"`
+	UpdatedAt      time.Time    `json:"updated_at"`
+}
+
+type RunEvent struct {
+	Timestamp time.Time `json:"timestamp"`
+	RunID     string    `json:"run_id"`
+	Type      string    `json:"type"`
+	Status    RunStatus `json:"status,omitempty"`
+	Message   string    `json:"message,omitempty"`
+	Source    string    `json:"source,omitempty"`
+}
+
+type Artifact struct {
+	ID        string    `json:"id"`
+	RunID     string    `json:"run_id"`
+	Project   string    `json:"project"`
+	Kind      string    `json:"kind"`
+	Path      string    `json:"path"`
+	Title     string    `json:"title,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type DaemonStatus struct {
+	Running     bool      `json:"running"`
+	PID         int       `json:"pid"`
+	SocketPath  string    `json:"socket_path"`
+	StartedAt   time.Time `json:"started_at,omitempty"`
+	ActiveRuns  int       `json:"active_runs"`
+	QueuedRuns  int       `json:"queued_runs"`
+	LastPollAt  time.Time `json:"last_poll_at,omitempty"`
+	ResourceErr string    `json:"resource_err,omitempty"`
+}

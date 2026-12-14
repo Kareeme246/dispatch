@@ -1,0 +1,2300 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Kareeme246/dispatch/internal/config"
+	"github.com/Kareeme246/dispatch/internal/execx"
+	"github.com/Kareeme246/dispatch/internal/harness"
+	"github.com/Kareeme246/dispatch/internal/hosts"
+	"github.com/Kareeme246/dispatch/internal/ipc"
+	"github.com/Kareeme246/dispatch/internal/issues"
+	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/rex"
+	"github.com/Kareeme246/dispatch/internal/store"
+	"github.com/Kareeme246/dispatch/internal/tools"
+	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+type paneID int
+
+const (
+	paneProjects paneID = iota
+	paneMain
+)
+
+type daemonAPI interface {
+	Snapshot(ctx context.Context) (ipc.StateSnapshot, error)
+	StartRun(ctx context.Context, req model.DispatchRequest) (model.Run, error)
+	FocusRun(ctx context.Context, id string) error
+	CancelRun(ctx context.Context, id string) (model.Run, error)
+	CleanupRun(ctx context.Context, id string) (model.Run, error)
+	ResumeRun(ctx context.Context, id string) (model.Run, error)
+	Subscribe(ctx context.Context) (<-chan ipc.Event, error)
+	Tick(ctx context.Context) error
+}
+
+type snapshotLoadedMsg struct {
+	snapshot ipc.StateSnapshot
+	err      error
+}
+
+type subConnectedMsg struct {
+	ch     <-chan ipc.Event
+	cancel context.CancelFunc
+	err    error
+}
+
+type subEventMsg struct {
+	ev     ipc.Event
+	closed bool
+}
+
+type subReconnectMsg struct{}
+
+type issuesLoadedMsg struct {
+	project string
+	source  string
+	items   []model.Issue
+	err     error
+}
+
+type issueDetailLoadedMsg struct {
+	key    string
+	detail *model.IssueDetail
+	err    error
+}
+
+type runStartedMsg struct {
+	req model.DispatchRequest
+	run model.Run
+	err error
+}
+
+type runFocusedMsg struct {
+	runID string
+	err   error
+}
+
+type runActionMsg struct {
+	action string
+	run    model.Run
+	err    error
+}
+
+type runProxiedMsg struct {
+	runID  string
+	host   string
+	output string
+	err    error
+}
+
+type tabRect struct {
+	idx    int
+	startX int
+	endX   int
+}
+
+type layoutMetrics struct {
+	width              int
+	height             int
+	paneTopY           int
+	paneOuterH         int
+	paneInnerH         int
+	leftX              int
+	leftOuterW         int
+	leftInnerW         int
+	mainX              int
+	mainOuterW         int
+	mainInnerW         int
+	projectsListStartY int
+	projectsListRows   int
+	mainTabY           int
+	agentsListStartY   int
+	agentsListRows     int
+	hostSectionRows    int
+	issuesListStartY   int
+	issuesListRows     int
+	previewRows        int
+	tabs               []tabRect
+}
+
+type Model struct {
+	cfg        *config.Config
+	store      *store.Store
+	runner     execx.Runner
+	daemon     daemonAPI
+	issueReg   *issues.Registry
+	harnessReg *harness.Registry
+	hostsMgr   *hosts.Manager
+	rexClient  *rex.Client
+	toolMgr    *tools.Manager
+
+	styles  styles
+	spinner spinner.Model
+	width   int
+	height  int
+
+	activePane paneID
+
+	projects            []model.Project
+	projectCursor       int
+	projectOffset       int
+	selectedProjectName string
+
+	runs                  []model.Run
+	agentCursor           int
+	agentOffset           int
+	filterAgentsByProject bool
+
+	hosts        []model.HostMetrics
+	daemonStatus model.DaemonStatus
+	daemonOnline bool
+	resourceErr  string
+
+	issueProviders     []issues.Provider
+	mainTabIdx         int
+	issues             []model.Issue
+	issuesLoading      bool
+	issuesErr          string
+	issueCursor        int
+	issueOffset        int
+	issuesCache        map[string][]model.Issue
+	issueDetailCache   map[string]*model.IssueDetail
+	selectedIssueByKey map[string]string
+
+	harnesses []harness.HarnessInfo
+
+	onboardingModal *onboardingModal
+	wizard          *dispatchWizard
+	addProjModal    *addProjectModal
+	addHostModal    *registerHostModal
+	settingsModal   *harnessSettingsModal
+	showHelp        bool
+
+	runDetail    *runDetailView
+	issueDetail  *issueDetailView
+	projectInfo  *projectInfoView
+	mouseEnabled bool
+
+	toastText string
+	toastErr  bool
+	toastCLI  string
+
+	subCh     <-chan ipc.Event
+	subCancel context.CancelFunc
+	quitting  bool
+}
+
+func Run(cfg *config.Config, st *store.Store, runner execx.Runner, client *ipc.Client) error {
+	m := NewModel(cfg, st, runner, client)
+	defer m.close()
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	_, err := p.Run()
+	return err
+}
+
+func NewModel(cfg *config.Config, st *store.Store, runner execx.Runner, client *ipc.Client) *Model {
+	if cfg == nil {
+		cfg = config.DefaultConfig("")
+	}
+	if runner == nil {
+		runner = execx.NewOSRunner()
+	}
+	var api daemonAPI
+	if client != nil {
+		api = client
+	}
+	return newModelWithDeps(cfg, st, runner, api, issues.NewDefaultRegistry(runner, cfg))
+}
+
+func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, api daemonAPI, issueReg *issues.Registry) *Model {
+	if cfg == nil {
+		cfg = config.DefaultConfig("")
+	}
+	if runner == nil {
+		runner = execx.NewOSRunner()
+	}
+	if issueReg == nil {
+		issueReg = issues.NewDefaultRegistry(runner, cfg)
+	}
+	harnessReg := harness.NewRegistry(cfg, runner)
+	rexClient := rex.NewClient(runner)
+	hostsMgr := hosts.NewManager(cfg, runner, rexClient, nil, harnessReg)
+	toolMgr := tools.NewManager(runner)
+
+	sp := spinner.New()
+	sp.Spinner = spinner.Spinner{
+		Frames: []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"},
+		FPS:    time.Second / 10,
+	}
+
+	m := &Model{
+		cfg:                   cfg,
+		store:                 st,
+		runner:                runner,
+		daemon:                api,
+		issueReg:              issueReg,
+		harnessReg:            harnessReg,
+		hostsMgr:              hostsMgr,
+		rexClient:             rexClient,
+		toolMgr:               toolMgr,
+		styles:                defaultStyles(),
+		spinner:               sp,
+		width:                 120,
+		height:                36,
+		activePane:            paneProjects,
+		filterAgentsByProject: true,
+		issueProviders:        issueReg.All(),
+		issuesCache:           make(map[string][]model.Issue),
+		issueDetailCache:      make(map[string]*model.IssueDetail),
+		selectedIssueByKey:    make(map[string]string),
+		harnesses:             harnessReg.DetectLocal(context.Background()),
+		mouseEnabled:          true,
+	}
+
+	m.loadProjectsFromStore()
+	m.loadRunsFromStore()
+	m.seedHostsFallback()
+	if !cfg.OnboardingCompleted && len(m.projects) == 0 {
+		m.onboardingModal = newOnboardingModal(cfg, toolMgr, harnessReg)
+	}
+	return m
+}
+
+func (m *Model) close() {
+	if m.subCancel != nil {
+		m.subCancel()
+		m.subCancel = nil
+	}
+}
+
+func (m *Model) loadProjectsFromStore() {
+	if m.store == nil {
+		return
+	}
+	projs, err := m.store.ListProjects()
+	if err != nil {
+		return
+	}
+	m.projects = projs
+	if len(m.projects) == 0 {
+		m.selectedProjectName = ""
+		m.projectCursor = 0
+		m.clampProjectCursor()
+		return
+	}
+	if m.selectedProjectName == "" {
+		m.selectedProjectName = m.projects[0].Name
+		m.projectCursor = 1
+		m.clampProjectCursor()
+		return
+	}
+	found := false
+	for i, p := range m.projects {
+		if p.Name == m.selectedProjectName {
+			found = true
+			if m.projectCursor > len(m.projects) {
+				m.projectCursor = i + 1
+			}
+			break
+		}
+	}
+	if !found {
+		m.selectedProjectName = m.projects[0].Name
+		m.projectCursor = 1
+	}
+	m.clampProjectCursor()
+}
+
+func (m *Model) loadRunsFromStore() {
+	if m.store == nil {
+		return
+	}
+	runs, err := m.store.ListRuns(store.RunFilter{Limit: 50})
+	if err != nil {
+		return
+	}
+	m.runs = runs
+	m.clampAgentCursor()
+}
+
+func (m *Model) seedHostsFallback() {
+	if len(m.hosts) > 0 {
+		return
+	}
+	out := []model.HostMetrics{
+		{
+			Host:    "local",
+			Alias:   "local",
+			IsLocal: true,
+			Verdict: "free",
+		},
+	}
+	for _, hc := range m.cfg.Hosts {
+		out = append(out, model.HostMetrics{
+			Host:    hc.ResourceHost,
+			Alias:   hc.Alias,
+			Verdict: "unknown",
+			RexHost: hc.RexHost,
+		})
+	}
+	m.hosts = out
+}
+
+func (m *Model) Init() tea.Cmd {
+	cmds := []tea.Cmd{
+		m.spinner.Tick,
+		m.fetchSnapshotCmd(),
+		m.connectSubCmd(),
+	}
+	if proj, ok := m.selectedProject(); ok {
+		if !m.isAgentsTab() {
+			cmds = append(cmds, m.loadIssuesCmd())
+		} else if len(m.issueProviders) > 0 && m.issueProviders[0].Available() {
+			cmds = append(cmds, m.fetchIssuesAsyncCmd(proj, m.issueProviders[0]))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	if want := !m.hasFocusView(); want != m.mouseEnabled {
+		m.mouseEnabled = want
+		toggle := tea.DisableMouse
+		if want {
+			toggle = tea.EnableMouseCellMotion
+		}
+		cmd = tea.Batch(cmd, toggle)
+	}
+	return next, cmd
+}
+
+func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		m.clampAllOffsets()
+		return m, nil
+
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		return m, cmd
+
+	case snapshotLoadedMsg:
+		if msg.err != nil {
+			m.daemonOnline = false
+			m.resourceErr = msg.err.Error()
+			return m, nil
+		}
+		m.applySnapshot(&msg.snapshot)
+		return m, nil
+
+	case subConnectedMsg:
+		if msg.err != nil {
+			m.daemonOnline = false
+			return m, m.scheduleReconnectCmd()
+		}
+		if m.subCancel != nil {
+			m.subCancel()
+		}
+		m.subCh = msg.ch
+		m.subCancel = msg.cancel
+		m.daemonOnline = true
+		return m, waitSubEventCmd(m.subCh)
+
+	case subEventMsg:
+		if msg.closed {
+			m.subCh = nil
+			m.daemonOnline = false
+			return m, m.scheduleReconnectCmd()
+		}
+		m.daemonOnline = true
+		if msg.ev.Snapshot != nil {
+			m.applySnapshot(msg.ev.Snapshot)
+		}
+		if msg.ev.Run != nil {
+			m.upsertRun(*msg.ev.Run)
+		}
+		if m.subCh != nil {
+			return m, waitSubEventCmd(m.subCh)
+		}
+		return m, nil
+
+	case subReconnectMsg:
+		if m.quitting || m.subCh != nil || m.daemon == nil {
+			return m, nil
+		}
+		return m, m.connectSubCmd()
+
+	case issuesLoadedMsg:
+		msgKey := issuesCacheKey(msg.project, msg.source)
+		if msg.err == nil {
+			m.issuesCache[msgKey] = cloneIssues(msg.items)
+		}
+		sel, ok := m.selectedProject()
+		prov := m.activeProvider()
+		if !ok || prov == nil || msg.project != sel.Name || !strings.EqualFold(msg.source, prov.Name()) {
+			return m, nil
+		}
+		m.issuesLoading = false
+		if msg.err != nil {
+			if len(m.issues) > 0 {
+				m.setToast("Refresh failed: "+msg.err.Error(), true)
+				return m, nil
+			}
+			m.issues = nil
+			m.issuesErr = msg.err.Error()
+			m.issueCursor = 0
+			m.issueOffset = 0
+			return m, nil
+		}
+		prevID := ""
+		if m.issueCursor >= 0 && m.issueCursor < len(m.issues) {
+			prevID = m.issues[m.issueCursor].ID
+		} else {
+			prevID = m.selectedIssueByKey[msgKey]
+		}
+		m.issuesErr = ""
+		m.issues = cloneIssues(msg.items)
+		m.restoreIssueCursorByID(prevID)
+		m.recordSelectedIssueID()
+		return m, m.maybeLoadIssueDetailCmd()
+
+	case issueDetailLoadedMsg:
+		if msg.err == nil && msg.detail != nil {
+			m.issueDetailCache[msg.key] = msg.detail
+		}
+		if m.issueDetail != nil && m.issueDetail.cacheKey == msg.key {
+			m.issueDetail.loading = false
+			if msg.err != nil {
+				m.issueDetail.errText = msg.err.Error()
+			} else if msg.detail != nil {
+				m.issueDetail.detail = msg.detail
+				m.issueDetail.errText = ""
+			}
+		}
+		return m, nil
+
+	case runStartedMsg:
+		cliCmd := formatDispatchCLI(msg.req)
+		m.toastCLI = cliCmd
+		if msg.err != nil {
+			m.toastText = fmt.Sprintf("Dispatch failed (daemon unavailable?): %v", msg.err)
+			m.toastErr = true
+			return m, nil
+		}
+		m.upsertRun(msg.run)
+		m.toastText = fmt.Sprintf("Dispatched %s (%s)", formatIssueBadge(msg.run.Source, msg.run.IssueID), msg.run.Status)
+		m.toastErr = false
+		return m, m.fetchSnapshotCmd()
+
+	case runFocusedMsg:
+		if msg.err != nil {
+			m.setToast(fmt.Sprintf("Focus failed: %v", msg.err), true)
+			if run, ok := m.findRunByID(msg.runID); ok {
+				m.openRunDetail(run, msg.err.Error())
+			}
+		} else {
+			m.setToast(fmt.Sprintf("Focused Rex tab for run %s", msg.runID), false)
+		}
+		return m, nil
+
+	case runActionMsg:
+		if msg.err != nil {
+			m.setToast(fmt.Sprintf("%s failed: %v", msg.action, msg.err), true)
+			return m, nil
+		}
+		m.upsertRun(msg.run)
+		m.setToast(fmt.Sprintf("%s run %s (%s)", msg.action, msg.run.ID, msg.run.Status), false)
+		return m, m.fetchSnapshotCmd()
+
+	case runProxiedMsg:
+		if msg.err != nil {
+			m.setToast(fmt.Sprintf("Proxy failed for %s: %v", msg.runID, msg.err), true)
+			return m, nil
+		}
+		note := fmt.Sprintf("Proxied remote run %s on %s", msg.runID, msg.host)
+		if strings.TrimSpace(msg.output) != "" {
+			note += " - " + strings.TrimSpace(msg.output)
+		}
+		m.setToast(note, false)
+		return m, nil
+
+	case wizardModelsLoadedMsg:
+		if m.wizard != nil {
+			_, _, _, cmd := m.wizard.update(msg)
+			return m, cmd
+		}
+		return m, nil
+
+	case projectAddedMsg:
+		if m.addProjModal != nil {
+			closed, added, cmd := m.addProjModal.update(msg)
+			if closed {
+				m.addProjModal = nil
+			}
+			if added != nil {
+				m.snapshotCurrentIssuesSelection()
+				m.loadProjectsFromStore()
+				m.selectProjectByName(added.Name)
+				m.setToast(fmt.Sprintf("Added project %s (%s)", added.Name, added.RepoSlug()), false)
+				return m, tea.Batch(cmd, m.refreshIssuesForCurrentProjectCmd())
+			}
+			return m, cmd
+		}
+		return m, nil
+
+	case hostRegisteredMsg:
+		if m.addHostModal != nil {
+			closed, res, cmd := m.addHostModal.update(msg)
+			if closed {
+				m.addHostModal = nil
+			}
+			if res != nil {
+				m.hosts = appendHostConfigIfMissing(m.hosts, res.Host)
+				note := fmt.Sprintf("Registered host %s (%s)", res.Host.Alias, res.Host.Transport)
+				if len(res.Warnings) > 0 {
+					note += " - " + res.Warnings[0]
+				}
+				m.setToast(note, false)
+				return m, tea.Batch(cmd, m.fetchSnapshotCmd())
+			}
+			return m, cmd
+		}
+		return m, nil
+
+	case toolActionDoneMsg:
+		switch msg.source {
+		case "onboarding":
+			if m.onboardingModal != nil {
+				_, _, cmd := m.onboardingModal.update(msg)
+				return m, cmd
+			}
+		case "settings":
+			if m.settingsModal != nil {
+				_, _, _, cmd := m.settingsModal.update(msg)
+				return m, cmd
+			}
+		default:
+			if m.onboardingModal != nil {
+				_, _, cmd := m.onboardingModal.update(msg)
+				return m, cmd
+			}
+			if m.settingsModal != nil {
+				_, _, _, cmd := m.settingsModal.update(msg)
+				return m, cmd
+			}
+		}
+		return m, nil
+
+	case tea.MouseMsg:
+		if m.wizard != nil {
+			done, cancelled, req, cmd := m.wizard.update(msg)
+			if cancelled {
+				m.wizard = nil
+				return m, nil
+			}
+			if done {
+				m.wizard = nil
+				return m, tea.Batch(cmd, m.startRunCmd(req))
+			}
+			return m, cmd
+		}
+		if m.hasOpenModal() {
+			return m, nil
+		}
+		if m.hasFocusView() {
+			if msg.Button == tea.MouseButtonWheelUp || msg.Button == tea.MouseButtonWheelDown {
+				switch {
+				case m.runDetail != nil:
+					m.runDetail.update(msg)
+				case m.issueDetail != nil:
+					m.issueDetail.update(msg)
+				case m.projectInfo != nil:
+					m.projectInfo.update(msg)
+				}
+				return m, nil
+			}
+			if msg.Action != tea.MouseActionPress {
+				return m, nil
+			}
+			m.closeFocusView()
+		}
+		return m.handleMouse(msg)
+
+	case tea.KeyMsg:
+		if msg.String() == "ctrl+c" {
+			m.quitting = true
+			m.close()
+			return m, tea.Quit
+		}
+		if m.showHelp {
+			switch msg.String() {
+			case "?", "esc", "enter":
+				m.showHelp = false
+			case "Q":
+				m.quitting = true
+				m.close()
+				return m, tea.Quit
+			}
+			return m, nil
+		}
+		if m.onboardingModal != nil {
+			outcome, changed, cmd := m.onboardingModal.update(msg)
+			if changed && m.harnessReg != nil {
+				m.harnesses = m.harnessReg.DetectLocal(context.Background())
+			}
+			switch outcome {
+			case onboardFinished:
+				m.onboardingModal = nil
+				if m.harnessReg != nil {
+					m.harnesses = m.harnessReg.DetectLocal(context.Background())
+				}
+				m.setToast("Onboarding completed", false)
+			case onboardOpenAddProject:
+				m.onboardingModal = nil
+				if m.harnessReg != nil {
+					m.harnesses = m.harnessReg.DetectLocal(context.Background())
+				}
+				m.addProjModal = newAddProjectModal(m.runner, m.store)
+			}
+			return m, cmd
+		}
+		if m.hasOpenModal() {
+			return m.updateModalKey(msg)
+		}
+		if m.hasFocusView() {
+			return m.handleFocusViewKey(msg)
+		}
+		return m.handleKey(msg)
+	}
+
+	return m, nil
+}
+
+func (m *Model) handleFocusViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "?", "Q", "a", "s", "H", "r":
+		return m.handleKey(msg)
+	case "h", "l", "left", "right", "tab", "shift+tab", "e", "[", "]":
+		m.closeFocusView()
+		return m.handleKey(msg)
+	}
+	switch {
+	case m.runDetail != nil:
+		run := m.runDetail.run
+		switch m.runDetail.update(msg) {
+		case runDetailClose:
+			m.runDetail = nil
+		case runDetailResume:
+			m.runDetail = nil
+			return m, m.resumeRun(run)
+		case runDetailCancelOrCleanup:
+			m.runDetail = nil
+			return m, m.cancelOrCleanupRun(run)
+		case runDetailFocus:
+			m.runDetail = nil
+			return m, m.focusRunCmd(run.ID)
+		}
+		return m, nil
+	case m.issueDetail != nil:
+		issue := m.issueDetail.issue
+		switch m.issueDetail.update(msg) {
+		case issueDetailClose:
+			m.issueDetail = nil
+		case issueDetailDispatch:
+			m.issueDetail = nil
+			return m, m.openDispatchWizardForIssue(issue)
+		}
+		return m, nil
+	case m.projectInfo != nil:
+		if m.projectInfo.update(msg) {
+			m.projectInfo = nil
+		}
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m *Model) updateModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.wizard != nil {
+		done, cancelled, req, cmd := m.wizard.update(msg)
+		if cancelled {
+			m.wizard = nil
+			return m, nil
+		}
+		if done {
+			m.wizard = nil
+			return m, tea.Batch(cmd, m.startRunCmd(req))
+		}
+		return m, cmd
+	}
+	if m.addProjModal != nil {
+		closed, added, cmd := m.addProjModal.update(msg)
+		if closed {
+			m.addProjModal = nil
+		}
+		if added != nil {
+			m.snapshotCurrentIssuesSelection()
+			m.loadProjectsFromStore()
+			m.selectProjectByName(added.Name)
+			return m, tea.Batch(cmd, m.refreshIssuesForCurrentProjectCmd())
+		}
+		return m, cmd
+	}
+	if m.settingsModal != nil {
+		closed, changed, launchOnboarding, cmd := m.settingsModal.update(msg)
+		if changed && m.harnessReg != nil {
+			m.harnesses = m.harnessReg.DetectLocal(context.Background())
+		}
+		if closed {
+			m.settingsModal = nil
+			if m.harnessReg != nil {
+				m.harnesses = m.harnessReg.DetectLocal(context.Background())
+			}
+		}
+		if launchOnboarding {
+			m.onboardingModal = newOnboardingModal(m.cfg, m.toolMgr, m.harnessReg)
+		}
+		return m, cmd
+	}
+	if m.addHostModal != nil {
+		closed, res, cmd := m.addHostModal.update(msg)
+		if closed {
+			m.addHostModal = nil
+		}
+		if res != nil {
+			m.hosts = appendHostConfigIfMissing(m.hosts, res.Host)
+			return m, tea.Batch(cmd, m.fetchSnapshotCmd())
+		}
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m *Model) hasOpenModal() bool {
+	return m.onboardingModal != nil || m.wizard != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.showHelp
+}
+
+func (m *Model) hasFocusView() bool {
+	return m.runDetail != nil || m.issueDetail != nil || m.projectInfo != nil
+}
+
+func (m *Model) closeFocusView() {
+	m.runDetail = nil
+	m.issueDetail = nil
+	m.projectInfo = nil
+}
+
+func (m *Model) openRunDetail(run model.Run, extraErr string) {
+	m.closeFocusView()
+	m.runDetail = newRunDetailView(run, m.store, extraErr)
+	m.activePane = paneMain
+}
+
+func (m *Model) openProjectInfo(proj model.Project) {
+	m.closeFocusView()
+	m.projectInfo = newProjectInfoView(proj, m.runs)
+	m.activePane = paneMain
+}
+
+func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "Q":
+		m.quitting = true
+		m.close()
+		return m, tea.Quit
+
+	case "?":
+		m.showHelp = true
+		return m, nil
+
+	case "h", "left", "shift+tab", "l", "right", "tab":
+		m.activePane = (m.activePane + 1) % 2
+		return m, nil
+
+	case "j", "down":
+		return m, m.moveCursor(m.activePane, 1)
+
+	case "k", "up":
+		return m, m.moveCursor(m.activePane, -1)
+
+	case "g":
+		return m, m.jumpCursor(m.activePane, false)
+
+	case "G":
+		return m, m.jumpCursor(m.activePane, true)
+
+	case "q", "[":
+		return m, m.cycleMainTab(-1)
+
+	case "e", "]":
+		return m, m.cycleMainTab(1)
+
+	case "a":
+		m.addProjModal = newAddProjectModal(m.runner, m.store)
+		return m, nil
+
+	case "s":
+		m.settingsModal = newHarnessSettingsModal(m.harnessReg, m.toolMgr)
+		return m, nil
+
+	case "H":
+		m.addHostModal = newRegisterHostModal(m.hostsMgr)
+		return m, textinput.Blink
+
+	case "d":
+		if m.activePane == paneMain && !m.isAgentsTab() {
+			if m.issueCursor >= 0 && m.issueCursor < len(m.issues) {
+				return m, m.openDispatchWizardForIssue(m.issues[m.issueCursor])
+			}
+			m.setToast("No issue selected to dispatch", true)
+			return m, nil
+		}
+		m.setToast("Select an issue on an issue tab (q/e) to dispatch", true)
+		return m, nil
+
+	case "i":
+		switch m.activePane {
+		case paneProjects:
+			if m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
+				m.openProjectInfo(m.projects[m.projectCursor-1])
+				return m, nil
+			}
+			m.setToast("Select a project to inspect", true)
+			return m, nil
+		case paneMain:
+			if m.isAgentsTab() {
+				runs := m.visibleRuns()
+				if len(runs) > 0 && m.agentCursor >= 0 && m.agentCursor < len(runs) {
+					m.openRunDetail(runs[m.agentCursor], "")
+					return m, nil
+				}
+				m.setToast("No agent run selected to inspect", true)
+				return m, nil
+			}
+			return m, m.openSelectedIssueDetail()
+		}
+		return m, nil
+
+	case "R":
+		return m, m.resumeSelectedRun()
+
+	case "p":
+		return m, m.proxySelectedRun()
+
+	case "f":
+		m.filterAgentsByProject = !m.filterAgentsByProject
+		m.agentCursor = 0
+		m.agentOffset = 0
+		if m.filterAgentsByProject {
+			if p, ok := m.selectedProject(); ok {
+				m.setToast("Agents filtered to project: "+p.Name, false)
+			} else {
+				m.setToast("Agents filter: selected project", false)
+			}
+		} else {
+			m.setToast("Agents filter: all projects", false)
+		}
+		return m, nil
+
+	case "r":
+		m.snapshotCurrentIssuesSelection()
+		m.setToast("Refreshing issues, hosts, and daemon snapshot...", false)
+		m.loadProjectsFromStore()
+		cmds := []tea.Cmd{m.fetchSnapshotCmd()}
+		if cmd := m.refreshIssuesForCurrentProjectCmd(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
+
+	case "x":
+		return m, m.cancelOrCleanupSelectedRun()
+
+	case "enter":
+		return m, m.triggerEnter()
+	}
+
+	return m, nil
+}
+
+func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	lay := m.computeLayout()
+	pane := lay.paneAtX(msg.X)
+
+	switch {
+	case msg.Button == tea.MouseButtonWheelUp:
+		return m, m.moveCursor(pane, -1)
+	case msg.Button == tea.MouseButtonWheelDown:
+		return m, m.moveCursor(pane, 1)
+	case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft:
+		if pane == paneMain && msg.Y == lay.mainTabY {
+			for _, tr := range lay.tabs {
+				if msg.X >= tr.startX && msg.X <= tr.endX {
+					m.activePane = paneMain
+					return m, m.selectMainTab(tr.idx)
+				}
+			}
+		}
+
+		wasActive := m.activePane == pane
+		m.activePane = pane
+
+		switch pane {
+		case paneProjects:
+			if msg.Y >= lay.projectsListStartY && msg.Y < lay.projectsListStartY+lay.projectsListRows {
+				idx := m.projectOffset + (msg.Y - lay.projectsListStartY)
+				total := len(m.projects) + 1
+				if idx >= 0 && idx < total {
+					sameRow := wasActive && idx == m.projectCursor
+					m.projectCursor = idx
+					m.clampProjectCursor()
+					if idx == 0 {
+						m.addProjModal = newAddProjectModal(m.runner, m.store)
+						return m, nil
+					}
+					if sameRow {
+						return m, m.triggerEnter()
+					}
+					proj := m.projects[idx-1]
+					if proj.Name != m.selectedProjectName {
+						m.snapshotCurrentIssuesSelection()
+						m.selectedProjectName = proj.Name
+						m.clampAgentCursor()
+						return m, m.refreshIssuesForCurrentProjectCmd()
+					}
+				}
+			}
+		case paneMain:
+			if m.isAgentsTab() {
+				runs := m.visibleRuns()
+				if msg.Y >= lay.agentsListStartY && msg.Y < lay.agentsListStartY+lay.agentsListRows {
+					idx := m.agentOffset + (msg.Y - lay.agentsListStartY)
+					if idx >= 0 && idx < len(runs) {
+						sameRow := wasActive && idx == m.agentCursor
+						m.agentCursor = idx
+						m.clampAgentCursor()
+						if sameRow {
+							return m, m.triggerEnter()
+						}
+					}
+				}
+			} else if msg.Y >= lay.issuesListStartY && msg.Y < lay.issuesListStartY+lay.issuesListRows {
+				idx := m.issueOffset + (msg.Y - lay.issuesListStartY)
+				if idx >= 0 && idx < len(m.issues) {
+					sameRow := wasActive && idx == m.issueCursor
+					m.issueCursor = idx
+					m.clampIssueCursor()
+					m.recordSelectedIssueID()
+					if sameRow {
+						return m, m.triggerEnter()
+					}
+					return m, m.maybeLoadIssueDetailCmd()
+				}
+			}
+		}
+	}
+
+	return m, nil
+}
+
+func (m *Model) moveCursor(pane paneID, delta int) tea.Cmd {
+	switch pane {
+	case paneProjects:
+		total := len(m.projects) + 1
+		if total <= 0 {
+			return nil
+		}
+		m.projectCursor += delta
+		m.clampProjectCursor()
+		return nil
+	case paneMain:
+		if m.isAgentsTab() {
+			runs := m.visibleRuns()
+			if len(runs) == 0 {
+				return nil
+			}
+			m.agentCursor += delta
+			m.clampAgentCursor()
+			return nil
+		}
+		if len(m.issues) == 0 {
+			return nil
+		}
+		prev := m.issueCursor
+		m.issueCursor += delta
+		m.clampIssueCursor()
+		if m.issueCursor != prev {
+			m.recordSelectedIssueID()
+			return m.maybeLoadIssueDetailCmd()
+		}
+		return nil
+	}
+	return nil
+}
+
+func (m *Model) jumpCursor(pane paneID, bottom bool) tea.Cmd {
+	switch pane {
+	case paneProjects:
+		if bottom {
+			m.projectCursor = len(m.projects)
+		} else {
+			m.projectCursor = 0
+		}
+		m.clampProjectCursor()
+		return nil
+	case paneMain:
+		if m.isAgentsTab() {
+			runs := m.visibleRuns()
+			if bottom && len(runs) > 0 {
+				m.agentCursor = len(runs) - 1
+			} else {
+				m.agentCursor = 0
+			}
+			m.clampAgentCursor()
+			return nil
+		}
+		prev := m.issueCursor
+		if bottom && len(m.issues) > 0 {
+			m.issueCursor = len(m.issues) - 1
+		} else {
+			m.issueCursor = 0
+		}
+		m.clampIssueCursor()
+		if m.issueCursor != prev {
+			m.recordSelectedIssueID()
+			return m.maybeLoadIssueDetailCmd()
+		}
+		return nil
+	}
+	return nil
+}
+
+func (m *Model) mainTabCount() int {
+	return 1 + len(m.issueProviders)
+}
+
+func (m *Model) isAgentsTab() bool {
+	return m.mainTabIdx == 0
+}
+
+func (m *Model) activeAgentCount() int {
+	count := 0
+	for _, r := range m.visibleRuns() {
+		if r.Status.IsActive() || r.Status == model.RunQueued {
+			count++
+		}
+	}
+	return count
+}
+
+func (m *Model) agentsTabLabel() string {
+	if c := m.activeAgentCount(); c > 0 {
+		return fmt.Sprintf("[Agents (%d)]", c)
+	}
+	return "[Agents]"
+}
+
+func (m *Model) cycleMainTab(delta int) tea.Cmd {
+	n := m.mainTabCount()
+	if n <= 1 {
+		return nil
+	}
+	next := (m.mainTabIdx + delta) % n
+	if next < 0 {
+		next += n
+	}
+	return m.selectMainTab(next)
+}
+
+func (m *Model) selectMainTab(idx int) tea.Cmd {
+	if idx < 0 || idx >= m.mainTabCount() {
+		return nil
+	}
+	if idx == m.mainTabIdx && (idx == 0 || len(m.issues) > 0) {
+		return nil
+	}
+	m.snapshotCurrentIssuesSelection()
+	m.mainTabIdx = idx
+	if idx == 0 {
+		m.clampAgentCursor()
+		return nil
+	}
+	if _, ok := m.selectedProject(); ok {
+		return m.loadIssuesCmd()
+	}
+	m.issues = nil
+	m.issuesLoading = false
+	m.issuesErr = ""
+	return nil
+}
+
+func (m *Model) refreshIssuesForCurrentProjectCmd() tea.Cmd {
+	proj, ok := m.selectedProject()
+	if !ok {
+		return nil
+	}
+	if !m.isAgentsTab() {
+		return m.loadIssuesCmd()
+	}
+	if len(m.issueProviders) > 0 && m.issueProviders[0].Available() {
+		return m.fetchIssuesAsyncCmd(proj, m.issueProviders[0])
+	}
+	return nil
+}
+
+func (m *Model) openDispatchWizardForIssue(issue model.Issue) tea.Cmd {
+	proj, ok := m.selectedProject()
+	if !ok {
+		m.setToast("Select or add a project first", true)
+		return nil
+	}
+	if m.harnessReg != nil {
+		m.harnesses = m.harnessReg.DetectLocal(context.Background())
+	}
+	m.wizard = newDispatchWizard(m.cfg, proj, issue, m.harnesses, m.hosts, m.harnessReg)
+	return nil
+}
+
+func (m *Model) openSelectedIssueDetail() tea.Cmd {
+	if m.issueCursor < 0 || m.issueCursor >= len(m.issues) {
+		m.setToast("No issue selected", true)
+		return nil
+	}
+	issue := m.issues[m.issueCursor]
+	proj, hasProj := m.selectedProject()
+	prov := m.activeProvider()
+	source := issue.Source
+	if prov != nil {
+		source = prov.Name()
+	}
+	key := issueDetailKey(proj.Name, source, issue.ID)
+	cached := m.issueDetailCache[key]
+	shouldFetch := cached == nil && hasProj && prov != nil && prov.Available()
+	m.closeFocusView()
+	m.activePane = paneMain
+	m.issueDetail = newIssueDetailView(proj.Name, source, key, issue, cached, shouldFetch)
+	if !shouldFetch {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		detail, err := prov.Get(ctx, proj, issue.ID)
+		return issueDetailLoadedMsg{key: key, detail: detail, err: err}
+	}
+}
+
+func (m *Model) triggerEnter() tea.Cmd {
+	switch m.activePane {
+	case paneProjects:
+		if m.projectCursor == 0 {
+			m.addProjModal = newAddProjectModal(m.runner, m.store)
+			return nil
+		}
+		if m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
+			proj := m.projects[m.projectCursor-1]
+			m.snapshotCurrentIssuesSelection()
+			m.selectedProjectName = proj.Name
+			m.activePane = paneMain
+			m.clampAgentCursor()
+			return m.refreshIssuesForCurrentProjectCmd()
+		}
+	case paneMain:
+		if m.isAgentsTab() {
+			runs := m.visibleRuns()
+			if m.agentCursor >= 0 && m.agentCursor < len(runs) {
+				run := runs[m.agentCursor]
+				if run.Status == model.RunFailed || run.Status == model.RunCancelled || strings.TrimSpace(run.RexSessionID) == "" {
+					m.openRunDetail(run, "")
+					return nil
+				}
+				return m.focusRunCmd(run.ID)
+			}
+			return nil
+		}
+		return m.openSelectedIssueDetail()
+	}
+	return nil
+}
+
+func (m *Model) resumeSelectedRun() tea.Cmd {
+	runs := m.visibleRuns()
+	if len(runs) == 0 || m.agentCursor < 0 || m.agentCursor >= len(runs) {
+		m.setToast("No agent run selected", true)
+		return nil
+	}
+	return m.resumeRun(runs[m.agentCursor])
+}
+
+func (m *Model) resumeRun(run model.Run) tea.Cmd {
+	if run.Status == model.RunWorking || run.Status == model.RunProvisioning || run.Status == model.RunQueued {
+		m.setToast(fmt.Sprintf("Run %s is %s - cannot resume active run", run.ID, run.Status), true)
+		return nil
+	}
+	if strings.TrimSpace(run.WorktreePath) == "" {
+		m.setToast(fmt.Sprintf("Run %s has no preserved worktree to resume", run.ID), true)
+		return nil
+	}
+	if m.daemon == nil {
+		m.setToast("Daemon client unavailable", true)
+		return nil
+	}
+	api := m.daemon
+	runID := run.ID
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		updated, err := api.ResumeRun(ctx, runID)
+		return runActionMsg{action: "Resumed", run: updated, err: err}
+	}
+}
+
+func (m *Model) proxySelectedRun() tea.Cmd {
+	runs := m.visibleRuns()
+	if len(runs) == 0 || m.agentCursor < 0 || m.agentCursor >= len(runs) {
+		m.setToast("No agent run selected", true)
+		return nil
+	}
+	run := runs[m.agentCursor]
+	rexHost := strings.TrimSpace(run.RexHost)
+	if rexHost == "" && strings.TrimSpace(run.AssignedHost) != "" && !strings.EqualFold(run.AssignedHost, "local") && m.hostsMgr != nil {
+		_, rexHost = m.hostsMgr.ResolveTarget(run.AssignedHost)
+	}
+	boardURL := readBoardURL(run.ArtifactDir)
+	if rexHost == "" {
+		if boardURL != "" && m.rexClient != nil {
+			rc := m.rexClient
+			runID := run.ID
+			return func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+				defer cancel()
+				out, err := rc.ForwardOpen(ctx, "", boardURL, false)
+				return runProxiedMsg{runID: runID, host: "local", output: out, err: err}
+			}
+		}
+		m.setToast(fmt.Sprintf("Run %s is local (no remote Rex host to proxy)", run.ID), true)
+		return nil
+	}
+	target := strings.TrimSpace(run.RexBlockID)
+	if target == "" {
+		target = boardURL
+	}
+	if target == "" {
+		m.setToast(fmt.Sprintf("Remote run %s has no Rex block or board URL to proxy", run.ID), true)
+		return nil
+	}
+	if m.rexClient == nil {
+		m.setToast("Rex client unavailable", true)
+		return nil
+	}
+	rc := m.rexClient
+	runID := run.ID
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		out, err := rc.ForwardOpen(ctx, rexHost, target, false)
+		return runProxiedMsg{runID: runID, host: rexHost, output: out, err: err}
+	}
+}
+
+func readBoardURL(artifactDir string) string {
+	dir := strings.TrimSpace(artifactDir)
+	if dir == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "board-url.txt"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func (m *Model) cancelOrCleanupSelectedRun() tea.Cmd {
+	runs := m.visibleRuns()
+	if len(runs) == 0 || m.agentCursor < 0 || m.agentCursor >= len(runs) {
+		m.setToast("No agent run selected", true)
+		return nil
+	}
+	return m.cancelOrCleanupRun(runs[m.agentCursor])
+}
+
+func (m *Model) cancelOrCleanupRun(run model.Run) tea.Cmd {
+	if m.daemon == nil {
+		m.setToast("Daemon client unavailable", true)
+		return nil
+	}
+	api := m.daemon
+	if run.Status.IsTerminal() {
+		return func() tea.Msg {
+			updated, err := api.CleanupRun(context.Background(), run.ID)
+			return runActionMsg{action: "Cleaned up", run: updated, err: err}
+		}
+	}
+	return func() tea.Msg {
+		updated, err := api.CancelRun(context.Background(), run.ID)
+		return runActionMsg{action: "Cancelled", run: updated, err: err}
+	}
+}
+
+func (m *Model) fetchSnapshotCmd() tea.Cmd {
+	if m.daemon == nil {
+		return nil
+	}
+	api := m.daemon
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		snap, err := api.Snapshot(ctx)
+		return snapshotLoadedMsg{snapshot: snap, err: err}
+	}
+}
+
+func (m *Model) connectSubCmd() tea.Cmd {
+	if m.daemon == nil {
+		return nil
+	}
+	api := m.daemon
+	return func() tea.Msg {
+		ctx, cancel := context.WithCancel(context.Background())
+		ch, err := api.Subscribe(ctx)
+		if err != nil {
+			cancel()
+			return subConnectedMsg{err: err}
+		}
+		return subConnectedMsg{ch: ch, cancel: cancel}
+	}
+}
+
+func waitSubEventCmd(ch <-chan ipc.Event) tea.Cmd {
+	return func() tea.Msg {
+		ev, ok := <-ch
+		if !ok {
+			return subEventMsg{closed: true}
+		}
+		return subEventMsg{ev: ev}
+	}
+}
+
+func (m *Model) scheduleReconnectCmd() tea.Cmd {
+	return tea.Tick(3*time.Second, func(time.Time) tea.Msg {
+		return subReconnectMsg{}
+	})
+}
+
+func (m *Model) snapshotCurrentIssuesSelection() {
+	key, ok := m.currentIssuesKey()
+	if !ok {
+		return
+	}
+	if len(m.issues) > 0 {
+		if _, exists := m.issuesCache[key]; !exists {
+			m.issuesCache[key] = cloneIssues(m.issues)
+		}
+		if m.issueCursor >= 0 && m.issueCursor < len(m.issues) {
+			m.selectedIssueByKey[key] = m.issues[m.issueCursor].ID
+		}
+	}
+}
+
+func (m *Model) recordSelectedIssueID() {
+	key, ok := m.currentIssuesKey()
+	if !ok {
+		return
+	}
+	if m.issueCursor >= 0 && m.issueCursor < len(m.issues) {
+		m.selectedIssueByKey[key] = m.issues[m.issueCursor].ID
+	}
+}
+
+func (m *Model) currentIssuesKey() (string, bool) {
+	proj, ok := m.selectedProject()
+	prov := m.activeProvider()
+	if !ok || prov == nil {
+		return "", false
+	}
+	return issuesCacheKey(proj.Name, prov.Name()), true
+}
+
+func (m *Model) restoreIssueCursorByID(issueID string) {
+	if issueID != "" {
+		for i, it := range m.issues {
+			if it.ID == issueID {
+				m.issueCursor = i
+				m.clampIssueCursor()
+				return
+			}
+		}
+	}
+	m.clampIssueCursor()
+}
+
+func (m *Model) loadIssuesCmd() tea.Cmd {
+	proj, ok := m.selectedProject()
+	prov := m.activeProvider()
+	if !ok || prov == nil {
+		m.issuesLoading = false
+		return nil
+	}
+	if !prov.Available() {
+		m.issuesLoading = false
+		m.issues = nil
+		m.issuesErr = ""
+		m.issueCursor = 0
+		m.issueOffset = 0
+		return nil
+	}
+
+	key := issuesCacheKey(proj.Name, prov.Name())
+	if cached, exists := m.issuesCache[key]; exists {
+		m.issues = cloneIssues(cached)
+		m.issuesErr = ""
+		m.restoreIssueCursorByID(m.selectedIssueByKey[key])
+		m.issuesLoading = true
+		fetchCmd := m.fetchIssuesAsyncCmd(proj, prov)
+		detailCmd := m.maybeLoadIssueDetailCmd()
+		if detailCmd != nil {
+			return tea.Batch(fetchCmd, detailCmd)
+		}
+		return fetchCmd
+	}
+
+	m.issues = nil
+	m.issueCursor = 0
+	m.issueOffset = 0
+	m.issuesErr = ""
+	m.issuesLoading = true
+	return m.fetchIssuesAsyncCmd(proj, prov)
+}
+
+func (m *Model) fetchIssuesAsyncCmd(proj model.Project, prov issues.Provider) tea.Cmd {
+	srcName := prov.Name()
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		items, err := prov.List(ctx, proj, "open", 50)
+		return issuesLoadedMsg{
+			project: proj.Name,
+			source:  srcName,
+			items:   items,
+			err:     err,
+		}
+	}
+}
+
+func (m *Model) maybeLoadIssueDetailCmd() tea.Cmd {
+	proj, ok := m.selectedProject()
+	prov := m.activeProvider()
+	if !ok || prov == nil || !prov.Available() {
+		return nil
+	}
+	if m.issueCursor < 0 || m.issueCursor >= len(m.issues) {
+		return nil
+	}
+	issue := m.issues[m.issueCursor]
+	key := issueDetailKey(proj.Name, prov.Name(), issue.ID)
+	if _, exists := m.issueDetailCache[key]; exists {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		detail, err := prov.Get(ctx, proj, issue.ID)
+		return issueDetailLoadedMsg{key: key, detail: detail, err: err}
+	}
+}
+
+func (m *Model) startRunCmd(req model.DispatchRequest) tea.Cmd {
+	cliCmd := formatDispatchCLI(req)
+	m.toastCLI = cliCmd
+	if m.daemon == nil {
+		m.toastText = "Daemon unavailable - start dispatch daemon to run"
+		m.toastErr = true
+		return nil
+	}
+	api := m.daemon
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		run, err := api.StartRun(ctx, req)
+		return runStartedMsg{req: req, run: run, err: err}
+	}
+}
+
+func (m *Model) focusRunCmd(runID string) tea.Cmd {
+	if m.daemon == nil {
+		m.setToast("Daemon unavailable - cannot focus Rex tab", true)
+		if run, ok := m.findRunByID(runID); ok {
+			m.openRunDetail(run, "Daemon unavailable - cannot focus Rex tab")
+		}
+		return nil
+	}
+	api := m.daemon
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		err := api.FocusRun(ctx, runID)
+		return runFocusedMsg{runID: runID, err: err}
+	}
+}
+
+func (m *Model) findRunByID(runID string) (model.Run, bool) {
+	for _, r := range m.runs {
+		if r.ID == runID {
+			return r, true
+		}
+	}
+	return model.Run{}, false
+}
+
+func (m *Model) applySnapshot(snap *ipc.StateSnapshot) {
+	if snap == nil {
+		return
+	}
+	m.daemonOnline = true
+	m.daemonStatus = snap.Daemon
+	m.resourceErr = snap.ResourceErr
+	if len(snap.Hosts) > 0 {
+		m.hosts = snap.Hosts
+	}
+	m.runs = snap.Runs
+	m.clampAgentCursor()
+}
+
+func (m *Model) upsertRun(run model.Run) {
+	if run.ID == "" {
+		return
+	}
+	for i := range m.runs {
+		if m.runs[i].ID == run.ID {
+			m.runs[i] = run
+			return
+		}
+	}
+	m.runs = append([]model.Run{run}, m.runs...)
+	m.clampAgentCursor()
+}
+
+func (m *Model) selectedProject() (model.Project, bool) {
+	for _, p := range m.projects {
+		if p.Name == m.selectedProjectName {
+			return p, true
+		}
+	}
+	if len(m.projects) > 0 {
+		return m.projects[0], true
+	}
+	return model.Project{}, false
+}
+
+func (m *Model) selectProjectByName(name string) {
+	m.selectedProjectName = name
+	for i, p := range m.projects {
+		if p.Name == name {
+			m.projectCursor = i + 1
+			break
+		}
+	}
+	m.clampProjectCursor()
+}
+
+func (m *Model) activeProvider() issues.Provider {
+	if m.mainTabIdx <= 0 || len(m.issueProviders) == 0 {
+		return nil
+	}
+	idx := m.mainTabIdx - 1
+	if idx < 0 || idx >= len(m.issueProviders) {
+		return nil
+	}
+	return m.issueProviders[idx]
+}
+
+func (m *Model) visibleRuns() []model.Run {
+	if !m.filterAgentsByProject {
+		return m.runs
+	}
+	proj, ok := m.selectedProject()
+	if !ok {
+		return m.runs
+	}
+	out := make([]model.Run, 0, len(m.runs))
+	for _, r := range m.runs {
+		if r.Project == proj.Name {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (m *Model) setToast(text string, isErr bool) {
+	m.toastText = text
+	m.toastErr = isErr
+	m.toastCLI = ""
+}
+
+func (m *Model) clampAllOffsets() {
+	m.clampProjectCursor()
+	m.clampAgentCursor()
+	m.clampIssueCursor()
+}
+
+func (m *Model) clampProjectCursor() {
+	total := len(m.projects) + 1
+	if m.projectCursor < 0 {
+		m.projectCursor = 0
+	}
+	if m.projectCursor >= total {
+		m.projectCursor = total - 1
+	}
+	rows := m.computeLayout().projectsListRows
+	m.projectOffset = adjustOffset(m.projectCursor, m.projectOffset, rows, total)
+}
+
+func (m *Model) clampAgentCursor() {
+	total := len(m.visibleRuns())
+	if total == 0 {
+		m.agentCursor = 0
+		m.agentOffset = 0
+		return
+	}
+	if m.agentCursor < 0 {
+		m.agentCursor = 0
+	}
+	if m.agentCursor >= total {
+		m.agentCursor = total - 1
+	}
+	rows := m.computeLayout().agentsListRows
+	m.agentOffset = adjustOffset(m.agentCursor, m.agentOffset, rows, total)
+}
+
+func (m *Model) clampIssueCursor() {
+	total := len(m.issues)
+	if total == 0 {
+		m.issueCursor = 0
+		m.issueOffset = 0
+		return
+	}
+	if m.issueCursor < 0 {
+		m.issueCursor = 0
+	}
+	if m.issueCursor >= total {
+		m.issueCursor = total - 1
+	}
+	rows := m.computeLayout().issuesListRows
+	m.issueOffset = adjustOffset(m.issueCursor, m.issueOffset, rows, total)
+}
+
+func adjustOffset(cursor, offset, visible, total int) int {
+	if visible <= 0 || total <= visible {
+		return 0
+	}
+	if cursor < offset {
+		offset = cursor
+	}
+	if cursor >= offset+visible {
+		offset = cursor - visible + 1
+	}
+	maxOff := total - visible
+	if offset > maxOff {
+		offset = maxOff
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return offset
+}
+
+func (m *Model) computeLayout() layoutMetrics {
+	w := m.width
+	if w < 60 {
+		w = 120
+	}
+	h := m.height
+	if h < 14 {
+		h = 36
+	}
+
+	usableW := w - 1
+	leftOuterW := usableW * 24 / 100
+	if leftOuterW < 22 {
+		leftOuterW = 22
+	}
+	if leftOuterW > 34 {
+		leftOuterW = 34
+	}
+	if usableW-leftOuterW < 30 {
+		leftOuterW = maxInt(16, usableW-30)
+	}
+	mainOuterW := usableW - leftOuterW
+
+	paneTopY := 0
+	bodyH := h - 1
+	if bodyH < 10 {
+		bodyH = 10
+	}
+	paneOuterH := bodyH
+	paneInnerH := bodyH
+
+	projectsListRows := maxInt(1, paneInnerH-2)
+
+	hostRows := len(m.hosts)
+	if hostRows < 2 {
+		hostRows = 2
+	}
+	maxHostRows := maxInt(2, paneInnerH/3)
+	if hostRows > maxHostRows {
+		hostRows = maxHostRows
+	}
+	hostSectionRows := hostRows + 2
+	agentsListRows := maxInt(2, paneInnerH-2-hostSectionRows)
+
+	previewRows := maxInt(5, paneInnerH/3)
+	issuesListRows := maxInt(2, paneInnerH-2-previewRows)
+
+	mainX := leftOuterW + 1
+	mainContentX := mainX + 1
+	tabs := make([]tabRect, 0, m.mainTabCount())
+	curX := mainContentX
+
+	agentsLbl := m.agentsTabLabel()
+	agentsTabW := lipgloss.Width(agentsLbl) + 2
+	tabs = append(tabs, tabRect{
+		idx:    0,
+		startX: curX,
+		endX:   curX + agentsTabW - 1,
+	})
+	curX += agentsTabW + 1
+
+	for i, prov := range m.issueProviders {
+		lbl := "[" + providerDisplayName(prov.Name()) + "]"
+		tabW := lipgloss.Width(lbl) + 2
+		tabs = append(tabs, tabRect{
+			idx:    i + 1,
+			startX: curX,
+			endX:   curX + tabW - 1,
+		})
+		curX += tabW + 1
+	}
+
+	return layoutMetrics{
+		width:              w,
+		height:             h,
+		paneTopY:           paneTopY,
+		paneOuterH:         paneOuterH,
+		paneInnerH:         paneInnerH,
+		leftX:              0,
+		leftOuterW:         leftOuterW,
+		leftInnerW:         maxInt(1, leftOuterW-2),
+		mainX:              mainX,
+		mainOuterW:         mainOuterW,
+		mainInnerW:         maxInt(1, mainOuterW-2),
+		projectsListStartY: paneTopY + 2,
+		projectsListRows:   projectsListRows,
+		mainTabY:           paneTopY,
+		agentsListStartY:   paneTopY + 2,
+		agentsListRows:     agentsListRows,
+		hostSectionRows:    hostSectionRows,
+		issuesListStartY:   paneTopY + 2,
+		issuesListRows:     issuesListRows,
+		previewRows:        previewRows,
+		tabs:               tabs,
+	}
+}
+
+func (l layoutMetrics) paneAtX(x int) paneID {
+	if x < l.mainX {
+		return paneProjects
+	}
+	return paneMain
+}
+
+func (m *Model) View() string {
+	lay := m.computeLayout()
+
+	if m.onboardingModal != nil {
+		modal := m.onboardingModal.view(m.styles, lay.width, m.spinner.View())
+		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, modal)
+	}
+	if m.wizard != nil {
+		return m.wizard.view(m.styles, lay.width, lay.height, m.spinner.View())
+	}
+	if m.addProjModal != nil {
+		modal := m.addProjModal.view(m.styles, lay.width)
+		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, modal)
+	}
+	if m.settingsModal != nil {
+		modal := m.settingsModal.view(m.styles, lay.width, m.spinner.View())
+		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, modal)
+	}
+	if m.addHostModal != nil {
+		modal := m.addHostModal.view(m.styles, lay.width)
+		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, modal)
+	}
+	if m.showHelp {
+		modal := renderHelpOverlay(m.styles, lay.width)
+		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, modal)
+	}
+
+	leftPane := m.renderProjectsPane(lay)
+	mainPane := m.renderMainPane(lay)
+	sep := m.renderColumnSeparator(lay.paneOuterH)
+	body := lipgloss.JoinHorizontal(lipgloss.Top, leftPane, sep, mainPane)
+	footer := m.renderFooter(lay.width)
+
+	return lipgloss.JoinVertical(lipgloss.Left, body, footer)
+}
+
+func (m *Model) renderColumnSeparator(height int) string {
+	lines := make([]string, height)
+	bar := m.styles.dividerMuted.Render("│")
+	for i := 0; i < height; i++ {
+		lines[i] = bar
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) renderProjectsPane(lay layoutMetrics) string {
+	focused := m.activePane == paneProjects
+	titleStyle := m.styles.paneTitleInact
+	divStyle := m.styles.dividerMuted
+	if focused {
+		titleStyle = m.styles.paneTitleAct
+		divStyle = m.styles.dividerActive
+	}
+
+	activeCounts := make(map[string]int)
+	for _, r := range m.runs {
+		if r.Status.IsActive() || r.Status == model.RunQueued {
+			activeCounts[r.Project]++
+		}
+	}
+
+	lines := make([]string, 0, lay.paneInnerH)
+	lines = append(lines, titleStyle.MaxWidth(lay.leftInnerW).MaxHeight(1).Render(truncateText("PROJECTS", lay.leftInnerW)))
+	lines = append(lines, divStyle.Render(strings.Repeat("─", lay.leftInnerW)))
+
+	total := len(m.projects) + 1
+	end := minInt(total, m.projectOffset+lay.projectsListRows)
+	for i := m.projectOffset; i < end; i++ {
+		if i == 0 {
+			label := truncateText("[+ Add Project]", lay.leftInnerW-2)
+			if focused && i == m.projectCursor {
+				lines = append(lines, m.styles.rowAddSelected.Width(lay.leftInnerW).MaxWidth(lay.leftInnerW).MaxHeight(1).Render("▸ "+label))
+			} else {
+				lines = append(lines, m.styles.rowAdd.MaxWidth(lay.leftInnerW).MaxHeight(1).Render("  "+label))
+			}
+			continue
+		}
+		p := m.projects[i-1]
+		marker := "  "
+		if p.Name == m.selectedProjectName {
+			marker = "• "
+		}
+		label := p.Name
+		if c := activeCounts[p.Name]; c > 0 {
+			label = fmt.Sprintf("%s (%d)", label, c)
+		}
+		text := truncateText(marker+label, lay.leftInnerW)
+		if focused && i == m.projectCursor {
+			lines = append(lines, m.styles.rowSelected.Width(lay.leftInnerW).MaxWidth(lay.leftInnerW).MaxHeight(1).Render(text))
+		} else {
+			lines = append(lines, m.styles.rowNormal.MaxWidth(lay.leftInnerW).MaxHeight(1).Render(text))
+		}
+	}
+
+	for len(lines) < lay.paneInnerH {
+		lines = append(lines, "")
+	}
+	content := strings.Join(lines[:lay.paneInnerH], "\n")
+	return lipgloss.NewStyle().Padding(0, 1).Width(lay.leftOuterW).MaxWidth(lay.leftOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
+}
+
+func (m *Model) renderMainPane(lay layoutMetrics) string {
+	focused := m.activePane == paneMain
+	divStyle := m.styles.dividerMuted
+	if focused {
+		divStyle = m.styles.dividerActive
+	}
+
+	_, hasProj := m.selectedProject()
+	prov := m.activeProvider()
+
+	tabParts := make([]string, 0, m.mainTabCount()+1)
+	agentsLbl := m.agentsTabLabel()
+	if m.mainTabIdx == 0 {
+		tabParts = append(tabParts, m.styles.tabActive.Render(agentsLbl))
+	} else {
+		tabParts = append(tabParts, m.styles.tabInactive.Render(agentsLbl))
+	}
+	for i, p := range m.issueProviders {
+		lbl := "[" + providerDisplayName(p.Name()) + "]"
+		if m.mainTabIdx == i+1 {
+			tabParts = append(tabParts, m.styles.tabActive.Render(lbl))
+		} else {
+			tabParts = append(tabParts, m.styles.tabInactive.Render(lbl))
+		}
+	}
+
+	tabLine := strings.Join(tabParts, " ")
+	if m.isAgentsTab() {
+		filterLabel := "all"
+		if m.filterAgentsByProject {
+			if p, ok := m.selectedProject(); ok {
+				filterLabel = p.Name
+			} else {
+				filterLabel = "project"
+			}
+		}
+		tabLine += " " + m.styles.syncTag.Render("· "+filterLabel)
+	} else if m.issuesLoading && len(m.issues) > 0 && hasProj && prov != nil && prov.Available() {
+		tabLine += " " + m.styles.syncTag.Render("· syncing")
+	}
+
+	if crumb := m.focusViewCrumb(); crumb != "" {
+		tabLine = strings.Join(tabParts, " ") + " " + m.styles.syncTag.Render("›") + " " + m.styles.paneTitleAct.Render(crumb)
+	}
+
+	lines := make([]string, 0, lay.paneInnerH)
+	lines = append(lines, lipgloss.NewStyle().MaxWidth(lay.mainInnerW).MaxHeight(1).Render(tabLine))
+	lines = append(lines, divStyle.Render(strings.Repeat("─", lay.mainInnerW)))
+
+	if view := m.renderFocusView(lay.mainInnerW, lay.paneInnerH-len(lines)); view != nil {
+		lines = append(lines, view...)
+	} else if m.isAgentsTab() {
+		runs := m.visibleRuns()
+		if len(runs) == 0 {
+			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText("No agent runs yet. Switch to an issue tab and press d to dispatch.", lay.mainInnerW)))
+		} else {
+			end := minInt(len(runs), m.agentOffset+lay.agentsListRows)
+			for i := m.agentOffset; i < end; i++ {
+				isCursor := i == m.agentCursor
+				lines = append(lines, m.renderAgentRow(runs[i], lay.mainInnerW, focused && isCursor, !focused && isCursor))
+			}
+		}
+		for len(lines) < 2+lay.agentsListRows {
+			lines = append(lines, "")
+		}
+
+		lines = append(lines, m.styles.dividerMuted.Render(strings.Repeat("─", lay.mainInnerW)))
+		lines = append(lines, m.styles.sectionLabel.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText("HOST HEADROOM", lay.mainInnerW)))
+
+		hostLinesBudget := lay.paneInnerH - len(lines)
+		if len(m.hosts) == 0 {
+			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render("No hosts discovered"))
+		} else {
+			limit := minInt(len(m.hosts), maxInt(0, hostLinesBudget))
+			for i := 0; i < limit; i++ {
+				lines = append(lines, m.renderHostRow(m.hosts[i], lay.mainInnerW))
+			}
+		}
+	} else {
+		switch {
+		case !hasProj:
+			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText("Add a project (press a) to browse issues.", lay.mainInnerW)))
+		case prov != nil && !prov.Available():
+			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(prov.StatusNote(), lay.mainInnerW)))
+		case m.issuesLoading && len(m.issues) == 0:
+			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(m.spinner.View()+" Loading issues..."))
+		case m.issuesErr != "" && len(m.issues) == 0:
+			lines = append(lines, m.styles.modalErr.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.issuesErr, lay.mainInnerW)))
+		case len(m.issues) == 0:
+			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render("No open issues found."))
+		default:
+			end := minInt(len(m.issues), m.issueOffset+lay.issuesListRows)
+			for i := m.issueOffset; i < end; i++ {
+				isCursor := i == m.issueCursor
+				lines = append(lines, m.renderIssueRow(m.issues[i], lay.mainInnerW, focused && isCursor, !focused && isCursor))
+			}
+		}
+
+		for len(lines) < 2+lay.issuesListRows {
+			lines = append(lines, "")
+		}
+
+		lines = append(lines, m.styles.dividerMuted.Render(strings.Repeat("─", lay.mainInnerW)))
+		previewLines := m.renderIssuePreview(lay.mainInnerW, lay.paneInnerH-len(lines))
+		lines = append(lines, previewLines...)
+	}
+
+	for len(lines) < lay.paneInnerH {
+		lines = append(lines, "")
+	}
+	content := strings.Join(lines[:lay.paneInnerH], "\n")
+	return lipgloss.NewStyle().Padding(0, 1).Width(lay.mainOuterW).MaxWidth(lay.mainOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
+}
+
+func (m *Model) focusViewCrumb() string {
+	switch {
+	case m.runDetail != nil:
+		return "Run " + formatIssueBadge(m.runDetail.run.Source, m.runDetail.run.IssueID)
+	case m.issueDetail != nil:
+		return "Issue #" + strings.TrimPrefix(strings.TrimSpace(m.issueDetail.issue.ID), "#")
+	case m.projectInfo != nil:
+		return "Project " + m.projectInfo.project.Name
+	}
+	return ""
+}
+
+func (m *Model) renderFocusView(width, height int) []string {
+	switch {
+	case m.runDetail != nil:
+		return m.runDetail.render(m.styles, width, height, m.spinner.View())
+	case m.issueDetail != nil:
+		return m.issueDetail.render(m.styles, width, height, m.spinner.View())
+	case m.projectInfo != nil:
+		return m.projectInfo.render(m.styles, width, height)
+	}
+	return nil
+}
+
+func (m *Model) renderAgentRow(run model.Run, width int, highlighted bool, cursorMark bool) string {
+	statusBadge := renderRunStatusBadge(run, m.spinner.View(), m.styles)
+	issueBadge := formatIssueBadge(run.Source, run.IssueID)
+
+	hm := run.Harness
+	if run.Model != "" {
+		hm += "/" + run.Model
+	}
+
+	loc := run.AssignedHost
+	if run.Status == model.RunQueued {
+		loc = "queue"
+	} else if loc == "" {
+		loc = run.RequestedHost
+	}
+
+	msg := strings.TrimSpace(run.StatusMsg)
+	if run.Status == model.RunFailed && strings.TrimSpace(run.ErrorMsg) != "" {
+		msg = strings.TrimSpace(run.ErrorMsg)
+	}
+	if msg == "" {
+		msg = string(run.Status)
+	}
+
+	rest := fmt.Sprintf("%s %s %s %s", issueBadge, hm, loc, msg)
+	badgeW := lipgloss.Width(statusBadge)
+	restW := maxInt(1, width-badgeW-1)
+	trimmedRest := truncateText(rest, restW)
+
+	if highlighted {
+		return statusBadge + " " + m.styles.rowSelected.Width(restW).MaxWidth(restW).MaxHeight(1).Render(trimmedRest)
+	}
+	if cursorMark && restW > 2 {
+		return statusBadge + " " + m.styles.rowMuted.Render("› ") + m.styles.rowNormal.MaxWidth(restW-2).MaxHeight(1).Render(truncateText(rest, restW-2))
+	}
+	return statusBadge + " " + m.styles.rowNormal.MaxWidth(restW).MaxHeight(1).Render(trimmedRest)
+}
+
+func (m *Model) renderHostRow(h model.HostMetrics, width int) string {
+	alias := h.Alias
+	if alias == "" {
+		alias = h.Host
+	}
+	verdict := h.Verdict
+	if verdict == "" {
+		verdict = "unknown"
+	}
+	vRendered := verdictStyle(verdict, m.styles).Render(fmt.Sprintf("%-9s", truncateText(verdict, 9)))
+	metrics := fmt.Sprintf("%-12s ", truncateText(alias, 12))
+	stats := fmt.Sprintf(" CPU %2.0f%% MEM %2.0f%% %dr", h.CPUPct, h.MemPct, h.ActiveRuns)
+	if strings.EqualFold(verdict, "unknown") && h.CPUPct == 0 && h.MemPct == 0 {
+		stats = fmt.Sprintf(" %dr", h.ActiveRuns)
+	}
+	line := truncateText(metrics, 13) + vRendered + m.styles.rowMuted.Render(truncateText(stats, maxInt(0, width-23)))
+	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(line)
+}
+
+func (m *Model) renderIssueRow(issue model.Issue, width int, highlighted bool, cursorMark bool) string {
+	idPart := "#" + strings.TrimPrefix(issue.ID, "#")
+	meta := ""
+	switch {
+	case issue.Author != "" && issue.Created != "":
+		meta = fmt.Sprintf("  @%s · %s", issue.Author, issue.Created)
+	case issue.Author != "":
+		meta = "  @" + issue.Author
+	case issue.Created != "":
+		meta = "  " + issue.Created
+	}
+
+	prefix := ""
+	prefixW := 0
+	if cursorMark {
+		prefix = "› "
+		prefixW = 2
+	}
+
+	metaW := lipgloss.Width(meta)
+	if metaW > width/3 {
+		meta = truncateText(meta, width/3)
+		metaW = lipgloss.Width(meta)
+	}
+	titleBudget := maxInt(6, width-prefixW-lipgloss.Width(idPart)-2-metaW)
+	title := truncateText(issue.Title, titleBudget)
+	rowText := fmt.Sprintf("%s  %s%s", idPart, title, meta)
+	rowText = truncateText(rowText, width)
+
+	if highlighted {
+		return m.styles.rowSelected.Width(width).MaxWidth(width).MaxHeight(1).Render(rowText)
+	}
+	if cursorMark {
+		return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(m.styles.rowMuted.Render(prefix) + m.styles.badgeIssue.Render(idPart) + "  " + m.styles.rowNormal.Render(title) + m.styles.rowMuted.Render(meta))
+	}
+	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(m.styles.badgeIssue.Render(idPart) + "  " + m.styles.rowNormal.Render(title) + m.styles.rowMuted.Render(meta))
+}
+
+func (m *Model) renderIssuePreview(width int, maxLines int) []string {
+	if maxLines <= 0 {
+		return nil
+	}
+	prov := m.activeProvider()
+	if prov != nil && !prov.Available() {
+		out := []string{
+			m.styles.sectionLabel.MaxWidth(width).MaxHeight(1).Render(providerDisplayName(prov.Name()) + " Status"),
+			m.styles.previewMeta.MaxWidth(width).MaxHeight(1).Render(truncateText(prov.StatusNote(), width)),
+		}
+		return out[:minInt(len(out), maxLines)]
+	}
+	if len(m.issues) == 0 || m.issueCursor < 0 || m.issueCursor >= len(m.issues) {
+		return []string{m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText("Select an issue to preview, press Enter to expand, or d to dispatch.", width))}
+	}
+	issue := m.issues[m.issueCursor]
+	proj, _ := m.selectedProject()
+	provName := issue.Source
+	if prov != nil {
+		provName = prov.Name()
+	}
+	detail := m.issueDetailCache[issueDetailKey(proj.Name, provName, issue.ID)]
+
+	out := make([]string, 0, maxLines)
+	out = append(out, m.styles.previewTitle.MaxWidth(width).MaxHeight(1).Render(truncateText(fmt.Sprintf("#%s %s", issue.ID, issue.Title), width)))
+
+	metaParts := make([]string, 0, 4)
+	if issue.State != "" {
+		metaParts = append(metaParts, "state:"+issue.State)
+	}
+	if issue.Author != "" {
+		metaParts = append(metaParts, "@"+issue.Author)
+	}
+	if issue.Created != "" {
+		metaParts = append(metaParts, issue.Created)
+	}
+	labels := issue.Labels
+	if detail != nil && len(detail.Labels) > 0 {
+		labels = detail.Labels
+	}
+	if len(labels) > 0 {
+		metaParts = append(metaParts, "["+strings.Join(labels, ", ")+"]")
+	}
+	if len(metaParts) > 0 && len(out) < maxLines {
+		out = append(out, m.styles.previewMeta.MaxWidth(width).MaxHeight(1).Render(truncateText(strings.Join(metaParts, " · "), width)))
+	}
+
+	if detail != nil && strings.TrimSpace(detail.Body) != "" {
+		bodyLines := strings.Split(strings.ReplaceAll(detail.Body, "\r\n", "\n"), "\n")
+		for _, bl := range bodyLines {
+			if len(out) >= maxLines {
+				break
+			}
+			trimmed := strings.TrimSpace(bl)
+			if trimmed == "" {
+				continue
+			}
+			out = append(out, m.styles.previewBody.MaxWidth(width).MaxHeight(1).Render(truncateText(trimmed, width)))
+		}
+	} else if issue.URL != "" && len(out) < maxLines {
+		out = append(out, m.styles.previewMeta.MaxWidth(width).MaxHeight(1).Render(truncateText(issue.URL, width)))
+	}
+
+	return out[:minInt(len(out), maxLines)]
+}
+
+func (m *Model) renderFooter(width int) string {
+	avail := maxInt(16, width-2)
+	var line string
+	switch {
+	case m.toastText != "" && m.toastCLI != "":
+		if m.toastErr {
+			msg := m.toastText + "  |  CLI: " + m.toastCLI
+			line = " " + m.styles.toastErr.Render(truncateText(msg, avail))
+		} else {
+			prefix := truncateText(m.toastText, avail/2)
+			cliBudget := maxInt(10, avail-lipgloss.Width(prefix)-3)
+			line = " " + m.styles.toastInfo.Render(prefix) + " · " + m.styles.toastCLI.Render(truncateText(m.toastCLI, cliBudget))
+		}
+	case m.toastText != "":
+		if m.toastErr {
+			line = " " + m.styles.toastErr.Render(truncateText(m.toastText, avail))
+		} else {
+			line = " " + m.styles.toastInfo.Render(truncateText(m.toastText, avail))
+		}
+	case m.toastCLI != "":
+		line = " " + m.styles.toastCLI.Render(truncateText("CLI: "+m.toastCLI, avail))
+	case m.hasFocusView():
+		keys := "Mouse released: drag to select text · j/k scroll · Esc back · h/l pane · q/e tabs · ? help · Q quit"
+		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
+	default:
+		keys := "h/l pane · j/k move · q/e tabs · Enter open · d dispatch · i info · a project · H host · s settings · R resume · p proxy · x cancel/clean · f filter · r refresh · ? help · Q quit"
+		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
+	}
+	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(line)
+}
+
+func issuesCacheKey(project, source string) string {
+	return project + "|" + strings.ToLower(strings.TrimSpace(source))
+}
+
+func issueDetailKey(project, source, id string) string {
+	return project + ":" + strings.ToLower(source) + ":" + id
+}
+
+func cloneIssues(src []model.Issue) []model.Issue {
+	if src == nil {
+		return nil
+	}
+	out := make([]model.Issue, len(src))
+	copy(out, src)
+	return out
+}
+
+func appendHostConfigIfMissing(hostsList []model.HostMetrics, hc config.HostConfig) []model.HostMetrics {
+	for i := range hostsList {
+		if strings.EqualFold(hostsList[i].Alias, hc.Alias) {
+			hostsList[i].Host = hc.ResourceHost
+			hostsList[i].RexHost = hc.RexHost
+			return hostsList
+		}
+	}
+	return append(hostsList, model.HostMetrics{
+		Host:    hc.ResourceHost,
+		Alias:   hc.Alias,
+		Verdict: "unknown",
+		RexHost: hc.RexHost,
+		Reason:  "configured (" + hc.Transport + ")",
+	})
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}

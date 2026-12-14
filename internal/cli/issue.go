@@ -1,0 +1,298 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/Kareeme246/dispatch/internal/axi"
+	"github.com/Kareeme246/dispatch/internal/issues"
+	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/store"
+	"github.com/spf13/cobra"
+)
+
+func (a *app) newIssueCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     "issue",
+		Short:   "Browse GitHub and Linear issues",
+		Example: "dispatch issue ls --project app\ndispatch issue view 42 --project app",
+		Args:    groupArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			a.renderHelp(cmd)
+			return nil
+		},
+	}
+
+	var (
+		lsProject string
+		lsSource  string
+		lsState   string
+		lsLimit   int
+		lsFields  string
+	)
+	lsCmd := &cobra.Command{
+		Use:     "ls",
+		Short:   "List issues for a registered project",
+		Example: "dispatch issue ls --project app\ndispatch issue ls --project app --source all --state open --limit 20\ndispatch issue ls --project app --fields id,title,state",
+		Args:    exactArgs(0, "dispatch issue ls accepts no positional arguments", "Run 'dispatch issue ls --project <name>'"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.initRuntime(); err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			lsProject = strings.TrimSpace(lsProject)
+			if lsProject == "" {
+				return usageError("missing required flag --project",
+					"Run 'dispatch project ls' to list registered projects",
+					"Run 'dispatch issue ls --project <name>' to list issues",
+				)
+			}
+			proj, err := a.store.GetProject(lsProject)
+			if err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					return runtimeError(fmt.Errorf("project %q not found", lsProject),
+						"Run 'dispatch project ls' to view registered projects",
+						"Run 'dispatch project add /path/to/repo' to register a project",
+					)
+				}
+				return runtimeError(err, "Run 'dispatch project ls' to view registered projects")
+			}
+
+			source := strings.ToLower(strings.TrimSpace(lsSource))
+			switch source {
+			case "", "github", "linear", "all":
+				if source == "" {
+					source = "github"
+				}
+			default:
+				return usageError(
+					fmt.Sprintf("invalid --source %q (valid: github, linear, all)", lsSource),
+					fmt.Sprintf("Run 'dispatch issue ls --project %s --source github'", proj.Name),
+					fmt.Sprintf("Run 'dispatch issue ls --project %s --source all'", proj.Name),
+				)
+			}
+
+			state := strings.ToLower(strings.TrimSpace(lsState))
+			switch state {
+			case "", "open", "closed", "all":
+				if state == "" {
+					state = "open"
+				}
+			default:
+				return usageError(
+					fmt.Sprintf("invalid --state %q (valid: open, closed, all)", lsState),
+					fmt.Sprintf("Run 'dispatch issue ls --project %s --state open'", proj.Name),
+					fmt.Sprintf("Run 'dispatch issue ls --project %s --state all'", proj.Name),
+				)
+			}
+
+			if lsLimit <= 0 {
+				lsLimit = 30
+			}
+
+			providers := make([]issues.Provider, 0, 2)
+			if source == "all" {
+				for _, p := range a.issues.All() {
+					if p.Available() {
+						providers = append(providers, p)
+					}
+				}
+				if len(providers) == 0 {
+					return runtimeError(fmt.Errorf("no issue providers are available"),
+						"Run 'dispatch doctor' to check gh-axi installation",
+					)
+				}
+			} else {
+				p, ok := a.issues.Get(source)
+				if !ok {
+					return usageError(
+						fmt.Sprintf("unknown issue source %q (valid: github, linear, all)", source),
+						fmt.Sprintf("Run 'dispatch issue ls --project %s --source github'", proj.Name),
+					)
+				}
+				if !p.Available() {
+					return runtimeError(fmt.Errorf("issue provider %q unavailable: %s", p.Name(), p.StatusNote()),
+						"Run 'dispatch doctor' to verify issue provider tools",
+					)
+				}
+				providers = append(providers, p)
+			}
+
+			allIssues := make([]model.Issue, 0)
+			for _, p := range providers {
+				list, lerr := p.List(ctx, proj, state, lsLimit)
+				if lerr != nil {
+					if source == "all" {
+						continue
+					}
+					return runtimeError(lerr,
+						"Run 'dispatch doctor' to verify gh-axi authentication and installation",
+						fmt.Sprintf("Run 'dispatch project inspect %s' to verify repository metadata", proj.Name),
+					)
+				}
+				allIssues = append(allIssues, list...)
+			}
+
+			if a.jsonOut {
+				return a.writeJSON(allIssues)
+			}
+
+			allCols := []string{"id", "source", "state", "title", "author", "created", "labels", "url"}
+			allRows := make([][]string, 0, len(allIssues))
+			for _, it := range allIssues {
+				allRows = append(allRows, []string{
+					it.ID,
+					it.Source,
+					it.State,
+					it.Title,
+					it.Author,
+					it.Created,
+					strings.Join(it.Labels, " "),
+					it.URL,
+				})
+			}
+			cols, rows, err := axi.FilterColumns(allCols, allRows, lsFields)
+			if err != nil {
+				return usageError(err.Error(),
+					fmt.Sprintf("Run 'dispatch issue ls --project %s --fields id,title,state'", proj.Name),
+					fmt.Sprintf("Run 'dispatch issue ls --project %s' to show all fields", proj.Name),
+				)
+			}
+
+			hints := make([]string, 0, 2)
+			if len(allIssues) > 0 {
+				first := allIssues[0]
+				hints = append(hints,
+					fmt.Sprintf("Run 'dispatch issue view %s --project %s --source %s' to inspect an issue", first.ID, proj.Name, first.Source),
+					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --source %s --harness claude' to dispatch an agent", proj.Name, first.ID, first.Source),
+				)
+			} else {
+				hints = append(hints,
+					fmt.Sprintf("Run 'dispatch issue ls --project %s --state all' to include closed issues", proj.Name),
+					fmt.Sprintf("Run 'dispatch project inspect %s' to verify repository metadata", proj.Name),
+				)
+			}
+
+			doc := axi.NewDoc().Table("issues", cols, rows).Help(hints...)
+			return a.writeDoc(doc)
+		},
+	}
+	lsCmd.Flags().StringVar(&lsProject, "project", "", "Registered project name (required)")
+	lsCmd.Flags().StringVar(&lsSource, "source", "github", "Issue source (github|linear|all, default=github)")
+	lsCmd.Flags().StringVar(&lsState, "state", "open", "Issue state (open|closed|all, default=open)")
+	lsCmd.Flags().IntVar(&lsLimit, "limit", 30, "Maximum number of issues to return")
+	lsCmd.Flags().StringVar(&lsFields, "fields", "", "Comma-separated columns (id,source,state,title,author,created,labels,url)")
+
+	var (
+		viewProject string
+		viewSource  string
+	)
+	viewCmd := &cobra.Command{
+		Use:     "view <id>",
+		Short:   "View full details and comments for an issue",
+		Example: "dispatch issue view 42 --project app\ndispatch issue view 42 --project app --source github --json",
+		Args: exactArgs(1, "missing required argument <id>",
+			"Run 'dispatch issue ls --project <name>' to find issue IDs",
+			"Run 'dispatch issue view <id> --project <name>' to inspect an issue",
+		),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.initRuntime(); err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			viewProject = strings.TrimSpace(viewProject)
+			if viewProject == "" {
+				return usageError("missing required flag --project",
+					"Run 'dispatch project ls' to list registered projects",
+					fmt.Sprintf("Run 'dispatch issue view %s --project <name>'", args[0]),
+				)
+			}
+			proj, err := a.store.GetProject(viewProject)
+			if err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					return runtimeError(fmt.Errorf("project %q not found", viewProject),
+						"Run 'dispatch project ls' to list registered projects",
+					)
+				}
+				return runtimeError(err, "Run 'dispatch project ls' to list registered projects")
+			}
+
+			source := strings.ToLower(strings.TrimSpace(viewSource))
+			if source == "" {
+				source = "github"
+			}
+			prov, ok := a.issues.Get(source)
+			if !ok {
+				return usageError(
+					fmt.Sprintf("invalid --source %q (valid: github, linear)", viewSource),
+					fmt.Sprintf("Run 'dispatch issue view %s --project %s --source github'", args[0], proj.Name),
+				)
+			}
+			if !prov.Available() {
+				return runtimeError(fmt.Errorf("issue provider %q unavailable: %s", prov.Name(), prov.StatusNote()),
+					"Run 'dispatch doctor' to check installed issue tools",
+				)
+			}
+
+			detail, err := prov.Get(ctx, proj, args[0])
+			if err != nil {
+				return runtimeError(err,
+					fmt.Sprintf("Run 'dispatch issue ls --project %s --source %s' to verify the issue ID", proj.Name, source),
+				)
+			}
+
+			if a.jsonOut {
+				return a.writeJSON(detail)
+			}
+
+			fields := [][2]any{
+				{"id", detail.ID},
+				{"source", detail.Source},
+				{"project", proj.Name},
+				{"title", detail.Title},
+				{"state", detail.State},
+				{"author", detail.Author},
+				{"created", detail.Created},
+			}
+			if detail.Type != "" {
+				fields = append(fields, [2]any{"type", detail.Type})
+			}
+			if len(detail.Labels) > 0 {
+				fields = append(fields, [2]any{"labels", strings.Join(detail.Labels, ",")})
+			}
+			if detail.URL != "" {
+				fields = append(fields, [2]any{"url", detail.URL})
+			}
+			if strings.TrimSpace(detail.Body) != "" {
+				fields = append(fields, [2]any{"body", strings.TrimSpace(detail.Body)})
+			}
+
+			doc := axi.NewDoc().Object("issue", fields)
+			commentRows := make([][]string, 0, len(detail.Comments))
+			for _, c := range detail.Comments {
+				commentRows = append(commentRows, []string{c.Author, c.Created, strings.TrimSpace(c.Body)})
+			}
+			if len(commentRows) > 0 {
+				doc.Table("comments", []string{"author", "created", "body"}, commentRows)
+			}
+			doc.Help(
+				fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --source %s --harness claude' to dispatch an agent", proj.Name, detail.ID, detail.Source),
+				fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --task design --design-hook lavish-axi --harness claude' to start a design run", proj.Name, detail.ID),
+			)
+			return a.writeDoc(doc)
+		},
+	}
+	viewCmd.Flags().StringVar(&viewProject, "project", "", "Registered project name (required)")
+	viewCmd.Flags().StringVar(&viewSource, "source", "github", "Issue source (github|linear, default=github)")
+
+	cmd.AddCommand(lsCmd, viewCmd)
+	return cmd
+}

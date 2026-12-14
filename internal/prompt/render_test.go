@@ -1,0 +1,271 @@
+package prompt
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Kareeme246/dispatch/internal/config"
+	"github.com/Kareeme246/dispatch/internal/model"
+)
+
+func sampleDetail() *model.IssueDetail {
+	return &model.IssueDetail{
+		Issue: model.Issue{
+			Source:  "github",
+			ID:      "42",
+			Title:   "Add dark mode toggle",
+			State:   "open",
+			Author:  "alice",
+			Created: "2d ago",
+			Labels:  []string{"ui", "enhancement"},
+			URL:     "https://github.com/Kareeme246/dispatch/issues/42",
+			Project: "dispatch",
+		},
+		Type: "feature",
+		Body: "Users should be able to toggle dark mode.\n\nPersist preference locally.",
+		Comments: []model.IssueComment{
+			{
+				Author:  "bob",
+				Created: "1d ago",
+				Body:    "Please respect prefers-color-scheme on first load.",
+			},
+		},
+	}
+}
+
+func TestRenderDesignTask(t *testing.T) {
+	cfg := config.DefaultConfig("/tmp/dispatch")
+	run := model.Run{
+		ID:          "run-001",
+		Project:     "dispatch",
+		Source:      "github",
+		IssueID:     "42",
+		IssueTitle:  "Add dark mode toggle",
+		Task:        model.TaskDesign,
+		DesignHook:  "lavish-axi",
+		Subagents:   model.SubagentsNone,
+		ArtifactDir: "/tmp/dispatch/runs/run-001/artifacts",
+	}
+
+	out := Render(cfg, run, sampleDetail())
+	out2 := Render(cfg, run, sampleDetail())
+	if out != out2 {
+		t.Fatalf("expected deterministic rendering")
+	}
+
+	checks := []string{
+		"dispatch",
+		"github",
+		"#42",
+		"Add dark mode toggle",
+		"Users should be able to toggle dark mode.",
+		"Please respect prefers-color-scheme on first load.",
+		"lavish-axi",
+		"/tmp/dispatch/runs/run-001/artifacts",
+		"design-summary.md",
+		"Do not spawn sub-agents; work solo directly.",
+	}
+	for _, want := range checks {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected rendered design prompt to contain %q\n---\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "{{ARTIFACT_DIR}}") {
+		t.Fatalf("expected {{ARTIFACT_DIR}} placeholder to be substituted")
+	}
+	if strings.Contains(out, "## Delivery") {
+		t.Fatalf("did not expect Delivery section for design-only task")
+	}
+}
+
+func TestRenderImplementTaskAndDeliveryHooks(t *testing.T) {
+	cfg := config.DefaultConfig("/tmp/dispatch")
+	cfg.Hooks.Delivery = append(cfg.Hooks.Delivery, config.HookConfig{
+		Name:   "custom-ship",
+		Label:  "Custom Shipper",
+		Prompt: "Run custom release script on {{BRANCH}} and archive logs in {{ARTIFACT_DIR}}.",
+	})
+
+	cases := []struct {
+		name           string
+		deliveryMethod string
+		wantSnippet    string
+	}{
+		{
+			name:           "adversarial default",
+			deliveryMethod: "adversarial",
+			wantSnippet:    "no-mistakes",
+		},
+		{
+			name:           "human review",
+			deliveryMethod: "human-review",
+			wantSnippet:    "gh-axi pr create",
+		},
+		{
+			name:           "custom hook",
+			deliveryMethod: "custom-ship",
+			wantSnippet:    "Run custom release script on dispatch/42-dark-mode and archive logs in /tmp/artifacts.",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			run := model.Run{
+				ID:             "run-002",
+				Project:        "dispatch",
+				Source:         "github",
+				IssueID:        "42",
+				Task:           model.TaskImplement,
+				Branch:         "dispatch/42-dark-mode",
+				WorktreePath:   "/tmp/worktrees/dispatch-42",
+				ArtifactDir:    "/tmp/artifacts",
+				Subagents:      model.SubagentsSmall,
+				DeliveryMethod: tc.deliveryMethod,
+			}
+
+			out := Render(cfg, run, sampleDetail())
+			for _, want := range []string{
+				"dispatch/42-dark-mode",
+				"## Delivery",
+				tc.wantSnippet,
+				"You may spawn a small team of 2-5 focused sub-agents when parallelizing independent tasks helps.",
+			} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("expected output to contain %q\n---\n%s", want, out)
+				}
+			}
+		})
+	}
+}
+
+func TestRenderDesignAndImplementTask(t *testing.T) {
+	cfg := config.DefaultConfig("/tmp/dispatch")
+	run := model.Run{
+		ID:             "run-003",
+		Project:        "dispatch",
+		Source:         "github",
+		IssueID:        "42",
+		Task:           model.TaskDesignImplement,
+		Branch:         "dispatch/42-full",
+		ArtifactDir:    "/tmp/dispatch/runs/run-003/artifacts",
+		Subagents:      model.SubagentsMedium,
+		DeliveryMethod: "human-review",
+	}
+
+	out := Render(cfg, run, sampleDetail())
+	for _, want := range []string{
+		"Design Phase",
+		"Implementation Phase",
+		"same agent",
+		"lavish-axi",
+		"/tmp/dispatch/runs/run-003/artifacts",
+		"design-summary.md",
+		"dispatch/42-full",
+		"## Delivery",
+		"gh-axi pr create",
+		"You may use a medium dynamic workflow of 5-10 sub-agents for parallel exploration, implementation, and verification.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected design+implement prompt to contain %q\n---\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "{{ARTIFACT_DIR}}") {
+		t.Fatalf("expected {{ARTIFACT_DIR}} placeholder to be substituted")
+	}
+}
+
+func TestRenderSubagentTiersAndCustomNote(t *testing.T) {
+	cfg := config.DefaultConfig("/tmp/dispatch")
+
+	tiers := []struct {
+		tier model.SubagentTier
+		want string
+	}{
+		{model.SubagentsNone, "Do not spawn sub-agents; work solo directly."},
+		{model.SubagentsSmall, "You may spawn a small team of 2-5 focused sub-agents when parallelizing independent tasks helps."},
+		{model.SubagentsMedium, "You may use a medium dynamic workflow of 5-10 sub-agents for parallel exploration, implementation, and verification."},
+		{model.SubagentsLarge, "You may scale dynamically to 10+ sub-agents for broad parallel orchestration."},
+	}
+
+	note := "Keep one sub-agent dedicated to UI tests and another to backend migrations."
+	for _, tc := range tiers {
+		run := model.Run{
+			Project:       "dispatch",
+			Source:        "github",
+			IssueID:       "7",
+			IssueTitle:    "Refactor pipeline",
+			Task:          model.TaskImplement,
+			Branch:        "dispatch/7-refactor",
+			Subagents:     tc.tier,
+			SubagentsNote: note,
+		}
+		out := Render(cfg, run, nil)
+		if !strings.Contains(out, tc.want) {
+			t.Fatalf("tier %s: expected %q in output\n---\n%s", tc.tier, tc.want, out)
+		}
+		if !strings.Contains(out, note) {
+			t.Fatalf("tier %s: expected custom note verbatim in output\n---\n%s", tc.tier, out)
+		}
+	}
+}
+
+func TestRenderSystemContractAndTaskPromptSplit(t *testing.T) {
+	cfg := config.DefaultConfig("/tmp/dispatch")
+	run := model.Run{
+		ID:             "run-split",
+		Project:        "dispatch",
+		Source:         "github",
+		IssueID:        "42",
+		IssueTitle:     "Add dark mode toggle",
+		Task:           model.TaskDesignImplement,
+		DesignHook:     "lavish-axi",
+		DeliveryMethod: "adversarial",
+		Branch:         "dispatch/42-split",
+		ArtifactDir:    "/tmp/dispatch/runs/run-split/artifacts",
+		Subagents:      model.SubagentsSmall,
+		SubagentsNote:  "Use one agent for docs",
+	}
+	detail := sampleDetail()
+
+	sys := RenderSystemContract(cfg, run)
+	task := RenderTaskPrompt(run, detail)
+	combined := Render(cfg, run, detail)
+
+	for _, want := range []string{
+		"$DISPATCH_ARTIFACT_DIR",
+		"$DISPATCH_ARTIFACT_DIR/board-url.txt",
+		"design-summary.md",
+		"Design Phase",
+		"Implementation Phase",
+		"lavish-axi",
+		"no-mistakes",
+		"Use one agent for docs",
+	} {
+		if !strings.Contains(sys, want) {
+			t.Errorf("RenderSystemContract missing %q:\n%s", want, sys)
+		}
+	}
+	if strings.Contains(sys, "Users should be able to toggle dark mode.") {
+		t.Errorf("RenderSystemContract should not contain issue body")
+	}
+
+	for _, want := range []string{
+		"dispatch",
+		"#42",
+		"Add dark mode toggle",
+		"Users should be able to toggle dark mode.",
+		"Please respect prefers-color-scheme on first load.",
+	} {
+		if !strings.Contains(task, want) {
+			t.Errorf("RenderTaskPrompt missing %q:\n%s", want, task)
+		}
+	}
+	if strings.Contains(task, "## Delivery") || strings.Contains(task, "board-url.txt") {
+		t.Errorf("RenderTaskPrompt should remain clean issue-only content:\n%s", task)
+	}
+
+	wantCombined := strings.TrimSpace(sys) + "\n\n" + strings.TrimSpace(task) + "\n"
+	if combined != wantCombined {
+		t.Errorf("Render should combine RenderSystemContract + RenderTaskPrompt")
+	}
+}

@@ -1,0 +1,836 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Kareeme246/dispatch/internal/axi"
+	"github.com/Kareeme246/dispatch/internal/harness"
+	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/store"
+	"github.com/spf13/cobra"
+)
+
+const doctorRemotePathExport = `export PATH="$HOME/.local/bin:$HOME/go/bin:/opt/homebrew/bin:$PATH"`
+
+type homePayload struct {
+	Bin         string              `json:"bin"`
+	Description string              `json:"description"`
+	Daemon      model.DaemonStatus  `json:"daemon"`
+	Projects    []model.Project     `json:"projects"`
+	Runs        []model.Run         `json:"runs"`
+	Hosts       []model.HostMetrics `json:"hosts"`
+	Help        []string            `json:"help"`
+}
+
+func (a *app) runHome(ctx context.Context) error {
+	if err := a.initRuntime(); err != nil {
+		return err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	projects, err := a.store.ListProjects()
+	if err != nil {
+		return runtimeError(fmt.Errorf("list projects: %w", err),
+			"Run 'dispatch doctor' to verify local state",
+		)
+	}
+
+	var daemonStatus model.DaemonStatus
+	var runs []model.Run
+	var hostList []model.HostMetrics
+
+	snapCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	if snap, serr := a.client.Snapshot(snapCtx); serr == nil {
+		daemonStatus = snap.Daemon
+		runs = snap.Runs
+		hostList = snap.Hosts
+	} else {
+		allRuns, rerr := a.store.ListRuns(store.RunFilter{Limit: 25})
+		if rerr == nil {
+			runs = allRuns
+		}
+		activeCount := 0
+		queuedCount := 0
+		activeByHost := make(map[string]int)
+		if activeRuns, aerr := a.store.ListActiveRuns(); aerr == nil {
+			activeCount = len(activeRuns)
+			for _, r := range activeRuns {
+				h := strings.TrimSpace(r.AssignedHost)
+				if h == "" {
+					h = "local"
+				}
+				activeByHost[h]++
+			}
+		}
+		if queuedRuns, qerr := a.store.ListQueuedRuns(); qerr == nil {
+			queuedCount = len(queuedRuns)
+		}
+		daemonStatus = model.DaemonStatus{
+			Running:    false,
+			PID:        0,
+			SocketPath: a.cfg.SocketPath(),
+			ActiveRuns: activeCount,
+			QueuedRuns: queuedCount,
+		}
+		var resSnap *model.ResourceSnapshot
+		resCtx, resCancel := context.WithTimeout(ctx, 2*time.Second)
+		if s, rerr := a.resources.Snapshot(resCtx); rerr == nil {
+			resSnap = s
+		}
+		resCancel()
+		hostList = a.hosts.ListAll(ctx, resSnap, activeByHost)
+	}
+
+	if len(hostList) == 0 {
+		hostList = a.hosts.ListAll(ctx, nil, map[string]int{})
+	}
+	if projects == nil {
+		projects = []model.Project{}
+	}
+	if runs == nil {
+		runs = []model.Run{}
+	}
+
+	hints := []string{
+		"Run 'dispatch' in a terminal to open the TUI, or 'dispatch --headless' / 'dispatch status' for the dashboard",
+	}
+	if len(projects) == 0 {
+		hints = append(hints,
+			"Run 'dispatch project add /path/to/repo' to register your first project",
+			"Run 'dispatch doctor' to verify required tools and harnesses",
+		)
+	} else {
+		firstProj := projects[0].Name
+		hints = append(hints,
+			fmt.Sprintf("Run 'dispatch issue ls --project %s' to browse open issues", firstProj),
+			fmt.Sprintf("Run 'dispatch run start --project %s --issue <id> --harness claude' to dispatch an agent", firstProj),
+		)
+	}
+	if !daemonStatus.Running {
+		hints = append(hints, "Run 'dispatch daemon start' to start the background scheduler")
+	}
+
+	desc := "Dispatch coding agents across hosts, worktrees, and issue trackers."
+	binPath := axi.BinaryPath()
+
+	if a.jsonOut {
+		return a.writeJSON(homePayload{
+			Bin:         binPath,
+			Description: desc,
+			Daemon:      daemonStatus,
+			Projects:    projects,
+			Runs:        runs,
+			Hosts:       hostList,
+			Help:        hints,
+		})
+	}
+
+	doc := axi.NewDoc()
+	doc.KV("bin", binPath)
+	doc.KV("description", desc)
+	doc.Object("daemon", [][2]any{
+		{"running", daemonStatus.Running},
+		{"pid", daemonStatus.PID},
+		{"active_runs", daemonStatus.ActiveRuns},
+		{"queued_runs", daemonStatus.QueuedRuns},
+	})
+
+	projRows := make([][]string, 0, len(projects))
+	for _, p := range projects {
+		projRows = append(projRows, []string{
+			p.Name,
+			p.RepoSlug(),
+			axi.CollapseHome(p.LocalPath),
+		})
+	}
+	doc.Table("projects", []string{"name", "repo", "path"}, projRows)
+
+	runRows := make([][]string, 0, len(runs))
+	for _, r := range runs {
+		host := r.AssignedHost
+		if host == "" {
+			host = r.RequestedHost
+		}
+		runRows = append(runRows, []string{
+			r.ID,
+			r.Project,
+			r.IssueID,
+			string(r.Task),
+			r.Harness,
+			host,
+			string(r.Priority),
+			string(r.Status),
+			r.StatusMsg,
+		})
+	}
+	doc.Table("runs", []string{"id", "project", "issue", "task", "harness", "host", "priority", "status", "msg"}, runRows)
+
+	hostRows := make([][]string, 0, len(hostList))
+	for _, h := range hostList {
+		hostRows = append(hostRows, []string{
+			h.Alias,
+			h.Verdict,
+			formatPct(h.CPUPct),
+			formatPct(h.MemPct),
+			strconv.Itoa(h.ActiveRuns),
+			h.Reason,
+		})
+	}
+	doc.Table("hosts", []string{"alias", "verdict", "cpuPct", "memPct", "activeRuns", "reason"}, hostRows)
+	doc.Help(hints...)
+
+	return a.writeDoc(doc)
+}
+
+func (a *app) newStatusCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:     "status",
+		Short:   "Print the AXI workspace dashboard",
+		Example: "dispatch status\ndispatch status --json",
+		Args:    exactArgs(0, "dispatch status accepts no arguments", "Run 'dispatch status' to view the workspace dashboard"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.runHome(cmd.Context())
+		},
+	}
+}
+
+func (a *app) newTUICmd() *cobra.Command {
+	return &cobra.Command{
+		Use:     "tui",
+		Short:   "Launch the interactive TUI",
+		Example: "dispatch tui",
+		Args:    exactArgs(0, "dispatch tui accepts no arguments", "Run 'dispatch tui' to launch the interactive TUI"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.runTUI(cmd.Context())
+		},
+	}
+}
+
+func (a *app) runTUI(ctx context.Context) error {
+	if err := a.initRuntime(); err != nil {
+		return err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if a.opts.LaunchTUI == nil {
+		return runtimeError(fmt.Errorf("interactive TUI launcher is not configured"),
+			"Run 'dispatch --headless' or 'dispatch status' to view the live AXI dashboard",
+			"Run 'dispatch run ls' to inspect agent runs",
+		)
+	}
+	a.ensureDaemonBestEffort(ctx)
+	if err := a.opts.LaunchTUI(a.cfg, a.store, a.runner, a.client); err != nil {
+		return runtimeError(err,
+			"Run 'dispatch --headless' or 'dispatch status' to view the live AXI dashboard",
+			"Run 'dispatch doctor' to check your environment",
+		)
+	}
+	return nil
+}
+
+func (a *app) newVersionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:     "version",
+		Short:   "Print dispatch version",
+		Example: "dispatch version\ndispatch version --json",
+		Args:    exactArgs(0, "dispatch version accepts no arguments", "Run 'dispatch version'"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			binPath := axi.BinaryPath()
+			if a.jsonOut {
+				return a.writeJSON(map[string]string{
+					"version": a.opts.Version,
+					"commit":  a.opts.Commit,
+					"date":    a.opts.Date,
+					"bin":     binPath,
+				})
+			}
+			doc := axi.NewDoc().
+				KV("version", a.opts.Version).
+				KV("commit", a.opts.Commit).
+				KV("date", a.opts.Date).
+				KV("bin", binPath)
+			return a.writeDoc(doc)
+		},
+	}
+}
+
+type doctorToolStatus struct {
+	Name        string `json:"name"`
+	Status      string `json:"status"`
+	Required    bool   `json:"required"`
+	Path        string `json:"path,omitempty"`
+	InstallHint string `json:"install_hint,omitempty"`
+}
+
+type doctorReport struct {
+	OK        bool                  `json:"ok"`
+	Host      string                `json:"host"`
+	Role      string                `json:"role"`
+	SSH       string                `json:"ssh,omitempty"`
+	Reachable bool                  `json:"reachable"`
+	Error     string                `json:"error,omitempty"`
+	Tools     []doctorToolStatus    `json:"tools"`
+	Harnesses []harness.HarnessInfo `json:"harnesses"`
+	Daemon    *model.DaemonStatus   `json:"daemon,omitempty"`
+	Hints     []string              `json:"hints"`
+}
+
+type doctorAllReport struct {
+	OK    bool           `json:"ok"`
+	Hosts []doctorReport `json:"hosts"`
+	Hints []string       `json:"hints"`
+}
+
+func (a *app) newDoctorCmd() *cobra.Command {
+	var (
+		hostFlag string
+		allFlag  bool
+	)
+	cmd := &cobra.Command{
+		Use:     "doctor",
+		Short:   "Check required CLI tools and harnesses on local orchestrator or remote workers",
+		Example: "dispatch doctor\ndispatch doctor --host worker1\ndispatch doctor --all\ndispatch doctor --json",
+		Args:    exactArgs(0, "dispatch doctor accepts no arguments", "Run 'dispatch doctor'", "Run 'dispatch doctor --host <alias>'", "Run 'dispatch doctor --all'"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.initRuntime(); err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+
+			targetHost := strings.TrimSpace(hostFlag)
+			if targetHost != "" && allFlag {
+				return usageError(
+					"cannot combine --host and --all",
+					"Run 'dispatch doctor --host <alias>' to inspect a specific remote worker",
+					"Run 'dispatch doctor --all' to inspect local orchestrator and all configured remote hosts",
+				)
+			}
+
+			if allFlag {
+				return a.runDoctorAll(ctx)
+			}
+
+			var report doctorReport
+			if targetHost == "" || strings.EqualFold(targetHost, "local") {
+				report = a.inspectLocalOrchestrator(ctx)
+			} else {
+				report = a.inspectRemoteWorker(ctx, targetHost)
+			}
+			return a.writeDoctorReport(report)
+		},
+	}
+	cmd.Flags().StringVar(&hostFlag, "host", "", "Remote worker host alias to probe over SSH")
+	cmd.Flags().BoolVar(&allFlag, "all", false, "Inspect local orchestrator and every configured remote host")
+	return cmd
+}
+
+func (a *app) inspectLocalOrchestrator(ctx context.Context) doctorReport {
+	specs := []struct {
+		name     string
+		required bool
+		hint     string
+	}{
+		{
+			name:     "rex",
+			required: true,
+			hint:     "Install rex and ensure 'rex' is in PATH (required to spawn, monitor, and forward agent terminal sessions)",
+		},
+		{
+			name:     "treehouse",
+			required: true,
+			hint:     "Install treehouse and ensure 'treehouse' is in PATH (required for local runs and isolated git worktree leases)",
+		},
+		{
+			name:     "gh-axi",
+			required: true,
+			hint:     "Install gh-axi and ensure 'gh-axi' is in PATH (required for GitHub issues and PRs)",
+		},
+		{
+			name:     "resource-monitor-axi",
+			required: false,
+			hint:     "Install resource-monitor-axi and ensure it is in PATH (optional, orchestrator-only — not needed on remote workers; enables multi-host CPU/memory scheduling)",
+		},
+		{
+			name:     "lavish-axi",
+			required: false,
+			hint:     "Install lavish-axi or use 'npx -y lavish-axi' (optional, needed for Lavish design boards)",
+		},
+		{
+			name:     "no-mistakes",
+			required: false,
+			hint:     "Install no-mistakes and ensure it is in PATH (optional, needed for adversarial delivery)",
+		},
+	}
+
+	tools := make([]doctorToolStatus, 0, len(specs))
+	hints := make([]string, 0)
+	allRequiredOK := true
+
+	for _, sp := range specs {
+		path, err := a.runner.LookPath(sp.name)
+		if err == nil {
+			tools = append(tools, doctorToolStatus{
+				Name:     sp.name,
+				Status:   "ok",
+				Required: sp.required,
+				Path:     axi.CollapseHome(path),
+			})
+		} else {
+			status := "optional_missing"
+			if sp.required {
+				status = "missing"
+				allRequiredOK = false
+			}
+			tools = append(tools, doctorToolStatus{
+				Name:        sp.name,
+				Status:      status,
+				Required:    sp.required,
+				InstallHint: sp.hint,
+			})
+			hints = append(hints, sp.hint)
+		}
+	}
+
+	detectedHarnesses := a.harnesses.DetectLocal(ctx)
+	installedHarnessCount := 0
+	for _, h := range detectedHarnesses {
+		if h.Installed {
+			installedHarnessCount++
+		}
+	}
+	if installedHarnessCount == 0 {
+		allRequiredOK = false
+		hints = append(hints, "Install at least one coding agent harness (claude, agy, codex, pi, or opencode) and ensure it is in PATH")
+	}
+
+	daemonStatus := model.DaemonStatus{
+		Running:    false,
+		SocketPath: a.cfg.SocketPath(),
+	}
+	if st, serr := a.client.Status(ctx); serr == nil {
+		daemonStatus = st
+	}
+	if !daemonStatus.Running {
+		hints = append(hints, "Run 'dispatch daemon start' to start the background scheduler daemon")
+	}
+	if len(hints) == 0 {
+		hints = append(hints,
+			"Run 'dispatch' in a terminal to open the TUI, or 'dispatch status' for the dashboard",
+			"Run 'dispatch project ls' to view registered projects",
+		)
+	}
+
+	return doctorReport{
+		OK:        allRequiredOK,
+		Host:      "local",
+		Role:      "orchestrator",
+		Reachable: true,
+		Tools:     tools,
+		Harnesses: detectedHarnesses,
+		Daemon:    &daemonStatus,
+		Hints:     hints,
+	}
+}
+
+func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorReport {
+	sshTarget, rexHost := a.hosts.ResolveTarget(alias)
+	if sshTarget == "" {
+		sshTarget = alias
+	}
+	if rexHost == "" {
+		rexHost = alias
+	}
+
+	workerSpecs := []struct {
+		name          string
+		required      bool
+		missingStatus string
+		hint          string
+	}{
+		{
+			name:          "rex",
+			required:      true,
+			missingStatus: "missing",
+			hint:          fmt.Sprintf("Install rex on worker %s (required for Rex Server remote execution and port forwarding; run 'rex server install ssh://%s')", alias, sshTarget),
+		},
+		{
+			name:          "treehouse",
+			required:      true,
+			missingStatus: "missing",
+			hint:          fmt.Sprintf("Install treehouse on worker %s (required for isolated git worktrees on worker)", alias),
+		},
+		{
+			name:          "gh-axi",
+			required:      false,
+			missingStatus: "recommended_missing",
+			hint:          fmt.Sprintf("Install gh-axi on worker %s (recommended for remote PR creation and GitHub operations)", alias),
+		},
+		{
+			name:          "lavish-axi",
+			required:      false,
+			missingStatus: "optional_missing",
+			hint:          fmt.Sprintf("Install lavish-axi on worker %s if dispatching Lavish design boards there (proxied locally via 'rex -S %s forward open' or 'dispatch run proxy <run-id>')", alias, rexHost),
+		},
+		{
+			name:          "no-mistakes",
+			required:      false,
+			missingStatus: "optional_missing",
+			hint:          fmt.Sprintf("Install no-mistakes on worker %s for adversarial review delivery", alias),
+		},
+	}
+
+	harnessSpecs := a.orderedDoctorHarnesses()
+	checks := make([]string, 0, len(workerSpecs)+len(harnessSpecs))
+	for _, sp := range workerSpecs {
+		checks = append(checks, fmt.Sprintf(
+			`if p=$(command -v %s 2>/dev/null); then printf "tool:%s=%%s\n" "$p"; else printf "tool:%s=\n"; fi`,
+			doctorShellArg(sp.name),
+			sp.name,
+			sp.name,
+		))
+	}
+	for _, hs := range harnessSpecs {
+		checks = append(checks, fmt.Sprintf(
+			`if p=$(command -v %s 2>/dev/null); then printf "harness:%s=%%s\n" "$p"; else printf "harness:%s=\n"; fi`,
+			doctorShellArg(hs.Binary),
+			hs.Name,
+			hs.Name,
+		))
+	}
+
+	remoteScript := doctorRemotePathExport + "; " + strings.Join(checks, "; ")
+	stdout, stderr, err := a.runner.Run(
+		ctx,
+		"",
+		"ssh",
+		"-o", "BatchMode=yes",
+		"-o", "ConnectTimeout=5",
+		sshTarget,
+		"sh", "-lc", doctorShellQuote(remoteScript),
+	)
+	if err != nil {
+		errMsg := strings.TrimSpace(string(stderr))
+		if errMsg == "" {
+			errMsg = err.Error()
+		}
+		return doctorReport{
+			OK:        false,
+			Host:      alias,
+			Role:      "worker",
+			SSH:       sshTarget,
+			Reachable: false,
+			Error:     errMsg,
+			Tools:     []doctorToolStatus{},
+			Harnesses: []harness.HarnessInfo{},
+			Hints: []string{
+				fmt.Sprintf("Verify SSH connectivity to worker %s with 'ssh %s'", alias, sshTarget),
+				"Run 'dispatch host ls' to check configured host addresses",
+			},
+		}
+	}
+
+	toolPaths := make(map[string]string, len(workerSpecs))
+	harnessFound := make(map[string]bool, len(harnessSpecs))
+	for _, line := range strings.Split(string(stdout), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		val = strings.TrimSpace(val)
+		if name, ok := strings.CutPrefix(key, "tool:"); ok {
+			toolPaths[name] = val
+			continue
+		}
+		if name, ok := strings.CutPrefix(key, "harness:"); ok {
+			harnessFound[name] = val != "" && val != "0"
+		}
+	}
+
+	tools := make([]doctorToolStatus, 0, len(workerSpecs)+1)
+	hints := make([]string, 0)
+	allRequiredOK := true
+
+	for _, sp := range workerSpecs {
+		rawVal := toolPaths[sp.name]
+		if rawVal != "" && rawVal != "0" {
+			path := rawVal
+			if path == "1" {
+				path = ""
+			}
+			tools = append(tools, doctorToolStatus{
+				Name:     sp.name,
+				Status:   "ok",
+				Required: sp.required,
+				Path:     path,
+			})
+		} else {
+			if sp.required {
+				allRequiredOK = false
+			}
+			tools = append(tools, doctorToolStatus{
+				Name:        sp.name,
+				Status:      sp.missingStatus,
+				Required:    sp.required,
+				InstallHint: sp.hint,
+			})
+			hints = append(hints, sp.hint)
+		}
+	}
+
+	tools = append(tools, doctorToolStatus{
+		Name:        "resource-monitor-axi",
+		Status:      "orchestrator_only",
+		Required:    false,
+		InstallHint: "Orchestrator-only (not needed on remote workers)",
+	})
+
+	detectedHarnesses := make([]harness.HarnessInfo, 0, len(harnessSpecs))
+	installedHarnessCount := 0
+	for _, hs := range harnessSpecs {
+		installed := harnessFound[hs.Name]
+		if installed {
+			installedHarnessCount++
+		}
+		hs.Installed = installed
+		detectedHarnesses = append(detectedHarnesses, hs)
+	}
+	if installedHarnessCount == 0 {
+		allRequiredOK = false
+		hints = append(hints, fmt.Sprintf("Install at least one coding agent harness (claude, agy, codex, pi, or opencode) on worker %s", alias))
+	}
+	if len(hints) == 0 {
+		hints = append(hints,
+			fmt.Sprintf("Worker %s is ready for remote dispatch (e.g. 'dispatch run start --project <name> --issue <id> --host %s')", alias, alias),
+			fmt.Sprintf("Use 'dispatch run proxy <run-id>' (or 'rex -S %s forward open <target>') to open remote boards or dev servers locally", rexHost),
+		)
+	}
+
+	return doctorReport{
+		OK:        allRequiredOK,
+		Host:      alias,
+		Role:      "worker",
+		SSH:       sshTarget,
+		Reachable: true,
+		Tools:     tools,
+		Harnesses: detectedHarnesses,
+		Hints:     hints,
+	}
+}
+
+func (a *app) orderedDoctorHarnesses() []harness.HarnessInfo {
+	known := []string{"claude", "agy", "codex", "pi", "opencode"}
+	seen := make(map[string]bool, len(a.cfg.Harnesses))
+	names := make([]string, 0, len(a.cfg.Harnesses))
+	for _, name := range known {
+		hc, ok := a.cfg.Harnesses[name]
+		seen[name] = true
+		if !ok || hc.Disabled {
+			continue
+		}
+		names = append(names, name)
+	}
+	extras := make([]string, 0)
+	for name, hc := range a.cfg.Harnesses {
+		if seen[name] || hc.Disabled {
+			continue
+		}
+		extras = append(extras, name)
+	}
+	sort.Strings(extras)
+	names = append(names, extras...)
+
+	out := make([]harness.HarnessInfo, 0, len(names))
+	for _, name := range names {
+		hc := a.cfg.Harnesses[name]
+		bin := strings.TrimSpace(hc.Binary)
+		if bin == "" {
+			bin = name
+		}
+		out = append(out, harness.HarnessInfo{
+			Name:         name,
+			Binary:       bin,
+			DefaultModel: hc.DefaultModel,
+			Models:       append([]string(nil), hc.Models...),
+			Efforts:      append([]string(nil), hc.Efforts...),
+		})
+	}
+	return out
+}
+
+func (a *app) runDoctorAll(ctx context.Context) error {
+	reports := make([]doctorReport, 0, 1+len(a.cfg.Hosts))
+	reports = append(reports, a.inspectLocalOrchestrator(ctx))
+
+	seen := map[string]bool{"local": true}
+	for _, hc := range a.cfg.Hosts {
+		alias := strings.TrimSpace(hc.Alias)
+		key := strings.ToLower(alias)
+		if alias == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		reports = append(reports, a.inspectRemoteWorker(ctx, alias))
+	}
+
+	allOK := true
+	hints := make([]string, 0)
+	for _, r := range reports {
+		if !r.OK {
+			allOK = false
+		}
+		for _, h := range r.Hints {
+			if strings.HasPrefix(h, "Run 'dispatch' in a terminal") || strings.HasPrefix(h, "Run 'dispatch project ls'") || strings.HasPrefix(h, "Worker ") || strings.HasPrefix(h, "Use 'dispatch run proxy") {
+				continue
+			}
+			hints = append(hints, fmt.Sprintf("[%s] %s", r.Host, h))
+		}
+	}
+	if len(reports) == 1 {
+		hints = append(hints, "Run 'dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor' to register remote workers")
+	}
+	if len(hints) == 0 {
+		hints = append(hints,
+			"All orchestrator and worker hosts are healthy",
+			"Run 'dispatch' in a terminal to open the TUI, or 'dispatch status' for the dashboard",
+		)
+	}
+
+	payload := doctorAllReport{
+		OK:    allOK,
+		Hosts: reports,
+		Hints: hints,
+	}
+	if a.jsonOut {
+		return a.writeJSON(payload)
+	}
+
+	doc := axi.NewDoc()
+	doc.KV("ok", payload.OK)
+
+	hostRows := make([][]string, 0, len(reports))
+	toolRows := make([][]string, 0)
+	for _, r := range reports {
+		missingReq := make([]string, 0)
+		for _, t := range r.Tools {
+			if t.Required && t.Status != "ok" {
+				missingReq = append(missingReq, t.Name)
+			}
+			toolRows = append(toolRows, []string{
+				r.Host,
+				r.Role,
+				t.Name,
+				t.Status,
+				strconv.FormatBool(t.Required),
+				t.Path,
+				t.InstallHint,
+			})
+		}
+		installedHarnesses := make([]string, 0)
+		for _, h := range r.Harnesses {
+			if h.Installed {
+				installedHarnesses = append(installedHarnesses, h.Name)
+			}
+		}
+		hostRows = append(hostRows, []string{
+			r.Host,
+			r.Role,
+			strconv.FormatBool(r.Reachable),
+			strconv.FormatBool(r.OK),
+			strings.Join(missingReq, " "),
+			strings.Join(installedHarnesses, " "),
+			r.Error,
+		})
+	}
+	doc.Table("hosts", []string{"host", "role", "reachable", "ok", "missing_required", "harnesses", "error"}, hostRows)
+	doc.Table("tools", []string{"host", "role", "name", "status", "required", "path", "hint"}, toolRows)
+	doc.Help(hints...)
+	return a.writeDoc(doc)
+}
+
+func (a *app) writeDoctorReport(report doctorReport) error {
+	if a.jsonOut {
+		return a.writeJSON(report)
+	}
+
+	doc := axi.NewDoc()
+	doc.KV("ok", report.OK)
+	doc.KV("host", report.Host)
+	doc.KV("role", report.Role)
+	if report.SSH != "" {
+		doc.KV("ssh", report.SSH)
+	}
+	if report.Role == "worker" {
+		doc.KV("reachable", report.Reachable)
+	}
+	if report.Error != "" {
+		doc.KV("error", report.Error)
+	}
+	if report.Daemon != nil {
+		doc.Object("daemon", [][2]any{
+			{"running", report.Daemon.Running},
+			{"pid", report.Daemon.PID},
+			{"socket", axi.CollapseHome(report.Daemon.SocketPath)},
+		})
+	}
+
+	toolRows := make([][]string, 0, len(report.Tools))
+	for _, t := range report.Tools {
+		toolRows = append(toolRows, []string{
+			t.Name,
+			t.Status,
+			strconv.FormatBool(t.Required),
+			t.Path,
+			t.InstallHint,
+		})
+	}
+	doc.Table("tools", []string{"name", "status", "required", "path", "hint"}, toolRows)
+
+	harnessRows := make([][]string, 0, len(report.Harnesses))
+	for _, h := range report.Harnesses {
+		harnessRows = append(harnessRows, []string{
+			h.Name,
+			h.Binary,
+			strconv.FormatBool(h.Installed),
+			h.DefaultModel,
+		})
+	}
+	doc.Table("harnesses", []string{"name", "binary", "installed", "default_model"}, harnessRows)
+	doc.Help(report.Hints...)
+
+	return a.writeDoc(doc)
+}
+
+func doctorShellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func isSafeShellRune(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' || r == '/'
+}
+
+func doctorShellArg(s string) string {
+	for _, r := range s {
+		if !isSafeShellRune(r) {
+			return doctorShellQuote(s)
+		}
+	}
+	return s
+}
