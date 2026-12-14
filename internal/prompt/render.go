@@ -73,7 +73,7 @@ func RenderTaskPrompt(run model.Run, detail *model.IssueDetail) string {
 	fmt.Fprintf(&b, "- Source: `%s`\n", source)
 	if issueID != "" {
 		if issueTitle != "" {
-			fmt.Fprintf(&b, "- Issue: `#%s` — %s\n", strings.TrimPrefix(issueID, "#"), issueTitle)
+			fmt.Fprintf(&b, "- Issue: `#%s` - %s\n", strings.TrimPrefix(issueID, "#"), issueTitle)
 		} else {
 			fmt.Fprintf(&b, "- Issue: `#%s`\n", strings.TrimPrefix(issueID, "#"))
 		}
@@ -111,7 +111,7 @@ func RenderTaskPrompt(run model.Run, detail *model.IssueDetail) string {
 		for i, c := range detail.Comments {
 			header := fmt.Sprintf("Comment %d", i+1)
 			if c.Author != "" {
-				header += " — " + c.Author
+				header += " - " + c.Author
 			}
 			if c.Created != "" {
 				header += " (" + c.Created + ")"
@@ -188,7 +188,7 @@ func renderDesignHook(b *strings.Builder, cfg *config.Config, hookName string, a
 
 	if ok {
 		label := firstNonEmpty(hook.Label, hook.Name)
-		fmt.Fprintf(b, "Design hook (`%s` — %s):\n\n", hook.Name, label)
+		fmt.Fprintf(b, "Design hook (`%s` - %s):\n\n", hook.Name, label)
 		promptText := substitutePlaceholders(hook.Prompt, artifactDir, "")
 		b.WriteString(strings.TrimSpace(promptText))
 		b.WriteString("\n\n")
@@ -238,7 +238,7 @@ func renderDeliverySection(b *strings.Builder, cfg *config.Config, run model.Run
 		return
 	}
 	label := firstNonEmpty(hook.Label, hook.Name)
-	fmt.Fprintf(b, "Delivery method (`%s` — %s):\n\n", hook.Name, label)
+	fmt.Fprintf(b, "Delivery method (`%s` - %s):\n\n", hook.Name, label)
 	promptText := substitutePlaceholders(hook.Prompt, artifactDir, run.Branch)
 	b.WriteString(strings.TrimSpace(promptText))
 	b.WriteString("\n")

@@ -170,6 +170,12 @@ func DefaultConfig(baseDir string) *Config {
 					Description: "Commit, push branch, and open a pull request for human review",
 					Prompt:      "When implementation is complete, run relevant tests, commit cleanly on the current feature branch, push the branch, and use the `gh-axi` skill (`gh-axi pr create`) to open a pull request for human review without merging.",
 				},
+				{
+					Name:        "direct-pr",
+					Label:       "Direct PR (merge when CI passes)",
+					Description: "Commit, push, open a pull request and merge it once CI is green, with no review step",
+					Prompt:      "When implementation is complete, run relevant tests, commit cleanly on the current feature branch, push the branch, and use the `gh-axi` skill (`gh-axi pr create`) to open a pull request. Do not wait for a code review. Watch the pull request's CI checks, fix and push any failures until every check passes, then merge it with the repository's allowed merge method and delete the branch. If branch protection or a required review blocks the merge, leave the pull request open and report what is blocking it.",
+				},
 			},
 		},
 	}

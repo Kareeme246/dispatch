@@ -102,6 +102,11 @@ func TestRenderImplementTaskAndDeliveryHooks(t *testing.T) {
 			wantSnippet:    "gh-axi pr create",
 		},
 		{
+			name:           "direct pr",
+			deliveryMethod: "direct-pr",
+			wantSnippet:    "Do not wait for a code review",
+		},
+		{
 			name:           "custom hook",
 			deliveryMethod: "custom-ship",
 			wantSnippet:    "Run custom release script on dispatch/42-dark-mode and archive logs in /tmp/artifacts.",
