@@ -703,7 +703,7 @@ func (m *Model) handleFocusViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch action := m.keys.action(ctxMain, key); action {
 	case actHelp, actQuit, actRefresh, actSettings, actAddHost:
 		return m.runMainAction(action)
-	case actPaneLeft, actPaneRight, actSwitchPane, actPrevTab, actNextTab:
+	case actPrevTab, actNextTab:
 		m.closeFocusView()
 		return m.runMainAction(action)
 	}
@@ -936,16 +936,14 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		m.showHelp = true
 		return m, nil
 
-	case actPaneLeft:
-		m.activePane = paneProjects
-		return m, nil
-
-	case actPaneRight:
-		m.activePane = paneMain
-		return m, nil
-
-	case actSwitchPane:
-		m.activePane = (m.activePane + 1) % 2
+	case actBack:
+		if m.activePane == paneMain {
+			m.activePane = paneProjects
+			if proj, ok := m.selectedProject(); ok {
+				m.selectProjectByName(proj.Name)
+				m.clampProjectCursor()
+			}
+		}
 		return m, nil
 
 	case actMoveDown:
@@ -960,10 +958,13 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 	case actBottom:
 		return m, m.jumpCursor(m.activePane, true)
 
-	case actPrevTab:
-		return m, m.cycleMainTab(-1)
-
-	case actNextTab:
+	case actPrevTab, actNextTab:
+		if m.activePane != paneMain {
+			return m, nil
+		}
+		if action == actPrevTab {
+			return m, m.cycleMainTab(-1)
+		}
 		return m, m.cycleMainTab(1)
 
 	case actSettings:
@@ -2092,7 +2093,7 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 
 	tabParts := make([]string, 0, m.mainTabCount())
 	for idx, lbl := range []string{m.agentsTabLabel(), issuesTabLabel} {
-		if m.mainTabIdx == idx {
+		if focused && m.mainTabIdx == idx {
 			tabParts = append(tabParts, m.styles.tabActive.Render(lbl))
 		} else {
 			tabParts = append(tabParts, m.styles.tabInactive.Render(lbl))
@@ -2100,26 +2101,11 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 	}
 
 	tabLine := strings.Join(tabParts, " ")
-	if m.isAgentsTab() {
-		filterLabel := "all"
-		if m.filterAgentsByProject {
-			if p, ok := m.selectedProject(); ok {
-				filterLabel = p.Name
-			} else {
-				filterLabel = "project"
-			}
-		}
-		tabLine += " " + m.styles.syncTag.Render("· "+filterLabel)
-	} else if len(sources) > 0 {
-		names := make([]string, 0, len(sources))
-		for _, s := range sources {
-			names = append(names, providerDisplayName(s.Name()))
-		}
-		tag := "· " + strings.Join(names, " + ")
-		if m.issuesLoading() && len(m.issues) > 0 {
-			tag += " · syncing"
-		}
-		tabLine += " " + m.styles.syncTag.Render(tag)
+	switch {
+	case m.isAgentsTab() && !m.filterAgentsByProject:
+		tabLine += " " + m.styles.syncTag.Render("· all projects")
+	case !m.isAgentsTab() && len(sources) > 0 && m.issuesLoading() && len(m.issues) > 0:
+		tabLine += " " + m.styles.syncTag.Render("· syncing")
 	}
 
 	if crumb := m.focusViewCrumb(); crumb != "" {
@@ -2376,16 +2362,11 @@ func (m *Model) renderIssuePreview(width int, maxLines int) []string {
 	}
 
 	if detail != nil && strings.TrimSpace(detail.Body) != "" {
-		bodyLines := strings.Split(strings.ReplaceAll(detail.Body, "\r\n", "\n"), "\n")
-		for _, bl := range bodyLines {
+		for _, bl := range renderMarkdown(detail.Body, width) {
 			if len(out) >= maxLines {
 				break
 			}
-			trimmed := strings.TrimSpace(bl)
-			if trimmed == "" {
-				continue
-			}
-			out = append(out, m.styles.previewBody.MaxWidth(width).MaxHeight(1).Render(truncateText(trimmed, width)))
+			out = append(out, bl)
 		}
 	} else if issue.URL != "" && len(out) < maxLines {
 		out = append(out, m.styles.previewMeta.MaxWidth(width).MaxHeight(1).Render(truncateText(issue.URL, width)))
@@ -2419,19 +2400,31 @@ func (m *Model) renderFooter(width int) string {
 		keys := joinHints(
 			"Mouse released: drag to select text",
 			m.keys.hint(ctxDetail, actBack, "back"),
-			m.keys.hint(ctxMain, actPaneLeft, "sidebar"),
 			m.keys.hint(ctxMain, actNextTab, "next tab"),
 			m.keys.hint(ctxMain, actHelp, "keys"),
 		)
 		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
-	default:
+	case m.activePane == paneProjects:
 		keys := joinHints(
 			m.keys.hint(ctxMain, actOpen, "open"),
-			m.keys.hint(ctxMain, actJumpToBlock, "jump to block"),
 			m.keys.hint(ctxMain, actInfo, "info"),
-			m.keys.hint(ctxMain, actDispatch, "dispatch"),
+			m.keys.hint(ctxMain, actRefresh, "refresh"),
+			m.keys.hint(ctxMain, actSettings, "settings"),
+			m.keys.hint(ctxMain, actHelp, "all keys"),
+			m.keys.hint(ctxMain, actQuit, "quit"),
+		)
+		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
+	default:
+		action := m.keys.hint(ctxMain, actDispatch, "dispatch")
+		if m.isAgentsTab() {
+			action = m.keys.hint(ctxMain, actJumpToBlock, "jump to block")
+		}
+		keys := joinHints(
+			m.keys.hint(ctxMain, actOpen, "open"),
+			action,
+			m.keys.hint(ctxMain, actInfo, "info"),
 			m.keys.hint(ctxMain, actNextTab, "next tab"),
-			m.keys.hint(ctxMain, actSwitchPane, "switch pane"),
+			m.keys.hint(ctxMain, actBack, "projects"),
 			m.keys.hint(ctxMain, actRefresh, "refresh"),
 			m.keys.hint(ctxMain, actSettings, "settings"),
 			m.keys.hint(ctxMain, actHelp, "all keys"),

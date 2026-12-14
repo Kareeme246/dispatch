@@ -855,7 +855,7 @@ func TestDaemonRexRestartRecoveryAndResumeRun(t *testing.T) {
 		t.Fatalf("poll restarted: %v", err)
 	}
 	got, _ = st.GetRun(run.ID)
-	if got.Status != model.RunFailed || got.StatusMsg != "rex server restarted — worktree preserved" || got.WorktreePath != "/tmp/wt-recover" {
+	if got.Status != model.RunFailed || got.StatusMsg != "rex server restarted - worktree preserved" || got.WorktreePath != "/tmp/wt-recover" {
 		t.Fatalf("expected failed run with preserved worktree after rex restart, got %+v", got)
 	}
 	if runner.hasCall(func(c runnerCall) bool {

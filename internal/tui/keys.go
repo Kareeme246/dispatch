@@ -26,9 +26,6 @@ const (
 	actRefresh         keyAction = "refresh"
 	actSettings        keyAction = "settings"
 	actAddHost         keyAction = "add_host"
-	actPaneLeft        keyAction = "pane_left"
-	actPaneRight       keyAction = "pane_right"
-	actSwitchPane      keyAction = "switch_pane"
 	actPrevTab         keyAction = "prev_tab"
 	actNextTab         keyAction = "next_tab"
 	actMoveDown        keyAction = "move_down"
@@ -59,16 +56,14 @@ type keyBindingDoc struct {
 
 var keyBindingDocs = map[keyContext][]keyBindingDoc{
 	ctxMain: {
-		{actPaneLeft, "Focus the Projects sidebar"},
-		{actPaneRight, "Focus the workspace"},
-		{actSwitchPane, "Switch between sidebar and workspace"},
+		{actBack, "Back up to Projects"},
 		{actPrevTab, "Previous workspace tab"},
 		{actNextTab, "Next workspace tab"},
 		{actMoveDown, "Move down"},
 		{actMoveUp, "Move up"},
 		{actTop, "Jump to the top"},
 		{actBottom, "Jump to the bottom"},
-		{actOpen, "Open the selection (add project/host, select project, jump to agent, show issue)"},
+		{actOpen, "Open the selection (enter a project, add project/host, jump to agent, show issue)"},
 		{actInfo, "Show details of the selection"},
 		{actDispatch, "Dispatch the selected issue"},
 		{actJumpToBlock, "Jump to the agent's Rex block"},
@@ -99,10 +94,8 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 
 var defaultKeyBindings = map[keyContext]map[string]keyAction{
 	ctxMain: {
-		"h": actPaneLeft, "left": actPaneLeft,
-		"l": actPaneRight, "right": actPaneRight,
-		"tab": actSwitchPane, "shift+tab": actSwitchPane,
-		"q": actPrevTab, "[": actPrevTab,
+		"esc": actBack,
+		"q":   actPrevTab, "[": actPrevTab,
 		"e": actNextTab, "]": actNextTab,
 		"j": actMoveDown, "down": actMoveDown,
 		"k": actMoveUp, "up": actMoveUp,

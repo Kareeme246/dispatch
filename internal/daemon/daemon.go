@@ -1424,7 +1424,7 @@ func (d *Daemon) PollStatuses(ctx context.Context) error {
 				delete(d.unreachableCount, run.ID)
 				now := time.Now().UTC()
 				run.Status = model.RunFailed
-				run.StatusMsg = "rex server restarted — worktree preserved"
+				run.StatusMsg = "rex server restarted - worktree preserved"
 				run.ErrorMsg = "rex block no longer exists; worktree preserved for resume"
 				run.FinishedAt = &now
 				if updated, uerr := d.store.UpdateRun(run); uerr == nil {

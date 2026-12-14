@@ -4,8 +4,9 @@ COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 GOLANGCI_LINT ?= golangci-lint
+INSTALL_DIR ?= $(HOME)/.local/bin
 
-.PHONY: fmt fmt-check vet lint test test-e2e build check
+.PHONY: fmt fmt-check vet lint test test-e2e build check dev
 
 fmt:
 	gofmt -w .
@@ -34,3 +35,11 @@ build:
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/dispatch
 
 check: fmt-check vet lint test
+
+dev:
+	@mkdir -p $(INSTALL_DIR)
+	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o $(INSTALL_DIR)/.dispatch.dev ./cmd/dispatch
+	@mv -f $(INSTALL_DIR)/.dispatch.dev $(INSTALL_DIR)/dispatch
+	@$(INSTALL_DIR)/dispatch daemon stop >/dev/null 2>&1 || true
+	@$(INSTALL_DIR)/dispatch daemon start >/dev/null
+	@echo "dispatch $(VERSION) installed to $(INSTALL_DIR)/dispatch; daemon restarted"
