@@ -5,35 +5,27 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/charmbracelet/glamour"
-	"github.com/charmbracelet/glamour/ansi"
-	glamourstyles "github.com/charmbracelet/glamour/styles"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/glamour/v2"
+	"charm.land/glamour/v2/ansi"
+	glamourstyles "charm.land/glamour/v2/styles"
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/muesli/termenv"
 )
 
 type markdownKey struct {
-	width   int
-	profile termenv.Profile
-	src     string
-}
-
-type rendererKey struct {
-	width   int
-	profile termenv.Profile
+	width int
+	src   string
 }
 
 type markdownCache struct {
 	mu        sync.Mutex
-	renderers map[rendererKey]*glamour.TermRenderer
+	renderers map[int]*glamour.TermRenderer
 	lines     map[markdownKey][]string
 }
 
 const markdownCacheLimit = 256
 
 var mdCache = &markdownCache{
-	renderers: map[rendererKey]*glamour.TermRenderer{},
+	renderers: map[int]*glamour.TermRenderer{},
 	lines:     map[markdownKey][]string{},
 }
 
@@ -54,14 +46,14 @@ func renderMarkdown(src string, width int) []string {
 		return nil
 	}
 	width = maxInt(10, width)
-	key := markdownKey{width: width, profile: lipgloss.ColorProfile(), src: src}
+	key := markdownKey{width: width, src: src}
 
 	mdCache.mu.Lock()
 	defer mdCache.mu.Unlock()
 	if lines, ok := mdCache.lines[key]; ok {
 		return lines
 	}
-	lines := renderMarkdownLocked(src, width, key.profile)
+	lines := renderMarkdownLocked(src, width)
 	if len(mdCache.lines) >= markdownCacheLimit {
 		mdCache.lines = map[markdownKey][]string{}
 	}
@@ -69,21 +61,20 @@ func renderMarkdown(src string, width int) []string {
 	return lines
 }
 
-func renderMarkdownLocked(src string, width int, profile termenv.Profile) []string {
-	rk := rendererKey{width: width, profile: profile}
-	r, ok := mdCache.renderers[rk]
+func renderMarkdownLocked(src string, width int) []string {
+	r, ok := mdCache.renderers[width]
 	if !ok {
 		var err error
 		r, err = glamour.NewTermRenderer(
 			glamour.WithStyles(markdownStyle()),
 			glamour.WithWordWrap(width),
 			glamour.WithPreservedNewLines(),
-			glamour.WithColorProfile(profile),
+			glamour.WithImageProtocol(ansi.ImageProtocolNone),
 		)
 		if err != nil {
 			return wrapText(src, width)
 		}
-		mdCache.renderers[rk] = r
+		mdCache.renderers[width] = r
 	}
 	out, err := r.Render(src)
 	if err != nil {
