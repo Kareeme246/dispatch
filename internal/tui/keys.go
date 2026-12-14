@@ -249,6 +249,8 @@ func displayKey(key string) string {
 		return "Tab"
 	case "shift+tab":
 		return "Shift+Tab"
+	case "space":
+		return "Space"
 	}
 	return key
 }

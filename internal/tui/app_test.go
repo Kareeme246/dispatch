@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
+	"image/color"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/execx"
 	"github.com/Kareeme246/dispatch/internal/hosts"
@@ -18,10 +22,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/issues"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/store"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/muesli/termenv"
 )
 
 type fakeRunner struct {
@@ -285,36 +286,54 @@ func newTestHarnessModel(t *testing.T) (*Model, *fakeDaemon, *fakeRunner, *store
 	return m, daemon, runner, st
 }
 
-func sendKey(m *Model, s string) tea.Cmd {
-	var msg tea.KeyMsg
+func keyPress(s string) tea.KeyPressMsg {
 	switch s {
 	case "enter":
-		msg = tea.KeyMsg{Type: tea.KeyEnter}
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
 	case "esc":
-		msg = tea.KeyMsg{Type: tea.KeyEsc}
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
 	case "backspace":
-		msg = tea.KeyMsg{Type: tea.KeyBackspace}
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	case "tab":
-		msg = tea.KeyMsg{Type: tea.KeyTab}
+		return tea.KeyPressMsg{Code: tea.KeyTab}
 	case "shift+tab":
-		msg = tea.KeyMsg{Type: tea.KeyShiftTab}
+		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 	case "left":
-		msg = tea.KeyMsg{Type: tea.KeyLeft}
+		return tea.KeyPressMsg{Code: tea.KeyLeft}
 	case "right":
-		msg = tea.KeyMsg{Type: tea.KeyRight}
+		return tea.KeyPressMsg{Code: tea.KeyRight}
 	case "up":
-		msg = tea.KeyMsg{Type: tea.KeyUp}
+		return tea.KeyPressMsg{Code: tea.KeyUp}
 	case "down":
-		msg = tea.KeyMsg{Type: tea.KeyDown}
-	case " ":
-		msg = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
+		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case " ", "space":
+		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 	case "ctrl+c":
-		msg = tea.KeyMsg{Type: tea.KeyCtrlC}
-	default:
-		msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+		return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
 	}
-	_, cmd := m.Update(msg)
+	runes := []rune(s)
+	if len(runes) == 1 {
+		return tea.KeyPressMsg{Code: runes[0], Text: s}
+	}
+	return tea.KeyPressMsg{Code: tea.KeyExtended, Text: s}
+}
+
+func sendKey(m *Model, s string) tea.Cmd {
+	_, cmd := m.Update(keyPress(s))
 	return cmd
+}
+
+func viewText(m *Model) string {
+	return xansi.Strip(m.View().Content)
+}
+
+func bgSequence(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("48;2;%d;%d;%dm", r>>8, g>>8, b>>8)
+}
+
+func viewRaw(m *Model) string {
+	return m.View().Content
 }
 
 func pumpCmd(m *Model, cmd tea.Cmd) {
@@ -338,11 +357,6 @@ func pumpCmd(m *Model, cmd tea.Cmd) {
 }
 
 func TestKeyboardNavigationAndTabs(t *testing.T) {
-	prevProfile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() {
-		lipgloss.SetColorProfile(prevProfile)
-	})
 	m, daemon, _, _ := newTestHarnessModel(t)
 
 	if m.activePane != paneProjects {
@@ -358,14 +372,14 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 			t.Fatalf("expected %s to do nothing in the Projects sidebar, got pane=%v tab=%d", key, m.activePane, m.mainTabIdx)
 		}
 	}
-	if strings.Contains(m.View(), m.styles.tabActive.Render(m.agentsTabLabel())) {
+	if strings.Contains(viewRaw(m), m.styles.tabActive.Render(m.agentsTabLabel())) {
 		t.Fatalf("expected no workspace tab selected while the sidebar is focused")
 	}
 	pumpCmd(m, sendKey(m, "enter"))
 	if m.activePane != paneMain {
 		t.Fatalf("expected Enter on a project to drill into its workspace, got %v", m.activePane)
 	}
-	if !strings.Contains(m.View(), m.styles.tabActive.Render(m.agentsTabLabel())) {
+	if !strings.Contains(viewRaw(m), m.styles.tabActive.Render(m.agentsTabLabel())) {
 		t.Fatalf("expected the Agents tab selected once inside the workspace")
 	}
 	for _, key := range []string{"h", "left", "tab"} {
@@ -437,7 +451,7 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 	if len(m.visibleRuns()) != 3 {
 		t.Fatalf("expected all 3 runs visible when filter off, got %d", len(m.visibleRuns()))
 	}
-	if !strings.Contains(m.View(), "· all projects") {
+	if !strings.Contains(viewRaw(m), "· all projects") {
 		t.Fatalf("expected the header to say when agents from all projects are shown")
 	}
 	enterCmd := sendKey(m, "enter")
@@ -466,11 +480,10 @@ func TestMouseClickFocusTabAndWheel(t *testing.T) {
 		t.Fatalf("expected exactly 2 workspace tabs (Agents, Issues), got %d", len(lay.tabs))
 	}
 	githubTab := lay.tabs[1]
-	_, ghCmd := m.Update(tea.MouseMsg{
+	_, ghCmd := m.Update(tea.MouseClickMsg{
 		X:      githubTab.startX + 1,
 		Y:      lay.mainTabY,
-		Action: tea.MouseActionPress,
-		Button: tea.MouseButtonLeft,
+		Button: tea.MouseLeft,
 	})
 	pumpCmd(m, ghCmd)
 	if m.activePane != paneMain {
@@ -481,11 +494,10 @@ func TestMouseClickFocusTabAndWheel(t *testing.T) {
 	}
 
 	m.activePane = paneProjects
-	_, _ = m.Update(tea.MouseMsg{
+	_, _ = m.Update(tea.MouseClickMsg{
 		X:      lay.mainX + 3,
 		Y:      lay.issuesListStartY + 1,
-		Action: tea.MouseActionPress,
-		Button: tea.MouseButtonLeft,
+		Button: tea.MouseLeft,
 	})
 	if m.activePane != paneMain {
 		t.Fatalf("expected left-click inside right pane to focus paneMain, got %v", m.activePane)
@@ -497,11 +509,10 @@ func TestMouseClickFocusTabAndWheel(t *testing.T) {
 		t.Fatalf("first click focusing pane should not open issue detail modal yet")
 	}
 
-	_, _ = m.Update(tea.MouseMsg{
+	_, _ = m.Update(tea.MouseClickMsg{
 		X:      lay.mainX + 3,
 		Y:      lay.issuesListStartY + 1,
-		Action: tea.MouseActionPress,
-		Button: tea.MouseButtonLeft,
+		Button: tea.MouseLeft,
 	})
 	if m.issueDetail == nil {
 		t.Fatalf("clicking already-selected issue row should trigger Enter and open expanded issueDetailView")
@@ -512,30 +523,27 @@ func TestMouseClickFocusTabAndWheel(t *testing.T) {
 	}
 
 	agentsTab := lay.tabs[0]
-	_, _ = m.Update(tea.MouseMsg{
+	_, _ = m.Update(tea.MouseClickMsg{
 		X:      agentsTab.startX + 1,
 		Y:      lay.mainTabY,
-		Action: tea.MouseActionPress,
-		Button: tea.MouseButtonLeft,
+		Button: tea.MouseLeft,
 	})
 	if m.mainTabIdx != 0 {
 		t.Fatalf("expected clicking Agents tab to switch mainTabIdx to 0, got %d", m.mainTabIdx)
 	}
 
-	_, _ = m.Update(tea.MouseMsg{
+	_, _ = m.Update(tea.MouseWheelMsg{
 		X:      lay.mainX + 2,
 		Y:      lay.agentsListStartY,
-		Action: tea.MouseActionPress,
-		Button: tea.MouseButtonWheelDown,
+		Button: tea.MouseWheelDown,
 	})
 	if m.agentCursor != 1 {
 		t.Fatalf("expected wheel down over agents workspace to move agentCursor to 1, got %d", m.agentCursor)
 	}
-	_, _ = m.Update(tea.MouseMsg{
+	_, _ = m.Update(tea.MouseWheelMsg{
 		X:      lay.mainX + 2,
 		Y:      lay.agentsListStartY,
-		Action: tea.MouseActionPress,
-		Button: tea.MouseButtonWheelUp,
+		Button: tea.MouseWheelUp,
 	})
 	if m.agentCursor != 0 {
 		t.Fatalf("expected wheel up over agents workspace to move agentCursor to 0, got %d", m.agentCursor)
@@ -757,11 +765,6 @@ func TestDispatchWizardDesignImplementLavishHumanReviewAndNote(t *testing.T) {
 }
 
 func TestStatusRenderingColorsAndUnnumberedIssues(t *testing.T) {
-	prevProfile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() {
-		lipgloss.SetColorProfile(prevProfile)
-	})
 
 	blockedIcon := renderStatusIcon(model.RunBlocked, "⠋")
 	if !strings.Contains(blockedIcon, "●") {
@@ -1055,7 +1058,7 @@ func TestTopLeftAddProjectAndDirectoryExplorer(t *testing.T) {
 		t.Fatalf("expected explorer to default to %s, got %s", projectsDir, m.addProjModal.currentDir)
 	}
 
-	explorerView := m.View()
+	explorerView := viewText(m)
 	if !strings.Contains(explorerView, "[git]") || !strings.Contains(explorerView, "my-app/") || !strings.Contains(explorerView, "notes/") {
 		t.Fatalf("expected explorer view to show my-app/ with [git] badge and notes/, got:\n%s", explorerView)
 	}
@@ -1098,11 +1101,10 @@ func TestTopLeftAddProjectAndDirectoryExplorer(t *testing.T) {
 	}
 
 	lay := m.computeLayout()
-	_, _ = m.Update(tea.MouseMsg{
+	_, _ = m.Update(tea.MouseClickMsg{
 		X:      lay.leftX + 3,
 		Y:      lay.projectsListStartY,
-		Action: tea.MouseActionPress,
-		Button: tea.MouseButtonLeft,
+		Button: tea.MouseLeft,
 	})
 	if m.addProjModal == nil {
 		t.Fatalf("expected direct mouse click on top-left index 0 to open Directory Explorer")
@@ -1124,11 +1126,6 @@ func TestTopLeftAddProjectAndDirectoryExplorer(t *testing.T) {
 }
 
 func TestHarnessSettingsModalToggleAndPersist(t *testing.T) {
-	prevProfile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() {
-		lipgloss.SetColorProfile(prevProfile)
-	})
 
 	m, _, _, _ := newTestHarnessModel(t)
 	homeDir := t.TempDir()
@@ -1144,7 +1141,7 @@ func TestHarnessSettingsModalToggleAndPersist(t *testing.T) {
 		t.Fatalf("expected harness settings modal open after s")
 	}
 
-	settingsView := m.View()
+	settingsView := viewRaw(m)
 	if !strings.Contains(settingsView, "✓") || !strings.Contains(settingsView, "34;197;94") {
 		t.Fatalf("expected green checkmark ✓ (#22c55e) in settings view")
 	}
@@ -1328,11 +1325,6 @@ func TestResumeAndProxyShortcuts(t *testing.T) {
 }
 
 func TestFirstRunOnboardingFlowAndPersistence(t *testing.T) {
-	prevProfile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() {
-		lipgloss.SetColorProfile(prevProfile)
-	})
 
 	tmpDir := t.TempDir()
 	homeDir := t.TempDir()
@@ -1378,7 +1370,7 @@ func TestFirstRunOnboardingFlowAndPersistence(t *testing.T) {
 		t.Fatalf("expected onboarding to start at step 1 (tools), got %v", m.onboardingModal.step)
 	}
 
-	step1View := m.View()
+	step1View := viewRaw(m)
 	for _, want := range []string{"1/3 Companion Tools", "rex", "treehouse", "gh-axi", "resource-monitor-axi", "lavish-axi", "no-mistakes", "(required)", "(optional)", "✓", "○", "34;197;94", "234;179;8"} {
 		if !strings.Contains(step1View, want) {
 			t.Fatalf("expected %q in onboarding step 1 view:\n%s", want, step1View)
@@ -1396,7 +1388,7 @@ func TestFirstRunOnboardingFlowAndPersistence(t *testing.T) {
 	if !m.onboardingModal.busy {
 		t.Fatalf("expected onboardingModal busy while installing treehouse")
 	}
-	busyView := m.View()
+	busyView := viewRaw(m)
 	if !strings.Contains(busyView, "Installing treehouse...") {
 		t.Fatalf("expected busy installing status in view, got:\n%s", busyView)
 	}
@@ -1415,7 +1407,7 @@ func TestFirstRunOnboardingFlowAndPersistence(t *testing.T) {
 	if m.onboardingModal.step != onboardStepHarnesses {
 		t.Fatalf("expected Enter to advance to step 2 (harnesses), got %v", m.onboardingModal.step)
 	}
-	step2View := m.View()
+	step2View := viewRaw(m)
 	for _, want := range []string{"2/3 Harnesses & Accounts", "claude", "claude-alt", "agy", "codex", "pi", "opencode"} {
 		if !strings.Contains(step2View, want) {
 			t.Fatalf("expected %q in onboarding step 2 view:\n%s", want, step2View)
@@ -1455,7 +1447,7 @@ func TestFirstRunOnboardingFlowAndPersistence(t *testing.T) {
 	if m.onboardingModal.step != onboardStepProject {
 		t.Fatalf("expected Tab on step 2 to advance to step 3, got %v", m.onboardingModal.step)
 	}
-	step3View := m.View()
+	step3View := viewRaw(m)
 	if !strings.Contains(step3View, "3/3 Add Your First Project") || !strings.Contains(step3View, "Directory Explorer") {
 		t.Fatalf("expected step 3 view to prompt adding first project via Directory Explorer:\n%s", step3View)
 	}
@@ -1505,11 +1497,6 @@ func TestFirstRunOnboardingFlowAndPersistence(t *testing.T) {
 }
 
 func TestSettingsModalToolsAndUpdatesTab(t *testing.T) {
-	prevProfile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() {
-		lipgloss.SetColorProfile(prevProfile)
-	})
 
 	m, _, runner, _ := newTestHarnessModel(t)
 	runner.mu.Lock()
@@ -1546,7 +1533,7 @@ func TestSettingsModalToolsAndUpdatesTab(t *testing.T) {
 	if m.settingsModal.tab != settingsTabHarnesses {
 		t.Fatalf("expected settingsModal to open on Tab 1 (Harnesses), got %v", m.settingsModal.tab)
 	}
-	tab1View := m.View()
+	tab1View := viewRaw(m)
 	if !strings.Contains(tab1View, "[1 Harnesses]") || !strings.Contains(tab1View, "[2 Tools & Updates]") {
 		t.Fatalf("expected both tab headers in Settings modal view:\n%s", tab1View)
 	}
@@ -1564,7 +1551,7 @@ func TestSettingsModalToolsAndUpdatesTab(t *testing.T) {
 		t.Fatalf("expected Tab to switch to Tab 2, got %v", m.settingsModal.tab)
 	}
 
-	tab2View := m.View()
+	tab2View := viewRaw(m)
 	for _, want := range []string{"dispatch", "rex", "treehouse", "gh-axi", "resource-monitor-axi", "lavish-axi", "no-mistakes", "✓", "○", "34;197;94", "234;179;8"} {
 		if !strings.Contains(tab2View, want) {
 			t.Fatalf("expected %q in Settings Tab 2 view:\n%s", want, tab2View)
@@ -1578,7 +1565,7 @@ func TestSettingsModalToolsAndUpdatesTab(t *testing.T) {
 	if selfCmd == nil || !m.settingsModal.busy {
 		t.Fatalf("expected u on dispatch row to start async self-update")
 	}
-	if !strings.Contains(m.View(), "Updating dispatch...") {
+	if !strings.Contains(viewRaw(m), "Updating dispatch...") {
 		t.Fatalf("expected 'Updating dispatch...' busy line in view")
 	}
 	pumpCmd(m, selfCmd)
@@ -1670,7 +1657,7 @@ func TestNoHeaderBarAndBorderlessLayout(t *testing.T) {
 		t.Fatalf("expected exact 2-column width sum %d, got %d+1+%d", m.width, lay.leftOuterW, lay.mainOuterW)
 	}
 
-	view := m.View()
+	view := viewText(m)
 	for _, forbidden := range []string{"DISPATCH", "daemon offline", "daemon (", "╭", "╮", "╰", "╯"} {
 		if strings.Contains(view, forbidden) {
 			t.Fatalf("expected no header bar or rounded box borders (%q) in borderless view:\n%s", forbidden, view)
@@ -1742,7 +1729,7 @@ func TestStaleWhileRevalidateIssuesCache(t *testing.T) {
 	if !m.issuesLoading() || len(m.issues) != 0 {
 		t.Fatalf("expected initial uncached load to show loading state")
 	}
-	if !strings.Contains(m.View(), "Loading issues...") {
+	if !strings.Contains(viewText(m), "Loading issues...") {
 		t.Fatalf("expected Loading issues... only when zero cached issues exist")
 	}
 	pumpCmd(m, initCmd)
@@ -1774,7 +1761,7 @@ func TestStaleWhileRevalidateIssuesCache(t *testing.T) {
 	if !m.issuesLoading() {
 		t.Fatalf("expected background syncing active while revalidating cache")
 	}
-	syncingView := m.View()
+	syncingView := viewText(m)
 	if !strings.Contains(syncingView, "· syncing") {
 		t.Fatalf("expected subtle syncing tag in tab header while refreshing cached list:\n%s", syncingView)
 	}
@@ -1924,7 +1911,7 @@ func TestRunDetailInspectorModal(t *testing.T) {
 		t.Fatalf("expected FocusRun NOT called for failed run, got %v", daemon.focusedIDs)
 	}
 
-	view := m.View()
+	view := viewText(m)
 	for _, want := range []string{
 		"gh#509 · alpha",
 		"run-fail",
@@ -1944,7 +1931,7 @@ func TestRunDetailInspectorModal(t *testing.T) {
 		t.Fatalf("expected the events section hidden by default:\n%s", view)
 	}
 	m.runDetail.showEvents = true
-	eventsView := m.View()
+	eventsView := viewText(m)
 	for _, want := range []string{"EVENTS (events.jsonl)", "run.started", "Creating worktree for issue 509"} {
 		if !strings.Contains(eventsView, want) {
 			t.Fatalf("expected %q once the events section is enabled:\n%s", want, eventsView)
@@ -2009,7 +1996,7 @@ func TestRunDetailInspectorModal(t *testing.T) {
 	if m.runDetail == nil {
 		t.Fatalf("expected failed FocusRun to open runDetailView with error details")
 	}
-	errView := m.View()
+	errView := viewText(m)
 	if !strings.Contains(errView, "rex session sess-511 not found") {
 		t.Fatalf("expected focus error visible in runDetailView:\n%s", errView)
 	}
@@ -2054,7 +2041,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 		t.Fatalf("expected ONLY default and Custom model... when no models configured/discovered, got %+v", modelOpts)
 	}
 
-	chainView := m.View()
+	chainView := viewText(m)
 	for _, want := range []string{
 		"Dispatch gh#42 · Implement TUI dashboard",
 		"[✓ Task: implement]",
@@ -2081,7 +2068,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 	for _, ch := range "my-custom-model-v2" {
 		sendKey(m, string(ch))
 	}
-	customView := m.View()
+	customView := viewText(m)
 	if !strings.Contains(formatDispatchCLI(m.wizard.previewRequest()), "--model my-custom-model-v2") || !strings.Contains(customView, "--model") || !strings.Contains(customView, "my-custom-model-v2") {
 		t.Fatalf("expected live CLI preview to show typed custom model:\n%s", customView)
 	}
@@ -2090,7 +2077,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 		t.Fatalf("expected stepEffort after confirming custom model, got %v", m.wizard.currentStep())
 	}
 
-	_ = m.View()
+	_ = viewText(m)
 	if len(m.wizard.colHits) < 2 {
 		t.Fatalf("expected completed column hits recorded for mouse back-navigation, got %+v", m.wizard.colHits)
 	}
@@ -2104,11 +2091,10 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 	if harnessHit == nil {
 		t.Fatalf("expected completed Harness column hit, got %+v", m.wizard.colHits)
 	}
-	_, _ = m.Update(tea.MouseMsg{
+	_, _ = m.Update(tea.MouseClickMsg{
 		X:      harnessHit.startX + 1,
 		Y:      harnessHit.topY,
-		Action: tea.MouseActionPress,
-		Button: tea.MouseButtonLeft,
+		Button: tea.MouseLeft,
 	})
 	if m.wizard.currentStep() != stepHarness {
 		t.Fatalf("expected clicking completed Harness column to jump back to stepHarness, got %v", m.wizard.currentStep())
@@ -2199,7 +2185,7 @@ func TestAgentRowWorkingSelectedDoesNotWrapOrClipHeader(t *testing.T) {
 
 	for _, cursor := range []int{0, 1} {
 		m.agentCursor = cursor
-		view := m.View()
+		view := viewText(m)
 		lines := strings.Split(view, "\n")
 		if len(lines) != m.height {
 			t.Fatalf("cursor=%d: expected exact height %d, got %d lines:\n%s", cursor, m.height, len(lines), view)
@@ -2218,13 +2204,8 @@ func TestAgentRowWorkingSelectedDoesNotWrapOrClipHeader(t *testing.T) {
 }
 
 func TestSingleFocusHighlightInvariant(t *testing.T) {
-	prevProfile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() {
-		lipgloss.SetColorProfile(prevProfile)
-	})
 
-	selectBgANSI := termenv.TrueColor.Color(colorSelectBg).Sequence(true)
+	selectBgANSI := bgSequence(lipgloss.Color(colorSelectBg))
 
 	m, _, _, _ := newTestHarnessModel(t)
 	m.width = 120
@@ -2243,7 +2224,7 @@ func TestSingleFocusHighlightInvariant(t *testing.T) {
 		if strings.Contains(mainView, selectBgANSI) {
 			t.Fatalf("tab=%d paneProjects: expected ZERO selected background in unfocused main pane:\n%s", tabIdx, mainView)
 		}
-		fullView := m.View()
+		fullView := viewRaw(m)
 		bgLines := 0
 		for _, line := range strings.Split(fullView, "\n") {
 			if strings.Contains(line, selectBgANSI) {
@@ -2266,7 +2247,7 @@ func TestSingleFocusHighlightInvariant(t *testing.T) {
 		if !strings.Contains(mainView, selectBgANSI) {
 			t.Fatalf("tab=%d paneMain: expected selected background in focused main pane", tabIdx)
 		}
-		fullView = m.View()
+		fullView = viewRaw(m)
 		bgLines = 0
 		for _, line := range strings.Split(fullView, "\n") {
 			if strings.Contains(line, selectBgANSI) {
@@ -2284,7 +2265,7 @@ func TestWorkspaceTabsMutuallyExclusive(t *testing.T) {
 	m.activePane = paneMain
 	m.mainTabIdx = 0
 
-	agentsView := m.View()
+	agentsView := viewText(m)
 	if !strings.Contains(agentsView, "[Agents (2)]") || !strings.Contains(agentsView, "ADDED HOSTS") || !strings.Contains(agentsView, "Editing app.go") {
 		t.Fatalf("expected Agents list and ADDED HOSTS sidebar on Agents tab:\n%s", agentsView)
 	}
@@ -2297,7 +2278,7 @@ func TestWorkspaceTabsMutuallyExclusive(t *testing.T) {
 	if m.mainTabIdx != 1 {
 		t.Fatalf("expected Issues tab (1) after e, got %d", m.mainTabIdx)
 	}
-	issuesView := m.View()
+	issuesView := viewText(m)
 	if !strings.Contains(issuesView, "gh#42") || !strings.Contains(issuesView, "Implement TUI dashboard") {
 		t.Fatalf("expected source-badged issues on the Issues tab:\n%s", issuesView)
 	}
@@ -2331,7 +2312,7 @@ func TestIssueDetailModalAndDispatchShortcut(t *testing.T) {
 	if !m.issueDetail.loading {
 		t.Fatalf("expected uncached issue detail modal to load full detail asynchronously")
 	}
-	loadingView := m.View()
+	loadingView := viewText(m)
 	if !strings.Contains(loadingView, "#42") || !strings.Contains(loadingView, "Implement TUI dashboard") || !strings.Contains(loadingView, "Loading full issue details...") {
 		t.Fatalf("expected summary shown immediately while fetching full issue detail:\n%s", loadingView)
 	}
@@ -2340,7 +2321,7 @@ func TestIssueDetailModalAndDispatchShortcut(t *testing.T) {
 	if m.issueDetail.loading {
 		t.Fatalf("expected loading cleared after async Get completes")
 	}
-	loadedView := m.View()
+	loadedView := viewText(m)
 	for _, want := range []string{
 		"#42 · GitHub",
 		"Implement TUI dashboard",
@@ -2409,7 +2390,7 @@ func TestInfoShortcutOnProjectAgentAndIssue(t *testing.T) {
 	if m.projectInfo == nil {
 		t.Fatalf("expected i on highlighted project to open projectInfoView")
 	}
-	projView := m.View()
+	projView := viewText(m)
 	for _, want := range []string{
 		"Project Info · alpha",
 		"acme/alpha",
@@ -2435,7 +2416,7 @@ func TestInfoShortcutOnProjectAgentAndIssue(t *testing.T) {
 	if m.runDetail == nil || m.runDetail.run.ID != "run-1" {
 		t.Fatalf("expected i on highlighted agent to open runDetailView")
 	}
-	runView := m.View()
+	runView := viewText(m)
 	if !strings.Contains(runView, "debug.jsonl") || strings.Contains(runView, "EVENTS (events.jsonl)") {
 		t.Fatalf("expected debug.jsonl shown and the events section hidden in runDetailView:\n%s", runView)
 	}
@@ -2465,7 +2446,7 @@ func TestFocusViewsRenderInWorkspaceTabAndReleaseMouse(t *testing.T) {
 	m.activePane = paneMain
 	m.mainTabIdx = 1
 	pumpCmd(m, m.loadIssuesCmd())
-	if !m.mouseEnabled {
+	if m.View().MouseMode != tea.MouseModeCellMotion {
 		t.Fatalf("expected mouse capture enabled on the list view")
 	}
 
@@ -2473,10 +2454,10 @@ func TestFocusViewsRenderInWorkspaceTabAndReleaseMouse(t *testing.T) {
 	if m.issueDetail == nil {
 		t.Fatalf("expected Enter on issue to open the issue focus view")
 	}
-	if m.mouseEnabled {
+	if m.View().MouseMode != tea.MouseModeNone {
 		t.Fatalf("expected mouse capture released while a focus view is open so text is selectable")
 	}
-	view := m.View()
+	view := viewText(m)
 	lines := strings.Split(view, "\n")
 	if len(lines) != m.height {
 		t.Fatalf("expected exact height %d, got %d:\n%s", m.height, len(lines), view)
@@ -2492,7 +2473,7 @@ func TestFocusViewsRenderInWorkspaceTabAndReleaseMouse(t *testing.T) {
 	}
 
 	sendKey(m, "esc")
-	if m.hasFocusView() || !m.mouseEnabled {
+	if m.hasFocusView() || m.View().MouseMode != tea.MouseModeCellMotion {
 		t.Fatalf("expected esc to return to the issue list and recapture the mouse")
 	}
 	if m.mainTabIdx != 1 {
@@ -2513,7 +2494,7 @@ func TestFocusViewsRenderInWorkspaceTabAndReleaseMouse(t *testing.T) {
 	if m.projectInfo == nil || m.activePane != paneMain {
 		t.Fatalf("expected i on a project to show project info in the workspace pane and focus it")
 	}
-	if !strings.Contains(strings.Split(m.View(), "\n")[0], "Project alpha") {
+	if !strings.Contains(strings.Split(viewText(m), "\n")[0], "Project alpha") {
 		t.Fatalf("expected project breadcrumb on the tab line")
 	}
 	sendKey(m, "?")
@@ -2545,7 +2526,7 @@ func TestSeenTerminalRunsLeaveAgentsListUntilReactivated(t *testing.T) {
 	if m.runDetail == nil || m.runDetail.run.ID != "run-done" {
 		t.Fatalf("expected Enter on an unseen failed run to show its details")
 	}
-	if !strings.Contains(m.View(), "boom") {
+	if !strings.Contains(viewText(m), "boom") {
 		t.Fatalf("expected the failure to be visible while the run view is open")
 	}
 	sendKey(m, "esc")
@@ -2592,7 +2573,7 @@ func TestIssuesTabMergesEverySourceWithBadges(t *testing.T) {
 	if len(m.issues) != 4 {
 		t.Fatalf("expected issues from both sources merged into one list, got %d", len(m.issues))
 	}
-	view := m.View()
+	view := viewText(m)
 	if strings.Contains(view, "GitHub + Tracker") || strings.Contains(view, "· GitHub") {
 		t.Fatalf("expected no source names in the tab header; sources become tabs later:\n%s", view)
 	}
@@ -2613,7 +2594,7 @@ func TestAddedHostsSitAtTheBottomOfTheSidebar(t *testing.T) {
 		{Alias: "local", Verdict: "free", CPUPct: 12, MemPct: 40},
 		{Alias: "pro16", Verdict: "busy", CPUPct: 80, MemPct: 70, ActiveRuns: 1},
 	}
-	lines := strings.Split(m.View(), "\n")
+	lines := strings.Split(viewText(m), "\n")
 	footer := len(lines) - 1
 	tail := strings.Join(lines[footer-6:footer], "\n")
 	for _, want := range []string{"ADDED HOSTS", "local", "CPU 12% MEM 40% · 0 runs", "pro16", "busy", "CPU 80% MEM 70% · 1 run"} {
@@ -2633,7 +2614,7 @@ func TestSidebarAddHostPicksADiscoveredMachine(t *testing.T) {
 	if m.projectCursor != m.sidebarAddHostIdx() {
 		t.Fatalf("expected G in the sidebar to land on [+ Add Host], got cursor %d", m.projectCursor)
 	}
-	if !strings.Contains(m.View(), "▸ [+ Add Host]") {
+	if !strings.Contains(viewText(m), "▸ [+ Add Host]") {
 		t.Fatalf("expected [+ Add Host] highlighted in the sidebar")
 	}
 	sendKey(m, "enter")
@@ -2643,7 +2624,7 @@ func TestSidebarAddHostPicksADiscoveredMachine(t *testing.T) {
 	m.Update(hostsDiscoveredMsg{candidates: []hosts.Candidate{
 		{Alias: "gpu-box", Endpoint: "ssh://gpu-box.example.ts.net", Source: "Tailscale", Detail: "linux · online", NeedsRexSetup: true},
 	}})
-	view := m.View()
+	view := viewText(m)
 	if !strings.Contains(view, "gpu-box") || !strings.Contains(view, "Enter an address manually") {
 		t.Fatalf("expected discovered machines and the manual option in the picker:\n%s", view)
 	}
@@ -2713,13 +2694,13 @@ func TestReboundKeysDriveTheTUIAndHelp(t *testing.T) {
 		t.Fatalf("expected o to jump to the agent block after rebinding")
 	}
 	m.toastText, m.toastCLI = "", ""
-	if !strings.Contains(m.View(), "o jump to block") {
-		t.Fatalf("expected the footer hint to follow the rebinding:\n%s", m.View())
+	if !strings.Contains(viewText(m), "o jump to block") {
+		t.Fatalf("expected the footer hint to follow the rebinding:\n%s", viewText(m))
 	}
 	m.width = 140
 	m.height = 40
 	sendKey(m, "?")
-	help := m.View()
+	help := viewText(m)
 	if !strings.Contains(help, "Jump to the agent's Rex block") || !strings.Contains(help, "keys.toml") {
 		t.Fatalf("expected the help screen generated from the keymap:\n%s", help)
 	}
@@ -2738,7 +2719,7 @@ func TestIssueDescriptionAndCommentsRenderAsMarkdown(t *testing.T) {
 	pumpCmd(m, sendKey(m, "e"))
 	m.issueCursor = 0
 
-	preview := xansi.Strip(m.View())
+	preview := xansi.Strip(viewText(m))
 	if !strings.Contains(preview, "Steps") || strings.Contains(preview, "**Bold**") {
 		t.Fatalf("expected the issue preview rendered as markdown:\n%s", preview)
 	}
@@ -2747,7 +2728,7 @@ func TestIssueDescriptionAndCommentsRenderAsMarkdown(t *testing.T) {
 	if m.issueDetail == nil {
 		t.Fatalf("expected the issue detail view open")
 	}
-	view := xansi.Strip(m.View())
+	view := xansi.Strip(viewText(m))
 	for _, want := range []string{"Steps", "• Bold item", "make test", "fmt.Println", "the docs", "Looks great"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q in the rendered issue:\n%s", want, view)

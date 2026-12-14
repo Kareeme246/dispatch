@@ -8,6 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/execx"
 	"github.com/Kareeme246/dispatch/internal/harness"
@@ -18,9 +21,6 @@ import (
 	"github.com/Kareeme246/dispatch/internal/rex"
 	"github.com/Kareeme246/dispatch/internal/store"
 	"github.com/Kareeme246/dispatch/internal/tools"
-	"github.com/charmbracelet/bubbles/spinner"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 type paneID int
@@ -184,10 +184,9 @@ type Model struct {
 	settingsModal   *harnessSettingsModal
 	showHelp        bool
 
-	runDetail    *runDetailView
-	issueDetail  *issueDetailView
-	projectInfo  *projectInfoView
-	mouseEnabled bool
+	runDetail   *runDetailView
+	issueDetail *issueDetailView
+	projectInfo *projectInfoView
 
 	toastText string
 	toastErr  bool
@@ -201,7 +200,7 @@ type Model struct {
 func Run(cfg *config.Config, st *store.Store, runner execx.Runner, client *ipc.Client) error {
 	m := NewModel(cfg, st, runner, client)
 	defer m.close()
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	p := tea.NewProgram(m)
 	_, err := p.Run()
 	return err
 }
@@ -265,7 +264,6 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 		issuesErrs:            make(map[string]string),
 		seenRuns:              make(map[string]bool),
 		harnesses:             harnessReg.DetectLocal(context.Background()),
-		mouseEnabled:          true,
 	}
 
 	m.loadProjectsFromStore()
@@ -376,19 +374,6 @@ func (m *Model) Init() tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	next, cmd := m.update(msg)
-	if want := !m.hasFocusView(); want != m.mouseEnabled {
-		m.mouseEnabled = want
-		toggle := tea.DisableMouse
-		if want {
-			toggle = tea.EnableMouseCellMotion
-		}
-		cmd = tea.Batch(cmd, toggle)
-	}
-	return next, cmd
-}
-
-func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -626,7 +611,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.hasFocusView() {
-			if msg.Button == tea.MouseButtonWheelUp || msg.Button == tea.MouseButtonWheelDown {
+			if _, ok := msg.(tea.MouseWheelMsg); ok {
 				switch {
 				case m.runDetail != nil:
 					m.runDetail.update(msg)
@@ -637,14 +622,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
-			if msg.Action != tea.MouseActionPress {
+			if _, ok := msg.(tea.MouseClickMsg); !ok {
 				return m, nil
 			}
 			m.closeFocusView()
 		}
 		return m.handleMouse(msg)
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			m.quitting = true
 			m.close()
@@ -1069,18 +1054,20 @@ func (m *Model) openAddHost() tea.Cmd {
 }
 
 func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	_, isClick := msg.(tea.MouseClickMsg)
+	ev := msg.Mouse()
 	lay := m.computeLayout()
-	pane := lay.paneAtX(msg.X)
+	pane := lay.paneAtX(ev.X)
 
 	switch {
-	case msg.Button == tea.MouseButtonWheelUp:
+	case ev.Button == tea.MouseWheelUp:
 		return m, m.moveCursor(pane, -1)
-	case msg.Button == tea.MouseButtonWheelDown:
+	case ev.Button == tea.MouseWheelDown:
 		return m, m.moveCursor(pane, 1)
-	case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft:
-		if pane == paneMain && msg.Y == lay.mainTabY {
+	case isClick && ev.Button == tea.MouseLeft:
+		if pane == paneMain && ev.Y == lay.mainTabY {
 			for _, tr := range lay.tabs {
-				if msg.X >= tr.startX && msg.X <= tr.endX {
+				if ev.X >= tr.startX && ev.X <= tr.endX {
 					m.activePane = paneMain
 					return m, m.selectMainTab(tr.idx)
 				}
@@ -1092,12 +1079,12 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 		switch pane {
 		case paneProjects:
-			if msg.Y == lay.paneTopY+lay.paneInnerH-1 {
+			if ev.Y == lay.paneTopY+lay.paneInnerH-1 {
 				m.projectCursor = m.sidebarAddHostIdx()
 				return m, m.openAddHost()
 			}
-			if msg.Y >= lay.projectsListStartY && msg.Y < lay.projectsListStartY+lay.projectsListRows {
-				idx := m.projectOffset + (msg.Y - lay.projectsListStartY)
+			if ev.Y >= lay.projectsListStartY && ev.Y < lay.projectsListStartY+lay.projectsListRows {
+				idx := m.projectOffset + (ev.Y - lay.projectsListStartY)
 				total := len(m.projects) + 1
 				if idx >= 0 && idx < total {
 					sameRow := wasActive && idx == m.projectCursor
@@ -1122,8 +1109,8 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		case paneMain:
 			if m.isAgentsTab() {
 				runs := m.visibleRuns()
-				if msg.Y >= lay.agentsListStartY && msg.Y < lay.agentsListStartY+lay.agentsListRows {
-					idx := m.agentOffset + (msg.Y - lay.agentsListStartY)
+				if ev.Y >= lay.agentsListStartY && ev.Y < lay.agentsListStartY+lay.agentsListRows {
+					idx := m.agentOffset + (ev.Y - lay.agentsListStartY)
 					if idx >= 0 && idx < len(runs) {
 						sameRow := wasActive && idx == m.agentCursor
 						m.agentCursor = idx
@@ -1133,8 +1120,8 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 						}
 					}
 				}
-			} else if msg.Y >= lay.issuesListStartY && msg.Y < lay.issuesListStartY+lay.issuesListRows {
-				idx := m.issueOffset + (msg.Y - lay.issuesListStartY)
+			} else if ev.Y >= lay.issuesListStartY && ev.Y < lay.issuesListStartY+lay.issuesListRows {
+				idx := m.issueOffset + (ev.Y - lay.issuesListStartY)
 				if idx >= 0 && idx < len(m.issues) {
 					sameRow := wasActive && idx == m.issueCursor
 					m.issueCursor = idx
@@ -1978,7 +1965,17 @@ func (l layoutMetrics) paneAtX(x int) paneID {
 	return paneMain
 }
 
-func (m *Model) View() string {
+func (m *Model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	if m.hasFocusView() {
+		v.MouseMode = tea.MouseModeNone
+	}
+	return v
+}
+
+func (m *Model) render() string {
 	lay := m.computeLayout()
 
 	if m.onboardingModal != nil {

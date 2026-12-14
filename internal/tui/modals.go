@@ -9,6 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/execx"
@@ -18,9 +21,6 @@ import (
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/store"
 	"github.com/Kareeme246/dispatch/internal/tools"
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 type projectAddedMsg struct {
@@ -79,7 +79,7 @@ func newAddProjectModalAt(runner execx.Runner, st *store.Store, startDir string)
 	ti := textinput.New()
 	ti.Placeholder = "~/projects/my-repo"
 	ti.CharLimit = 256
-	ti.Width = 56
+	ti.SetWidth(56)
 
 	dir := strings.TrimSpace(startDir)
 	if dir == "" {
@@ -260,7 +260,7 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 		}
 		p := msg.project
 		return true, &p, nil
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if m.busy {
 			return false, nil, nil
 		}
@@ -333,7 +333,7 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 				}
 			}
 			return false, nil, nil
-		case " ":
+		case "space":
 			if m.cursor >= 0 && m.cursor < len(m.entries) {
 				entry := m.entries[m.cursor]
 				if entry.kind == entryAddCurrent || (entry.kind == entryDir && entry.isGit) {
@@ -362,7 +362,7 @@ func (m *addProjectModal) view(st styles, maxWidth int) string {
 		boxWidth = 40
 	}
 	innerWidth := boxWidth - 6
-	m.input.Width = innerWidth - 4
+	m.input.SetWidth(innerWidth - 4)
 
 	if m.manualMode {
 		lines := []string{
@@ -733,7 +733,7 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 		m.statusMsg, m.errText = formatToolActionResult(msg)
 		return onboardNone, false, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if m.busy {
 			return onboardNone, false, nil
 		}
@@ -836,7 +836,7 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 					m.harnessOffset = adjustOffset(m.harnessCursor, m.harnessOffset, settingsMaxRows, len(m.harnesses))
 				}
 				return onboardNone, false, nil
-			case " ":
+			case "space":
 				if m.harnessReg == nil || m.harnessCursor < 0 || m.harnessCursor >= len(m.harnesses) {
 					return onboardNone, false, nil
 				}
@@ -988,12 +988,12 @@ func newHarnessSettingsModal(reg *harness.Registry, toolMgr *tools.Manager) *har
 	nameIn := textinput.New()
 	nameIn.Placeholder = "e.g. claude-work"
 	nameIn.CharLimit = 64
-	nameIn.Width = 48
+	nameIn.SetWidth(48)
 
 	envIn := textinput.New()
 	envIn.Placeholder = "e.g. CLAUDE_CONFIG_DIR=~/.claude-work"
 	envIn.CharLimit = 256
-	envIn.Width = 48
+	envIn.SetWidth(48)
 
 	m := &harnessSettingsModal{
 		reg:       reg,
@@ -1266,7 +1266,7 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 			m.offset = adjustOffset(m.cursor, m.offset, settingsMaxRows, len(m.items))
 		}
 		return false, false, false, nil
-	case " ", "enter":
+	case "space", "enter":
 		if m.reg == nil || m.cursor < 0 || m.cursor >= len(m.items) {
 			return false, false, false, nil
 		}
@@ -1375,8 +1375,8 @@ func (m *harnessSettingsModal) view(st styles, maxWidth int, spinnerFrame string
 		boxWidth = 42
 	}
 	innerWidth := boxWidth - 6
-	m.nameInput.Width = innerWidth - 4
-	m.envInput.Width = innerWidth - 4
+	m.nameInput.SetWidth(innerWidth - 4)
+	m.envInput.SetWidth(innerWidth - 4)
 
 	if m.adding {
 		adapterParts := make([]string, 0, len(baseAdapterChoices))
@@ -1518,17 +1518,17 @@ func newRegisterHostModal(mgr *hosts.Manager) *registerHostModal {
 	aliasIn := textinput.New()
 	aliasIn.Placeholder = "e.g. mac-studio"
 	aliasIn.CharLimit = 64
-	aliasIn.Width = 54
+	aliasIn.SetWidth(54)
 
 	endpointIn := textinput.New()
 	endpointIn.Placeholder = "e.g. ssh://user@host or https://host-rex.ts.net"
 	endpointIn.CharLimit = 160
-	endpointIn.Width = 54
+	endpointIn.SetWidth(54)
 
 	rootIn := textinput.New()
 	rootIn.Placeholder = "Optional projects root (e.g. ~/projects) - Enter to skip"
 	rootIn.CharLimit = 256
-	rootIn.Width = 54
+	rootIn.SetWidth(54)
 
 	return &registerHostModal{
 		mgr:           mgr,
@@ -1615,7 +1615,7 @@ func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.Regi
 		}
 		r := msg.result
 		return true, &r, nil
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if m.busy {
 			return false, nil, nil
 		}
@@ -1734,9 +1734,9 @@ func (m *registerHostModal) view(st styles, maxWidth int, spinnerFrame string) s
 		boxWidth = 40
 	}
 	innerWidth := boxWidth - 6
-	m.aliasInput.Width = innerWidth - 4
-	m.endpointInput.Width = innerWidth - 4
-	m.rootInput.Width = innerWidth - 4
+	m.aliasInput.SetWidth(innerWidth - 4)
+	m.endpointInput.SetWidth(innerWidth - 4)
+	m.rootInput.SetWidth(innerWidth - 4)
 
 	titles := map[hostModalStep]string{
 		hostStepPick:         "Add Host",
@@ -1754,7 +1754,6 @@ func (m *registerHostModal) view(st styles, maxWidth int, spinnerFrame string) s
 		body, hint = m.viewPick(st, innerWidth, spinnerFrame)
 	case hostStepAlias:
 		body = append(body,
-			st.stepDone.Render("transport:rex"),
 			st.modalSubtitle.Render("Name for this machine (used everywhere in dispatch and Rex):"),
 			"",
 			m.aliasInput.View(),
@@ -1763,7 +1762,7 @@ func (m *registerHostModal) view(st styles, maxWidth int, spinnerFrame string) s
 
 	case hostStepEndpoint:
 		body = append(body,
-			st.stepDone.Render(fmt.Sprintf("transport:rex · alias:%s", strings.TrimSpace(m.aliasInput.Value()))),
+			st.stepDone.Render(truncateText("Name: "+strings.TrimSpace(m.aliasInput.Value()), innerWidth)),
 			st.modalSubtitle.Render("Address (ssh://user@host, or a Rex endpoint like https://host-rex.ts.net):"),
 			"",
 			m.endpointInput.View(),
@@ -1776,10 +1775,10 @@ func (m *registerHostModal) view(st styles, maxWidth int, spinnerFrame string) s
 			setupBadge = st.checkEnabled.Render("✓") + " Run rex server install (Tab to toggle)"
 		}
 		body = append(body,
-			st.stepDone.Render(fmt.Sprintf("transport:rex · alias:%s · endpoint:%s",
+			st.stepDone.Render(truncateText(fmt.Sprintf("Name: %s · Address: %s",
 				strings.TrimSpace(m.aliasInput.Value()),
 				strings.TrimSpace(m.endpointInput.Value()),
-			)),
+			), innerWidth)),
 			st.modalSubtitle.Render("Optional projects root on remote host (Enter to skip & register):"),
 			"",
 			m.rootInput.View(),
@@ -1838,11 +1837,11 @@ func (m *runDetailView) canFocus() bool {
 }
 
 func (m *runDetailView) update(msg tea.Msg) {
-	if mouse, ok := msg.(tea.MouseMsg); ok {
+	if mouse, ok := msg.(tea.MouseWheelMsg); ok {
 		switch mouse.Button {
-		case tea.MouseButtonWheelUp:
+		case tea.MouseWheelUp:
 			m.scroll = maxInt(0, m.scroll-1)
-		case tea.MouseButtonWheelDown:
+		case tea.MouseWheelDown:
 			m.scroll++
 		}
 	}
@@ -2055,11 +2054,11 @@ func newIssueDetailView(project, source, cacheKey string, issue model.Issue, det
 }
 
 func (m *issueDetailView) update(msg tea.Msg) {
-	if mouse, ok := msg.(tea.MouseMsg); ok {
+	if mouse, ok := msg.(tea.MouseWheelMsg); ok {
 		switch mouse.Button {
-		case tea.MouseButtonWheelUp:
+		case tea.MouseWheelUp:
 			m.scroll = maxInt(0, m.scroll-1)
-		case tea.MouseButtonWheelDown:
+		case tea.MouseWheelDown:
 			m.scroll++
 		}
 	}
@@ -2228,11 +2227,11 @@ func newProjectInfoView(proj model.Project, runs []model.Run) *projectInfoView {
 }
 
 func (m *projectInfoView) update(msg tea.Msg) {
-	if mouse, ok := msg.(tea.MouseMsg); ok {
+	if mouse, ok := msg.(tea.MouseWheelMsg); ok {
 		switch mouse.Button {
-		case tea.MouseButtonWheelUp:
+		case tea.MouseWheelUp:
 			m.scroll = maxInt(0, m.scroll-1)
-		case tea.MouseButtonWheelDown:
+		case tea.MouseWheelDown:
 			m.scroll++
 		}
 	}

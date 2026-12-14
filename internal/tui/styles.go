@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/model"
-	"github.com/charmbracelet/lipgloss"
 )
 
 const (

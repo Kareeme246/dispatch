@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"strings"
 
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/harness"
 	"github.com/Kareeme246/dispatch/internal/model"
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 type wizardStep int
@@ -93,12 +93,12 @@ func newDispatchWizard(
 	noteIn := textinput.New()
 	noteIn.Placeholder = "Optional note (Enter to skip/continue)"
 	noteIn.CharLimit = 300
-	noteIn.Width = 36
+	noteIn.SetWidth(36)
 
 	customIn := textinput.New()
 	customIn.Placeholder = "Enter model ID..."
 	customIn.CharLimit = 128
-	customIn.Width = 36
+	customIn.SetWidth(36)
 
 	w := &dispatchWizard{
 		cfg:              cfg,
@@ -612,24 +612,26 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 }
 
 func (w *dispatchWizard) handleMouse(msg tea.MouseMsg) (done bool, cancelled bool, req model.DispatchRequest, cmd tea.Cmd) {
+	_, isClick := msg.(tea.MouseClickMsg)
+	ev := msg.Mouse()
 	if w.editingCustomModel || w.editingSubagentNote {
 		return false, false, model.DispatchRequest{}, nil
 	}
 	opts := w.optionsForStep(w.currentStep())
 	switch {
-	case msg.Button == tea.MouseButtonWheelUp:
+	case ev.Button == tea.MouseWheelUp:
 		if w.cursor > 0 {
 			w.cursor--
 		}
 		return false, false, model.DispatchRequest{}, nil
-	case msg.Button == tea.MouseButtonWheelDown:
+	case ev.Button == tea.MouseWheelDown:
 		if w.cursor < len(opts)-1 {
 			w.cursor++
 		}
 		return false, false, model.DispatchRequest{}, nil
-	case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft:
+	case isClick && ev.Button == tea.MouseLeft:
 		for _, hit := range w.optionHits {
-			if msg.Y == hit.y && msg.X >= hit.startX && msg.X <= hit.endX {
+			if ev.Y == hit.y && ev.X >= hit.startX && ev.X <= hit.endX {
 				if hit.idx >= 0 && hit.idx < len(opts) {
 					w.cursor = hit.idx
 					return w.selectOption(opts[hit.idx])
@@ -637,7 +639,7 @@ func (w *dispatchWizard) handleMouse(msg tea.MouseMsg) (done bool, cancelled boo
 			}
 		}
 		for _, ch := range w.colHits {
-			if ch.stepIdx < w.stepIdx && msg.X >= ch.startX && msg.X <= ch.endX && msg.Y >= ch.topY && msg.Y <= ch.bottomY {
+			if ch.stepIdx < w.stepIdx && ev.X >= ch.startX && ev.X <= ch.endX && ev.Y >= ch.topY && ev.Y <= ch.bottomY {
 				w.stepIdx = ch.stepIdx
 				w.syncCursorForCurrentStep()
 				return false, false, model.DispatchRequest{}, nil
@@ -1126,7 +1128,7 @@ func (w *dispatchWizard) renderActiveColumn(st styles, step wizardStep, colW int
 	}
 
 	if step == stepModel && w.editingCustomModel {
-		w.customModelInput.Width = maxInt(12, colW-4)
+		w.customModelInput.SetWidth(maxInt(12, colW-4))
 		lines = append(lines,
 			"",
 			st.stepCurrent.Render(truncateText("Custom model ID:", colW)),
@@ -1140,7 +1142,7 @@ func (w *dispatchWizard) renderActiveColumn(st styles, step wizardStep, colW int
 	}
 
 	if step == stepSubagents && w.editingSubagentNote {
-		w.noteInput.Width = maxInt(12, colW-4)
+		w.noteInput.SetWidth(maxInt(12, colW-4))
 		lines = append(lines,
 			"",
 			st.stepCurrent.Render(truncateText("Sub-agent note (optional):", colW)),
