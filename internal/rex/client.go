@@ -61,9 +61,17 @@ func (c *Client) buildArgs(rexHost string, args ...string) []string {
 	return out
 }
 
+var ambientRexVars = []string{"REX_BLOCK"}
+
 func (c *Client) run(ctx context.Context, rexHost string, args ...string) ([]byte, error) {
 	fullArgs := c.buildArgs(rexHost, args...)
-	stdout, stderr, err := c.runner.Run(ctx, "", c.binary, fullArgs...)
+	var stdout, stderr []byte
+	var err error
+	if er, ok := c.runner.(execx.EnvRunner); ok {
+		stdout, stderr, err = er.RunWithoutEnv(ctx, "", ambientRexVars, c.binary, fullArgs...)
+	} else {
+		stdout, stderr, err = c.runner.Run(ctx, "", c.binary, fullArgs...)
+	}
 	if err != nil {
 		errText := strings.TrimSpace(string(stderr))
 		if errText != "" {
@@ -426,7 +434,85 @@ type clientListResponse struct {
 	Clients []clientEntry `json:"clients"`
 }
 
-func (c *Client) FocusRun(ctx context.Context, rexHost, sessionID, windowID, blockID string) error {
+type FocusTarget struct {
+	RexHost     string
+	SessionID   string
+	WindowID    string
+	BlockID     string
+	ViewerBlock string
+}
+
+type FocusResult struct {
+	SessionID       string
+	WindowID        string
+	BroughtToViewer bool
+}
+
+func (c *Client) FocusRun(ctx context.Context, t FocusTarget) (FocusResult, error) {
+	selectErr := c.selectInApp(ctx, t.RexHost, t.SessionID, t.WindowID, t.BlockID)
+	if selectErr == nil {
+		return FocusResult{SessionID: t.SessionID, WindowID: t.WindowID}, nil
+	}
+	if strings.TrimSpace(t.ViewerBlock) == "" || strings.TrimSpace(t.BlockID) == "" || !isLocalRexHost(t.RexHost) {
+		return FocusResult{}, selectErr
+	}
+	res, err := c.bringToViewer(ctx, t)
+	if err != nil {
+		return FocusResult{}, fmt.Errorf("%w (bringing the agent's tab into this session also failed: %w)", selectErr, err)
+	}
+	return res, nil
+}
+
+type blockLocation struct {
+	SessionID string `json:"session_id"`
+	Block     struct {
+		WindowID string `json:"window_id"`
+	} `json:"block"`
+}
+
+func (c *Client) locateBlock(ctx context.Context, rexHost, blockID string) (blockLocation, error) {
+	stdout, err := c.run(ctx, rexHost, "block", "inspect", blockID, "--json")
+	if err != nil {
+		return blockLocation{}, err
+	}
+	var loc blockLocation
+	if err := json.Unmarshal(stdout, &loc); err != nil {
+		return blockLocation{}, fmt.Errorf("parse rex block inspect json: %w", err)
+	}
+	if loc.SessionID == "" {
+		return blockLocation{}, fmt.Errorf("rex block inspect %s returned no session", blockID)
+	}
+	return loc, nil
+}
+
+func (c *Client) bringToViewer(ctx context.Context, t FocusTarget) (FocusResult, error) {
+	viewer, err := c.locateBlock(ctx, t.RexHost, t.ViewerBlock)
+	if err != nil {
+		return FocusResult{}, err
+	}
+	agent, err := c.locateBlock(ctx, t.RexHost, t.BlockID)
+	if err != nil {
+		return FocusResult{}, err
+	}
+	windowID := agent.Block.WindowID
+	if windowID == "" {
+		windowID = strings.TrimSpace(t.WindowID)
+	}
+	if windowID == "" {
+		return FocusResult{}, fmt.Errorf("rex did not report the window holding %s", t.BlockID)
+	}
+	if agent.SessionID == viewer.SessionID {
+		if _, err := c.run(ctx, t.RexHost, "window", "focus", windowID, "-s", viewer.SessionID); err != nil {
+			return FocusResult{}, err
+		}
+	} else if _, err := c.run(ctx, t.RexHost, "window", "move", windowID, "-s", agent.SessionID, "--to", viewer.SessionID, "--focus"); err != nil {
+		return FocusResult{}, err
+	}
+	_, _ = c.run(ctx, t.RexHost, "focus", "-s", viewer.SessionID, t.BlockID)
+	return FocusResult{SessionID: viewer.SessionID, WindowID: windowID, BroughtToViewer: true}, nil
+}
+
+func (c *Client) selectInApp(ctx context.Context, rexHost, sessionID, windowID, blockID string) error {
 	stdout, err := c.run(ctx, rexHost, "client", "ls", "--json")
 	if err != nil {
 		return err

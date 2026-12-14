@@ -109,7 +109,10 @@ func TestClientRPCRoundTripAndErrors(t *testing.T) {
 						resp = Response{OK: true, Data: data}
 					}
 				case "run.focus":
-					resp = Response{OK: true}
+					var p FocusRunParams
+					_ = json.Unmarshal(req.Params, &p)
+					data, _ := json.Marshal(FocusRunResult{BroughtToViewer: p.ViewerBlock != ""})
+					resp = Response{OK: true, Data: data}
 				case "run.cancel":
 					cancelled := sampleRun
 					cancelled.Status = model.RunCancelled
@@ -189,8 +192,11 @@ func TestClientRPCRoundTripAndErrors(t *testing.T) {
 		t.Fatalf("expected not found error, got %v", err)
 	}
 
-	if err := client.FocusRun(ctx, sampleRun.ID); err != nil {
-		t.Fatalf("focus failed: %v", err)
+	if res, err := client.FocusRun(ctx, sampleRun.ID, ""); err != nil || res.BroughtToViewer {
+		t.Fatalf("focus failed: %+v %v", res, err)
+	}
+	if res, err := client.FocusRun(ctx, sampleRun.ID, "block:viewer"); err != nil || !res.BroughtToViewer {
+		t.Fatalf("expected the viewer block sent and the result decoded, got %+v %v", res, err)
 	}
 
 	cancelled, err := client.CancelRun(ctx, sampleRun.ID)

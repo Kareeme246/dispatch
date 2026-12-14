@@ -5,12 +5,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"slices"
+	"strings"
 )
 
 type Runner interface {
 	Run(ctx context.Context, dir string, name string, args ...string) ([]byte, []byte, error)
 	LookPath(file string) (string, error)
+}
+
+type EnvRunner interface {
+	RunWithoutEnv(ctx context.Context, dir string, unset []string, name string, args ...string) ([]byte, []byte, error)
 }
 
 type OSRunner struct{}
@@ -20,9 +27,16 @@ func NewOSRunner() *OSRunner {
 }
 
 func (r *OSRunner) Run(ctx context.Context, dir string, name string, args ...string) ([]byte, []byte, error) {
+	return r.RunWithoutEnv(ctx, dir, nil, name, args...)
+}
+
+func (r *OSRunner) RunWithoutEnv(ctx context.Context, dir string, unset []string, name string, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	if dir != "" {
 		cmd.Dir = dir
+	}
+	if len(unset) > 0 {
+		cmd.Env = environWithout(os.Environ(), unset)
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -36,6 +50,17 @@ func (r *OSRunner) Run(ctx context.Context, dir string, name string, args ...str
 		return stdout.Bytes(), stderr.Bytes(), err
 	}
 	return stdout.Bytes(), stderr.Bytes(), nil
+}
+
+func environWithout(env []string, unset []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(unset, name) {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 func (r *OSRunner) LookPath(file string) (string, error) {

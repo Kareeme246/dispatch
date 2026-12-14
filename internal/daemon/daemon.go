@@ -1644,18 +1644,48 @@ func buildDispatchEnv(run model.Run, artifactDir, branch string) map[string]stri
 	}
 }
 
-func (d *Daemon) FocusRun(ctx context.Context, id string) error {
+func (d *Daemon) FocusRun(ctx context.Context, id, viewerBlock string) (ipc.FocusRunResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	run, err := d.store.GetRun(strings.TrimSpace(id))
 	if err != nil {
-		return err
+		return ipc.FocusRunResult{}, err
 	}
 	if strings.TrimSpace(run.RexSessionID) == "" {
-		return fmt.Errorf("run %s has no rex session", run.ID)
+		return ipc.FocusRunResult{}, fmt.Errorf("run %s has no rex session", run.ID)
 	}
-	return d.rex.FocusRun(ctx, run.RexHost, run.RexSessionID, run.RexWindowID, run.RexBlockID)
+	res, err := d.rex.FocusRun(ctx, rex.FocusTarget{
+		RexHost:     run.RexHost,
+		SessionID:   run.RexSessionID,
+		WindowID:    run.RexWindowID,
+		BlockID:     run.RexBlockID,
+		ViewerBlock: strings.TrimSpace(viewerBlock),
+	})
+	if err != nil {
+		return ipc.FocusRunResult{}, err
+	}
+	if res.BroughtToViewer && (res.SessionID != run.RexSessionID || res.WindowID != run.RexWindowID) {
+		run.RexSessionID = res.SessionID
+		run.RexWindowID = res.WindowID
+		if updated, uerr := d.store.UpdateRun(run); uerr == nil {
+			run = updated
+			d.broadcastEvent("run.updated", &run)
+		}
+		d.logger.LogRun(run.RunDir, debuglog.Entry{
+			Level:     "info",
+			Component: "focus",
+			RunID:     run.ID,
+			Host:      run.AssignedHost,
+			Action:    "focus.brought_to_viewer",
+			Details: map[string]any{
+				"session_id": run.RexSessionID,
+				"window_id":  run.RexWindowID,
+				"block_id":   run.RexBlockID,
+			},
+		})
+	}
+	return ipc.FocusRunResult{BroughtToViewer: res.BroughtToViewer}, nil
 }
 
 func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
@@ -2189,14 +2219,15 @@ func (d *Daemon) dispatchRPC(ctx context.Context, req ipc.Request) (ipc.Response
 		return okResponse(run), false
 
 	case "run.focus":
-		var params ipc.RunIDParams
+		var params ipc.FocusRunParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			return errResponse(fmt.Errorf("invalid run.focus params: %w", err)), false
 		}
-		if err := d.FocusRun(ctx, params.ID); err != nil {
+		res, err := d.FocusRun(ctx, params.ID, params.ViewerBlock)
+		if err != nil {
 			return errResponse(err), false
 		}
-		return ipc.Response{OK: true}, false
+		return okResponse(res), false
 
 	case "run.cancel":
 		var params ipc.RunIDParams
