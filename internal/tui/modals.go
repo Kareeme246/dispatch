@@ -1716,10 +1716,11 @@ const (
 )
 
 type runDetailView struct {
-	run      model.Run
-	events   []model.RunEvent
-	extraErr string
-	scroll   int
+	run        model.Run
+	events     []model.RunEvent
+	extraErr   string
+	scroll     int
+	showEvents bool
 }
 
 func newRunDetailView(run model.Run, st *store.Store, extraErr string) *runDetailView {
@@ -1794,7 +1795,7 @@ func (m *runDetailView) update(msg tea.Msg) runDetailAction {
 			return runDetailNone
 		case "x":
 			return runDetailCancelOrCleanup
-		case "f":
+		case "b", "f":
 			if m.canFocus() {
 				return runDetailFocus
 			}
@@ -1881,10 +1882,10 @@ func (m *runDetailView) render(st styles, innerWidth int, height int, spinnerFra
 
 	rexParts := make([]string, 0, 3)
 	if m.run.RexSessionID != "" {
-		rexParts = append(rexParts, "session:"+m.run.RexSessionID)
+		rexParts = append(rexParts, m.run.RexSessionID)
 	}
 	if m.run.RexBlockID != "" {
-		rexParts = append(rexParts, "block:"+m.run.RexBlockID)
+		rexParts = append(rexParts, m.run.RexBlockID)
 	}
 	if m.run.RexHost != "" {
 		rexParts = append(rexParts, "host:"+m.run.RexHost)
@@ -1917,7 +1918,27 @@ func (m *runDetailView) render(st styles, innerWidth int, height int, spinnerFra
 		addField("Status", statusMsg)
 	}
 
-	body = append(body, "", st.dividerMuted.Render(strings.Repeat("─", innerWidth)), st.sectionLabel.Render("EVENTS (events.jsonl)"))
+	if m.showEvents {
+		body = append(body, m.renderEvents(st, innerWidth)...)
+	}
+
+	hints := make([]string, 0, 3)
+	if m.canFocus() {
+		hints = append(hints, "b jump to block")
+	}
+	if m.canResume() {
+		hints = append(hints, "R resume")
+	}
+	if m.run.Status.IsTerminal() {
+		hints = append(hints, "x cleanup")
+	} else {
+		hints = append(hints, "x cancel")
+	}
+	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll, hints)
+}
+
+func (m *runDetailView) renderEvents(st styles, innerWidth int) []string {
+	body := []string{"", st.dividerMuted.Render(strings.Repeat("─", innerWidth)), st.sectionLabel.Render("EVENTS (events.jsonl)")}
 	if len(m.events) == 0 {
 		body = append(body, st.rowMuted.Render("No events recorded."))
 	} else {
@@ -1965,19 +1986,7 @@ func (m *runDetailView) render(st styles, innerWidth int, height int, spinnerFra
 		}
 	}
 
-	hints := make([]string, 0, 3)
-	if m.canResume() {
-		hints = append(hints, "R resume")
-	}
-	if m.run.Status.IsTerminal() {
-		hints = append(hints, "x cleanup")
-	} else {
-		hints = append(hints, "x cancel")
-	}
-	if m.canFocus() {
-		hints = append(hints, "f focus rex")
-	}
-	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll, hints)
+	return body
 }
 
 type issueDetailAction int
@@ -2347,14 +2356,17 @@ func renderHelpOverlay(st styles, maxWidth int) string {
 		st.sectionLabel.Render("Navigation"),
 		"  h / l, Left / Right, Tab / Shift+Tab   Switch Projects / Workspace pane",
 		"  j / k, Up / Down, g / G                Move selection / top / bottom",
-		"  q / e, [ / ]                           Cycle tabs (Agents, GitHub, Linear...)",
+		"  q / e, [ / ]                           Switch Agents / Issues tabs",
 		"  Mouse click / wheel                    Focus pane, select tab/row, scroll",
 		"  Esc / q (detail view)                  Back to the tab's list",
 		"",
 		st.sectionLabel.Render("Context Actions"),
 		"  Enter (Projects)                       Open Explorer ([+ Add]) or select project",
-		"  Enter (Agents)                         Focus Rex tab (or show failed/unattached run)",
+		"  Enter (Agents)                         Jump to the agent's Rex block (or show finished run)",
+		"  b (Agents / run view)                  Jump to the agent's Rex block",
 		"  Enter (Issues)                         Show issue body & comments in the tab",
+		"",
+		st.rowMuted.Render("  Finished runs leave Agents once you have seen them."),
 		"  d (Issues / Issue view)                Launch Horizontal Chain Dispatch Wizard",
 		"  i (Project / Agent / Issue)            Show highlighted item's details in the tab",
 		"",

@@ -394,8 +394,9 @@ func isJSONNullOrEmpty(raw json.RawMessage) bool {
 }
 
 type clientInfo struct {
-	Kind string `json:"kind"`
-	Name string `json:"name"`
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+	Label string `json:"label"`
 }
 
 type clientEntry struct {
@@ -403,6 +404,7 @@ type clientEntry struct {
 	ID              string      `json:"id"`
 	ConnectionState string      `json:"connection_state"`
 	Info            *clientInfo `json:"info"`
+	SessionIDs      []string    `json:"session_ids"`
 }
 
 type clientListResponse struct {
@@ -414,66 +416,154 @@ func (c *Client) FocusRun(ctx context.Context, rexHost, sessionID, windowID, blo
 	if err != nil {
 		return err
 	}
-	clientID, err := selectActiveClientID(stdout)
+	clients, err := parseClientList(stdout)
 	if err != nil {
 		return err
 	}
-	if _, err := c.run(ctx, rexHost, "-C", clientID, "do", "session.select", "session_id="+sessionID); err != nil {
-		return err
+	var viewerLabels map[string]bool
+	if !isLocalRexHost(rexHost) {
+		viewerLabels = c.localAppLabels(ctx)
 	}
-	target := strings.TrimSpace(blockID)
-	if target == "" {
-		target = strings.TrimSpace(windowID)
+	candidates := rankFocusClients(clients, sessionID, viewerLabels)
+	if len(candidates) == 0 {
+		return fmt.Errorf("no Rex app is connected to %s", rexHostDisplay(rexHost))
 	}
-	if target != "" {
-		_, _ = c.run(ctx, rexHost, "-C", clientID, "focus", "-s", sessionID, target)
+
+	selectArgs := []string{"do", "session.select", "session_id=" + sessionID}
+	if w := strings.TrimSpace(windowID); w != "" {
+		selectArgs = append(selectArgs, "window_id="+w)
 	}
-	return nil
+	focusBlock := func() {
+		if target := strings.TrimSpace(blockID); target != "" {
+			_, _ = c.run(ctx, rexHost, "focus", "-s", sessionID, target)
+		}
+	}
+	failures := make([]string, 0, len(candidates))
+	allRefusedRemoteControl := true
+	for _, cl := range candidates {
+		args := append([]string{"-C", cl.pickID()}, selectArgs...)
+		if _, err := c.run(ctx, rexHost, args...); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", cl.displayName(), err))
+			allRefusedRemoteControl = allRefusedRemoteControl && isRemoteControlRefusal(err)
+			continue
+		}
+		focusBlock()
+		return nil
+	}
+	focusBlock()
+	if allRefusedRemoteControl {
+		return fmt.Errorf("remote control is off in Rex.app on %s, so dispatch cannot switch it to the agent's block. Turn on Remote Control in Rex.app Settings under General, then jump again", candidates[0].displayName())
+	}
+	return fmt.Errorf("no Rex app on %s accepted the jump: %s", rexHostDisplay(rexHost), strings.Join(failures, "; "))
 }
 
-func selectActiveClientID(data []byte) (string, error) {
+func isRemoteControlRefusal(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not accepting actions") || strings.Contains(msg, "remote control")
+}
+
+func (c *Client) localAppLabels(ctx context.Context) map[string]bool {
+	stdout, err := c.run(ctx, "", "client", "ls", "--json")
+	if err != nil {
+		return nil
+	}
+	clients, err := parseClientList(stdout)
+	if err != nil {
+		return nil
+	}
+	labels := make(map[string]bool)
+	for _, cl := range clients {
+		if cl.isConnected() && cl.isApp() && cl.label() != "" {
+			labels[strings.ToLower(cl.label())] = true
+		}
+	}
+	return labels
+}
+
+func rankFocusClients(clients []clientEntry, sessionID string, viewerLabels map[string]bool) []clientEntry {
+	var viewer, attached, otherApps, unknown []clientEntry
+	for _, cl := range clients {
+		if !cl.isConnected() || cl.pickID() == "" {
+			continue
+		}
+		switch {
+		case cl.isApp() && viewerLabels[strings.ToLower(cl.label())]:
+			viewer = append(viewer, cl)
+		case cl.isApp() && cl.attachedTo(sessionID):
+			attached = append(attached, cl)
+		case cl.isApp():
+			otherApps = append(otherApps, cl)
+		case cl.Info == nil:
+			unknown = append(unknown, cl)
+		}
+	}
+	ranked := append(append(viewer, attached...), otherApps...)
+	if len(ranked) == 0 {
+		return unknown
+	}
+	return ranked
+}
+
+func parseClientList(data []byte) ([]clientEntry, error) {
 	var clients []clientEntry
-	if err := json.Unmarshal(data, &clients); err != nil {
-		var resp clientListResponse
-		if err2 := json.Unmarshal(data, &resp); err2 != nil {
-			return "", fmt.Errorf("parse rex client ls json: %w", err2)
-		}
-		clients = resp.Clients
+	if err := json.Unmarshal(data, &clients); err == nil {
+		return clients, nil
 	}
-	if len(clients) == 0 {
-		return "", fmt.Errorf("no active rex clients found")
+	var resp clientListResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, fmt.Errorf("parse rex client ls json: %w", err)
 	}
+	return resp.Clients, nil
+}
 
-	pickID := func(e clientEntry) string {
-		if e.ClientID != "" {
-			return e.ClientID
-		}
-		return e.ID
+func (e clientEntry) pickID() string {
+	if e.ClientID != "" {
+		return e.ClientID
 	}
-	isConnected := func(e clientEntry) bool {
-		return e.ConnectionState == "" || strings.EqualFold(e.ConnectionState, "connected")
-	}
+	return e.ID
+}
 
-	for _, cl := range clients {
-		if isConnected(cl) && cl.Info != nil && strings.EqualFold(cl.Info.Kind, "app") {
-			if id := pickID(cl); id != "" {
-				return id, nil
-			}
+func (e clientEntry) isConnected() bool {
+	return e.ConnectionState == "" || strings.EqualFold(e.ConnectionState, "connected")
+}
+
+func (e clientEntry) isApp() bool {
+	return e.Info != nil && strings.EqualFold(e.Info.Kind, "app")
+}
+
+func (e clientEntry) label() string {
+	if e.Info == nil {
+		return ""
+	}
+	return strings.TrimSpace(e.Info.Label)
+}
+
+func (e clientEntry) attachedTo(sessionID string) bool {
+	for _, s := range e.SessionIDs {
+		if s == sessionID {
+			return true
 		}
 	}
-	for _, cl := range clients {
-		if isConnected(cl) && (cl.Info == nil || !strings.EqualFold(cl.Info.Kind, "cli")) {
-			if id := pickID(cl); id != "" {
-				return id, nil
-			}
-		}
+	return false
+}
+
+func (e clientEntry) displayName() string {
+	if l := e.label(); l != "" {
+		return l
 	}
-	for _, cl := range clients {
-		if id := pickID(cl); id != "" {
-			return id, nil
-		}
+	return e.pickID()
+}
+
+func isLocalRexHost(rexHost string) bool {
+	h := strings.TrimSpace(rexHost)
+	return h == "" || strings.EqualFold(h, "local")
+}
+
+func rexHostDisplay(rexHost string) string {
+	if isLocalRexHost(rexHost) {
+		return "this machine"
 	}
-	return "", fmt.Errorf("no active rex clients found")
+	return strings.TrimSpace(rexHost)
 }
 
 func (c *Client) CloseBlock(ctx context.Context, rexHost, blockID string) error {

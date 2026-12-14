@@ -127,3 +127,32 @@ func TestStoreProjectsRunsQueueAndArtifacts(t *testing.T) {
 		t.Fatalf("expected run rebuilt from manifest.json, got %+v err=%v", gotRun, err)
 	}
 }
+
+func TestSeenRunsPersistAcrossOpens(t *testing.T) {
+	tmp := t.TempDir()
+	statePath := filepath.Join(tmp, "state.json")
+	s, err := Open(statePath, filepath.Join(tmp, "runs"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	seen, err := s.SeenRuns()
+	if err != nil || len(seen) != 0 {
+		t.Fatalf("expected no seen runs initially, got %v err=%v", seen, err)
+	}
+	if err := s.MarkRunSeen("run-1"); err != nil {
+		t.Fatalf("MarkRunSeen failed: %v", err)
+	}
+	first, _ := s.SeenRuns()
+	if err := s.MarkRunSeen("run-1"); err != nil {
+		t.Fatalf("repeat MarkRunSeen failed: %v", err)
+	}
+
+	reopened, err := Open(statePath, filepath.Join(tmp, "runs"))
+	if err != nil {
+		t.Fatalf("reopen failed: %v", err)
+	}
+	again, err := reopened.SeenRuns()
+	if err != nil || len(again) != 1 || !again["run-1"].Equal(first["run-1"]) {
+		t.Fatalf("expected run-1 seen once and kept across opens, got %v err=%v", again, err)
+	}
+}

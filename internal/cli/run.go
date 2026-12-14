@@ -101,7 +101,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			}
 			if _, ok := a.issues.Get(source); !ok {
 				return usageError(
-					fmt.Sprintf("invalid --source %q (valid: github, linear)", startSource),
+					fmt.Sprintf("invalid --source %q (valid: %s)", startSource, strings.Join(a.issues.Names(), ", ")),
 					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --source github --harness claude'", projectName, issueID),
 				)
 			}
@@ -247,7 +247,7 @@ func (a *app) newRunCmd() *cobra.Command {
 	}
 	startCmd.Flags().StringVar(&startProject, "project", "", "Registered project name (required)")
 	startCmd.Flags().StringVar(&startIssue, "issue", "", "Issue ID or number (required)")
-	startCmd.Flags().StringVar(&startSource, "source", "github", "Issue source (github|linear, default=github)")
+	startCmd.Flags().StringVar(&startSource, "source", "github", "Issue source (github, default=github)")
 	startCmd.Flags().StringVar(&startTitle, "title", "", "Optional override for issue title")
 	startCmd.Flags().StringVar(&startTask, "task", string(model.TaskImplement), "Task type (design|implement|design+implement, default=implement)")
 	startCmd.Flags().StringVar(&startDesignHook, "design-hook", "", "Design workflow hook (lavish-axi|native-plan)")

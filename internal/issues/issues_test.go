@@ -43,20 +43,16 @@ func TestRegistryOrderAndLookup(t *testing.T) {
 	reg := NewDefaultRegistry(runner, config.DefaultConfig(""))
 
 	all := reg.All()
-	if len(all) != 2 {
-		t.Fatalf("expected 2 providers, got %d", len(all))
-	}
-	if all[0].Name() != "github" || all[1].Name() != "linear" {
-		t.Fatalf("unexpected provider order: %s, %s", all[0].Name(), all[1].Name())
+	if len(all) != 1 || all[0].Name() != "github" {
+		t.Fatalf("expected only the implemented github provider, got %v", reg.Names())
 	}
 
 	gh, ok := reg.Get("github")
 	if !ok || gh.Name() != "github" || !gh.Available() {
 		t.Fatalf("expected available github provider, got ok=%v", ok)
 	}
-	lin, ok := reg.Get("linear")
-	if !ok || lin.Name() != "linear" || lin.Available() {
-		t.Fatalf("expected unavailable linear provider, got ok=%v", ok)
+	if _, ok := reg.Get("linear"); ok {
+		t.Fatalf("expected unimplemented linear source to be unregistered")
 	}
 	if _, ok := reg.Get("jira"); ok {
 		t.Fatalf("expected unknown provider lookup to return false")
@@ -276,34 +272,5 @@ func TestGitHubMissingOwnerOrRepo(t *testing.T) {
 	}
 	if len(runner.calls) != 0 {
 		t.Fatalf("expected no command executions on validation error, got %d", len(runner.calls))
-	}
-}
-
-func TestLinearProviderStub(t *testing.T) {
-	p := NewLinearProvider(config.LinearConfig{})
-	if p.Name() != "linear" {
-		t.Fatalf("expected name linear, got %q", p.Name())
-	}
-	if p.Available() {
-		t.Fatalf("expected linear provider unavailable by default")
-	}
-	wantNote := "Phase 2: Linear provider interface ready (configure linear.enabled in ~/.dispatch/config.yaml)"
-	if p.StatusNote() != wantNote {
-		t.Fatalf("unexpected status note: got %q want %q", p.StatusNote(), wantNote)
-	}
-	list, err := p.List(context.Background(), model.Project{Name: "app"}, "open", 10)
-	if err != nil {
-		t.Fatalf("expected nil error from Linear List, got %v", err)
-	}
-	if len(list) != 0 {
-		t.Fatalf("expected empty list from Linear List, got %d", len(list))
-	}
-	if _, err := p.Get(context.Background(), model.Project{Name: "app"}, "ENG-123"); err == nil {
-		t.Fatalf("expected error from Linear Get")
-	}
-
-	enabled := NewLinearProvider(config.LinearConfig{Enabled: true})
-	if !enabled.Available() {
-		t.Fatalf("expected linear provider available when enabled")
 	}
 }

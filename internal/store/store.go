@@ -156,6 +156,87 @@ func (s *Store) rebuildFromRunsDir(st *persistedState) {
 	})
 }
 
+func (s *Store) seenRunsPath() string {
+	return filepath.Join(filepath.Dir(s.statePath), "seen_runs.json")
+}
+
+func (s *Store) readSeenRunsLocked() (map[string]time.Time, error) {
+	seen := map[string]time.Time{}
+	data, err := os.ReadFile(s.seenRunsPath())
+	if errors.Is(err, os.ErrNotExist) || (err == nil && len(strings.TrimSpace(string(data))) == 0) {
+		return seen, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &seen); err != nil {
+		return nil, fmt.Errorf("parse seen runs %s: %w", s.seenRunsPath(), err)
+	}
+	return seen, nil
+}
+
+func (s *Store) SeenRuns() (map[string]time.Time, error) {
+	var seen map[string]time.Time
+	err := s.withLock(func() error {
+		var readErr error
+		seen, readErr = s.readSeenRunsLocked()
+		return readErr
+	})
+	return seen, err
+}
+
+func (s *Store) MarkRunSeen(id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
+	return s.withLock(func() error {
+		seen, err := s.readSeenRunsLocked()
+		if err != nil {
+			return err
+		}
+		if _, exists := seen[id]; exists {
+			return nil
+		}
+		seen[id] = time.Now().UTC()
+		return s.writeSeenRunsLocked(seen)
+	})
+}
+
+func (s *Store) ForgetRunSeen(id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
+	return s.withLock(func() error {
+		seen, err := s.readSeenRunsLocked()
+		if err != nil {
+			return err
+		}
+		if _, exists := seen[id]; !exists {
+			return nil
+		}
+		delete(seen, id)
+		return s.writeSeenRunsLocked(seen)
+	})
+}
+
+func (s *Store) writeSeenRunsLocked(seen map[string]time.Time) error {
+	data, err := json.MarshalIndent(seen, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmpPath := fmt.Sprintf("%s.tmp.%d", s.seenRunsPath(), time.Now().UnixNano())
+	if err := os.WriteFile(tmpPath, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, s.seenRunsPath()); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
 func (s *Store) UpsertProject(p model.Project) (model.Project, error) {
 	now := time.Now().UTC()
 	var saved model.Project

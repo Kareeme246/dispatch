@@ -270,8 +270,7 @@ func newTestHarnessModel(t *testing.T) (*Model, *fakeDaemon, *fakeRunner, *store
 			},
 		},
 	}
-	lin := issues.NewLinearProvider(config.LinearConfig{Enabled: false})
-	reg := issues.NewRegistry(gh, lin)
+	reg := issues.NewRegistry(gh)
 
 	m := newModelWithDeps(cfg, st, runner, daemon, reg)
 	m.harnessReg.SetHomeDir(tmpDir)
@@ -279,8 +278,8 @@ func newTestHarnessModel(t *testing.T) (*Model, *fakeDaemon, *fakeRunner, *store
 	m.width = 120
 	m.height = 36
 	m.applySnapshot(&daemon.snapshot)
-	m.issues = append([]model.Issue(nil), gh.items...)
 	m.issuesCache[issuesCacheKey("alpha", "github")] = append([]model.Issue(nil), gh.items...)
+	m.rebuildIssueList()
 	return m, daemon, runner, st
 }
 
@@ -378,7 +377,7 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 
 	ghCmd := sendKey(m, "e")
 	if m.mainTabIdx != 1 {
-		t.Fatalf("expected GitHub tab (1) after e from Agents, got %d", m.mainTabIdx)
+		t.Fatalf("expected Issues tab (1) after e from Agents, got %d", m.mainTabIdx)
 	}
 	pumpCmd(m, ghCmd)
 	sendKey(m, "G")
@@ -391,17 +390,13 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 	}
 
 	cmd := sendKey(m, "e")
-	if m.mainTabIdx != 2 {
-		t.Fatalf("expected Linear tab (2) after e from GitHub, got %d", m.mainTabIdx)
+	if m.mainTabIdx != 0 {
+		t.Fatalf("expected e from Issues to wrap to Agents (0), got %d", m.mainTabIdx)
 	}
 	if cmd != nil {
 		if _, isQuit := cmd().(tea.QuitMsg); isQuit {
 			t.Fatalf("e should not quit")
 		}
-	}
-	view := m.View()
-	if !strings.Contains(view, "Phase 2: Linear provider interface ready") {
-		t.Fatalf("expected Linear Phase 2 note in view when Linear tab active")
 	}
 
 	cmd = sendKey(m, "q")
@@ -409,16 +404,16 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 		t.Fatalf("lowercase q must NOT quit TUI")
 	}
 	if m.mainTabIdx != 1 {
-		t.Fatalf("expected GitHub tab (1) after q, got %d", m.mainTabIdx)
+		t.Fatalf("expected Issues tab (1) after q, got %d", m.mainTabIdx)
 	}
 	pumpCmd(m, cmd)
 	if len(m.issues) != 3 {
-		t.Fatalf("expected 3 issues loaded after switching back to GitHub, got %d", len(m.issues))
+		t.Fatalf("expected 3 issues loaded after switching back to Issues, got %d", len(m.issues))
 	}
 
 	sendKey(m, "q")
 	if m.mainTabIdx != 0 {
-		t.Fatalf("expected Agents tab (0) after q from GitHub, got %d", m.mainTabIdx)
+		t.Fatalf("expected Agents tab (0) after q from Issues, got %d", m.mainTabIdx)
 	}
 
 	sendKey(m, "f")
@@ -450,8 +445,8 @@ func TestMouseClickFocusTabAndWheel(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
 	lay := m.computeLayout()
 
-	if len(lay.tabs) < 3 {
-		t.Fatalf("expected at least 3 unified workspace tabs (Agents, GitHub, Linear), got %d", len(lay.tabs))
+	if len(lay.tabs) != 2 {
+		t.Fatalf("expected exactly 2 workspace tabs (Agents, Issues), got %d", len(lay.tabs))
 	}
 	githubTab := lay.tabs[1]
 	_, ghCmd := m.Update(tea.MouseMsg{
@@ -497,17 +492,6 @@ func TestMouseClickFocusTabAndWheel(t *testing.T) {
 	sendKey(m, "esc")
 	if m.issueDetail != nil {
 		t.Fatalf("esc should close issueDetailView")
-	}
-
-	linearTab := lay.tabs[2]
-	_, _ = m.Update(tea.MouseMsg{
-		X:      linearTab.startX + 1,
-		Y:      lay.mainTabY,
-		Action: tea.MouseActionPress,
-		Button: tea.MouseButtonLeft,
-	})
-	if m.mainTabIdx != 2 {
-		t.Fatalf("expected clicking Linear tab to switch mainTabIdx to 2, got %d", m.mainTabIdx)
 	}
 
 	agentsTab := lay.tabs[0]
@@ -937,11 +921,18 @@ func TestCancelAndCleanupShortcut(t *testing.T) {
 		t.Fatalf("expected CancelRun for active run-1, got %v", daemon.cancelledIDs)
 	}
 
-	m.runs[0].Status = model.RunFinished
+	for _, r := range m.visibleRuns() {
+		if r.ID == "run-1" {
+			t.Fatalf("expected a run the user cancelled to leave the live Agents list")
+		}
+	}
+
+	m.agentCursor = 0
+	m.runs[1].Status = model.RunFinished
 	cmd = sendKey(m, "x")
 	pumpCmd(m, cmd)
-	if len(daemon.cleanedIDs) != 1 || daemon.cleanedIDs[0] != "run-1" {
-		t.Fatalf("expected CleanupRun for terminal run-1, got %v", daemon.cleanedIDs)
+	if len(daemon.cleanedIDs) != 1 || daemon.cleanedIDs[0] != "run-2" {
+		t.Fatalf("expected CleanupRun for unseen terminal run-2, got %v", daemon.cleanedIDs)
 	}
 }
 
@@ -1658,7 +1649,7 @@ func TestNoHeaderBarAndBorderlessLayout(t *testing.T) {
 			t.Fatalf("expected no header bar or rounded box borders (%q) in borderless view:\n%s", forbidden, view)
 		}
 	}
-	for _, expected := range []string{"PROJECTS", "[Agents (2)]", "HOST HEADROOM", "[GitHub]", "[Linear]", "│", "─"} {
+	for _, expected := range []string{"PROJECTS", "[Agents (2)]", "ADDED HOSTS", "[Issues]", "│", "─"} {
 		if !strings.Contains(view, expected) {
 			t.Fatalf("expected %q in borderless 2-column view:\n%s", expected, view)
 		}
@@ -1713,8 +1704,7 @@ func TestStaleWhileRevalidateIssuesCache(t *testing.T) {
 			return out, nil
 		},
 	}
-	lin := issues.NewLinearProvider(config.LinearConfig{Enabled: false})
-	reg := issues.NewRegistry(gh, lin)
+	reg := issues.NewRegistry(gh)
 
 	m := newModelWithDeps(cfg, st, &fakeRunner{}, &fakeDaemon{}, reg)
 	m.width = 120
@@ -1722,15 +1712,15 @@ func TestStaleWhileRevalidateIssuesCache(t *testing.T) {
 	m.mainTabIdx = 1
 
 	initCmd := m.loadIssuesCmd()
-	if !m.issuesLoading || len(m.issues) != 0 {
+	if !m.issuesLoading() || len(m.issues) != 0 {
 		t.Fatalf("expected initial uncached load to show loading state")
 	}
 	if !strings.Contains(m.View(), "Loading issues...") {
 		t.Fatalf("expected Loading issues... only when zero cached issues exist")
 	}
 	pumpCmd(m, initCmd)
-	if len(m.issues) != 3 || m.issuesLoading {
-		t.Fatalf("expected 3 issues loaded and loading=false, got len=%d loading=%v", len(m.issues), m.issuesLoading)
+	if len(m.issues) != 3 || m.issuesLoading() {
+		t.Fatalf("expected 3 issues loaded and loading=false, got len=%d loading=%v", len(m.issues), m.issuesLoading())
 	}
 
 	m.activePane = paneMain
@@ -1740,13 +1730,13 @@ func TestStaleWhileRevalidateIssuesCache(t *testing.T) {
 	}
 
 	sendKey(m, "e")
-	if m.mainTabIdx != 2 {
-		t.Fatalf("expected Linear tab (2) active, got %d", m.mainTabIdx)
+	if m.mainTabIdx != 0 {
+		t.Fatalf("expected Agents tab (0) active, got %d", m.mainTabIdx)
 	}
 
 	backCmd := sendKey(m, "q")
 	if m.mainTabIdx != 1 {
-		t.Fatalf("expected GitHub tab (1) active, got %d", m.mainTabIdx)
+		t.Fatalf("expected Issues tab (1) active, got %d", m.mainTabIdx)
 	}
 	if len(m.issues) != 3 {
 		t.Fatalf("expected cached issues shown immediately before async refresh completes, got %d", len(m.issues))
@@ -1754,7 +1744,7 @@ func TestStaleWhileRevalidateIssuesCache(t *testing.T) {
 	if m.issueCursor != 1 || m.issues[m.issueCursor].ID != "43" {
 		t.Fatalf("expected cursor preserved on #43 from cache, got idx=%d", m.issueCursor)
 	}
-	if !m.issuesLoading {
+	if !m.issuesLoading() {
 		t.Fatalf("expected background syncing active while revalidating cache")
 	}
 	syncingView := m.View()
@@ -1781,7 +1771,7 @@ func TestStaleWhileRevalidateIssuesCache(t *testing.T) {
 	if m.issueCursor != 2 || m.issues[m.issueCursor].ID != "43" {
 		t.Fatalf("expected cursor to stay pinned on issue #43 at new index 2, got idx=%d id=%s", m.issueCursor, m.issues[m.issueCursor].ID)
 	}
-	if m.issuesLoading {
+	if m.issuesLoading() {
 		t.Fatalf("expected loading false after refresh finishes")
 	}
 
@@ -1809,8 +1799,8 @@ func TestStaleWhileRevalidateIssuesCache(t *testing.T) {
 	if m.activePane != paneMain {
 		t.Fatalf("expected Enter on project to switch focus to paneMain, got %v", m.activePane)
 	}
-	if len(m.issues) != 0 || !m.issuesLoading {
-		t.Fatalf("expected uncached beta project to show empty loading state, got len=%d loading=%v", len(m.issues), m.issuesLoading)
+	if len(m.issues) != 0 || !m.issuesLoading() {
+		t.Fatalf("expected uncached beta project to show empty loading state, got len=%d loading=%v", len(m.issues), m.issuesLoading())
 	}
 	pumpCmd(m, betaCmd)
 	if len(m.issues) != 1 || m.issues[0].ID != "90" {
@@ -1917,17 +1907,23 @@ func TestRunDetailInspectorModal(t *testing.T) {
 		"ERROR",
 		"worktree setup failed",
 		"checked out cleanly",
-		"EVENTS (events.jsonl)",
-		"run.started",
-		"Creating worktree for issue 509",
-		"run.failed",
-		"branch already checked out",
 		"R resume",
 	} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q in runDetailView view:\n%s", want, view)
 		}
 	}
+	if strings.Contains(view, "EVENTS (events.jsonl)") {
+		t.Fatalf("expected the events section hidden by default:\n%s", view)
+	}
+	m.runDetail.showEvents = true
+	eventsView := m.View()
+	for _, want := range []string{"EVENTS (events.jsonl)", "run.started", "Creating worktree for issue 509"} {
+		if !strings.Contains(eventsView, want) {
+			t.Fatalf("expected %q once the events section is enabled:\n%s", want, eventsView)
+		}
+	}
+	m.runDetail.showEvents = false
 
 	sendKey(m, "j")
 	sendKey(m, "k")
@@ -1951,7 +1947,12 @@ func TestRunDetailInspectorModal(t *testing.T) {
 		t.Fatalf("expected CleanupRun called for run-fail from modal, got %v", daemon.cleanedIDs)
 	}
 
-	m.agentCursor = 1
+	for _, r := range m.visibleRuns() {
+		if r.ID == "run-fail" {
+			t.Fatalf("expected run-fail to leave the live Agents list after it was seen and cleaned up")
+		}
+	}
+	selectAgentByID(t, m, "run-unattached")
 	sendKey(m, "enter")
 	if m.runDetail == nil || m.runDetail.run.ID != "run-unattached" {
 		t.Fatalf("expected Enter on run with empty RexSessionID to open runDetailView")
@@ -1961,7 +1962,7 @@ func TestRunDetailInspectorModal(t *testing.T) {
 		t.Fatalf("expected q to close runDetailView")
 	}
 
-	m.agentCursor = 2
+	selectAgentByID(t, m, "run-active")
 	sendKey(m, "i")
 	if m.runDetail == nil || m.runDetail.run.ID != "run-active" {
 		t.Fatalf("expected i on active run to open runDetailView")
@@ -2177,8 +2178,8 @@ func TestAgentRowWorkingSelectedDoesNotWrapOrClipHeader(t *testing.T) {
 			t.Fatalf("cursor=%d: expected exact height %d, got %d lines:\n%s", cursor, m.height, len(lines), view)
 		}
 		topLine := lines[0]
-		if !strings.Contains(topLine, "PROJECTS") || !strings.Contains(topLine, "[Agents") || !strings.Contains(topLine, "[GitHub]") {
-			t.Fatalf("cursor=%d: expected top line to retain PROJECTS/[Agents]/[GitHub], got %q", cursor, topLine)
+		if !strings.Contains(topLine, "PROJECTS") || !strings.Contains(topLine, "[Agents") || !strings.Contains(topLine, "[Issues]") {
+			t.Fatalf("cursor=%d: expected top line to retain PROJECTS/[Agents]/[Issues], got %q", cursor, topLine)
 		}
 		if cursor == 0 {
 			workingRow := lines[2]
@@ -2257,8 +2258,8 @@ func TestWorkspaceTabsMutuallyExclusive(t *testing.T) {
 	m.mainTabIdx = 0
 
 	agentsView := m.View()
-	if !strings.Contains(agentsView, "[Agents (2)]") || !strings.Contains(agentsView, "HOST HEADROOM") || !strings.Contains(agentsView, "Editing app.go") {
-		t.Fatalf("expected Agents list and HOST HEADROOM on Agents tab:\n%s", agentsView)
+	if !strings.Contains(agentsView, "[Agents (2)]") || !strings.Contains(agentsView, "ADDED HOSTS") || !strings.Contains(agentsView, "Editing app.go") {
+		t.Fatalf("expected Agents list and ADDED HOSTS sidebar on Agents tab:\n%s", agentsView)
 	}
 	if strings.Contains(agentsView, "Implement TUI dashboard") || strings.Contains(agentsView, "Add host headroom panel") {
 		t.Fatalf("Agents tab must NEVER render Issues list simultaneously:\n%s", agentsView)
@@ -2267,32 +2268,23 @@ func TestWorkspaceTabsMutuallyExclusive(t *testing.T) {
 	ghCmd := sendKey(m, "e")
 	pumpCmd(m, ghCmd)
 	if m.mainTabIdx != 1 {
-		t.Fatalf("expected GitHub tab (1) after e, got %d", m.mainTabIdx)
+		t.Fatalf("expected Issues tab (1) after e, got %d", m.mainTabIdx)
 	}
 	issuesView := m.View()
-	if !strings.Contains(issuesView, "#42") || !strings.Contains(issuesView, "Implement TUI dashboard") {
-		t.Fatalf("expected Issues list on GitHub tab:\n%s", issuesView)
+	if !strings.Contains(issuesView, "gh#42") || !strings.Contains(issuesView, "Implement TUI dashboard") {
+		t.Fatalf("expected source-badged issues on the Issues tab:\n%s", issuesView)
 	}
-	if strings.Contains(issuesView, "HOST HEADROOM") || strings.Contains(issuesView, "Editing app.go") {
-		t.Fatalf("GitHub Issues tab must NEVER render Agents list or HOST HEADROOM simultaneously:\n%s", issuesView)
-	}
-
-	sendKey(m, "e")
-	if m.mainTabIdx != 2 {
-		t.Fatalf("expected Linear tab (2) after second e, got %d", m.mainTabIdx)
-	}
-	linearView := m.View()
-	if !strings.Contains(linearView, "Linear") || strings.Contains(linearView, "HOST HEADROOM") || strings.Contains(linearView, "Editing app.go") {
-		t.Fatalf("Linear tab must be mutually exclusive with Agents:\n%s", linearView)
+	if strings.Contains(issuesView, "Editing app.go") || strings.Contains(issuesView, "[Linear]") || strings.Contains(issuesView, "[GitHub]") {
+		t.Fatalf("Issues tab must not render Agents rows or per-source tabs:\n%s", issuesView)
 	}
 
 	sendKey(m, "e")
 	if m.mainTabIdx != 0 {
-		t.Fatalf("expected e from last tab to wrap back to Agents tab (0), got %d", m.mainTabIdx)
+		t.Fatalf("expected e from Issues to wrap back to Agents tab (0), got %d", m.mainTabIdx)
 	}
 	sendKey(m, "q")
-	if m.mainTabIdx != 2 {
-		t.Fatalf("expected q from Agents tab (0) to wrap to Linear tab (2), got %d", m.mainTabIdx)
+	if m.mainTabIdx != 1 {
+		t.Fatalf("expected q from Agents tab (0) to wrap to Issues tab (1), got %d", m.mainTabIdx)
 	}
 }
 
@@ -2417,8 +2409,8 @@ func TestInfoShortcutOnProjectAgentAndIssue(t *testing.T) {
 		t.Fatalf("expected i on highlighted agent to open runDetailView")
 	}
 	runView := m.View()
-	if !strings.Contains(runView, "debug.jsonl") || !strings.Contains(runView, "EVENTS (events.jsonl)") {
-		t.Fatalf("expected debug.jsonl and events.jsonl in runDetailView:\n%s", runView)
+	if !strings.Contains(runView, "debug.jsonl") || strings.Contains(runView, "EVENTS (events.jsonl)") {
+		t.Fatalf("expected debug.jsonl shown and the events section hidden in runDetailView:\n%s", runView)
 	}
 	sendKey(m, "esc")
 	if m.runDetail != nil {
@@ -2463,7 +2455,7 @@ func TestFocusViewsRenderInWorkspaceTabAndReleaseMouse(t *testing.T) {
 		t.Fatalf("expected exact height %d, got %d:\n%s", m.height, len(lines), view)
 	}
 	top := lines[0]
-	for _, want := range []string{"PROJECTS", "[Agents", "[GitHub]", "Issue #42"} {
+	for _, want := range []string{"PROJECTS", "[Agents", "[Issues]", "Issue #42"} {
 		if !strings.Contains(top, want) {
 			t.Fatalf("expected focus view inside the two-column layout with %q on the tab line, got %q", want, top)
 		}
@@ -2485,7 +2477,7 @@ func TestFocusViewsRenderInWorkspaceTabAndReleaseMouse(t *testing.T) {
 	if m.hasFocusView() {
 		t.Fatalf("expected tab navigation to leave the focus view")
 	}
-	if m.mainTabIdx != 2 {
+	if m.mainTabIdx != 0 {
 		t.Fatalf("expected e to move to the next tab after leaving the focus view, got %d", m.mainTabIdx)
 	}
 
@@ -2500,5 +2492,106 @@ func TestFocusViewsRenderInWorkspaceTabAndReleaseMouse(t *testing.T) {
 	sendKey(m, "?")
 	if !m.showHelp || m.projectInfo == nil {
 		t.Fatalf("expected global ? to open help without closing the focus view")
+	}
+}
+
+func selectAgentByID(t *testing.T, m *Model, id string) {
+	t.Helper()
+	for i, r := range m.visibleRuns() {
+		if r.ID == id {
+			m.agentCursor = i
+			return
+		}
+	}
+	t.Fatalf("run %s is not in the live Agents list", id)
+}
+
+func TestSeenTerminalRunsLeaveAgentsListUntilReactivated(t *testing.T) {
+	m, _, _, st := newTestHarnessModel(t)
+	m.activePane = paneMain
+	m.mainTabIdx = 0
+	m.filterAgentsByProject = false
+	m.upsertRun(model.Run{ID: "run-done", Project: "alpha", Source: "github", IssueID: "7", Status: model.RunFailed, ErrorMsg: "boom"})
+
+	selectAgentByID(t, m, "run-done")
+	sendKey(m, "enter")
+	if m.runDetail == nil || m.runDetail.run.ID != "run-done" {
+		t.Fatalf("expected Enter on an unseen failed run to show its details")
+	}
+	if !strings.Contains(m.View(), "boom") {
+		t.Fatalf("expected the failure to be visible while the run view is open")
+	}
+	sendKey(m, "esc")
+	for _, r := range m.visibleRuns() {
+		if r.ID == "run-done" {
+			t.Fatalf("expected a seen failed run to leave the live Agents list")
+		}
+	}
+
+	reopened := newModelWithDeps(m.cfg, st, &fakeRunner{}, &fakeDaemon{}, issues.NewRegistry())
+	reopened.filterAgentsByProject = false
+	reopened.runs = append([]model.Run(nil), m.runs...)
+	for _, r := range reopened.visibleRuns() {
+		if r.ID == "run-done" {
+			t.Fatalf("expected seen runs to stay hidden after the TUI restarts")
+		}
+	}
+
+	m.upsertRun(model.Run{ID: "run-done", Project: "alpha", Status: model.RunWorking})
+	m.upsertRun(model.Run{ID: "run-done", Project: "alpha", Status: model.RunFailed, ErrorMsg: "boom again"})
+	found := false
+	for _, r := range m.visibleRuns() {
+		found = found || r.ID == "run-done"
+	}
+	if !found {
+		t.Fatalf("expected a resumed run that fails again to reappear until seen")
+	}
+}
+
+func TestIssuesTabMergesEverySourceWithBadges(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	tracker := &fakeIssueProvider{
+		name:      "tracker",
+		available: true,
+		items: []model.Issue{
+			{ID: "T-9", Title: "Tracker sourced issue", State: "open"},
+		},
+	}
+	m.issueProviders = append(m.issueProviders, tracker)
+	m.activePane = paneMain
+	m.mainTabIdx = 0
+	pumpCmd(m, sendKey(m, "e"))
+
+	if len(m.issues) != 4 {
+		t.Fatalf("expected issues from both sources merged into one list, got %d", len(m.issues))
+	}
+	view := m.View()
+	for _, want := range []string{"[Issues]", "GitHub + Tracker", "gh#42", "tracker#T-9", "Tracker sourced issue"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("expected %q on the merged Issues tab:\n%s", want, view)
+		}
+	}
+	sendKey(m, "G")
+	if m.issues[m.issueCursor].Source != "tracker" {
+		t.Fatalf("expected the merged list to carry each issue's source, got %+v", m.issues[m.issueCursor])
+	}
+}
+
+func TestAddedHostsSitAtTheBottomOfTheSidebar(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	m.hosts = []model.HostMetrics{
+		{Alias: "local", Verdict: "free", CPUPct: 12, MemPct: 40},
+		{Alias: "pro16", Verdict: "busy", CPUPct: 80, MemPct: 70, ActiveRuns: 1},
+	}
+	lines := strings.Split(m.View(), "\n")
+	footer := len(lines) - 1
+	tail := strings.Join(lines[footer-6:footer], "\n")
+	for _, want := range []string{"ADDED HOSTS", "local", "CPU 12% MEM 40% · 0 runs", "pro16", "busy", "CPU 80% MEM 70% · 1 run"} {
+		if !strings.Contains(tail, want) {
+			t.Fatalf("expected %q bottom-aligned in the sidebar, got:\n%s", want, tail)
+		}
+	}
+	if !strings.Contains(lines[footer-1], "1 run") {
+		t.Fatalf("expected the last host line directly above the footer, got %q", lines[footer-1])
 	}
 }
