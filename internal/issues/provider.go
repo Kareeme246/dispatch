@@ -32,14 +32,9 @@ func NewRegistry(providers ...Provider) *Registry {
 	return r
 }
 
-func NewDefaultRegistry(runner execx.Runner, cfg *config.Config) *Registry {
-	var linearCfg config.LinearConfig
-	if cfg != nil {
-		linearCfg = cfg.Linear
-	}
+func NewDefaultRegistry(runner execx.Runner, _ *config.Config) *Registry {
 	return NewRegistry(
 		NewGitHubProvider(runner),
-		NewLinearProvider(linearCfg),
 	)
 }
 
@@ -71,6 +66,10 @@ func (r *Registry) All() []Provider {
 		}
 	}
 	return out
+}
+
+func (r *Registry) Names() []string {
+	return append([]string(nil), r.order...)
 }
 
 func (r *Registry) List() []Provider {

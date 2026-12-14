@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Kareeme246/dispatch/internal/model"
@@ -234,6 +235,7 @@ func TestFocusRunAndCloseBlock(t *testing.T) {
 	runner := &fakeRunner{
 		responses: []response{
 			{stdout: []byte(`{"clients":[{"client_id":"client:cli","info":{"kind":"cli"},"connection_state":"connected"},{"client_id":"client:app","info":{"kind":"app"},"connection_state":"connected"}]}`)},
+			{stdout: []byte(`{"clients":[]}`)},
 			{stdout: []byte(`{}`)},
 			{err: errors.New("secondary focus unsupported")},
 			{stdout: []byte(``)},
@@ -245,24 +247,88 @@ func TestFocusRunAndCloseBlock(t *testing.T) {
 		t.Fatalf("FocusRun should succeed when session.select succeeds even if secondary focus fails: %v", err)
 	}
 	wantClientLs := []string{"-S", "worker1", "client", "ls", "--json"}
-	wantSelect := []string{"-S", "worker1", "-C", "client:app", "do", "session.select", "session_id=session:s1"}
-	wantFocus := []string{"-S", "worker1", "-C", "client:app", "focus", "-s", "session:s1", "block:b1"}
-	if !reflect.DeepEqual(runner.calls[0].args, wantClientLs) {
-		t.Fatalf("expected %v, got %v", wantClientLs, runner.calls[0].args)
-	}
-	if !reflect.DeepEqual(runner.calls[1].args, wantSelect) {
-		t.Fatalf("expected %v, got %v", wantSelect, runner.calls[1].args)
-	}
-	if !reflect.DeepEqual(runner.calls[2].args, wantFocus) {
-		t.Fatalf("expected %v, got %v", wantFocus, runner.calls[2].args)
+	wantLocalLs := []string{"client", "ls", "--json"}
+	wantSelect := []string{"-S", "worker1", "-C", "client:app", "do", "session.select", "session_id=session:s1", "window_id=window:w1"}
+	wantFocus := []string{"-S", "worker1", "focus", "-s", "session:s1", "block:b1"}
+	for i, want := range [][]string{wantClientLs, wantLocalLs, wantSelect, wantFocus} {
+		if !reflect.DeepEqual(runner.calls[i].args, want) {
+			t.Fatalf("call %d: expected %v, got %v", i, want, runner.calls[i].args)
+		}
 	}
 
 	if err := client.CloseBlock(context.Background(), "", "block:b1"); err != nil {
 		t.Fatalf("CloseBlock error: %v", err)
 	}
 	wantClose := []string{"send-key", "-b", "block:b1", "ctrl+c"}
-	if !reflect.DeepEqual(runner.calls[3].args, wantClose) {
-		t.Fatalf("expected %v, got %v", wantClose, runner.calls[3].args)
+	if !reflect.DeepEqual(runner.calls[4].args, wantClose) {
+		t.Fatalf("expected %v, got %v", wantClose, runner.calls[4].args)
+	}
+}
+
+func TestFocusRunPrefersTheViewersAppOnARemoteHost(t *testing.T) {
+	remoteClients := `{"clients":[
+		{"client_id":"client:pro16-app","info":{"kind":"app","label":"pro16"},"connection_state":"connected","session_ids":["session:s1"]},
+		{"client_id":"client:pro16-conn","connection_state":"connected"},
+		{"client_id":"client:mac-app","info":{"kind":"app","label":"macbook24"},"connection_state":"connected","session_ids":["session:s1"]},
+		{"client_id":"client:cli","info":{"kind":"cli"},"connection_state":"connected"}]}`
+	localClients := `{"clients":[{"client_id":"client:local-app","info":{"kind":"app","label":"macbook24"},"connection_state":"connected"}]}`
+	runner := &fakeRunner{responses: []response{
+		{stdout: []byte(remoteClients)},
+		{stdout: []byte(localClients)},
+		{stdout: []byte(`null`)},
+		{stdout: []byte(``)},
+	}}
+	if err := NewClient(runner).FocusRun(context.Background(), "pro16", "session:s1", "window:w1", "block:b1"); err != nil {
+		t.Fatalf("FocusRun error: %v", err)
+	}
+	wantSelect := []string{"-S", "pro16", "-C", "client:mac-app", "do", "session.select", "session_id=session:s1", "window_id=window:w1"}
+	if !reflect.DeepEqual(runner.calls[2].args, wantSelect) {
+		t.Fatalf("expected the jump to target the viewer's own app, got %v", runner.calls[2].args)
+	}
+}
+
+func TestFocusRunFallsBackWhenAnAppRefusesActions(t *testing.T) {
+	clients := `{"clients":[
+		{"client_id":"client:a","info":{"kind":"app","label":"pro16"},"connection_state":"connected"},
+		{"client_id":"client:b","info":{"kind":"app","label":"studio"},"connection_state":"connected"}]}`
+	refusal := errors.New("exit status 1")
+	runner := &fakeRunner{responses: []response{
+		{stdout: []byte(clients)},
+		{stdout: []byte(`{"clients":[]}`)},
+		{err: refusal, stderr: []byte("Error: Rex.app is not accepting actions. Turn on Remote Control in its Settings under General.")},
+		{stdout: []byte(`null`)},
+	}}
+	if err := NewClient(runner).FocusRun(context.Background(), "pro16", "session:s1", "", ""); err != nil {
+		t.Fatalf("expected fallback to the next app to succeed, got %v", err)
+	}
+	if got := runner.calls[3].args; got[3] != "client:b" {
+		t.Fatalf("expected retry on client:b, got %v", got)
+	}
+
+	allRefuse := &fakeRunner{responses: []response{
+		{stdout: []byte(clients)},
+		{stdout: []byte(`{"clients":[]}`)},
+		{err: refusal, stderr: []byte("Error: Rex.app is not accepting actions. Turn on Remote Control in its Settings under General.")},
+		{err: refusal, stderr: []byte("Error: Rex.app is not accepting actions. Turn on Remote Control in its Settings under General.")},
+		{stdout: []byte(``)},
+	}}
+	err := NewClient(allRefuse).FocusRun(context.Background(), "pro16", "session:s1", "", "block:b1")
+	if err == nil || !strings.Contains(err.Error(), "remote control is off in Rex.app on pro16") {
+		t.Fatalf("expected an actionable Remote Control error naming the preferred app, got %v", err)
+	}
+	if got := allRefuse.calls[4].args; !reflect.DeepEqual(got, []string{"-S", "pro16", "focus", "-s", "session:s1", "block:b1"}) {
+		t.Fatalf("expected the agent block focused on the server even when no app accepts, got %v", got)
+	}
+
+	mixed := &fakeRunner{responses: []response{
+		{stdout: []byte(clients)},
+		{stdout: []byte(`{"clients":[]}`)},
+		{err: refusal, stderr: []byte("Remote Control off")},
+		{err: refusal, stderr: []byte("session not found")},
+	}}
+	err = NewClient(mixed).FocusRun(context.Background(), "pro16", "session:s1", "", "")
+	if err == nil || !strings.Contains(err.Error(), "pro16:") || !strings.Contains(err.Error(), "studio:") {
+		t.Fatalf("expected an error naming every app that failed for mixed reasons, got %v", err)
 	}
 }
 

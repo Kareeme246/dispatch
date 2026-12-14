@@ -149,7 +149,7 @@ func TestListAllMergesLocalResourceAndRexHosts(t *testing.T) {
 		Local: &model.HostMetrics{Host: "workstation.local", Verdict: "free", CPUPct: 20, MemPct: 45},
 		Hosts: []model.HostMetrics{{Host: "worker1.local", Verdict: "free", CPUPct: 5, MemPct: 30}},
 	}
-	all := mgr.ListAll(context.Background(), snap, map[string]int{"worker1": 2})
+	all := mgr.ListAll(context.Background(), snap, map[string]int{"worker1.local": 2})
 	if len(all) != 2 {
 		t.Fatalf("expected 2 hosts, got %d: %+v", len(all), all)
 	}

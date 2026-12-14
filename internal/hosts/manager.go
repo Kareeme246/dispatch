@@ -320,6 +320,13 @@ func (m *Manager) Sync(ctx context.Context) ([]config.HostConfig, error) {
 func (m *Manager) ListAll(ctx context.Context, snap *model.ResourceSnapshot, activeByHost map[string]int) []model.HostMetrics {
 	byAlias := make(map[string]model.HostMetrics)
 	order := make([]string, 0)
+	activeByShort := make(map[string]int, len(activeByHost))
+	for host, n := range activeByHost {
+		activeByShort[strings.ToLower(shortAlias(host))] += n
+	}
+	activeFor := func(hm model.HostMetrics) int {
+		return activeByShort[strings.ToLower(shortAlias(firstNonEmpty(hm.Alias, hm.Host)))]
+	}
 
 	addOrUpdate := func(hm model.HostMetrics) {
 		key := strings.ToLower(hm.Alias)
@@ -329,7 +336,7 @@ func (m *Manager) ListAll(ctx context.Context, snap *model.ResourceSnapshot, act
 		if key == "" {
 			return
 		}
-		hm.ActiveRuns = activeByHost[hm.Alias]
+		hm.ActiveRuns = activeFor(hm)
 		if existing, ok := byAlias[key]; ok {
 			if hm.Verdict != "" && hm.Verdict != "unknown" {
 				existing.Verdict = hm.Verdict
@@ -350,7 +357,7 @@ func (m *Manager) ListAll(ctx context.Context, snap *model.ResourceSnapshot, act
 			if hm.Host != "" {
 				existing.Host = hm.Host
 			}
-			existing.ActiveRuns = activeByHost[existing.Alias]
+			existing.ActiveRuns = activeFor(existing)
 			byAlias[key] = existing
 			return
 		}

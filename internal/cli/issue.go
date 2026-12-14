@@ -16,7 +16,7 @@ import (
 func (a *app) newIssueCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "issue",
-		Short:   "Browse GitHub and Linear issues",
+		Short:   "Browse project issues",
 		Example: "dispatch issue ls --project app\ndispatch issue view 42 --project app",
 		Args:    groupArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -64,14 +64,12 @@ func (a *app) newIssueCmd() *cobra.Command {
 			}
 
 			source := strings.ToLower(strings.TrimSpace(lsSource))
-			switch source {
-			case "", "github", "linear", "all":
-				if source == "" {
-					source = "github"
-				}
-			default:
+			if source == "" {
+				source = "github"
+			}
+			if _, known := a.issues.Get(source); !known && source != "all" {
 				return usageError(
-					fmt.Sprintf("invalid --source %q (valid: github, linear, all)", lsSource),
+					fmt.Sprintf("invalid --source %q (valid: %s, all)", lsSource, strings.Join(a.issues.Names(), ", ")),
 					fmt.Sprintf("Run 'dispatch issue ls --project %s --source github'", proj.Name),
 					fmt.Sprintf("Run 'dispatch issue ls --project %s --source all'", proj.Name),
 				)
@@ -111,7 +109,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 				p, ok := a.issues.Get(source)
 				if !ok {
 					return usageError(
-						fmt.Sprintf("unknown issue source %q (valid: github, linear, all)", source),
+						fmt.Sprintf("unknown issue source %q (valid: %s, all)", source, strings.Join(a.issues.Names(), ", ")),
 						fmt.Sprintf("Run 'dispatch issue ls --project %s --source github'", proj.Name),
 					)
 				}
@@ -183,7 +181,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 		},
 	}
 	lsCmd.Flags().StringVar(&lsProject, "project", "", "Registered project name (required)")
-	lsCmd.Flags().StringVar(&lsSource, "source", "github", "Issue source (github|linear|all, default=github)")
+	lsCmd.Flags().StringVar(&lsSource, "source", "github", "Issue source (github|all, default=github)")
 	lsCmd.Flags().StringVar(&lsState, "state", "open", "Issue state (open|closed|all, default=open)")
 	lsCmd.Flags().IntVar(&lsLimit, "limit", 30, "Maximum number of issues to return")
 	lsCmd.Flags().StringVar(&lsFields, "fields", "", "Comma-separated columns (id,source,state,title,author,created,labels,url)")
@@ -232,7 +230,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 			prov, ok := a.issues.Get(source)
 			if !ok {
 				return usageError(
-					fmt.Sprintf("invalid --source %q (valid: github, linear)", viewSource),
+					fmt.Sprintf("invalid --source %q (valid: %s)", viewSource, strings.Join(a.issues.Names(), ", ")),
 					fmt.Sprintf("Run 'dispatch issue view %s --project %s --source github'", args[0], proj.Name),
 				)
 			}
@@ -291,7 +289,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 		},
 	}
 	viewCmd.Flags().StringVar(&viewProject, "project", "", "Registered project name (required)")
-	viewCmd.Flags().StringVar(&viewSource, "source", "github", "Issue source (github|linear, default=github)")
+	viewCmd.Flags().StringVar(&viewSource, "source", "github", "Issue source (github, default=github)")
 
 	cmd.AddCommand(lsCmd, viewCmd)
 	return cmd

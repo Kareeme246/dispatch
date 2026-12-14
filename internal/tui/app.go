@@ -163,8 +163,9 @@ type Model struct {
 	issueProviders     []issues.Provider
 	mainTabIdx         int
 	issues             []model.Issue
-	issuesLoading      bool
-	issuesErr          string
+	issuesPending      map[string]bool
+	issuesProject      string
+	issuesErrs         map[string]string
 	issueCursor        int
 	issueOffset        int
 	issuesCache        map[string][]model.Issue
@@ -172,6 +173,8 @@ type Model struct {
 	selectedIssueByKey map[string]string
 
 	harnesses []harness.HarnessInfo
+
+	seenRuns map[string]bool
 
 	onboardingModal *onboardingModal
 	wizard          *dispatchWizard
@@ -257,12 +260,16 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 		issuesCache:           make(map[string][]model.Issue),
 		issueDetailCache:      make(map[string]*model.IssueDetail),
 		selectedIssueByKey:    make(map[string]string),
+		issuesPending:         make(map[string]bool),
+		issuesErrs:            make(map[string]string),
+		seenRuns:              make(map[string]bool),
 		harnesses:             harnessReg.DetectLocal(context.Background()),
 		mouseEnabled:          true,
 	}
 
 	m.loadProjectsFromStore()
 	m.loadRunsFromStore()
+	m.loadSeenRuns()
 	m.seedHostsFallback()
 	if !cfg.OnboardingCompleted && len(m.projects) == 0 {
 		m.onboardingModal = newOnboardingModal(cfg, toolMgr, harnessReg)
@@ -356,12 +363,8 @@ func (m *Model) Init() tea.Cmd {
 		m.fetchSnapshotCmd(),
 		m.connectSubCmd(),
 	}
-	if proj, ok := m.selectedProject(); ok {
-		if !m.isAgentsTab() {
-			cmds = append(cmds, m.loadIssuesCmd())
-		} else if len(m.issueProviders) > 0 && m.issueProviders[0].Available() {
-			cmds = append(cmds, m.fetchIssuesAsyncCmd(proj, m.issueProviders[0]))
-		}
+	if cmd := m.refreshIssuesForCurrentProjectCmd(); cmd != nil {
+		cmds = append(cmds, cmd)
 	}
 	return tea.Batch(cmds...)
 }
@@ -440,36 +443,26 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case issuesLoadedMsg:
 		msgKey := issuesCacheKey(msg.project, msg.source)
-		if msg.err == nil {
-			m.issuesCache[msgKey] = cloneIssues(msg.items)
-		}
-		sel, ok := m.selectedProject()
-		prov := m.activeProvider()
-		if !ok || prov == nil || msg.project != sel.Name || !strings.EqualFold(msg.source, prov.Name()) {
-			return m, nil
-		}
-		m.issuesLoading = false
+		delete(m.issuesPending, msgKey)
 		if msg.err != nil {
-			if len(m.issues) > 0 {
-				m.setToast("Refresh failed: "+msg.err.Error(), true)
-				return m, nil
+			m.issuesErrs[msgKey] = msg.err.Error()
+			if sel, ok := m.selectedProject(); ok && sel.Name == msg.project && len(m.issues) > 0 && !m.isAgentsTab() {
+				m.setToast(fmt.Sprintf("%s refresh failed: %v", providerDisplayName(msg.source), msg.err), true)
 			}
-			m.issues = nil
-			m.issuesErr = msg.err.Error()
-			m.issueCursor = 0
-			m.issueOffset = 0
 			return m, nil
 		}
-		prevID := ""
-		if m.issueCursor >= 0 && m.issueCursor < len(m.issues) {
-			prevID = m.issues[m.issueCursor].ID
-		} else {
-			prevID = m.selectedIssueByKey[msgKey]
+		delete(m.issuesErrs, msgKey)
+		items := cloneIssues(msg.items)
+		for i := range items {
+			if strings.TrimSpace(items[i].Source) == "" {
+				items[i].Source = msg.source
+			}
 		}
-		m.issuesErr = ""
-		m.issues = cloneIssues(msg.items)
-		m.restoreIssueCursorByID(prevID)
-		m.recordSelectedIssueID()
+		m.issuesCache[msgKey] = items
+		if sel, ok := m.selectedProject(); !ok || sel.Name != msg.project {
+			return m, nil
+		}
+		m.rebuildIssueList()
 		return m, m.maybeLoadIssueDetailCmd()
 
 	case issueDetailLoadedMsg:
@@ -507,7 +500,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.openRunDetail(run, msg.err.Error())
 			}
 		} else {
-			m.setToast(fmt.Sprintf("Focused Rex tab for run %s", msg.runID), false)
+			m.setToast(fmt.Sprintf("Jumped to the agent's Rex block for run %s", msg.runID), false)
+			if run, ok := m.findRunByID(msg.runID); ok {
+				m.markRunSeen(run)
+			}
 		}
 		return m, nil
 
@@ -517,6 +513,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.upsertRun(msg.run)
+		m.markRunSeen(msg.run)
+		m.clampAgentCursor()
 		m.setToast(fmt.Sprintf("%s run %s (%s)", msg.action, msg.run.ID, msg.run.Status), false)
 		return m, m.fetchSnapshotCmd()
 
@@ -698,6 +696,8 @@ func (m *Model) handleFocusViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch m.runDetail.update(msg) {
 		case runDetailClose:
 			m.runDetail = nil
+			m.markRunSeenByID(run.ID)
+			m.clampAgentCursor()
 		case runDetailResume:
 			m.runDetail = nil
 			return m, m.resumeRun(run)
@@ -802,6 +802,62 @@ func (m *Model) openRunDetail(run model.Run, extraErr string) {
 	m.closeFocusView()
 	m.runDetail = newRunDetailView(run, m.store, extraErr)
 	m.activePane = paneMain
+	m.markRunSeen(run)
+}
+
+func (m *Model) loadSeenRuns() {
+	if m.store == nil {
+		return
+	}
+	seen, err := m.store.SeenRuns()
+	if err != nil {
+		return
+	}
+	for id := range seen {
+		m.seenRuns[id] = true
+	}
+}
+
+func (m *Model) markRunSeen(run model.Run) {
+	if !run.Status.IsTerminal() || m.seenRuns[run.ID] {
+		return
+	}
+	m.seenRuns[run.ID] = true
+	if m.store != nil {
+		if err := m.store.MarkRunSeen(run.ID); err != nil {
+			m.setToast("Could not record that run "+run.ID+" was seen: "+err.Error(), true)
+		}
+	}
+}
+
+func (m *Model) forgetSeenIfReactivated(run model.Run) {
+	if run.Status.IsTerminal() || !m.seenRuns[run.ID] {
+		return
+	}
+	delete(m.seenRuns, run.ID)
+	if m.store != nil {
+		_ = m.store.ForgetRunSeen(run.ID)
+	}
+}
+
+func (m *Model) markRunSeenByID(id string) {
+	if run, ok := m.findRunByID(id); ok {
+		m.markRunSeen(run)
+	}
+}
+
+func (m *Model) jumpToSelectedRunBlock() tea.Cmd {
+	runs := m.visibleRuns()
+	if m.agentCursor < 0 || m.agentCursor >= len(runs) {
+		m.setToast("No agent run selected", true)
+		return nil
+	}
+	run := runs[m.agentCursor]
+	if strings.TrimSpace(run.RexSessionID) == "" {
+		m.setToast(fmt.Sprintf("Run %s has no Rex block yet", run.ID), true)
+		return nil
+	}
+	return m.focusRunCmd(run.ID)
 }
 
 func (m *Model) openProjectInfo(proj model.Project) {
@@ -887,6 +943,13 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, m.openSelectedIssueDetail()
 		}
+		return m, nil
+
+	case "b":
+		if m.activePane == paneMain && m.isAgentsTab() {
+			return m, m.jumpToSelectedRunBlock()
+		}
+		m.setToast("Select an agent on the Agents tab to jump to its Rex block", true)
 		return m, nil
 
 	case "R":
@@ -1083,7 +1146,7 @@ func (m *Model) jumpCursor(pane paneID, bottom bool) tea.Cmd {
 }
 
 func (m *Model) mainTabCount() int {
-	return 1 + len(m.issueProviders)
+	return 2
 }
 
 func (m *Model) isAgentsTab() bool {
@@ -1120,10 +1183,7 @@ func (m *Model) cycleMainTab(delta int) tea.Cmd {
 }
 
 func (m *Model) selectMainTab(idx int) tea.Cmd {
-	if idx < 0 || idx >= m.mainTabCount() {
-		return nil
-	}
-	if idx == m.mainTabIdx && (idx == 0 || len(m.issues) > 0) {
+	if idx < 0 || idx >= m.mainTabCount() || idx == m.mainTabIdx {
 		return nil
 	}
 	m.snapshotCurrentIssuesSelection()
@@ -1132,27 +1192,14 @@ func (m *Model) selectMainTab(idx int) tea.Cmd {
 		m.clampAgentCursor()
 		return nil
 	}
-	if _, ok := m.selectedProject(); ok {
-		return m.loadIssuesCmd()
-	}
-	m.issues = nil
-	m.issuesLoading = false
-	m.issuesErr = ""
-	return nil
+	return m.loadIssuesCmd()
 }
 
 func (m *Model) refreshIssuesForCurrentProjectCmd() tea.Cmd {
-	proj, ok := m.selectedProject()
-	if !ok {
+	if _, ok := m.selectedProject(); !ok {
 		return nil
 	}
-	if !m.isAgentsTab() {
-		return m.loadIssuesCmd()
-	}
-	if len(m.issueProviders) > 0 && m.issueProviders[0].Available() {
-		return m.fetchIssuesAsyncCmd(proj, m.issueProviders[0])
-	}
-	return nil
+	return m.loadIssuesCmd()
 }
 
 func (m *Model) openDispatchWizardForIssue(issue model.Issue) tea.Cmd {
@@ -1175,17 +1222,13 @@ func (m *Model) openSelectedIssueDetail() tea.Cmd {
 	}
 	issue := m.issues[m.issueCursor]
 	proj, hasProj := m.selectedProject()
-	prov := m.activeProvider()
-	source := issue.Source
-	if prov != nil {
-		source = prov.Name()
-	}
-	key := issueDetailKey(proj.Name, source, issue.ID)
+	prov := m.providerFor(issue.Source)
+	key := issueDetailKey(proj.Name, issue.Source, issue.ID)
 	cached := m.issueDetailCache[key]
 	shouldFetch := cached == nil && hasProj && prov != nil && prov.Available()
 	m.closeFocusView()
 	m.activePane = paneMain
-	m.issueDetail = newIssueDetailView(proj.Name, source, key, issue, cached, shouldFetch)
+	m.issueDetail = newIssueDetailView(proj.Name, issue.Source, key, issue, cached, shouldFetch)
 	if !shouldFetch {
 		return nil
 	}
@@ -1395,43 +1438,92 @@ func (m *Model) scheduleReconnectCmd() tea.Cmd {
 }
 
 func (m *Model) snapshotCurrentIssuesSelection() {
-	key, ok := m.currentIssuesKey()
-	if !ok {
-		return
-	}
-	if len(m.issues) > 0 {
-		if _, exists := m.issuesCache[key]; !exists {
-			m.issuesCache[key] = cloneIssues(m.issues)
-		}
-		if m.issueCursor >= 0 && m.issueCursor < len(m.issues) {
-			m.selectedIssueByKey[key] = m.issues[m.issueCursor].ID
-		}
-	}
+	m.recordSelectedIssueID()
 }
 
 func (m *Model) recordSelectedIssueID() {
-	key, ok := m.currentIssuesKey()
-	if !ok {
+	if m.issuesProject == "" || m.issueCursor < 0 || m.issueCursor >= len(m.issues) {
 		return
 	}
-	if m.issueCursor >= 0 && m.issueCursor < len(m.issues) {
-		m.selectedIssueByKey[key] = m.issues[m.issueCursor].ID
-	}
+	m.selectedIssueByKey[m.issuesProject] = issueUID(m.issues[m.issueCursor])
 }
 
-func (m *Model) currentIssuesKey() (string, bool) {
+func issueUID(issue model.Issue) string {
+	return strings.ToLower(strings.TrimSpace(issue.Source)) + ":" + strings.TrimPrefix(strings.TrimSpace(issue.ID), "#")
+}
+
+func (m *Model) availableIssueSources() []issues.Provider {
+	out := make([]issues.Provider, 0, len(m.issueProviders))
+	for _, p := range m.issueProviders {
+		if p.Available() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (m *Model) providerFor(source string) issues.Provider {
+	for _, p := range m.issueProviders {
+		if strings.EqualFold(p.Name(), source) {
+			return p
+		}
+	}
+	return nil
+}
+
+func (m *Model) issuesLoading() bool {
 	proj, ok := m.selectedProject()
-	prov := m.activeProvider()
-	if !ok || prov == nil {
-		return "", false
+	if !ok {
+		return false
 	}
-	return issuesCacheKey(proj.Name, prov.Name()), true
+	for _, p := range m.availableIssueSources() {
+		if m.issuesPending[issuesCacheKey(proj.Name, p.Name())] {
+			return true
+		}
+	}
+	return false
 }
 
-func (m *Model) restoreIssueCursorByID(issueID string) {
-	if issueID != "" {
+func (m *Model) issuesErrText() string {
+	proj, ok := m.selectedProject()
+	if !ok {
+		return ""
+	}
+	parts := make([]string, 0, len(m.issueProviders))
+	for _, p := range m.availableIssueSources() {
+		if e := m.issuesErrs[issuesCacheKey(proj.Name, p.Name())]; e != "" {
+			parts = append(parts, providerDisplayName(p.Name())+": "+e)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (m *Model) rebuildIssueList() {
+	proj, ok := m.selectedProject()
+	if !ok {
+		m.issues = nil
+		m.issuesProject = ""
+		m.issueCursor = 0
+		m.issueOffset = 0
+		return
+	}
+	uid := m.selectedIssueByKey[proj.Name]
+	if m.issuesProject == proj.Name && m.issueCursor >= 0 && m.issueCursor < len(m.issues) {
+		uid = issueUID(m.issues[m.issueCursor])
+	}
+	merged := make([]model.Issue, 0, 32)
+	for _, p := range m.availableIssueSources() {
+		merged = append(merged, m.issuesCache[issuesCacheKey(proj.Name, p.Name())]...)
+	}
+	m.issues = merged
+	m.issuesProject = proj.Name
+	m.restoreIssueCursorByID(uid)
+}
+
+func (m *Model) restoreIssueCursorByID(uid string) {
+	if uid != "" {
 		for i, it := range m.issues {
-			if it.ID == issueID {
+			if issueUID(it) == uid {
 				m.issueCursor = i
 				m.clampIssueCursor()
 				return
@@ -1443,40 +1535,29 @@ func (m *Model) restoreIssueCursorByID(issueID string) {
 
 func (m *Model) loadIssuesCmd() tea.Cmd {
 	proj, ok := m.selectedProject()
-	prov := m.activeProvider()
-	if !ok || prov == nil {
-		m.issuesLoading = false
+	if !ok {
+		m.rebuildIssueList()
 		return nil
 	}
-	if !prov.Available() {
-		m.issuesLoading = false
-		m.issues = nil
-		m.issuesErr = ""
+	if m.issuesProject != proj.Name {
+		m.recordSelectedIssueID()
 		m.issueCursor = 0
 		m.issueOffset = 0
-		return nil
 	}
-
-	key := issuesCacheKey(proj.Name, prov.Name())
-	if cached, exists := m.issuesCache[key]; exists {
-		m.issues = cloneIssues(cached)
-		m.issuesErr = ""
-		m.restoreIssueCursorByID(m.selectedIssueByKey[key])
-		m.issuesLoading = true
-		fetchCmd := m.fetchIssuesAsyncCmd(proj, prov)
-		detailCmd := m.maybeLoadIssueDetailCmd()
-		if detailCmd != nil {
-			return tea.Batch(fetchCmd, detailCmd)
+	m.rebuildIssueList()
+	cmds := make([]tea.Cmd, 0, len(m.issueProviders)+1)
+	for _, p := range m.availableIssueSources() {
+		key := issuesCacheKey(proj.Name, p.Name())
+		if m.issuesPending[key] {
+			continue
 		}
-		return fetchCmd
+		m.issuesPending[key] = true
+		cmds = append(cmds, m.fetchIssuesAsyncCmd(proj, p))
 	}
-
-	m.issues = nil
-	m.issueCursor = 0
-	m.issueOffset = 0
-	m.issuesErr = ""
-	m.issuesLoading = true
-	return m.fetchIssuesAsyncCmd(proj, prov)
+	if detailCmd := m.maybeLoadIssueDetailCmd(); detailCmd != nil {
+		cmds = append(cmds, detailCmd)
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m *Model) fetchIssuesAsyncCmd(proj model.Project, prov issues.Provider) tea.Cmd {
@@ -1496,15 +1577,15 @@ func (m *Model) fetchIssuesAsyncCmd(proj model.Project, prov issues.Provider) te
 
 func (m *Model) maybeLoadIssueDetailCmd() tea.Cmd {
 	proj, ok := m.selectedProject()
-	prov := m.activeProvider()
-	if !ok || prov == nil || !prov.Available() {
-		return nil
-	}
-	if m.issueCursor < 0 || m.issueCursor >= len(m.issues) {
+	if !ok || m.issueCursor < 0 || m.issueCursor >= len(m.issues) {
 		return nil
 	}
 	issue := m.issues[m.issueCursor]
-	key := issueDetailKey(proj.Name, prov.Name(), issue.ID)
+	prov := m.providerFor(issue.Source)
+	if prov == nil || !prov.Available() {
+		return nil
+	}
+	key := issueDetailKey(proj.Name, issue.Source, issue.ID)
 	if _, exists := m.issueDetailCache[key]; exists {
 		return nil
 	}
@@ -1570,6 +1651,9 @@ func (m *Model) applySnapshot(snap *ipc.StateSnapshot) {
 		m.hosts = snap.Hosts
 	}
 	m.runs = snap.Runs
+	for _, r := range m.runs {
+		m.forgetSeenIfReactivated(r)
+	}
 	m.clampAgentCursor()
 }
 
@@ -1577,6 +1661,7 @@ func (m *Model) upsertRun(run model.Run) {
 	if run.ID == "" {
 		return
 	}
+	m.forgetSeenIfReactivated(run)
 	for i := range m.runs {
 		if m.runs[i].ID == run.ID {
 			m.runs[i] = run
@@ -1610,30 +1695,17 @@ func (m *Model) selectProjectByName(name string) {
 	m.clampProjectCursor()
 }
 
-func (m *Model) activeProvider() issues.Provider {
-	if m.mainTabIdx <= 0 || len(m.issueProviders) == 0 {
-		return nil
-	}
-	idx := m.mainTabIdx - 1
-	if idx < 0 || idx >= len(m.issueProviders) {
-		return nil
-	}
-	return m.issueProviders[idx]
-}
-
 func (m *Model) visibleRuns() []model.Run {
-	if !m.filterAgentsByProject {
-		return m.runs
-	}
-	proj, ok := m.selectedProject()
-	if !ok {
-		return m.runs
-	}
+	proj, hasProj := m.selectedProject()
 	out := make([]model.Run, 0, len(m.runs))
 	for _, r := range m.runs {
-		if r.Project == proj.Name {
-			out = append(out, r)
+		if r.Status.IsTerminal() && m.seenRuns[r.ID] {
+			continue
 		}
+		if m.filterAgentsByProject && hasProj && r.Project != proj.Name {
+			continue
+		}
+		out = append(out, r)
 	}
 	return out
 }
@@ -1747,18 +1819,9 @@ func (m *Model) computeLayout() layoutMetrics {
 	paneOuterH := bodyH
 	paneInnerH := bodyH
 
-	projectsListRows := maxInt(1, paneInnerH-2)
-
-	hostRows := len(m.hosts)
-	if hostRows < 2 {
-		hostRows = 2
-	}
-	maxHostRows := maxInt(2, paneInnerH/3)
-	if hostRows > maxHostRows {
-		hostRows = maxHostRows
-	}
-	hostSectionRows := hostRows + 2
-	agentsListRows := maxInt(2, paneInnerH-2-hostSectionRows)
+	hostSectionRows := m.sidebarHostSectionRows(paneInnerH)
+	projectsListRows := maxInt(1, paneInnerH-2-hostSectionRows)
+	agentsListRows := maxInt(2, paneInnerH-2)
 
 	previewRows := maxInt(5, paneInnerH/3)
 	issuesListRows := maxInt(2, paneInnerH-2-previewRows)
@@ -1777,16 +1840,12 @@ func (m *Model) computeLayout() layoutMetrics {
 	})
 	curX += agentsTabW + 1
 
-	for i, prov := range m.issueProviders {
-		lbl := "[" + providerDisplayName(prov.Name()) + "]"
-		tabW := lipgloss.Width(lbl) + 2
-		tabs = append(tabs, tabRect{
-			idx:    i + 1,
-			startX: curX,
-			endX:   curX + tabW - 1,
-		})
-		curX += tabW + 1
-	}
+	issuesTabW := lipgloss.Width(issuesTabLabel) + 2
+	tabs = append(tabs, tabRect{
+		idx:    1,
+		startX: curX,
+		endX:   curX + issuesTabW - 1,
+	})
 
 	return layoutMetrics{
 		width:              w,
@@ -1811,6 +1870,19 @@ func (m *Model) computeLayout() layoutMetrics {
 		previewRows:        previewRows,
 		tabs:               tabs,
 	}
+}
+
+const issuesTabLabel = "[Issues]"
+
+const sidebarHostRowsPerHost = 2
+
+func (m *Model) sidebarHostSectionRows(paneInnerH int) int {
+	hostRows := maxInt(1, len(m.hosts)*sidebarHostRowsPerHost)
+	maxHostRows := maxInt(sidebarHostRowsPerHost, (paneInnerH-4)/2)
+	if hostRows > maxHostRows {
+		hostRows = maxHostRows - maxHostRows%sidebarHostRowsPerHost
+	}
+	return hostRows + 2
 }
 
 func (l layoutMetrics) paneAtX(x int) paneID {
@@ -1914,9 +1986,11 @@ func (m *Model) renderProjectsPane(lay layoutMetrics) string {
 		}
 	}
 
-	for len(lines) < lay.paneInnerH {
+	hostSection := m.renderSidebarHosts(lay.leftInnerW, lay.hostSectionRows)
+	for len(lines) < lay.paneInnerH-len(hostSection) {
 		lines = append(lines, "")
 	}
+	lines = append(lines[:lay.paneInnerH-len(hostSection)], hostSection...)
 	content := strings.Join(lines[:lay.paneInnerH], "\n")
 	return lipgloss.NewStyle().Padding(0, 1).Width(lay.leftOuterW).MaxWidth(lay.leftOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
 }
@@ -1929,18 +2003,11 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 	}
 
 	_, hasProj := m.selectedProject()
-	prov := m.activeProvider()
+	sources := m.availableIssueSources()
 
-	tabParts := make([]string, 0, m.mainTabCount()+1)
-	agentsLbl := m.agentsTabLabel()
-	if m.mainTabIdx == 0 {
-		tabParts = append(tabParts, m.styles.tabActive.Render(agentsLbl))
-	} else {
-		tabParts = append(tabParts, m.styles.tabInactive.Render(agentsLbl))
-	}
-	for i, p := range m.issueProviders {
-		lbl := "[" + providerDisplayName(p.Name()) + "]"
-		if m.mainTabIdx == i+1 {
+	tabParts := make([]string, 0, m.mainTabCount())
+	for idx, lbl := range []string{m.agentsTabLabel(), issuesTabLabel} {
+		if m.mainTabIdx == idx {
 			tabParts = append(tabParts, m.styles.tabActive.Render(lbl))
 		} else {
 			tabParts = append(tabParts, m.styles.tabInactive.Render(lbl))
@@ -1958,8 +2025,16 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 			}
 		}
 		tabLine += " " + m.styles.syncTag.Render("· "+filterLabel)
-	} else if m.issuesLoading && len(m.issues) > 0 && hasProj && prov != nil && prov.Available() {
-		tabLine += " " + m.styles.syncTag.Render("· syncing")
+	} else if len(sources) > 0 {
+		names := make([]string, 0, len(sources))
+		for _, s := range sources {
+			names = append(names, providerDisplayName(s.Name()))
+		}
+		tag := "· " + strings.Join(names, " + ")
+		if m.issuesLoading() && len(m.issues) > 0 {
+			tag += " · syncing"
+		}
+		tabLine += " " + m.styles.syncTag.Render(tag)
 	}
 
 	if crumb := m.focusViewCrumb(); crumb != "" {
@@ -1983,32 +2058,16 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 				lines = append(lines, m.renderAgentRow(runs[i], lay.mainInnerW, focused && isCursor, !focused && isCursor))
 			}
 		}
-		for len(lines) < 2+lay.agentsListRows {
-			lines = append(lines, "")
-		}
-
-		lines = append(lines, m.styles.dividerMuted.Render(strings.Repeat("─", lay.mainInnerW)))
-		lines = append(lines, m.styles.sectionLabel.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText("HOST HEADROOM", lay.mainInnerW)))
-
-		hostLinesBudget := lay.paneInnerH - len(lines)
-		if len(m.hosts) == 0 {
-			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render("No hosts discovered"))
-		} else {
-			limit := minInt(len(m.hosts), maxInt(0, hostLinesBudget))
-			for i := 0; i < limit; i++ {
-				lines = append(lines, m.renderHostRow(m.hosts[i], lay.mainInnerW))
-			}
-		}
 	} else {
 		switch {
 		case !hasProj:
 			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText("Add a project (press a) to browse issues.", lay.mainInnerW)))
-		case prov != nil && !prov.Available():
-			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(prov.StatusNote(), lay.mainInnerW)))
-		case m.issuesLoading && len(m.issues) == 0:
+		case len(sources) == 0:
+			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.noIssueSourcesNote(), lay.mainInnerW)))
+		case m.issuesLoading() && len(m.issues) == 0:
 			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(m.spinner.View()+" Loading issues..."))
-		case m.issuesErr != "" && len(m.issues) == 0:
-			lines = append(lines, m.styles.modalErr.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.issuesErr, lay.mainInnerW)))
+		case m.issuesErrText() != "" && len(m.issues) == 0:
+			lines = append(lines, m.styles.modalErr.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.issuesErrText(), lay.mainInnerW)))
 		case len(m.issues) == 0:
 			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render("No open issues found."))
 		default:
@@ -2097,7 +2156,35 @@ func (m *Model) renderAgentRow(run model.Run, width int, highlighted bool, curso
 	return statusBadge + " " + m.styles.rowNormal.MaxWidth(restW).MaxHeight(1).Render(trimmedRest)
 }
 
-func (m *Model) renderHostRow(h model.HostMetrics, width int) string {
+func (m *Model) noIssueSourcesNote() string {
+	notes := make([]string, 0, len(m.issueProviders))
+	for _, p := range m.issueProviders {
+		if note := strings.TrimSpace(p.StatusNote()); note != "" {
+			notes = append(notes, providerDisplayName(p.Name())+": "+note)
+		}
+	}
+	if len(notes) == 0 {
+		return "No issue sources are available."
+	}
+	return strings.Join(notes, " · ")
+}
+
+func (m *Model) renderSidebarHosts(width int, rows int) []string {
+	lines := []string{
+		m.styles.dividerMuted.Render(strings.Repeat("─", width)),
+		m.styles.sectionLabel.MaxWidth(width).MaxHeight(1).Render(truncateText("ADDED HOSTS", width)),
+	}
+	if len(m.hosts) == 0 {
+		return append(lines, m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText("No hosts added (H)", width)))
+	}
+	limit := minInt(len(m.hosts), maxInt(0, rows-2)/sidebarHostRowsPerHost)
+	for i := 0; i < limit; i++ {
+		lines = append(lines, m.renderSidebarHost(m.hosts[i], width)...)
+	}
+	return lines
+}
+
+func (m *Model) renderSidebarHost(h model.HostMetrics, width int) []string {
 	alias := h.Alias
 	if alias == "" {
 		alias = h.Host
@@ -2106,18 +2193,35 @@ func (m *Model) renderHostRow(h model.HostMetrics, width int) string {
 	if verdict == "" {
 		verdict = "unknown"
 	}
-	vRendered := verdictStyle(verdict, m.styles).Render(fmt.Sprintf("%-9s", truncateText(verdict, 9)))
-	metrics := fmt.Sprintf("%-12s ", truncateText(alias, 12))
-	stats := fmt.Sprintf(" CPU %2.0f%% MEM %2.0f%% %dr", h.CPUPct, h.MemPct, h.ActiveRuns)
-	if strings.EqualFold(verdict, "unknown") && h.CPUPct == 0 && h.MemPct == 0 {
-		stats = fmt.Sprintf(" %dr", h.ActiveRuns)
+	vStyle := verdictStyle(verdict, m.styles)
+	nameBudget := maxInt(4, width-lipgloss.Width(verdict)-3)
+	head := vStyle.Render("●") + " " + m.styles.rowNormal.Render(fmt.Sprintf("%-*s", nameBudget, truncateText(alias, nameBudget))) + " " + vStyle.Render(verdict)
+	runsLabel := fmt.Sprintf("%d runs", h.ActiveRuns)
+	if h.ActiveRuns == 1 {
+		runsLabel = "1 run"
 	}
-	line := truncateText(metrics, 13) + vRendered + m.styles.rowMuted.Render(truncateText(stats, maxInt(0, width-23)))
-	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(line)
+	stats := runsLabel
+	if !strings.EqualFold(verdict, "unknown") || h.CPUPct != 0 || h.MemPct != 0 {
+		for _, candidate := range []string{
+			fmt.Sprintf("CPU %.0f%% · MEM %.0f%% · %s", h.CPUPct, h.MemPct, runsLabel),
+			fmt.Sprintf("CPU %.0f%% MEM %.0f%% · %s", h.CPUPct, h.MemPct, runsLabel),
+			fmt.Sprintf("%.0f%% cpu %.0f%% mem · %dr", h.CPUPct, h.MemPct, h.ActiveRuns),
+		} {
+			stats = candidate
+			if lipgloss.Width(candidate) <= width-2 {
+				break
+			}
+		}
+	}
+	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
+	return []string{
+		clamp.Render(head),
+		clamp.Render(m.styles.rowMuted.Render("  " + truncateText(stats, maxInt(1, width-2)))),
+	}
 }
 
 func (m *Model) renderIssueRow(issue model.Issue, width int, highlighted bool, cursorMark bool) string {
-	idPart := "#" + strings.TrimPrefix(issue.ID, "#")
+	idPart := formatIssueBadge(issue.Source, issue.ID)
 	meta := ""
 	switch {
 	case issue.Author != "" && issue.Created != "":
@@ -2158,27 +2262,18 @@ func (m *Model) renderIssuePreview(width int, maxLines int) []string {
 	if maxLines <= 0 {
 		return nil
 	}
-	prov := m.activeProvider()
-	if prov != nil && !prov.Available() {
-		out := []string{
-			m.styles.sectionLabel.MaxWidth(width).MaxHeight(1).Render(providerDisplayName(prov.Name()) + " Status"),
-			m.styles.previewMeta.MaxWidth(width).MaxHeight(1).Render(truncateText(prov.StatusNote(), width)),
-		}
-		return out[:minInt(len(out), maxLines)]
+	if len(m.availableIssueSources()) == 0 {
+		return nil
 	}
 	if len(m.issues) == 0 || m.issueCursor < 0 || m.issueCursor >= len(m.issues) {
 		return []string{m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText("Select an issue to preview, press Enter to expand, or d to dispatch.", width))}
 	}
 	issue := m.issues[m.issueCursor]
 	proj, _ := m.selectedProject()
-	provName := issue.Source
-	if prov != nil {
-		provName = prov.Name()
-	}
-	detail := m.issueDetailCache[issueDetailKey(proj.Name, provName, issue.ID)]
+	detail := m.issueDetailCache[issueDetailKey(proj.Name, issue.Source, issue.ID)]
 
 	out := make([]string, 0, maxLines)
-	out = append(out, m.styles.previewTitle.MaxWidth(width).MaxHeight(1).Render(truncateText(fmt.Sprintf("#%s %s", issue.ID, issue.Title), width)))
+	out = append(out, m.styles.previewTitle.MaxWidth(width).MaxHeight(1).Render(truncateText(formatIssueBadge(issue.Source, issue.ID)+" "+issue.Title, width)))
 
 	metaParts := make([]string, 0, 4)
 	if issue.State != "" {
@@ -2245,7 +2340,7 @@ func (m *Model) renderFooter(width int) string {
 		keys := "Mouse released: drag to select text · j/k scroll · Esc back · h/l pane · q/e tabs · ? help · Q quit"
 		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
 	default:
-		keys := "h/l pane · j/k move · q/e tabs · Enter open · d dispatch · i info · a project · H host · s settings · R resume · p proxy · x cancel/clean · f filter · r refresh · ? help · Q quit"
+		keys := "h/l pane · j/k move · q/e tabs · Enter open · b block · d dispatch · i info · a project · H host · s settings · R resume · p proxy · x cancel/clean · f filter · r refresh · ? help · Q quit"
 		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
 	}
 	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(line)
