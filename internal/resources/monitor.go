@@ -89,11 +89,11 @@ func SelectHost(
 		for _, h := range hosts {
 			if matchesHost(h, req) {
 				active := hostActiveCount(h, activeByHost)
-				if ok, reason := evaluateEligibility(h, priority, active, cfg.Scheduler, eligibleAliases); ok {
-					return h.Alias, fmt.Sprintf("selected requested host %s (verdict=%s cpu=%.0f%% mem=%.0f%% active=%d)", h.Alias, h.Verdict, h.CPUPct, h.MemPct, active), true
-				} else {
+				ok, reason := evaluateEligibility(h, priority, active, cfg.Scheduler, eligibleAliases)
+				if !ok {
 					return "", reason, false
 				}
+				return h.Alias, fmt.Sprintf("selected requested host %s (verdict=%s cpu=%.0f%% mem=%.0f%% active=%d)", h.Alias, h.Verdict, h.CPUPct, h.MemPct, active), true
 			}
 		}
 		return "", fmt.Sprintf("requested host %q not found in resource snapshot", req), false

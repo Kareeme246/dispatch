@@ -760,7 +760,7 @@ func TestLiveSubscriptionUpdatesAgentStatus(t *testing.T) {
 func TestAddProjectAndRegisterHostModals(t *testing.T) {
 	m, _, runner, st := newTestHarnessModel(t)
 	repoDir := filepath.Join(t.TempDir(), "gamma")
-	runner.runFn = func(_ context.Context, dir string, name string, args ...string) ([]byte, []byte, error) {
+	runner.runFn = func(_ context.Context, _ string, name string, args ...string) ([]byte, []byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
 		case name == "git" && joined == "rev-parse --show-toplevel":

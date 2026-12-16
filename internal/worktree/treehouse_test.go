@@ -185,7 +185,7 @@ func TestSyncPromptToRemote(t *testing.T) {
 
 func TestAcquireFallbackUnknownFlagsLocal(t *testing.T) {
 	runner := &fakeRunner{}
-	runner.runFn = func(dir string, name string, args ...string) ([]byte, []byte, error) {
+	runner.runFn = func(_ string, name string, args ...string) ([]byte, []byte, error) {
 		if name == "treehouse" {
 			joined := strings.Join(args, " ")
 			if strings.Contains(joined, "-b") {
@@ -233,7 +233,7 @@ func TestAcquireFallbackUnknownFlagsLocal(t *testing.T) {
 
 func TestAcquireFallbackUnknownFlagsRemote(t *testing.T) {
 	runner := &fakeRunner{}
-	runner.runFn = func(dir string, name string, args ...string) ([]byte, []byte, error) {
+	runner.runFn = func(_ string, name string, args ...string) ([]byte, []byte, error) {
 		if name != "ssh" {
 			return nil, nil, errors.New("expected ssh")
 		}

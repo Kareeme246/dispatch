@@ -90,9 +90,7 @@ func (l *Logger) Write(runDir string, entry Entry) error {
 
 	var firstErr error
 	if l.filePath != "" {
-		if err := appendLine(l.filePath, raw); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		firstErr = appendLine(l.filePath, raw)
 	}
 	runLogPath := RunLogPath(runDir)
 	if runLogPath != "" && runLogPath != l.filePath {

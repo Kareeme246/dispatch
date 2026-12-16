@@ -160,7 +160,7 @@ func TestDetectRemoteSuccessAndArgs(t *testing.T) {
 	}
 
 	runner := &fakeRunner{
-		runFunc: func(ctx context.Context, dir string, name string, args ...string) ([]byte, []byte, error) {
+		runFunc: func(_ context.Context, _ string, name string, args ...string) ([]byte, []byte, error) {
 			if name != "ssh" {
 				t.Fatalf("expected ssh command, got %q", name)
 			}
@@ -220,7 +220,7 @@ func TestDetectRemoteSuccessAndArgs(t *testing.T) {
 func TestDetectRemoteErrors(t *testing.T) {
 	cfg := config.DefaultConfig("")
 	runner := &fakeRunner{
-		runFunc: func(ctx context.Context, dir string, name string, args ...string) ([]byte, []byte, error) {
+		runFunc: func(_ context.Context, _ string, _ string, _ ...string) ([]byte, []byte, error) {
 			return nil, []byte("Permission denied (publickey)"), errors.New("exit status 255")
 		},
 	}
@@ -278,7 +278,7 @@ func TestDiscoverModelsDynamicAllAdaptersAndCache(t *testing.T) {
 			"pi":       "/usr/local/bin/pi",
 			"opencode": "/usr/local/bin/opencode",
 		},
-		runFunc: func(ctx context.Context, dir string, name string, args ...string) ([]byte, []byte, error) {
+		runFunc: func(ctx context.Context, _ string, name string, args ...string) ([]byte, []byte, error) {
 			deadline, ok := ctx.Deadline()
 			if !ok {
 				t.Errorf("expected discovery context to have deadline for %s", name)
@@ -430,7 +430,7 @@ func TestDiscoverModelsFallbacks(t *testing.T) {
 	t.Run("command fails", func(t *testing.T) {
 		runner := &fakeRunner{
 			lookPath: map[string]string{"agy": "/bin/agy"},
-			runFunc: func(ctx context.Context, dir string, name string, args ...string) ([]byte, []byte, error) {
+			runFunc: func(_ context.Context, _ string, _ string, _ ...string) ([]byte, []byte, error) {
 				return nil, []byte("boom"), errors.New("exit 1")
 			},
 		}
@@ -444,7 +444,7 @@ func TestDiscoverModelsFallbacks(t *testing.T) {
 	t.Run("empty output", func(t *testing.T) {
 		runner := &fakeRunner{
 			lookPath: map[string]string{"pi": "/bin/pi"},
-			runFunc: func(ctx context.Context, dir string, name string, args ...string) ([]byte, []byte, error) {
+			runFunc: func(_ context.Context, _ string, _ string, _ ...string) ([]byte, []byte, error) {
 				return []byte("Warning: none\nprovider model\n---\n"), nil, nil
 			},
 		}

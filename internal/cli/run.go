@@ -28,7 +28,7 @@ func (a *app) newRunCmd() *cobra.Command {
 		Short:   "Dispatch, inspect, focus, resume, cancel, and clean up agent runs",
 		Example: "dispatch run start --project app --issue 42 --harness claude\ndispatch run ls\ndispatch run inspect <run-id>\ndispatch run logs <run-id> --full\ndispatch run resume <run-id>",
 		Args:    groupArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.renderHelp(cmd)
 			return nil
 		},
@@ -63,7 +63,7 @@ func (a *app) newRunCmd() *cobra.Command {
 		Args: exactArgs(0, "dispatch run start accepts flags only, no positional arguments",
 			"Run 'dispatch run start --project <name> --issue <id> --harness claude'",
 		),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -275,7 +275,7 @@ func (a *app) newRunCmd() *cobra.Command {
 		Short:   "List agent runs",
 		Example: "dispatch run ls\ndispatch run ls --project app --status working\ndispatch run ls --fields id,project,issue,status",
 		Args:    exactArgs(0, "dispatch run ls accepts no positional arguments", "Run 'dispatch run ls'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -762,7 +762,7 @@ func (a *app) newQueueCmd() *cobra.Command {
 		Short:   "View and reprioritize queued runs",
 		Example: "dispatch queue ls\ndispatch queue reprioritize <run-id> --priority critical",
 		Args:    groupArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.renderHelp(cmd)
 			return nil
 		},
@@ -774,7 +774,7 @@ func (a *app) newQueueCmd() *cobra.Command {
 		Short:   "List queued runs ordered by priority",
 		Example: "dispatch queue ls\ndispatch queue ls --fields id,project,priority,status",
 		Args:    exactArgs(0, "dispatch queue ls accepts no arguments", "Run 'dispatch queue ls'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -894,7 +894,7 @@ func (a *app) newArtifactCmd() *cobra.Command {
 		Short:   "List and open run artifacts",
 		Example: "dispatch artifact ls\ndispatch artifact open <run-id>",
 		Args:    groupArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.renderHelp(cmd)
 			return nil
 		},
@@ -910,7 +910,7 @@ func (a *app) newArtifactCmd() *cobra.Command {
 		Short:   "List captured design and run artifacts",
 		Example: "dispatch artifact ls\ndispatch artifact ls --project app\ndispatch artifact ls --run <run-id> --fields run_id,kind,title,path",
 		Args:    exactArgs(0, "dispatch artifact ls accepts no positional arguments", "Run 'dispatch artifact ls'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -1054,7 +1054,7 @@ func (a *app) newHarnessCmd() *cobra.Command {
 		Short:   "Manage and detect coding agent harnesses and account profiles",
 		Example: "dispatch harness ls\ndispatch harness toggle claude-work --disable\ndispatch harness add claude-work --adapter claude --env CLAUDE_CONFIG_DIR=~/.claude-work",
 		Args:    groupArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.renderHelp(cmd)
 			return nil
 		},
@@ -1069,7 +1069,7 @@ func (a *app) newHarnessCmd() *cobra.Command {
 		Short:   "List detected harnesses, account profiles, models, and effort tiers",
 		Example: "dispatch harness ls\ndispatch harness ls --host worker1 --json",
 		Args:    exactArgs(0, "dispatch harness ls accepts no positional arguments", "Run 'dispatch harness ls'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -1145,7 +1145,7 @@ func (a *app) newHarnessCmd() *cobra.Command {
 			"Run 'dispatch harness ls' to list available harnesses and profiles",
 			"Run 'dispatch harness toggle <name>'",
 		),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, args []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -1209,7 +1209,7 @@ func (a *app) newHarnessCmd() *cobra.Command {
 			"Run 'dispatch harness add claude-work --adapter claude --env CLAUDE_CONFIG_DIR=~/.claude-work'",
 			"Run 'dispatch harness ls' to view existing harnesses",
 		),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, args []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}

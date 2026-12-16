@@ -26,6 +26,8 @@ const (
 	colorSelectBg  = "#1e293b"
 )
 
+const paneGutter = 1
+
 type styles struct {
 	paneTitleAct    lipgloss.Style
 	paneTitleInact  lipgloss.Style

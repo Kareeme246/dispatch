@@ -264,7 +264,7 @@ func (r *Registry) UpsertProfile(name string, hc config.HarnessConfig) error {
 	return r.cfg.Save()
 }
 
-func (r *Registry) DetectLocal(ctx context.Context) []HarnessInfo {
+func (r *Registry) DetectLocal(_ context.Context) []HarnessInfo {
 	profiles, autoDetected := r.effectiveHarnesses()
 	names := orderedProfileNames(profiles, true)
 	out := make([]HarnessInfo, 0, len(names))

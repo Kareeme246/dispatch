@@ -110,7 +110,7 @@ func TestDaemonPriorityQueueAndResourceBlocking(t *testing.T) {
 	blockStatus := map[string]string{}
 	blockSeq := 0
 
-	cfg, st, _, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+	cfg, st, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		switch name {
 		case "resource-monitor-axi":
 			stateMu.Lock()
@@ -244,7 +244,7 @@ func TestDaemonOSC7501StatusTransitionsEventsArtifactsAndCleanup(t *testing.T) {
 	oscState := "working"
 	oscMsg := "editing files"
 
-	_, st, runner, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+	_, st, runner, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		switch name {
 		case "gh-axi":
 			return []byte("# Issue #42: Build scheduler\n- State: open\n- Author: acme\n\n## Description\n\nImplement queue scheduler.\n"), nil, nil
@@ -378,7 +378,7 @@ func TestDaemonCancelAndProvisionRollback(t *testing.T) {
 	var stateMu sync.Mutex
 	failWindowOpen := false
 
-	_, st, runner, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+	_, st, runner, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		switch name {
 		case "resource-monitor-axi":
 			return []byte(`{"local":{"host":"workstation.local","alias":"local","verdict":"free","cpuPct":10,"memPct":20}}`), nil, nil
@@ -473,7 +473,7 @@ func TestDaemonCancelAndProvisionRollback(t *testing.T) {
 }
 
 func TestDaemonRPCLifecycleAndSubscribe(t *testing.T) {
-	cfg, _, runner, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+	cfg, _, runner, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		switch name {
 		case "resource-monitor-axi":
 			return nil, []byte("not configured"), errors.New("exit 1")
@@ -606,7 +606,7 @@ func TestDaemonRPCLifecycleAndSubscribe(t *testing.T) {
 }
 
 func TestDaemonRemoteHostDispatchAndReprioritize(t *testing.T) {
-	cfg, st, runner, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+	cfg, st, runner, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		switch name {
 		case "resource-monitor-axi":
 			return []byte(`{"local":{"host":"workstation.local","alias":"local","verdict":"saturated","cpuPct":95,"memPct":90},"hosts":[{"host":"worker1.local","verdict":"free","cpuPct":10,"memPct":25}]}`), nil, nil
@@ -676,7 +676,7 @@ func TestDaemonRemoteLavishAutoOpenAndStatus(t *testing.T) {
 	var forwardCalls [][]string
 	var forwardMu sync.Mutex
 
-	cfg, st, _, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+	cfg, st, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		switch name {
 		case "resource-monitor-axi":
 			return []byte(`{"local":{"host":"workstation.local","alias":"local","verdict":"saturated","cpuPct":95,"memPct":90},"hosts":[{"host":"worker1.local","verdict":"free","cpuPct":10,"memPct":25}]}`), nil, nil
@@ -772,7 +772,7 @@ func TestDaemonRexRestartRecoveryAndResumeRun(t *testing.T) {
 	pollMode := "working"
 	var resumedCmd string
 
-	cfg, st, runner, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+	cfg, st, runner, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		switch name {
 		case "resource-monitor-axi":
 			return []byte(`{"local":{"host":"workstation.local","alias":"local","verdict":"free","cpuPct":10,"memPct":20}}`), nil, nil
@@ -899,7 +899,7 @@ func TestDaemonStructuredDebugTelemetry(t *testing.T) {
 	var stateMu sync.Mutex
 	failOpenWindow := false
 
-	cfg, st, _, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+	cfg, st, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		switch name {
 		case "resource-monitor-axi":
 			return []byte(`{"local":{"host":"workstation.local","alias":"local","verdict":"free","cpuPct":10,"memPct":20}}`), nil, nil
@@ -1024,7 +1024,7 @@ func TestDaemonDispatchIdempotencyAndDeduplication(t *testing.T) {
 	wtGetCount := 0
 	windowNewCount := 0
 
-	_, st, _, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+	_, st, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		switch name {
 		case "resource-monitor-axi":
 			return []byte(`{"local":{"host":"workstation.local","alias":"local","verdict":"free","cpuPct":10,"memPct":20}}`), nil, nil
@@ -1221,7 +1221,7 @@ func TestDaemonCrashDurableProvisioningAndStartupReconciliation(t *testing.T) {
 		"blk-live-guard":     true,
 	}
 
-	cfg, openedStore, _, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+	cfg, openedStore, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		switch name {
 		case "resource-monitor-axi":
 			return []byte(`{"local":{"host":"workstation.local","alias":"local","verdict":"free","cpuPct":10,"memPct":20}}`), nil, nil
@@ -1484,7 +1484,7 @@ func TestDaemonIdempotentLifecycleOperations(t *testing.T) {
 	closeCalls := 0
 	returnMode := "not_found"
 
-	_, st, _, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+	_, st, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		switch name {
 		case "treehouse":
 			if len(args) > 0 && args[0] == "return" {
@@ -1668,7 +1668,7 @@ func TestDaemonIdempotentLifecycleOperations(t *testing.T) {
 }
 
 func TestFocusRunRecordsTheTabsNewSessionWhenBroughtToTheViewer(t *testing.T) {
-	_, st, runner, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+	_, st, runner, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		if name != "rex" {
 			return nil, nil, nil
 		}

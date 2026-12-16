@@ -197,7 +197,7 @@ func (a *app) newStatusCmd() *cobra.Command {
 		Short:   "Print the AXI workspace dashboard",
 		Example: "dispatch status\ndispatch status --json",
 		Args:    exactArgs(0, "dispatch status accepts no arguments", "Run 'dispatch status' to view the workspace dashboard"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.runHome(cmd.Context())
 		},
 	}
@@ -209,7 +209,7 @@ func (a *app) newTUICmd() *cobra.Command {
 		Short:   "Launch the interactive TUI",
 		Example: "dispatch tui",
 		Args:    exactArgs(0, "dispatch tui accepts no arguments", "Run 'dispatch tui' to launch the interactive TUI"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.runTUI(cmd.Context())
 		},
 	}
@@ -244,7 +244,7 @@ func (a *app) newVersionCmd() *cobra.Command {
 		Short:   "Print dispatch version",
 		Example: "dispatch version\ndispatch version --json",
 		Args:    exactArgs(0, "dispatch version accepts no arguments", "Run 'dispatch version'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			binPath := axi.BinaryPath()
 			if a.jsonOut {
 				return a.writeJSON(map[string]string{
@@ -301,7 +301,7 @@ func (a *app) newDoctorCmd() *cobra.Command {
 		Short:   "Check required CLI tools and harnesses on local orchestrator or remote workers",
 		Example: "dispatch doctor\ndispatch doctor --host worker1\ndispatch doctor --all\ndispatch doctor --json",
 		Args:    exactArgs(0, "dispatch doctor accepts no arguments", "Run 'dispatch doctor'", "Run 'dispatch doctor --host <alias>'", "Run 'dispatch doctor --all'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}

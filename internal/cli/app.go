@@ -364,7 +364,7 @@ func (a *app) newRootCmd() *cobra.Command {
 			}
 			return nil
 		},
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if a.tuiFlag {
 				return a.runTUI(cmd.Context())
 			}
@@ -389,7 +389,7 @@ func (a *app) newRootCmd() *cobra.Command {
 		return usageError(err.Error(), hints...)
 	})
 
-	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
+	root.SetHelpFunc(func(cmd *cobra.Command, _ []string) {
 		a.renderHelp(cmd)
 	})
 
@@ -398,7 +398,7 @@ func (a *app) newRootCmd() *cobra.Command {
 		Short:   "Show TOON usage for any command",
 		Hidden:  true,
 		Example: "dispatch help run start",
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				a.renderHelp(root)
 				return nil
