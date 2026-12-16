@@ -19,7 +19,7 @@ func (a *app) newHostCmd() *cobra.Command {
 		Short:   "Manage remote execution hosts via Rex",
 		Example: "dispatch host ls\ndispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor\ndispatch host sync",
 		Args:    groupArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.renderHelp(cmd)
 			return nil
 		},
@@ -31,7 +31,7 @@ func (a *app) newHostCmd() *cobra.Command {
 		Short:   "List local and remote execution hosts",
 		Example: "dispatch host ls\ndispatch host ls --fields alias,verdict,cpuPct,memPct\ndispatch host ls --json",
 		Args:    exactArgs(0, "dispatch host ls accepts no arguments", "Run 'dispatch host ls'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -229,7 +229,7 @@ func (a *app) newHostCmd() *cobra.Command {
 			"Run 'dispatch host ls' to list configured hosts",
 			"Run 'dispatch host remove <alias>' to remove a host",
 		),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, args []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -254,7 +254,7 @@ func (a *app) newHostCmd() *cobra.Command {
 		Short:   "Import hosts from rex and resource-monitor-axi into config",
 		Example: "dispatch host sync\ndispatch host sync --json",
 		Args:    exactArgs(0, "dispatch host sync accepts no arguments", "Run 'dispatch host sync'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}

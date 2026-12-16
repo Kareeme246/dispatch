@@ -20,7 +20,7 @@ func (a *app) newToolsCmd() *cobra.Command {
 		Short:   "Inspect, install, and update companion CLI tools",
 		Example: "dispatch tools ls\ndispatch tools install --all\ndispatch tools install gh-axi\ndispatch tools update --all",
 		Args:    groupArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.renderHelp(cmd)
 			return nil
 		},
@@ -32,7 +32,7 @@ func (a *app) newToolsCmd() *cobra.Command {
 		Short:   "List companion CLI tools and installation status",
 		Example: "dispatch tools ls\ndispatch tools ls --fields name,installed,path\ndispatch tools ls --json",
 		Args:    exactArgs(0, "dispatch tools ls accepts no arguments", "Run 'dispatch tools ls'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -241,7 +241,7 @@ func (a *app) newUpdateCmd() *cobra.Command {
 			"Run 'dispatch update --check' to check for updates",
 			"Run 'dispatch update' to update dispatch",
 		),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}

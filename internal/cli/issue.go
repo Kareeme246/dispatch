@@ -19,7 +19,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 		Short:   "Browse project issues",
 		Example: "dispatch issue ls --project app\ndispatch issue view 42 --project app",
 		Args:    groupArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.renderHelp(cmd)
 			return nil
 		},
@@ -37,7 +37,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 		Short:   "List issues for a registered project",
 		Example: "dispatch issue ls --project app\ndispatch issue ls --project app --source all --state open --limit 20\ndispatch issue ls --project app --fields id,title,state",
 		Args:    exactArgs(0, "dispatch issue ls accepts no positional arguments", "Run 'dispatch issue ls --project <name>'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}

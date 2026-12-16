@@ -21,7 +21,7 @@ func (a *app) newDaemonCmd() *cobra.Command {
 		Short:   "Manage the background scheduler daemon",
 		Example: "dispatch daemon start\ndispatch daemon status\ndispatch daemon logs\ndispatch daemon stop",
 		Args:    groupArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.renderHelp(cmd)
 			return nil
 		},
@@ -33,7 +33,7 @@ func (a *app) newDaemonCmd() *cobra.Command {
 		Short:   "Start the background scheduler daemon",
 		Example: "dispatch daemon start\ndispatch daemon start --foreground",
 		Args:    exactArgs(0, "dispatch daemon start accepts no arguments", "Run 'dispatch daemon start'", "Run 'dispatch daemon start --foreground'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -79,7 +79,7 @@ func (a *app) newDaemonCmd() *cobra.Command {
 		Short:   "Stop the running scheduler daemon",
 		Example: "dispatch daemon stop",
 		Args:    exactArgs(0, "dispatch daemon stop accepts no arguments", "Run 'dispatch daemon stop'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -124,7 +124,7 @@ func (a *app) newDaemonCmd() *cobra.Command {
 		Short:   "Show scheduler daemon status",
 		Example: "dispatch daemon status\ndispatch daemon status --json",
 		Args:    exactArgs(0, "dispatch daemon status accepts no arguments", "Run 'dispatch daemon status'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -175,7 +175,7 @@ func (a *app) newDaemonCmd() *cobra.Command {
 		Short:   "Show structured debug telemetry logs for the daemon",
 		Example: "dispatch daemon logs\ndispatch daemon logs --lines 100 --full\ndispatch daemon logs --json",
 		Args:    exactArgs(0, "dispatch daemon logs accepts no positional arguments", "Run 'dispatch daemon logs'", "Run 'dispatch daemon logs --lines 100'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}

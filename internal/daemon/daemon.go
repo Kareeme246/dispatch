@@ -2098,7 +2098,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	return run, nil
 }
 
-func (d *Daemon) ReprioritizeRun(ctx context.Context, id string, priority model.Priority) (model.Run, error) {
+func (d *Daemon) ReprioritizeRun(_ context.Context, id string, priority model.Priority) (model.Run, error) {
 	if !model.ValidPriority(priority) {
 		return model.Run{}, fmt.Errorf("invalid priority %q", priority)
 	}

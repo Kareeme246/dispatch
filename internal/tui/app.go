@@ -1939,7 +1939,7 @@ func (m *Model) renderProjectsPane(lay layoutMetrics) string {
 	}
 	lines = append(lines[:lay.paneInnerH-len(hostSection)], hostSection...)
 	content := strings.Join(lines[:lay.paneInnerH], "\n")
-	return lipgloss.NewStyle().Padding(0, 1).Width(lay.leftOuterW).MaxWidth(lay.leftOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
+	return lipgloss.NewStyle().Padding(0, paneGutter).Width(lay.leftOuterW).MaxWidth(lay.leftOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
 }
 
 func (m *Model) renderMainPane(lay layoutMetrics) string {
@@ -2026,7 +2026,7 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 		lines = append(lines, "")
 	}
 	content := strings.Join(lines[:lay.paneInnerH], "\n")
-	return lipgloss.NewStyle().Padding(0, 1).Width(lay.mainOuterW).MaxWidth(lay.mainOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
+	return lipgloss.NewStyle().Padding(0, paneGutter).Width(lay.mainOuterW).MaxWidth(lay.mainOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
 }
 
 func (m *Model) renderOverviewPane(lay layoutMetrics, focused bool, divStyle lipgloss.Style) string {
@@ -2059,7 +2059,7 @@ func (m *Model) renderOverviewPane(lay layoutMetrics, focused bool, divStyle lip
 		lines = append(lines, "")
 	}
 	content := strings.Join(lines[:lay.paneInnerH], "\n")
-	return lipgloss.NewStyle().Padding(0, 1).Width(lay.mainOuterW).MaxWidth(lay.mainOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
+	return lipgloss.NewStyle().Padding(0, paneGutter).Width(lay.mainOuterW).MaxWidth(lay.mainOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
 }
 
 func overviewSummary(runs []model.Run) string {

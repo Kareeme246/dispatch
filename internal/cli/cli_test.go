@@ -47,7 +47,7 @@ func newFakeRunner() *fakeRunner {
 	}
 }
 
-func (f *fakeRunner) Run(ctx context.Context, dir string, name string, args ...string) ([]byte, []byte, error) {
+func (f *fakeRunner) Run(_ context.Context, dir string, name string, args ...string) ([]byte, []byte, error) {
 	f.mu.Lock()
 	cp := make([]string, len(args))
 	copy(cp, args)

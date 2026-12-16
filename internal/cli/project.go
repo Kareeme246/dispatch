@@ -20,7 +20,7 @@ func (a *app) newProjectCmd() *cobra.Command {
 		Short:   "Manage registered git repositories",
 		Example: "dispatch project add /path/to/repo\ndispatch project ls\ndispatch project inspect app",
 		Args:    groupArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.renderHelp(cmd)
 			return nil
 		},
@@ -113,7 +113,7 @@ func (a *app) newProjectCmd() *cobra.Command {
 		Short:   "List registered projects",
 		Example: "dispatch project ls\ndispatch project ls --fields name,repo,path\ndispatch project ls --json",
 		Args:    exactArgs(0, "dispatch project ls accepts no arguments", "Run 'dispatch project ls'"),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -168,7 +168,7 @@ func (a *app) newProjectCmd() *cobra.Command {
 			"Run 'dispatch project ls' to list registered projects",
 			"Run 'dispatch project inspect <name>' to inspect a project",
 		),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, args []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
@@ -199,7 +199,7 @@ func (a *app) newProjectCmd() *cobra.Command {
 			"Run 'dispatch project ls' to list registered projects",
 			"Run 'dispatch project remove <name>' to remove a project",
 		),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, args []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}

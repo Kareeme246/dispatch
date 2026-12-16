@@ -75,7 +75,7 @@ func TestSelfUpdateCheckAndGoInstallFallback(t *testing.T) {
 			"gh": "/opt/homebrew/bin/gh",
 			"go": "/opt/homebrew/bin/go",
 		},
-		fn: func(name string, args []string) ([]byte, []byte, error) {
+		fn: func(name string, _ []string) ([]byte, []byte, error) {
 			if name == "gh" {
 				return []byte("v0.2.0\n"), nil, nil
 			}

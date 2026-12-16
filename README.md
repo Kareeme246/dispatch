@@ -69,7 +69,7 @@ Run `dispatch --headless` or `dispatch status` for a text dashboard instead of t
 git clone https://github.com/Kareeme246/dispatch.git
 cd dispatch
 make build    # produces ./dispatch
-make check    # format check, vet, lint and tests
+make check    # the full gate (scripts/verify.sh): guardrails, format, vet, lint and race tests
 make dev      # install your working tree to ~/.local/bin/dispatch and restart the daemon
 ```
 
