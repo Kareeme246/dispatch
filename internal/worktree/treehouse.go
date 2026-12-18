@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/config"
@@ -181,6 +183,105 @@ func (m *Manager) Return(ctx context.Context, host string, sshTarget string, rep
 		return wrapCmdError("remote treehouse return", err, stderr)
 	}
 	return nil
+}
+
+type Status struct {
+	Exists    bool
+	Head      string
+	Dirty     bool
+	Unpushed  int
+	Delivered bool
+}
+
+var commitID = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+func (s Status) SafeToReturn() bool {
+	if !s.Exists {
+		return true
+	}
+	if s.Dirty || s.Head == "" {
+		return false
+	}
+	return s.Delivered || s.Unpushed == 0
+}
+
+func (s Status) KeepReason() string {
+	switch {
+	case s.Dirty:
+		return "uncommitted changes"
+	case s.Unpushed > 0:
+		return fmt.Sprintf("%d unpushed commit(s)", s.Unpushed)
+	default:
+		return "could not verify its state"
+	}
+}
+
+func (m *Manager) Inspect(ctx context.Context, host string, sshTarget string, worktreePath string, deliveredHead string) (Status, error) {
+	wt := strings.TrimSpace(worktreePath)
+	if wt == "" {
+		return Status{}, nil
+	}
+	delivered := "echo delivered=0"
+	if oid := strings.ToLower(strings.TrimSpace(deliveredHead)); commitID.MatchString(oid) {
+		delivered = fmt.Sprintf("if git merge-base --is-ancestor HEAD %s 2>/dev/null; then echo delivered=1; else echo delivered=0; fi", oid)
+	}
+	script := fmt.Sprintf(
+		"if [ ! -d %[1]s ]; then echo missing; exit 0; fi; cd %[1]s && echo \"head=$(git rev-parse HEAD)\" && echo \"dirty=$(git status --porcelain | wc -l | tr -d ' ')\" && echo \"unpushed=$(git rev-list --count HEAD --not --remotes)\" && %[2]s",
+		shellQuotePath(wt), delivered,
+	)
+	var (
+		stdout []byte
+		stderr []byte
+		err    error
+	)
+	if isLocalHost(host) {
+		stdout, stderr, err = m.runner.Run(ctx, "", "sh", "-c", script)
+	} else {
+		target := resolveSSHTarget(host, sshTarget)
+		if target == "" {
+			return Status{}, fmt.Errorf("missing ssh target for remote host %q", host)
+		}
+		stdout, stderr, err = m.runRemote(ctx, target, script)
+	}
+	if err != nil {
+		return Status{}, wrapCmdError("inspect worktree", err, stderr)
+	}
+	return parseStatus(string(stdout))
+}
+
+func parseStatus(out string) (Status, error) {
+	if strings.TrimSpace(out) == "missing" {
+		return Status{}, nil
+	}
+	st := Status{Exists: true}
+	seen := 0
+	for _, line := range strings.Split(out, "\n") {
+		key, val, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "head":
+			st.Head = strings.TrimSpace(val)
+			seen++
+		case "dirty":
+			st.Dirty = strings.TrimSpace(val) != "0"
+			seen++
+		case "delivered":
+			st.Delivered = strings.TrimSpace(val) == "1"
+		case "unpushed":
+			n, err := strconv.Atoi(strings.TrimSpace(val))
+			if err != nil {
+				return Status{}, fmt.Errorf("parse unpushed count %q: %w", val, err)
+			}
+			st.Unpushed = n
+			seen++
+		}
+	}
+	if seen < 3 {
+		return Status{}, fmt.Errorf("unexpected worktree status output: %q", strings.TrimSpace(out))
+	}
+	return st, nil
 }
 
 func (m *Manager) SyncPromptToRemote(ctx context.Context, sshTarget string, remoteRunDir string, promptContent []byte) (string, error) {

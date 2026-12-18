@@ -441,9 +441,9 @@ func TestDaemonCancelAndProvisionRollback(t *testing.T) {
 		t.Fatalf("expected active run cancelled, got %+v err=%v", cancelledActive, err)
 	}
 	if !runner.hasCall(func(c runnerCall) bool {
-		return c.Name == "rex" && len(c.Args) >= 4 && c.Args[0] == "send-key" && c.Args[2] == "blk-99" && c.Args[3] == "ctrl+c"
+		return c.Name == "rex" && len(c.Args) >= 3 && c.Args[0] == "block" && c.Args[1] == "close" && c.Args[2] == "blk-99"
 	}) {
-		t.Fatalf("expected rex send-key ctrl+c on active cancel")
+		t.Fatalf("expected rex block close on active cancel")
 	}
 
 	stateMu.Lock()
@@ -855,8 +855,8 @@ func TestDaemonRexRestartRecoveryAndResumeRun(t *testing.T) {
 		t.Fatalf("poll restarted: %v", err)
 	}
 	got, _ = st.GetRun(run.ID)
-	if got.Status != model.RunFailed || got.StatusMsg != "rex server restarted - worktree preserved" || got.WorktreePath != "/tmp/wt-recover" {
-		t.Fatalf("expected failed run with preserved worktree after rex restart, got %+v", got)
+	if got.Status != model.RunParked || got.StatusMsg != "Rex terminal closed · worktree kept" || got.WorktreePath != "/tmp/wt-recover" || got.FinishedAt != nil {
+		t.Fatalf("expected parked run with preserved worktree after rex restart, got %+v", got)
 	}
 	if runner.hasCall(func(c runnerCall) bool {
 		return c.Name == "treehouse" && len(c.Args) > 0 && c.Args[0] == "return"
@@ -963,7 +963,7 @@ func TestDaemonStructuredDebugTelemetry(t *testing.T) {
 		"rex.ensure_session",
 		"rex.open_window",
 		"provision.started",
-		"osc7501.transition",
+		"lifecycle.delivered",
 		"worktree.return",
 	}
 	seenOK := make(map[string]bool)

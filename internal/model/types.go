@@ -93,6 +93,7 @@ const (
 	RunWorking      RunStatus = "working"
 	RunBlocked      RunStatus = "blocked"
 	RunIdle         RunStatus = "idle"
+	RunParked       RunStatus = "parked"
 	RunFinished     RunStatus = "finished"
 	RunFailed       RunStatus = "failed"
 	RunCancelled    RunStatus = "cancelled"
@@ -115,6 +116,21 @@ func (s RunStatus) IsActive() bool {
 		return false
 	}
 }
+
+func (s RunStatus) IsLive() bool {
+	return s != "" && !s.IsTerminal()
+}
+
+func ValidRunStatus(s RunStatus) bool {
+	switch s {
+	case RunQueued, RunProvisioning, RunWorking, RunBlocked, RunIdle, RunParked, RunFinished, RunFailed, RunCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
+var AllRunStatuses = []RunStatus{RunQueued, RunProvisioning, RunWorking, RunBlocked, RunIdle, RunParked, RunFinished, RunFailed, RunCancelled}
 
 type Project struct {
 	Name       string            `json:"name"`
@@ -251,6 +267,9 @@ type Run struct {
 	StatusMsg      string       `json:"status_msg,omitempty"`
 	ErrorMsg       string       `json:"error_msg,omitempty"`
 	Branch         string       `json:"branch,omitempty"`
+	PRNumber       int          `json:"pr_number,omitempty"`
+	PRURL          string       `json:"pr_url,omitempty"`
+	PRState        string       `json:"pr_state,omitempty"`
 	WorktreePath   string       `json:"worktree_path,omitempty"`
 	RexHost        string       `json:"rex_host,omitempty"`
 	RexSessionID   string       `json:"rex_session_id,omitempty"`

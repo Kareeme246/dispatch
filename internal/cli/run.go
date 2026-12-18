@@ -263,103 +263,9 @@ func (a *app) newRunCmd() *cobra.Command {
 	startCmd.Flags().StringVar(&startDelivery, "delivery", "", "Delivery hook (adversarial|human-review|direct-pr)")
 	startCmd.Flags().StringVar(&startIdempotencyKey, "idempotency-key", "", "Client-supplied idempotency key for safe retries")
 	startCmd.Flags().BoolVar(&startForce, "force", false, "Force creating a new run even if a non-terminal run already exists for the same issue and task")
-	startCmd.Flags().BoolVar(&startNoDaemon, "no-daemon", false, "Queue directly in SQLite without contacting or starting the daemon")
+	startCmd.Flags().BoolVar(&startNoDaemon, "no-daemon", false, "Queue directly in the local state store without contacting or starting the daemon")
 
-	var (
-		lsProject string
-		lsStatus  string
-		lsFields  string
-	)
-	lsCmd := &cobra.Command{
-		Use:     "ls",
-		Short:   "List agent runs",
-		Example: "dispatch run ls\ndispatch run ls --project app --status working\ndispatch run ls --fields id,project,issue,status",
-		Args:    exactArgs(0, "dispatch run ls accepts no positional arguments", "Run 'dispatch run ls'"),
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.initRuntime(); err != nil {
-				return err
-			}
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			status := model.RunStatus(strings.ToLower(strings.TrimSpace(lsStatus)))
-			if status != "" && !validRunStatus(status) {
-				return usageError(
-					fmt.Sprintf("invalid --status %q (valid: queued, provisioning, working, blocked, idle, finished, failed, cancelled)", lsStatus),
-					"Run 'dispatch run ls --status working'",
-					"Run 'dispatch run ls' to list all runs",
-				)
-			}
-
-			var runs []model.Run
-			var err error
-			if a.client.Ping(ctx) {
-				runs, err = a.client.ListRuns(ctx, strings.TrimSpace(lsProject), status)
-			} else {
-				runs, err = a.store.ListRuns(store.RunFilter{
-					Project: strings.TrimSpace(lsProject),
-					Status:  status,
-				})
-			}
-			if err != nil {
-				return runtimeError(fmt.Errorf("list runs: %w", err),
-					"Run 'dispatch daemon status' to inspect daemon health",
-				)
-			}
-			if a.jsonOut {
-				return a.writeJSON(runs)
-			}
-
-			allCols := []string{"id", "project", "issue", "task", "harness", "model", "host", "priority", "status", "msg", "created"}
-			allRows := make([][]string, 0, len(runs))
-			for _, r := range runs {
-				host := r.AssignedHost
-				if host == "" {
-					host = r.RequestedHost
-				}
-				host = model.HostDisplayName(host, nil)
-				allRows = append(allRows, []string{
-					r.ID,
-					r.Project,
-					r.IssueID,
-					string(r.Task),
-					r.Harness,
-					r.Model,
-					host,
-					string(r.Priority),
-					string(r.Status),
-					r.StatusMsg,
-					shortTime(r.CreatedAt),
-				})
-			}
-			cols, rows, err := axi.FilterColumns(allCols, allRows, lsFields)
-			if err != nil {
-				return usageError(err.Error(),
-					"Run 'dispatch run ls --fields id,project,issue,status,msg'",
-					"Run 'dispatch run ls' to show all fields",
-				)
-			}
-
-			hints := make([]string, 0, 2)
-			if len(runs) > 0 {
-				hints = append(hints,
-					fmt.Sprintf("Run 'dispatch run inspect %s' to view run details and events", runs[0].ID),
-					fmt.Sprintf("Run 'dispatch run focus %s' to jump to the rex terminal", runs[0].ID),
-				)
-			} else {
-				hints = append(hints,
-					"Run 'dispatch run start --project <name> --issue <id> --harness claude' to start a run",
-					"Run 'dispatch project ls' to view registered projects",
-				)
-			}
-			doc := axi.NewDoc().Table("runs", cols, rows).Help(hints...)
-			return a.writeDoc(doc)
-		},
-	}
-	lsCmd.Flags().StringVar(&lsProject, "project", "", "Filter by project name")
-	lsCmd.Flags().StringVar(&lsStatus, "status", "", "Filter by status (queued|provisioning|working|blocked|idle|finished|failed|cancelled)")
-	lsCmd.Flags().StringVar(&lsFields, "fields", "", "Comma-separated columns (id,project,issue,task,harness,model,host,priority,status,msg,created)")
+	lsCmd := a.newRunLsCmd()
 
 	inspectCmd := &cobra.Command{
 		Use:     "inspect <run-id>",
@@ -426,13 +332,13 @@ func (a *app) newRunCmd() *cobra.Command {
 			if run.Status == model.RunFailed {
 				hints = append(hints, logsHint)
 			}
-			if run.RexSessionID != "" {
+			if run.RexSessionID != "" && run.Status.IsActive() {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run focus %s' to focus the agent session", run.ID))
 			}
-			if run.RexHost != "" {
+			if run.RexHost != "" && run.Status.IsActive() {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run proxy %s' to forward and open a remote board or dev server", run.ID))
 			}
-			if run.Status == model.RunFailed && run.WorktreePath != "" {
+			if (run.Status == model.RunFailed || run.Status == model.RunParked) && run.WorktreePath != "" {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run resume %s' to resume in the preserved worktree", run.ID))
 			}
 			if !run.Status.IsTerminal() {
@@ -650,7 +556,7 @@ func (a *app) newRunCmd() *cobra.Command {
 
 	resumeCmd := &cobra.Command{
 		Use:     "resume <run-id>",
-		Short:   "Resume a failed run in its preserved worktree",
+		Short:   "Resume a parked run's agent in its preserved worktree",
 		Example: "dispatch run resume 20261211-120000-github42-ab12\ndispatch run resume <run-id> --json",
 		Args: exactArgs(1, "missing required argument <run-id>",
 			"Run 'dispatch run ls' to find a failed run ID",
@@ -752,7 +658,7 @@ func (a *app) newRunCmd() *cobra.Command {
 	logsCmd.Flags().IntVar(&logsLines, "lines", 50, "Number of most recent log entries to show (0 for all)")
 	logsCmd.Flags().BoolVar(&logsFull, "full", false, "Include full command, stdout, stderr, and details columns")
 
-	cmd.AddCommand(startCmd, lsCmd, inspectCmd, logsCmd, focusCmd, resumeCmd, proxyCmd, cancelCmd, cleanupCmd)
+	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), logsCmd, focusCmd, resumeCmd, proxyCmd, cancelCmd, cleanupCmd)
 	return cmd
 }
 
@@ -1399,16 +1305,6 @@ func containsString(items []string, needle string) bool {
 	return false
 }
 
-func validRunStatus(s model.RunStatus) bool {
-	switch s {
-	case model.RunQueued, model.RunProvisioning, model.RunWorking, model.RunBlocked,
-		model.RunIdle, model.RunFinished, model.RunFailed, model.RunCancelled:
-		return true
-	default:
-		return false
-	}
-}
-
 func selectArtifactPath(artifacts []model.Artifact, artifactDir string, requested string) string {
 	if requested != "" {
 		for _, a := range artifacts {
@@ -1482,6 +1378,9 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 	}
 	if r.Branch != "" {
 		fields = append(fields, [2]any{"branch", r.Branch})
+	}
+	if r.PRNumber != 0 {
+		fields = append(fields, [2]any{"pr", strings.TrimSpace(prLabel(r) + " " + r.PRURL)})
 	}
 	if r.WorktreePath != "" {
 		fields = append(fields, [2]any{"worktree", axi.CollapseHome(r.WorktreePath)})

@@ -1829,11 +1829,11 @@ func newRunDetailView(run model.Run, st *store.Store, extraErr string) *runDetai
 }
 
 func (m *runDetailView) canResume() bool {
-	return strings.TrimSpace(m.run.WorktreePath) != "" && m.run.Status.IsTerminal()
+	return strings.TrimSpace(m.run.WorktreePath) != "" && !m.run.Status.IsActive() && m.run.Status != model.RunQueued
 }
 
 func (m *runDetailView) canFocus() bool {
-	return strings.TrimSpace(m.run.RexSessionID) != ""
+	return strings.TrimSpace(m.run.RexSessionID) != "" && m.run.Status.IsActive()
 }
 
 func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int, spinnerFrame string) []string {
@@ -1904,6 +1904,7 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 	if m.run.Branch != "" {
 		addField("Branch", m.run.Branch)
 	}
+	addField("PR", prSummary(m.run))
 	if m.run.WorktreePath != "" {
 		addField("Worktree", shortenHome(m.run.WorktreePath))
 	}
@@ -1960,11 +1961,7 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 	if m.canResume() {
 		hints = append(hints, km.hint(ctxDetail, actResume, "resume"))
 	}
-	if m.run.Status.IsTerminal() {
-		hints = append(hints, km.hint(ctxDetail, actCancelOrCleanup, "cleanup"))
-	} else {
-		hints = append(hints, km.hint(ctxDetail, actCancelOrCleanup, "cancel"))
-	}
+	hints = append(hints, cancelOrCleanupHint(km, m.run))
 	return layoutDetailPane(st, km, innerWidth, height, headerLines, body, &m.scroll, hints)
 }
 

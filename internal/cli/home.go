@@ -23,6 +23,7 @@ type homePayload struct {
 	Daemon      model.DaemonStatus  `json:"daemon"`
 	Projects    []model.Project     `json:"projects"`
 	Runs        []model.Run         `json:"runs"`
+	History     int                 `json:"history_runs"`
 	Hosts       []model.HostMetrics `json:"hosts"`
 	Help        []string            `json:"help"`
 }
@@ -96,9 +97,9 @@ func (a *app) runHome(ctx context.Context) error {
 	if projects == nil {
 		projects = []model.Project{}
 	}
-	if runs == nil {
-		runs = []model.Run{}
-	}
+	historyCount := len(runs)
+	runs = selectRunScope(runs, "", false, false)
+	historyCount -= len(runs)
 
 	hints := []string{
 		"Run 'dispatch' in a terminal to open the TUI, or 'dispatch --headless' / 'dispatch status' for the dashboard",
@@ -115,6 +116,9 @@ func (a *app) runHome(ctx context.Context) error {
 			fmt.Sprintf("Run 'dispatch run start --project %s --issue <id> --harness claude' to dispatch an agent", firstProj),
 		)
 	}
+	if historyCount > 0 {
+		hints = append(hints, "Run 'dispatch run ls --history' to see finished, failed and cancelled runs")
+	}
 	if !daemonStatus.Running {
 		hints = append(hints, "Run 'dispatch daemon start' to start the background scheduler")
 	}
@@ -129,6 +133,7 @@ func (a *app) runHome(ctx context.Context) error {
 			Daemon:      daemonStatus,
 			Projects:    projects,
 			Runs:        runs,
+			History:     historyCount,
 			Hosts:       hostList,
 			Help:        hints,
 		})
@@ -142,6 +147,7 @@ func (a *app) runHome(ctx context.Context) error {
 		{"pid", daemonStatus.PID},
 		{"active_runs", daemonStatus.ActiveRuns},
 		{"queued_runs", daemonStatus.QueuedRuns},
+		{"history_runs", historyCount},
 	})
 
 	projRows := make([][]string, 0, len(projects))
@@ -170,9 +176,10 @@ func (a *app) runHome(ctx context.Context) error {
 			string(r.Priority),
 			string(r.Status),
 			r.StatusMsg,
+			prLabel(r),
 		})
 	}
-	doc.Table("runs", []string{"id", "project", "issue", "task", "harness", "host", "priority", "status", "msg"}, runRows)
+	doc.Table("runs", []string{"id", "project", "issue", "task", "harness", "host", "priority", "status", "msg", "pr"}, runRows)
 
 	hostRows := make([][]string, 0, len(hostList))
 	for _, h := range hostList {

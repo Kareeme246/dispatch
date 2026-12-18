@@ -675,7 +675,10 @@ func (c *Client) CloseBlock(ctx context.Context, rexHost, blockID string) error 
 	if strings.TrimSpace(blockID) == "" {
 		return nil
 	}
-	_, err := c.run(ctx, rexHost, "send-key", "-b", blockID, "ctrl+c")
+	stdout, err := c.run(ctx, rexHost, "block", "close", blockID)
+	if err != nil && isBlockNotFound(err, stdout) {
+		return nil
+	}
 	return err
 }
 

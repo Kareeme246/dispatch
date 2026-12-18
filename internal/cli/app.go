@@ -428,6 +428,7 @@ func (a *app) newRootCmd() *cobra.Command {
 		a.newArtifactCmd(),
 		a.newHarnessCmd(),
 		a.newToolsCmd(),
+		a.newSkillCmd(),
 		a.newUpdateCmd(),
 		a.newDoctorCmd(),
 		a.newTUICmd(),
