@@ -15,9 +15,24 @@ step() {
   fi
 }
 
+go_toolchain() {
+  local want have
+  want="$(awk '$1 == "toolchain" { print $2 }' go.mod)"
+  have="$(go env GOVERSION)"
+  if [ -z "$want" ]; then
+    echo "go.mod has no toolchain directive; pin one with: go mod edit -toolchain=goX.Y.Z" >&2
+    return 1
+  fi
+  if [ "$have" != "$want" ]; then
+    printf 'running %s but go.mod pins %s; unset GOTOOLCHAIN=local so Go switches automatically, or install %s\n' "$have" "$want" "$want" >&2
+    return 1
+  fi
+  echo "$have"
+}
+
 gofmt_clean() {
   local unformatted
-  unformatted="$(gofmt -l .)"
+  unformatted="$("$(go env GOROOT)/bin/gofmt" -l .)"
   if [ -n "$unformatted" ]; then
     printf 'unformatted Go files:\n%s\n' "$unformatted" >&2
     return 1
@@ -46,6 +61,7 @@ cross_compile() {
 }
 
 lint_tier() {
+  step "go toolchain" go_toolchain
   step "guardrails" go run ./scripts/guardrails
   step "gofmt" gofmt_clean
   step "go vet" go vet ./...
