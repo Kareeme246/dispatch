@@ -33,6 +33,33 @@ Every run gets four layers of context:
 
 Each run's prompts, events and artifacts are kept in `~/.dispatch/runs/<project>/<run-id>/`.
 
+## Run Lifecycle
+
+| Status | Meaning |
+| --- | --- |
+| `queued`, `provisioning` | Waiting for a host slot, then leasing a worktree and opening a Rex terminal. |
+| `working`, `blocked`, `idle` | The agent is live: working, waiting on you, or done with its turn. |
+| `parked` | The agent stopped before delivering (its terminal closed or it exited). The worktree is kept: resume it or clean it up. |
+| `finished` | Delivered: its PR merged, its issue closed, or the agent reported it finished. |
+| `failed`, `cancelled` | It could not run, or someone cancelled it or discarded its work. |
+
+Dispatch watches each run's pull request. Once it merges (or the issue closes with no PR open) and the agent isn't working, dispatch closes the agent's Rex terminal, returns the worktree when nothing would be lost, and moves the run to the **History** tab (`dispatch run ls --history`). Worktrees with uncommitted or unpushed work are kept, and the run says why.
+
+## Use Dispatch from Coding Agents
+
+```sh
+dispatch skill setup     # install the dispatch skill and a session-start hook into every agent found
+dispatch skill status    # see which agents have it
+```
+
+Setup teaches Claude Code, Codex, Antigravity, OpenCode and Pi to use dispatch, so you can ask any of them to "run issue 42 on pro16" and check on it later. The installer runs it for you (set `DISPATCH_SKIP_AGENT_SETUP=1` to skip).
+
+- **Skill**: a small `SKILL.md` in `~/.claude/skills/dispatch` and the shared `~/.agents/skills/dispatch` (read by Codex, Antigravity, OpenCode and Pi). It tells the agent to run `dispatch skill show`, which prints the full guide from the installed binary, so updating dispatch updates what agents learn.
+- **Hook**: a session-start hook for Claude Code, Codex and Antigravity that runs `dispatch skill context` and tells the agent which hosts, projects and live runs exist.
+- **Without the CLI**: `npx skills add Kareeme246/dispatch` installs the same skill from [`skills/dispatch`](skills/dispatch/SKILL.md).
+
+`dispatch run wait <run-id>` lets an agent block until a run needs attention or ends. `dispatch skill remove` undoes setup.
+
 ## CLI Automation
 
 Everything the TUI does is also a CLI command. Output is TOON by default, with `--json` and `--fields` for scripts and agents.
@@ -59,9 +86,9 @@ Run `dispatch --headless` or `dispatch status` for a text dashboard instead of t
 - **Auto-start**: `dispatch` and `dispatch run start` start `dispatch daemon` in the background (logs in `~/.dispatch/daemon.log`).
 - **Inspect**: `dispatch daemon status`
 - **Stop**: `dispatch daemon stop`
-- **Resume after a Rex restart**: `dispatch run resume <run-id>` (worktrees are kept on disk)
+- **Resume a parked run**: `dispatch run resume <run-id>` (its worktree is kept on disk)
 - **Proxy a remote board or server**: `dispatch run proxy <run-id>`
-- **Clean up a worktree**: `dispatch run cleanup <run-id>`
+- **Clean up a worktree**: `dispatch run cleanup <run-id>` (discards a parked run's work)
 
 ## Build from Source
 

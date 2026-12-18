@@ -18,6 +18,7 @@ const (
 	colorIdle      = "#6b7280"
 	colorQueued    = "#f59e0b"
 	colorProvision = "#d946ef"
+	colorParked    = "#fb923c"
 	colorGreen     = "#22c55e"
 	colorBorder    = "#374151"
 	colorText      = "#e5e7eb"
@@ -221,6 +222,8 @@ func statusColorHex(status model.RunStatus) string {
 		return colorProvision
 	case model.RunCancelled:
 		return colorDim
+	case model.RunParked:
+		return colorParked
 	default:
 		return colorIdle
 	}
@@ -240,11 +243,13 @@ func renderStatusIcon(status model.RunStatus, spinnerView string) string {
 		}
 		return st.Render(frame)
 	case model.RunFinished:
-		return st.Render("●")
+		return st.Render("✓")
 	case model.RunBlocked:
 		return st.Render("●")
 	case model.RunFailed:
-		return st.Render("●")
+		return st.Render("✗")
+	case model.RunParked:
+		return st.Render("‖")
 	case model.RunIdle:
 		return st.Render("○")
 	case model.RunQueued:

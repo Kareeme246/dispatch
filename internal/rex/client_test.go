@@ -276,7 +276,7 @@ func TestFocusRunAndCloseBlock(t *testing.T) {
 	if err := client.CloseBlock(context.Background(), "", "block:b1"); err != nil {
 		t.Fatalf("CloseBlock error: %v", err)
 	}
-	wantClose := []string{"send-key", "-b", "block:b1", "ctrl+c"}
+	wantClose := []string{"block", "close", "block:b1"}
 	if !reflect.DeepEqual(runner.calls[4].args, wantClose) {
 		t.Fatalf("expected %v, got %v", wantClose, runner.calls[4].args)
 	}

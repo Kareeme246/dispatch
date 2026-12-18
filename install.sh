@@ -57,12 +57,12 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 VERSION="${DISPATCH_VERSION:-}"
 if [ -z "$VERSION" ]; then
-  step "[1/4] Resolving latest dispatch release..."
+  step "[1/5] Resolving latest dispatch release..."
   run_with_spinner "Fetching release metadata from GitHub..." \
     curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" -o "$TMP_DIR/release.json"
   VERSION="$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$TMP_DIR/release.json" | head -n 1)"
 else
-  step "[1/4] Using requested version $VERSION"
+  step "[1/5] Using requested version $VERSION"
 fi
 
 if [ -z "$VERSION" ]; then
@@ -74,7 +74,7 @@ VER_NUM="${VERSION#v}"
 ARCHIVE="dispatch_${VER_NUM}_${OS}_${ARCH}.tar.gz"
 BASE_URL="https://github.com/$REPO/releases/download/$VERSION"
 
-step "[2/4] Downloading $ARCHIVE ($VERSION)..."
+step "[2/5] Downloading $ARCHIVE ($VERSION)..."
 if [ "$IS_TTY" -eq 1 ]; then
   curl -fL --progress-bar "$BASE_URL/$ARCHIVE" -o "$TMP_DIR/$ARCHIVE"
 else
@@ -83,19 +83,28 @@ fi
 run_with_spinner "Fetching checksums.txt..." \
   curl -fsSL "$BASE_URL/checksums.txt" -o "$TMP_DIR/checksums.txt"
 
-step "[3/4] Verifying SHA-256 checksum..."
+step "[3/5] Verifying SHA-256 checksum..."
 if command -v sha256sum >/dev/null 2>&1; then
   run_with_spinner "Verifying archive integrity..." sh -c "cd '$TMP_DIR' && grep ' $ARCHIVE\$' checksums.txt | sha256sum -c - >/dev/null"
 elif command -v shasum >/dev/null 2>&1; then
   run_with_spinner "Verifying archive integrity..." sh -c "cd '$TMP_DIR' && grep ' $ARCHIVE\$' checksums.txt | shasum -a 256 -c - >/dev/null"
 fi
 
-step "[4/4] Extracting and installing to $INSTALL_DIR/dispatch..."
+step "[4/5] Extracting and installing to $INSTALL_DIR/dispatch..."
 run_with_spinner "Extracting binary..." tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR"
 mkdir -p "$INSTALL_DIR"
 install -m 0755 "$TMP_DIR/dispatch" "$INSTALL_DIR/dispatch"
 
 printf "\nInstalled dispatch %s to %s/dispatch\n" "$VERSION" "$INSTALL_DIR" >&2
+
+if [ "${DISPATCH_SKIP_AGENT_SETUP:-0}" = "1" ]; then
+  step "[5/5] Skipping coding agent setup (DISPATCH_SKIP_AGENT_SETUP=1)"
+else
+  step "[5/5] Teaching your coding agents (Claude Code, Codex, Antigravity, ...) to use dispatch..."
+  if ! "$INSTALL_DIR/dispatch" skill setup >&2; then
+    printf "Agent setup did not finish; run 'dispatch skill setup' to retry.\n" >&2
+  fi
+fi
 case ":$PATH:" in
   *":$INSTALL_DIR:"*) ;;
   *) printf "Note: add %s to your PATH (e.g. export PATH=\"%s:\$PATH\")\n" "$INSTALL_DIR" "$INSTALL_DIR" >&2 ;;

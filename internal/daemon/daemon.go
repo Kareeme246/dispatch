@@ -21,6 +21,7 @@ import (
 
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/debuglog"
+	"github.com/Kareeme246/dispatch/internal/delivery"
 	"github.com/Kareeme246/dispatch/internal/execx"
 	"github.com/Kareeme246/dispatch/internal/harness"
 	"github.com/Kareeme246/dispatch/internal/hosts"
@@ -43,6 +44,7 @@ type Daemon struct {
 	resources *resources.Client
 	rex       *rex.Client
 	worktree  *worktree.Manager
+	delivery  *delivery.Checker
 	harnesses *harness.Registry
 	issues    *issues.Registry
 	hosts     *hosts.Manager
@@ -91,6 +93,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		resources:        resClient,
 		rex:              rexClient,
 		worktree:         wtMgr,
+		delivery:         delivery.NewChecker(runner),
 		harnesses:        harnessReg,
 		issues:           issueReg,
 		hosts:            hostsMgr,
@@ -193,6 +196,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}()
 
 	_ = d.reconcileInterruptedRuns(runCtx)
+	d.migrateLegacyRuns()
 
 	wg.Add(1)
 	go func() {
@@ -212,10 +216,14 @@ func (d *Daemon) Start(ctx context.Context) error {
 		d.schedulerLoop(runCtx)
 	}()
 
-	wg.Add(1)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		d.statusLoop(runCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		d.deliveryLoop(runCtx)
 	}()
 
 	if _, isOS := d.runner.(*execx.OSRunner); isOS {
@@ -1398,7 +1406,7 @@ func (d *Daemon) PollStatuses(ctx context.Context) error {
 			exists, unreachable, _ := d.rex.BlockExists(ctx, run.RexHost, run.RexBlockID)
 			if unreachable {
 				d.unreachableCount[run.ID]++
-				if run.StatusMsg != "reconnecting to rex host..." {
+				if run.StatusMsg != reconnectingMsg {
 					d.logger.LogRun(run.RunDir, debuglog.Entry{
 						Level:     "warn",
 						Component: "rex",
@@ -1412,7 +1420,7 @@ func (d *Daemon) PollStatuses(ctx context.Context) error {
 							"unreachable_count": d.unreachableCount[run.ID],
 						},
 					})
-					run.StatusMsg = "reconnecting to rex host..."
+					run.StatusMsg = reconnectingMsg
 					if updated, uerr := d.store.UpdateRun(run); uerr == nil {
 						run = updated
 					}
@@ -1422,57 +1430,20 @@ func (d *Daemon) PollStatuses(ctx context.Context) error {
 			}
 			if !exists {
 				delete(d.unreachableCount, run.ID)
-				now := time.Now().UTC()
-				run.Status = model.RunFailed
-				run.StatusMsg = "rex server restarted - worktree preserved"
-				run.ErrorMsg = "rex block no longer exists; worktree preserved for resume"
-				run.FinishedAt = &now
-				if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-					run = updated
-				}
-				_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-					Timestamp: now,
-					RunID:     run.ID,
-					Type:      "failed",
-					Status:    model.RunFailed,
-					Message:   run.ErrorMsg,
-					Source:    "daemon",
-				})
-				d.logger.LogRun(run.RunDir, debuglog.Entry{
-					Level:     "error",
-					Component: "rex",
-					RunID:     run.ID,
-					Host:      run.AssignedHost,
-					Action:    "rex.server_restarted",
-					Error:     run.ErrorMsg,
-					Details: map[string]any{
-						"rex_host":      run.RexHost,
-						"block_id":      run.RexBlockID,
-						"worktree_path": run.WorktreePath,
-					},
-				})
-				d.broadcastEvent("run.updated", &run)
+				d.settleStoppedRun(ctx, run, "Rex terminal closed", false)
 				anyTerminal = true
-				continue
 			}
 			continue
 		}
 
-		if prevUnreachable := d.unreachableCount[run.ID]; prevUnreachable > 0 {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:     "info",
-				Component: "rex",
-				RunID:     run.ID,
-				Host:      run.AssignedHost,
-				Action:    "rex.reconnected",
-				Details: map[string]any{
-					"rex_host":          run.RexHost,
-					"block_id":          run.RexBlockID,
-					"unreachable_count": prevUnreachable,
-				},
-			})
-		}
+		run = d.noteReconnected(run, d.unreachableCount[run.ID], status, statusMsg)
 		delete(d.unreachableCount, run.ID)
+
+		if status.IsTerminal() {
+			d.handleStoppedStatus(ctx, run, status, statusMsg)
+			anyTerminal = true
+			continue
+		}
 
 		statusChanged := status != "" && status != run.Status
 		msgChanged := statusMsg != "" && statusMsg != run.StatusMsg
@@ -1840,7 +1811,9 @@ func (d *Daemon) CleanupRun(ctx context.Context, id string) (model.Run, error) {
 	}
 
 	run.WorktreePath = ""
-	if run.StatusMsg == "" || !strings.Contains(run.StatusMsg, "cleaned up") {
+	if run.Status == model.RunParked {
+		d.retireParkedRun(ctx, &run)
+	} else if run.StatusMsg == "" || !strings.Contains(run.StatusMsg, "cleaned up") {
 		run.StatusMsg = "worktree cleaned up"
 	}
 

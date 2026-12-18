@@ -154,7 +154,7 @@ func TestBareHomeDashboard(t *testing.T) {
 		"daemon:",
 		"  running: false",
 		"projects[0]{name,repo,path}: []",
-		"runs[0]{id,project,issue,task,harness,host,priority,status,msg}: []",
+		"runs[0]{id,project,issue,task,harness,host,priority,status,msg,pr}: []",
 		"hosts[",
 		"{alias,verdict,cpuPct,memPct,activeRuns,reason}:",
 		"help[",

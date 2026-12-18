@@ -1,0 +1,120 @@
+# Dispatch
+
+Dispatch runs coding agents (Claude Code, Codex, Antigravity and others) on
+GitHub issues, on this machine or on remote Rex hosts such as a build server.
+Each run gets its own git worktree, a Rex terminal, a priority queue slot, and
+a lifecycle that ends when its work is delivered. Use the `dispatch` CLI for
+all of it. Never edit `~/.dispatch` files directly.
+
+## When to use it
+
+- The user asks to hand an issue to an agent, or to run work "on pro16", "on
+  the server" or "in parallel": dispatch a run.
+- The user asks what their agents are doing, or whether something finished:
+  read the dashboard or a run.
+- You want to offload a well-scoped issue while you keep working: dispatch it
+  and check back with `dispatch run wait`.
+
+## Read the output
+
+Every command prints TOON, a compact table format, and ends with `help[]`
+lines naming the next commands to run. Follow them. Add `--json` for
+machine-readable output and `--fields a,b,c` to choose table columns.
+
+## Orient yourself
+
+```sh
+dispatch status              # projects, live runs, hosts with headroom
+dispatch project ls          # registered repositories (the --project names)
+dispatch host ls             # hosts: alias, verdict (free/busy/saturated), active runs
+dispatch issue ls --project app
+dispatch issue view 42 --project app
+```
+
+Dispatch works on registered projects. If the repository is missing, register
+it with `dispatch project add /path/to/repo` (ask the user first). Remote hosts
+are set up once with `dispatch host register NAME ssh://HOST --setup-rex
+--add-monitor` and checked with `dispatch doctor --all`.
+
+## Dispatch a run
+
+```sh
+dispatch run start --project app --issue 42 --host pro16
+```
+
+- `--host`: a host alias from `dispatch host ls`, or `auto` (the default) to
+  pick the host with the most headroom. Use the host the user named.
+- `--task`: `implement` (default), `design`, or `design+implement`.
+- `--harness`: the agent to run, such as `claude`, `codex` or `agy`; see
+  `dispatch harness ls`. `--model` and `--effort` override its defaults.
+- `--delivery`: `adversarial` (default, reviewed by another agent),
+  `human-review`, or `direct-pr` (merge once CI passes).
+- `--priority`: `critical`, `high`, `normal` (default) or `low`.
+- `--idempotency-key KEY`: makes retries safe; the same key returns the same run.
+
+Dispatch refuses a second live run for the same issue and task and returns the
+existing one. Pass `--force` only when the user wants a parallel attempt.
+
+The command returns at once with the run ID while the run is queued. It starts
+when its host has room.
+
+## Follow a run
+
+```sh
+dispatch run wait RUN_ID                 # block until it needs attention or ends
+dispatch run wait RUN_ID --until done --timeout 2h
+dispatch run inspect RUN_ID              # status, PR, worktree, events, artifacts
+dispatch run logs RUN_ID                 # structured telemetry
+dispatch run ls                          # live runs
+dispatch run ls --history                # finished, failed and cancelled runs
+```
+
+`run wait` returns when the run is waiting for someone (`blocked`, `idle`),
+`parked`, or ended. Tell the user what it needs; don't answer an agent's
+questions for the user.
+
+## Lifecycle
+
+| Status | Meaning |
+| --- | --- |
+| `queued` | Waiting for a host slot. |
+| `provisioning` | Leasing a worktree and opening its Rex terminal. |
+| `working` | The agent is working. |
+| `blocked` | The agent waits for an answer, a permission or a review. |
+| `idle` | The agent finished a turn and waits for the user. |
+| `parked` | The agent stopped before delivering (its terminal closed or it exited). Its worktree is kept and it can be resumed. |
+| `finished` | Delivered: its PR merged, its issue closed, or the agent reported it finished. |
+| `failed` | It could not run, and nothing is left to resume. |
+| `cancelled` | Someone cancelled it or discarded its work. |
+
+Dispatch checks delivery on its own. When a run's PR merges (or its issue
+closes with no PR open) and the agent isn't working, dispatch closes the
+agent's terminal, returns the worktree if nothing would be lost, and moves the
+run to history. A worktree with uncommitted or unpushed work is kept, and the
+run's message says why.
+
+## Act on runs
+
+```sh
+dispatch run resume RUN_ID    # restart a parked run's agent in its kept worktree
+dispatch run cleanup RUN_ID   # return a kept worktree (discards a parked run's work)
+dispatch run cancel RUN_ID    # stop a queued or live run
+dispatch run focus RUN_ID     # show the agent's terminal to the user in Rex
+dispatch run proxy RUN_ID     # open a remote run's Lavish board or dev server locally
+dispatch queue ls             # queued runs; dispatch queue reprioritize RUN_ID --priority high
+```
+
+Ask before cancelling, cleaning up or resuming a run you didn't start: these
+act on someone else's work. Use `run focus` only when the user wants to see
+the agent.
+
+## Where things live
+
+Each run keeps its prompts, `events.jsonl`, `debug.jsonl` and artifacts in
+`~/.dispatch/runs/PROJECT/RUN_ID/`; `dispatch run inspect` prints the paths.
+Agents inside a run see `$DISPATCH_RUN_ID`, `$DISPATCH_ARTIFACT_DIR` and
+`$DISPATCH_BRANCH`, and should save files the user should see in the
+artifact directory.
+
+When a command fails, its `help[]` lines say how to recover. `dispatch doctor`
+checks the tools on this machine and `dispatch daemon status` the scheduler.

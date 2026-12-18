@@ -831,14 +831,18 @@ func TestZeroCommentsAcrossRepo(t *testing.T) {
 		if parseErr != nil {
 			t.Fatalf("parse %s: %v", path, parseErr)
 		}
-		if len(file.Comments) > 0 {
-			rel, relErr := filepath.Rel(root, path)
-			if relErr != nil {
-				rel = path
+		for _, group := range file.Comments {
+			for _, c := range group.List {
+				if strings.HasPrefix(c.Text, "//go:") {
+					continue
+				}
+				rel, relErr := filepath.Rel(root, path)
+				if relErr != nil {
+					rel = path
+				}
+				t.Fatalf("comment found in %s at line %d; comments are prohibited across Go files (compiler directives such as //go:embed are allowed)",
+					rel, fset.Position(c.Pos()).Line)
 			}
-			pos := fset.Position(file.Comments[0].Pos())
-			t.Fatalf("comment found in %s at line %d (%d comment group(s)); comments are prohibited across Go files",
-				rel, pos.Line, len(file.Comments))
 		}
 		return nil
 	})
