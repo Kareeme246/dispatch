@@ -331,7 +331,7 @@ func (l *LinearProvider) query(ctx context.Context, query string, vars map[strin
 		return fmt.Errorf("build linear request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", linearAuthorization(l.apiKey))
+	req.Header.Set("Authorization", l.apiKey)
 	resp, err := l.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("linear api: %w", err)
@@ -356,17 +356,6 @@ func (l *LinearProvider) query(ctx context.Context, query string, vars map[strin
 		return fmt.Errorf("linear api: decode data: %w", err)
 	}
 	return nil
-}
-
-func linearAuthorization(key string) string {
-	switch {
-	case strings.HasPrefix(key, "Bearer "):
-		return key
-	case strings.HasPrefix(key, "lin_oauth_"):
-		return "Bearer " + key
-	default:
-		return key
-	}
 }
 
 func linearIssueID(id string) (string, error) {

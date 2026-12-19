@@ -18,7 +18,7 @@ go install github.com/Kareeme246/dispatch/cmd/dispatch@latest
 
 ```sh
 dispatch                       # Open the TUI
-dispatch doctor --all          # Check the orchestrator, remote workers and issue sources are ready
+dispatch doctor --all          # Check the orchestrator and remote workers are ready
 dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor
 ```
 

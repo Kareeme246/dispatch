@@ -129,6 +129,19 @@ func TestTrackedSourcesUseTheirConnector(t *testing.T) {
 	}
 }
 
+func TestTrackerFailureKeepsThePRState(t *testing.T) {
+	r := &scriptedRunner{out: map[string]string{"pr": `[{"number":4,"state":"OPEN","url":"u4"}]`}}
+	c := NewChecker(r)
+	c.Track("linear", &fakeTracker{err: errors.New("linear api: rate limited")})
+	st, err := c.Check(context.Background(), project, model.Run{Source: "linear", IssueID: "ENG-1", Branch: "b"})
+	if err == nil || !strings.Contains(err.Error(), "rate limited") {
+		t.Fatalf("expected the tracker failure to be reported, got %v", err)
+	}
+	if st.PRNumber != 4 || st.PRState != PROpen || st.Delivered() {
+		t.Fatalf("expected the open PR found before the tracker failed, got %+v", st)
+	}
+}
+
 func TestGhFailureIsReported(t *testing.T) {
 	r := &scriptedRunner{err: errors.New("exit 1")}
 	if _, err := NewChecker(r).Check(context.Background(), project, model.Run{Source: "github", IssueID: "5", Branch: "b"}); err == nil || !strings.Contains(err.Error(), "HTTP 502") {

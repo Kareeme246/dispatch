@@ -182,10 +182,6 @@ func TestExternalConnectorLifecycleFromTheCLI(t *testing.T) {
 		t.Fatalf("expected T-1 to resolve to the tracker connector (%d):\n%s", code, out)
 	}
 
-	if code, out, _ = runCLI(t, baseDir, runner, nil, "doctor", "--json"); !strings.Contains(out, `"name": "tracker"`) && !strings.Contains(out, `"name":"tracker"`) {
-		t.Fatalf("expected doctor to report connectors (%d):\n%s", code, out)
-	}
-
 	if code, out, _ = runCLI(t, baseDir, runner, nil, "connector", "remove", "tracker"); code != 0 {
 		t.Fatalf("connector remove failed (%d): %s", code, out)
 	}

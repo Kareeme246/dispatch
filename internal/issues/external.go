@@ -75,7 +75,6 @@ func (d ConnectorDescription) Supports(capability string) bool {
 
 type ExternalProvider struct {
 	name    string
-	command string
 	path    string
 	pathErr error
 	args    []string
@@ -100,6 +99,9 @@ func NewExternalProvider(name string, spec config.ConnectorConfig) (*ExternalPro
 	if command == "" {
 		return nil, errors.New("command is required")
 	}
+	if !filepath.IsAbs(command) {
+		return nil, fmt.Errorf("command %q must be an absolute path; run 'dispatch connector add' to resolve and pin it", command)
+	}
 	for k := range spec.Env {
 		if !envName.MatchString(k) {
 			return nil, fmt.Errorf("invalid env name %q", k)
@@ -112,13 +114,13 @@ func NewExternalProvider(name string, spec config.ConnectorConfig) (*ExternalPro
 	}
 	p := &ExternalProvider{
 		name:    name,
-		command: command,
+		path:    filepath.Clean(command),
 		args:    append([]string(nil), spec.Args...),
 		env:     spec.Env,
 		passEnv: append([]string(nil), spec.PassEnv...),
 		timeout: spec.TimeoutDuration(),
 	}
-	p.path, p.pathErr = ResolveConnectorCommand(command)
+	p.pathErr = checkExecutable(p.path)
 	return p, nil
 }
 
@@ -169,8 +171,6 @@ func checkExecutable(path string) error {
 }
 
 func (e *ExternalProvider) Name() string { return e.name }
-
-func (e *ExternalProvider) Command() string { return e.path }
 
 func (e *ExternalProvider) DisplayName() string {
 	e.mu.Lock()

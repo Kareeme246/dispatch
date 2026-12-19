@@ -140,13 +140,13 @@ func (r *Registry) Resolve(project model.Project, source, id string) (Provider, 
 		}
 		return p, nil
 	}
-	var enabled, matching []Provider
+	var enabled, unused []Provider
 	for _, p := range r.All() {
-		if !p.MatchesID(id) {
+		if !p.Enabled(project) {
+			unused = append(unused, p)
 			continue
 		}
-		matching = append(matching, p)
-		if p.Enabled(project) {
+		if p.MatchesID(id) {
 			enabled = append(enabled, p)
 		}
 	}
@@ -160,6 +160,14 @@ func (r *Registry) Resolve(project model.Project, source, id string) (Provider, 
 		return enabled[0], nil
 	case len(enabled) > 1:
 		return nil, fmt.Errorf("%w %q (%s); pass --source", ErrAmbiguousID, id, providerNames(enabled))
+	}
+	var matching []Provider
+	for _, p := range unused {
+		if p.MatchesID(id) {
+			matching = append(matching, p)
+		}
+	}
+	switch {
 	case len(matching) == 1:
 		return matching[0], nil
 	case len(matching) > 1:

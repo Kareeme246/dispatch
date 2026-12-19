@@ -197,6 +197,11 @@ func TestExternalConnectorRejectsUnsafeSetups(t *testing.T) {
 	if _, err := ResolveConnectorCommand("./connector.sh"); err == nil {
 		t.Fatal("expected a relative path to be refused")
 	}
+	for _, command := range []string{"connector.sh", "./connector.sh", "~/connector.sh"} {
+		if _, err := NewExternalProvider("tracker", config.ConnectorConfig{Command: command}); err == nil {
+			t.Errorf("expected configured command %q to be refused until it is pinned to an absolute path", command)
+		}
+	}
 	for _, name := range []string{"github", "linear", "Bad_Name", "x", "-lead", "trail-", strings.Repeat("a", 33)} {
 		if _, err := NewExternalProvider(name, config.ConnectorConfig{Command: fixturePath(t)}); err == nil {
 			t.Errorf("expected connector name %q to be refused", name)
@@ -217,13 +222,14 @@ func TestDefaultRegistryLoadsConfiguredConnectors(t *testing.T) {
 		"tracker": {Command: fixturePath(t)},
 		"linear":  {Command: fixturePath(t)},
 		"broken":  {Command: ""},
+		"bare":    {Command: "sh"},
 	}
 	reg := NewDefaultRegistry(&fakeRunner{}, cfg)
 	if strings.Join(reg.Names(), ",") != "github,linear,tracker" {
 		t.Fatalf("expected built-ins first and invalid connectors skipped, got %v", reg.Names())
 	}
 	problems := strings.Join(reg.Problems(), "\n")
-	if !strings.Contains(problems, `"broken"`) || !strings.Contains(problems, `"linear"`) {
+	if !strings.Contains(problems, `"broken"`) || !strings.Contains(problems, `"linear"`) || !strings.Contains(problems, `"bare"`) {
 		t.Fatalf("expected skipped connectors to be reported, got %q", problems)
 	}
 }
@@ -261,5 +267,20 @@ func TestResolvePicksTheSourceFromTheID(t *testing.T) {
 	}
 	if p, err := both.Resolve(trackerProject, "", "T-1"); err != nil || p.Name() != "tracker" {
 		t.Errorf("expected the project's enabled source to break the tie, got %v %v", p, err)
+	}
+}
+
+func TestResolveOnlyProbesUnusedConnectorsAsAFallback(t *testing.T) {
+	unused, capture := newFixture(t, "jira", config.ConnectorConfig{})
+	reg := NewRegistry(NewGitHubProvider(&fakeRunner{}), unused)
+	ghOnly := model.Project{Name: "app", Owner: "acme", Repo: "app", GitHost: "github.com"}
+	if p, err := reg.Resolve(ghOnly, "", "42"); err != nil || p.Name() != model.SourceGitHub {
+		t.Fatalf("expected 42 to resolve to github, got %v %v", p, err)
+	}
+	if _, err := os.Stat(filepath.Join(capture, "describe.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected a connector the project does not use to stay unstarted, got %v", err)
+	}
+	if p, err := reg.Resolve(ghOnly, "", "T-7"); err != nil || p.Name() != "jira" {
+		t.Fatalf("expected an ID no enabled source recognizes to fall back to other connectors, got %v %v", p, err)
 	}
 }

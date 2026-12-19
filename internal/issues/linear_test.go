@@ -125,13 +125,19 @@ func TestLinearQueriesNeverInterpolateInput(t *testing.T) {
 		t.Fatalf("list: %v", err)
 	}
 	call := fake.calls[0]
-	if strings.Contains(call.query, "viewer") || call.query != linearListQuery {
+	if strings.Contains(call.query, evil) || strings.Contains(call.query, "viewer") {
 		t.Fatalf("user input leaked into the GraphQL document: %s", call.query)
+	}
+	filter, _ := call.variables["filter"].(map[string]any)
+	team, _ := filter["team"].(map[string]any)
+	key, _ := team["key"].(map[string]any)
+	if key["eqIgnoreCase"] != evil {
+		t.Fatalf("expected the scope to travel verbatim in variables.filter.team.key.eqIgnoreCase, got %v", call.variables)
 	}
 }
 
 func TestLinearGetSortsCommentsAndMapsErrors(t *testing.T) {
-	p, fake := newLinearForTest(t, "lin_oauth_token", func(_ string, vars map[string]any) (int, string) {
+	p, fake := newLinearForTest(t, "lin_api_personal", func(_ string, vars map[string]any) (int, string) {
 		if vars["id"] == "ENG-404" {
 			return http.StatusOK, `{"data":{"issue":null},"errors":[{"message":"Entity not found: Issue","extensions":{"code":"INVALID_INPUT"}}]}`
 		}
@@ -148,8 +154,8 @@ func TestLinearGetSortsCommentsAndMapsErrors(t *testing.T) {
 	if detail.Body != "Login fails" || len(detail.Comments) != 2 || detail.Comments[0].Body != "first" || detail.Comments[1].Author != "Bo" {
 		t.Fatalf("unexpected detail: %+v", detail)
 	}
-	if fake.calls[0].variables["id"] != "ENG-12" || fake.calls[0].auth != "Bearer lin_oauth_token" {
-		t.Fatalf("expected an upper-cased identifier and a Bearer OAuth token, got %+v", fake.calls[0])
+	if fake.calls[0].variables["id"] != "ENG-12" || fake.calls[0].auth != "lin_api_personal" {
+		t.Fatalf("expected an upper-cased identifier and the personal API key sent as-is, got %+v", fake.calls[0])
 	}
 	if _, err := p.Get(context.Background(), linearProject, "ENG-404"); err == nil || err.Error() != "linear issue ENG-404 not found" {
 		t.Fatalf("expected a not-found error, got %v", err)

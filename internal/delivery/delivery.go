@@ -94,7 +94,7 @@ func (c *Checker) Check(ctx context.Context, project model.Project, run model.Ru
 	}
 	closed, err := issueClosed(ctx, issueID)
 	if err != nil {
-		return State{}, err
+		return st, err
 	}
 	st.IssueClosed = closed
 	return st, nil
