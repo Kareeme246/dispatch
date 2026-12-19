@@ -121,6 +121,16 @@ func (a *app) newProjectSetCmd() *cobra.Command {
 	return cmd
 }
 
+func (a *app) skippedSources(proj model.Project) []string {
+	var notes []string
+	for _, p := range a.issues.All() {
+		if p.Enabled(proj) && !p.Available() {
+			notes = append(notes, fmt.Sprintf("%s skipped: %s", p.DisplayName(), p.StatusNote()))
+		}
+	}
+	return notes
+}
+
 func (a *app) resolveIssueSource(proj model.Project, source, id, retry string) (issues.Provider, error) {
 	prov, err := a.issues.Resolve(proj, source, id)
 	switch {
@@ -128,7 +138,7 @@ func (a *app) resolveIssueSource(proj model.Project, source, id, retry string) (
 		return nil, usageError(err.Error(), "Run 'dispatch connector ls' to list issue sources")
 	case err != nil:
 		return nil, usageError(err.Error(),
-			fmt.Sprintf(retry, "github"),
+			fmt.Sprintf(retry, "<source>"),
 			fmt.Sprintf("Run 'dispatch project inspect %s' to see its issue sources", proj.Name),
 		)
 	}
@@ -164,27 +174,37 @@ type connectorStatus struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 
-func (a *app) connectorStatuses(ctx context.Context) []connectorStatus {
+func (a *app) connectorReadiness() []connectorStatus {
 	out := make([]connectorStatus, 0, len(a.issues.Names()))
 	for _, p := range a.issues.All() {
-		st := connectorStatus{Name: p.Name(), Kind: "builtin", Status: "ready", Note: p.StatusNote()}
+		st := connectorStatus{Name: p.Name(), DisplayName: p.DisplayName(), Kind: "builtin", Status: "ready", Note: p.StatusNote()}
 		if !issues.IsBuiltin(p.Name()) {
 			st.Kind = "external"
-			if ext, ok := issues.Unwrap(p).(*issues.ExternalProvider); ok && p.Available() {
-				desc, err := ext.Describe(ctx)
-				if err != nil {
-					st.Status = "error"
-					st.Note = issues.SanitizeLine(err.Error())
-				} else {
-					st.Capabilities = desc.Capabilities
-				}
-			}
 		}
 		if !p.Available() {
 			st.Status = "unavailable"
 		}
-		st.DisplayName = p.DisplayName()
 		out = append(out, st)
+	}
+	return out
+}
+
+func (a *app) connectorStatuses(ctx context.Context) []connectorStatus {
+	out := a.connectorReadiness()
+	for i, st := range out {
+		p, _ := a.issues.Get(st.Name)
+		ext, ok := issues.Unwrap(p).(*issues.ExternalProvider)
+		if !ok || st.Status != "ready" {
+			continue
+		}
+		desc, err := ext.Describe(ctx)
+		if err != nil {
+			out[i].Status = "error"
+			out[i].Note = issues.SanitizeLine(err.Error())
+			continue
+		}
+		out[i].Capabilities = desc.Capabilities
+		out[i].DisplayName = p.DisplayName()
 	}
 	return out
 }

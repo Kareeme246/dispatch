@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/delivery"
@@ -33,10 +34,12 @@ func (d *Daemon) issueSource(project model.Project, req *model.DispatchRequest) 
 		return nil, fmt.Errorf("%s issues are unavailable to the daemon: %s (fix it, then run 'dispatch daemon stop' so the next command restarts the daemon)", prov.DisplayName(), prov.StatusNote())
 	}
 	req.Source = prov.Name()
+	req.IssueID = strings.TrimPrefix(strings.TrimSpace(req.IssueID), "#")
 	return prov, nil
 }
 
-func (d *Daemon) fetchIssue(ctx context.Context, prov issues.Provider, project model.Project, id string) *model.IssueDetail {
+func (d *Daemon) fetchIssue(ctx context.Context, prov issues.Provider, project model.Project, req *model.DispatchRequest) *model.IssueDetail {
+	id := req.IssueID
 	detail, err := prov.Get(ctx, project, id)
 	if err != nil {
 		d.logger.Log(debuglog.Entry{
@@ -47,6 +50,9 @@ func (d *Daemon) fetchIssue(ctx context.Context, prov issues.Provider, project m
 			Details:   map[string]any{"source": prov.Name(), "issue_id": id, "project": project.Name},
 		})
 		return nil
+	}
+	if detail != nil && strings.EqualFold(detail.ID, id) {
+		req.IssueID = detail.ID
 	}
 	return detail
 }

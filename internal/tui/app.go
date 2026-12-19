@@ -1325,20 +1325,6 @@ func (m *Model) issuesLoading() bool {
 	return false
 }
 
-func (m *Model) issuesErrText() string {
-	proj, ok := m.selectedProject()
-	if !ok {
-		return ""
-	}
-	parts := make([]string, 0, len(m.issueProviders))
-	for _, p := range m.availableIssueSources() {
-		if e := m.issuesErrs[issuesCacheKey(proj.Name, p.Name())]; e != "" {
-			parts = append(parts, p.DisplayName()+": "+e)
-		}
-	}
-	return strings.Join(parts, " · ")
-}
-
 func (m *Model) rebuildIssueList() {
 	proj, ok := m.selectedProject()
 	if !ok {
@@ -1827,6 +1813,8 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 		tabLine += " " + m.styles.syncTag.Render("· all projects")
 	case m.isIssuesTab() && len(sources) > 0 && m.issuesLoading() && len(m.issues) > 0:
 		tabLine += " " + m.styles.syncTag.Render("· syncing")
+	case m.isIssuesTab() && m.issueSourceWarning() != "":
+		tabLine += " " + m.styles.modalErr.Render("· "+m.issueSourceWarning())
 	}
 
 	if crumb := m.focusViewCrumb(); crumb != "" {

@@ -516,7 +516,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		return existing, nil
 	}
 
-	detail := d.fetchIssue(ctx, prov, project, req.IssueID)
+	detail := d.fetchIssue(ctx, prov, project, &req)
 	req.IssueTitle = strings.TrimSpace(req.IssueTitle)
 	if req.IssueTitle == "" && detail != nil {
 		req.IssueTitle = strings.TrimSpace(detail.Title)

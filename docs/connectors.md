@@ -16,7 +16,7 @@ dispatch issue ls --project app
 dispatch run start --project app --issue PROJ-12
 ```
 
-`dispatch connector ls` shows every connector and whether it is ready, and `dispatch connector remove <name>` drops one. After adding or removing a connector, run `dispatch daemon stop` so the daemon loads the change on its next start.
+`dispatch connector ls` shows every connector and whether it is ready (it also runs each external connector's `describe` check; `dispatch doctor` lists readiness without running any connector), and `dispatch connector remove <name>` drops one. After adding or removing a connector, run `dispatch daemon stop` so the daemon loads the change on its next start.
 
 ## How dispatch picks a source
 

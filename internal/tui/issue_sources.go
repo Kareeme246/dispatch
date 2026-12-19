@@ -29,6 +29,48 @@ func (m *Model) providerFor(source string) issues.Provider {
 	return nil
 }
 
+func (m *Model) issuesErrText() string {
+	proj, ok := m.selectedProject()
+	if !ok {
+		return ""
+	}
+	parts := m.skippedSourceNotes(proj)
+	for _, p := range m.availableIssueSources() {
+		if e := m.issuesErrs[issuesCacheKey(proj.Name, p.Name())]; e != "" {
+			parts = append(parts, p.DisplayName()+": "+e)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (m *Model) skippedSourceNotes(proj model.Project) []string {
+	var notes []string
+	for _, p := range m.issueProviders {
+		if p.Enabled(proj) && !p.Available() {
+			notes = append(notes, p.DisplayName()+" skipped: "+p.StatusNote())
+		}
+	}
+	return notes
+}
+
+func (m *Model) issueSourceWarning() string {
+	proj, ok := m.selectedProject()
+	if !ok || len(m.issues) == 0 {
+		return ""
+	}
+	var names []string
+	for _, p := range m.issueProviders {
+		failed := p.Available() && m.issuesErrs[issuesCacheKey(proj.Name, p.Name())] != ""
+		if p.Enabled(proj) && (!p.Available() || failed) {
+			names = append(names, p.DisplayName())
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return strings.Join(names, ", ") + " unavailable"
+}
+
 func (m *Model) sourceDisplayName(source string) string {
 	if p := m.providerFor(source); p != nil {
 		return p.DisplayName()

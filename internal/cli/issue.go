@@ -94,10 +94,10 @@ func (a *app) newIssueCmd() *cobra.Command {
 			if source == "" || source == "all" {
 				providers = a.issues.ForProject(proj)
 				if len(providers) == 0 {
-					return runtimeError(fmt.Errorf("project %q has no ready issue source", proj.Name),
+					return runtimeError(fmt.Errorf("project %q has no ready issue source", proj.Name), append(a.skippedSources(proj),
 						"Run 'dispatch connector ls' to check issue sources",
 						fmt.Sprintf("Run 'dispatch project set %s --source linear=<TEAM>' to add a Linear team", proj.Name),
-					)
+					)...)
 				}
 			} else {
 				p, _ := a.issues.Get(source)
@@ -160,7 +160,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 				)
 			}
 
-			hints := append([]string(nil), failures...)
+			hints := append(a.skippedSources(proj), failures...)
 			if len(allIssues) > 0 {
 				first := allIssues[0]
 				hints = append(hints,

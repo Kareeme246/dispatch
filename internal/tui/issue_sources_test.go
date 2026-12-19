@@ -101,6 +101,24 @@ func TestMixedSourceBadgesLineUp(t *testing.T) {
 	}
 }
 
+func TestUnavailableSourceIsFlaggedNextToOtherIssues(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	linear := &scopedIssueProvider{fakeIssueProvider: &fakeIssueProvider{name: "linear", available: false, note: "set LINEAR_API_KEY"}}
+	m.issueProviders = append(m.issueProviders, linear)
+	setSelectedProjectSource(m, "linear", "ENG")
+	m.activePane = paneMain
+	m.mainTab = tabAgents
+	pumpCmd(m, sendKey(m, "e"))
+
+	view := viewText(m)
+	if !strings.Contains(view, "gh#42") || !strings.Contains(view, "Linear unavailable") {
+		t.Fatalf("expected GitHub issues plus a Linear warning in the header:\n%s", view)
+	}
+	if got := m.issuesErrText(); !strings.Contains(got, "Linear skipped: set LINEAR_API_KEY") {
+		t.Fatalf("expected the skipped source in the error text, got %q", got)
+	}
+}
+
 func TestIssueSourceNotesExplainHowToSetUpAProject(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
 	linear := &scopedIssueProvider{fakeIssueProvider: &fakeIssueProvider{name: "linear", available: true}}

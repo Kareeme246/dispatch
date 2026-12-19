@@ -60,15 +60,16 @@ const linearStateQuery = `query DispatchIssueState($id: String!) {
 
 const linearTeamQuery = `query DispatchTeam($key: String!) {
   teams(filter: { key: { eqIgnoreCase: $key } }) {
-    nodes { key name }
+    nodes { key }
   }
 }`
 
 type LinearProvider struct {
-	apiKey   string
-	endpoint string
-	client   *http.Client
-	now      func() time.Time
+	apiKey    string
+	keyOrigin string
+	endpoint  string
+	client    *http.Client
+	now       func() time.Time
 }
 
 func NewLinearProvider(cfg *config.Config) *LinearProvider {
@@ -83,7 +84,7 @@ func NewLinearProvider(cfg *config.Config) *LinearProvider {
 		now: time.Now,
 	}
 	if cfg != nil {
-		p.apiKey, _ = cfg.LinearAPIKey()
+		p.apiKey, p.keyOrigin = cfg.LinearAPIKey()
 		if raw := strings.TrimSpace(cfg.Linear.APIURL); raw != "" {
 			p.endpoint = raw
 		}
@@ -129,13 +130,12 @@ func (l *LinearProvider) MatchesID(id string) bool {
 }
 
 func (l *LinearProvider) ValidateScope(ctx context.Context, scope string) (string, error) {
-	key, _, err := l.LookupTeam(ctx, scope)
-	return key, err
+	return l.LookupTeam(ctx, scope)
 }
 
 func (l *LinearProvider) StatusNote() string {
 	if l.Available() {
-		return "Linear issues via the Linear API"
+		return "Linear issues via the Linear API (key from " + l.keyOrigin + ")"
 	}
 	return "set " + config.LinearAPIKeyEnv + " or linear.api_key in config.yaml"
 }
@@ -226,27 +226,25 @@ func (l *LinearProvider) IssueClosed(ctx context.Context, _ model.Project, id st
 	return data.Issue.State.closed(), nil
 }
 
-func (l *LinearProvider) LookupTeam(ctx context.Context, key string) (string, string, error) {
+func (l *LinearProvider) LookupTeam(ctx context.Context, key string) (string, error) {
 	key = strings.TrimSpace(key)
 	if key == "" {
-		return "", "", errors.New("linear team key is required")
+		return "", errors.New("linear team key is required")
 	}
 	var data struct {
 		Teams struct {
 			Nodes []struct {
-				Key  string `json:"key"`
-				Name string `json:"name"`
+				Key string `json:"key"`
 			} `json:"nodes"`
 		} `json:"teams"`
 	}
 	if err := l.query(ctx, linearTeamQuery, map[string]any{"key": key}, &data); err != nil {
-		return "", "", err
+		return "", err
 	}
 	if len(data.Teams.Nodes) == 0 {
-		return "", "", fmt.Errorf("no Linear team with key %q", key)
+		return "", fmt.Errorf("no Linear team with key %q", key)
 	}
-	team := data.Teams.Nodes[0]
-	return team.Key, team.Name, nil
+	return data.Teams.Nodes[0].Key, nil
 }
 
 type linearGraphQLError struct {
