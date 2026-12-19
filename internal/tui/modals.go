@@ -2018,24 +2018,23 @@ func (m *runDetailView) renderEvents(st styles, innerWidth int) []string {
 }
 
 type issueDetailView struct {
-	project  string
-	source   string
-	cacheKey string
-	issue    model.Issue
-	detail   *model.IssueDetail
-	loading  bool
-	errText  string
-	scroll   int
+	project, source, sourceName, cacheKey string
+	issue                                 model.Issue
+	detail                                *model.IssueDetail
+	loading                               bool
+	errText                               string
+	scroll                                int
 }
 
-func newIssueDetailView(project, source, cacheKey string, issue model.Issue, detail *model.IssueDetail, loading bool) *issueDetailView {
+func newIssueDetailView(project, source, sourceName, cacheKey string, issue model.Issue, detail *model.IssueDetail, loading bool) *issueDetailView {
 	return &issueDetailView{
-		project:  project,
-		source:   source,
-		cacheKey: cacheKey,
-		issue:    issue,
-		detail:   detail,
-		loading:  loading,
+		project:    project,
+		source:     source,
+		sourceName: sourceName,
+		cacheKey:   cacheKey,
+		issue:      issue,
+		detail:     detail,
+		loading:    loading,
 	}
 }
 
@@ -2069,8 +2068,8 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 		}
 	}
 
-	idStr := "#" + strings.TrimPrefix(strings.TrimSpace(issue.ID), "#")
-	srcName := providerDisplayName(m.source)
+	idStr := model.IssueRef(m.source, issue.ID)
+	srcName := issueDetailSourceName(m.source, m.sourceName)
 	headerTitle := fmt.Sprintf("%s · %s", idStr, srcName)
 	if m.project != "" {
 		headerTitle += " · " + m.project
@@ -2231,8 +2230,8 @@ func (m *projectInfoView) render(st styles, km keyMap, innerWidth int, height in
 	addField("Repo Slug", m.project.RepoSlug())
 	addField("Git Host", m.project.GitHost)
 	addField("Remote URL", m.project.RemoteURL)
-	if strings.TrimSpace(m.project.LinearTeam) != "" {
-		addField("Linear Team", m.project.LinearTeam)
+	if sources := projectSourcesLabel(m.project); sources != "" {
+		addField("Sources", sources)
 	}
 	addField("Runs", fmt.Sprintf("%d active · %d queued · %d total", m.activeRuns, m.queuedRuns, m.totalRuns))
 

@@ -87,7 +87,8 @@ func (a *app) newRunCmd() *cobra.Command {
 				)
 			}
 
-			if _, err := a.store.GetProject(projectName); err != nil {
+			proj, err := a.store.GetProject(projectName)
+			if err != nil {
 				if errors.Is(err, store.ErrNotFound) {
 					return runtimeError(fmt.Errorf("project %q not found", projectName),
 						"Run 'dispatch project ls' to view registered projects",
@@ -97,16 +98,12 @@ func (a *app) newRunCmd() *cobra.Command {
 				return runtimeError(err, "Run 'dispatch project ls' to view registered projects")
 			}
 
-			source := strings.ToLower(strings.TrimSpace(startSource))
-			if source == "" {
-				source = "github"
+			prov, err := a.resolveIssueSource(proj, startSource, issueID,
+				fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --source %%s --harness claude'", projectName, issueID))
+			if err != nil {
+				return err
 			}
-			if _, ok := a.issues.Get(source); !ok {
-				return usageError(
-					fmt.Sprintf("invalid --source %q (valid: %s)", startSource, strings.Join(a.issues.Names(), ", ")),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --source github --harness claude'", projectName, issueID),
-				)
-			}
+			source := prov.Name()
 
 			task := model.TaskType(strings.ToLower(strings.TrimSpace(startTask)))
 			if task == "" {
@@ -213,7 +210,6 @@ func (a *app) newRunCmd() *cobra.Command {
 			}
 
 			var run model.Run
-			var err error
 			if startNoDaemon {
 				d := daemon.New(a.cfg, a.store, a.runner)
 				run, err = d.DispatchRun(ctx, req)
@@ -249,7 +245,7 @@ func (a *app) newRunCmd() *cobra.Command {
 	}
 	startCmd.Flags().StringVar(&startProject, "project", "", "Registered project name (required)")
 	startCmd.Flags().StringVar(&startIssue, "issue", "", "Issue ID or number (required)")
-	startCmd.Flags().StringVar(&startSource, "source", "github", "Issue source (github, default=github)")
+	startCmd.Flags().StringVar(&startSource, "source", "", "Issue source such as github or linear (default: inferred from the ID)")
 	startCmd.Flags().StringVar(&startTitle, "title", "", "Optional override for issue title")
 	startCmd.Flags().StringVar(&startTask, "task", string(model.TaskImplement), "Task type (design|implement|design+implement, default=implement)")
 	startCmd.Flags().StringVar(&startDesignHook, "design-hook", "", "Design workflow hook (lavish-axi|native-plan)")

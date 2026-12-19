@@ -424,7 +424,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.issuesErrs[msgKey] = msg.err.Error()
 			if sel, ok := m.selectedProject(); ok && sel.Name == msg.project && len(m.issues) > 0 && m.isIssuesTab() {
-				m.setToast(fmt.Sprintf("%s refresh failed: %v", providerDisplayName(msg.source), msg.err), true)
+				m.setToast(fmt.Sprintf("%s refresh failed: %v", m.sourceDisplayName(msg.source), msg.err), true)
 			}
 			return m, nil
 		}
@@ -1081,7 +1081,7 @@ func (m *Model) openSelectedIssueDetail() tea.Cmd {
 	shouldFetch := cached == nil && hasProj && prov != nil && prov.Available()
 	m.closeFocusView()
 	m.activePane = paneMain
-	m.issueDetail = newIssueDetailView(proj.Name, issue.Source, key, issue, cached, shouldFetch)
+	m.issueDetail = newIssueDetailView(proj.Name, issue.Source, m.sourceDisplayName(issue.Source), key, issue, cached, shouldFetch)
 	if !shouldFetch {
 		return nil
 	}
@@ -1312,25 +1312,6 @@ func issueUID(issue model.Issue) string {
 	return strings.ToLower(strings.TrimSpace(issue.Source)) + ":" + strings.TrimPrefix(strings.TrimSpace(issue.ID), "#")
 }
 
-func (m *Model) availableIssueSources() []issues.Provider {
-	out := make([]issues.Provider, 0, len(m.issueProviders))
-	for _, p := range m.issueProviders {
-		if p.Available() {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func (m *Model) providerFor(source string) issues.Provider {
-	for _, p := range m.issueProviders {
-		if strings.EqualFold(p.Name(), source) {
-			return p
-		}
-	}
-	return nil
-}
-
 func (m *Model) issuesLoading() bool {
 	proj, ok := m.selectedProject()
 	if !ok {
@@ -1342,20 +1323,6 @@ func (m *Model) issuesLoading() bool {
 		}
 	}
 	return false
-}
-
-func (m *Model) issuesErrText() string {
-	proj, ok := m.selectedProject()
-	if !ok {
-		return ""
-	}
-	parts := make([]string, 0, len(m.issueProviders))
-	for _, p := range m.availableIssueSources() {
-		if e := m.issuesErrs[issuesCacheKey(proj.Name, p.Name())]; e != "" {
-			parts = append(parts, providerDisplayName(p.Name())+": "+e)
-		}
-	}
-	return strings.Join(parts, " · ")
 }
 
 func (m *Model) rebuildIssueList() {
@@ -1846,6 +1813,8 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 		tabLine += " " + m.styles.syncTag.Render("· all projects")
 	case m.isIssuesTab() && len(sources) > 0 && m.issuesLoading() && len(m.issues) > 0:
 		tabLine += " " + m.styles.syncTag.Render("· syncing")
+	case m.isIssuesTab() && m.issueSourceWarning() != "":
+		tabLine += " " + m.styles.modalErr.Render("· "+m.issueSourceWarning())
 	}
 
 	if crumb := m.focusViewCrumb(); crumb != "" {
@@ -1984,7 +1953,7 @@ func (m *Model) focusViewCrumb() string {
 	case m.runDetail != nil:
 		return "Run " + formatIssueBadge(m.runDetail.run.Source, m.runDetail.run.IssueID)
 	case m.issueDetail != nil:
-		return "Issue #" + strings.TrimPrefix(strings.TrimSpace(m.issueDetail.issue.ID), "#")
+		return "Issue " + model.IssueRef(m.issueDetail.issue.Source, m.issueDetail.issue.ID)
 	case m.projectInfo != nil:
 		return "Project " + m.projectInfo.project.Name
 	}
@@ -2017,19 +1986,6 @@ func (m *Model) renderAgentRow(run model.Run, width int, highlighted bool, curso
 		return statusBadge + " " + m.styles.rowMuted.Render("› ") + m.styles.rowNormal.MaxWidth(restW-2).MaxHeight(1).Render(truncateText(rest, restW-2))
 	}
 	return statusBadge + " " + m.styles.rowNormal.MaxWidth(restW).MaxHeight(1).Render(trimmedRest)
-}
-
-func (m *Model) noIssueSourcesNote() string {
-	notes := make([]string, 0, len(m.issueProviders))
-	for _, p := range m.issueProviders {
-		if note := strings.TrimSpace(p.StatusNote()); note != "" {
-			notes = append(notes, providerDisplayName(p.Name())+": "+note)
-		}
-	}
-	if len(notes) == 0 {
-		return "No issue sources are available."
-	}
-	return strings.Join(notes, " · ")
 }
 
 func (m *Model) renderSidebarHosts(width int, rows int) []string {
@@ -2090,7 +2046,7 @@ func (m *Model) renderSidebarHost(h model.HostMetrics, width int) []string {
 }
 
 func (m *Model) renderIssueRow(issue model.Issue, width int, highlighted bool, cursorMark bool) string {
-	idPart := formatIssueBadge(issue.Source, issue.ID)
+	idPart := m.alignedIssueBadge(issue)
 	meta := ""
 	switch {
 	case issue.Author != "" && issue.Created != "":

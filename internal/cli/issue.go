@@ -35,7 +35,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 	lsCmd := &cobra.Command{
 		Use:     "ls",
 		Short:   "List issues for a registered project",
-		Example: "dispatch issue ls --project app\ndispatch issue ls --project app --source all --state open --limit 20\ndispatch issue ls --project app --fields id,title,state",
+		Example: "dispatch issue ls --project app\ndispatch issue ls --project app --source linear --state open --limit 20\ndispatch issue ls --project app --fields id,title,state",
 		Args:    exactArgs(0, "dispatch issue ls accepts no positional arguments", "Run 'dispatch issue ls --project <name>'"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
@@ -64,14 +64,11 @@ func (a *app) newIssueCmd() *cobra.Command {
 			}
 
 			source := strings.ToLower(strings.TrimSpace(lsSource))
-			if source == "" {
-				source = "github"
-			}
-			if _, known := a.issues.Get(source); !known && source != "all" {
+			if _, known := a.issues.Get(source); !known && source != "" && source != "all" {
 				return usageError(
 					fmt.Sprintf("invalid --source %q (valid: %s, all)", lsSource, strings.Join(a.issues.Names(), ", ")),
-					fmt.Sprintf("Run 'dispatch issue ls --project %s --source github'", proj.Name),
-					fmt.Sprintf("Run 'dispatch issue ls --project %s --source all'", proj.Name),
+					fmt.Sprintf("Run 'dispatch issue ls --project %s' to list every source set up for the project", proj.Name),
+					"Run 'dispatch connector ls' to list issue sources",
 				)
 			}
 
@@ -94,46 +91,47 @@ func (a *app) newIssueCmd() *cobra.Command {
 			}
 
 			providers := make([]issues.Provider, 0, 2)
-			if source == "all" {
-				for _, p := range a.issues.All() {
-					if p.Available() {
-						providers = append(providers, p)
-					}
-				}
+			if source == "" || source == "all" {
+				providers = a.issues.ForProject(proj)
 				if len(providers) == 0 {
-					return runtimeError(fmt.Errorf("no issue providers are available"),
-						"Run 'dispatch doctor' to check gh-axi installation",
-					)
+					return runtimeError(fmt.Errorf("project %q has no ready issue source", proj.Name), append(a.skippedSources(proj),
+						"Run 'dispatch connector ls' to check issue sources",
+						fmt.Sprintf("Run 'dispatch project set %s --source linear=<TEAM>' to add a Linear team", proj.Name),
+					)...)
 				}
 			} else {
-				p, ok := a.issues.Get(source)
-				if !ok {
-					return usageError(
-						fmt.Sprintf("unknown issue source %q (valid: %s, all)", source, strings.Join(a.issues.Names(), ", ")),
-						fmt.Sprintf("Run 'dispatch issue ls --project %s --source github'", proj.Name),
+				p, _ := a.issues.Get(source)
+				if !p.Available() {
+					return runtimeError(fmt.Errorf("issue source %q unavailable: %s", p.Name(), p.StatusNote()),
+						"Run 'dispatch connector ls' to check issue sources",
 					)
 				}
-				if !p.Available() {
-					return runtimeError(fmt.Errorf("issue provider %q unavailable: %s", p.Name(), p.StatusNote()),
-						"Run 'dispatch doctor' to verify issue provider tools",
+				if !p.Enabled(proj) {
+					return runtimeError(fmt.Errorf("project %q does not use %s issues", proj.Name, p.DisplayName()),
+						fmt.Sprintf("Run 'dispatch project set %s --source %s=<scope>' to enable it", proj.Name, p.Name()),
 					)
 				}
 				providers = append(providers, p)
 			}
 
 			allIssues := make([]model.Issue, 0)
+			var failures []string
 			for _, p := range providers {
 				list, lerr := p.List(ctx, proj, state, lsLimit)
 				if lerr != nil {
-					if source == "all" {
+					if len(providers) > 1 {
+						failures = append(failures, fmt.Sprintf("%s failed: %v", p.DisplayName(), lerr))
 						continue
 					}
 					return runtimeError(lerr,
-						"Run 'dispatch doctor' to verify gh-axi authentication and installation",
-						fmt.Sprintf("Run 'dispatch project inspect %s' to verify repository metadata", proj.Name),
+						"Run 'dispatch connector ls' to check issue sources",
+						fmt.Sprintf("Run 'dispatch project inspect %s' to verify its sources", proj.Name),
 					)
 				}
 				allIssues = append(allIssues, list...)
+			}
+			if len(failures) == len(providers) {
+				return runtimeError(errors.New(strings.Join(failures, "; ")), "Run 'dispatch connector ls' to check issue sources")
 			}
 
 			if a.jsonOut {
@@ -162,7 +160,11 @@ func (a *app) newIssueCmd() *cobra.Command {
 				)
 			}
 
-			hints := make([]string, 0, 2)
+			var hints []string
+			if source == "" || source == "all" {
+				hints = append(hints, a.skippedSources(proj)...)
+			}
+			hints = append(hints, failures...)
 			if len(allIssues) > 0 {
 				first := allIssues[0]
 				hints = append(hints,
@@ -181,7 +183,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 		},
 	}
 	lsCmd.Flags().StringVar(&lsProject, "project", "", "Registered project name (required)")
-	lsCmd.Flags().StringVar(&lsSource, "source", "github", "Issue source (github|all, default=github)")
+	lsCmd.Flags().StringVar(&lsSource, "source", "", "Issue source such as github or linear (default: every source set up for the project)")
 	lsCmd.Flags().StringVar(&lsState, "state", "open", "Issue state (open|closed|all, default=open)")
 	lsCmd.Flags().IntVar(&lsLimit, "limit", 30, "Maximum number of issues to return")
 	lsCmd.Flags().StringVar(&lsFields, "fields", "", "Comma-separated columns (id,source,state,title,author,created,labels,url)")
@@ -193,7 +195,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 	viewCmd := &cobra.Command{
 		Use:     "view <id>",
 		Short:   "View full details and comments for an issue",
-		Example: "dispatch issue view 42 --project app\ndispatch issue view 42 --project app --source github --json",
+		Example: "dispatch issue view 42 --project app\ndispatch issue view ENG-123 --project app\ndispatch issue view 42 --project app --source github --json",
 		Args: exactArgs(1, "missing required argument <id>",
 			"Run 'dispatch issue ls --project <name>' to find issue IDs",
 			"Run 'dispatch issue view <id> --project <name>' to inspect an issue",
@@ -223,22 +225,12 @@ func (a *app) newIssueCmd() *cobra.Command {
 				return runtimeError(err, "Run 'dispatch project ls' to list registered projects")
 			}
 
-			source := strings.ToLower(strings.TrimSpace(viewSource))
-			if source == "" {
-				source = "github"
+			prov, err := a.resolveIssueSource(proj, viewSource, args[0],
+				fmt.Sprintf("Run 'dispatch issue view %s --project %s --source %%s'", args[0], proj.Name))
+			if err != nil {
+				return err
 			}
-			prov, ok := a.issues.Get(source)
-			if !ok {
-				return usageError(
-					fmt.Sprintf("invalid --source %q (valid: %s)", viewSource, strings.Join(a.issues.Names(), ", ")),
-					fmt.Sprintf("Run 'dispatch issue view %s --project %s --source github'", args[0], proj.Name),
-				)
-			}
-			if !prov.Available() {
-				return runtimeError(fmt.Errorf("issue provider %q unavailable: %s", prov.Name(), prov.StatusNote()),
-					"Run 'dispatch doctor' to check installed issue tools",
-				)
-			}
+			source := prov.Name()
 
 			detail, err := prov.Get(ctx, proj, args[0])
 			if err != nil {
@@ -289,7 +281,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 		},
 	}
 	viewCmd.Flags().StringVar(&viewProject, "project", "", "Registered project name (required)")
-	viewCmd.Flags().StringVar(&viewSource, "source", "github", "Issue source (github, default=github)")
+	viewCmd.Flags().StringVar(&viewSource, "source", "", "Issue source such as github or linear (default: inferred from the ID)")
 
 	cmd.AddCommand(lsCmd, viewCmd)
 	return cmd

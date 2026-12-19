@@ -1,7 +1,8 @@
 # Dispatch
 
 Dispatch runs coding agents (Claude Code, Codex, Antigravity and others) on
-GitHub issues, on this machine or on remote Rex hosts such as a build server.
+GitHub and Linear issues (and other trackers with a connector), on this machine
+or on remote Rex hosts such as a build server.
 Each run gets its own git worktree, a Rex terminal, a priority queue slot, and
 a lifecycle that ends when its work is delivered. Use the `dispatch` CLI for
 all of it. Never edit `~/.dispatch` files directly.
@@ -29,7 +30,14 @@ dispatch project ls          # registered repositories (the --project names)
 dispatch host ls             # hosts: alias, verdict (free/busy/saturated), active runs
 dispatch issue ls --project app
 dispatch issue view 42 --project app
+dispatch issue view ENG-12 --project app   # a Linear issue
+dispatch connector ls        # issue sources (github, linear, external) and whether they are ready
 ```
+
+Issue IDs pick their source: `42` is a GitHub issue and `ENG-12` is a Linear
+issue. Pass `--source NAME` when an ID could belong to more than one source. A
+project uses Linear once it has a team: `dispatch project set app --source
+linear=ENG` (ask the user first).
 
 Dispatch works on registered projects. If the repository is missing, register
 it with `dispatch project add /path/to/repo` (ask the user first). Remote hosts

@@ -36,6 +36,35 @@ func (g *GitHubProvider) Available() bool {
 	return err == nil
 }
 
+func (g *GitHubProvider) DisplayName() string {
+	return "GitHub"
+}
+
+func (g *GitHubProvider) MatchesID(id string) bool {
+	return githubIssueNumber(id) != ""
+}
+
+func (g *GitHubProvider) IssueClosed(context.Context, model.Project, string) (bool, error) {
+	return false, ErrUnsupported
+}
+
+func (g *GitHubProvider) ValidateScope(context.Context, string) (string, error) {
+	return "", fmt.Errorf("github issues follow the project's git remote: %w", ErrUnsupported)
+}
+
+func githubIssueNumber(id string) string {
+	clean := strings.TrimPrefix(strings.TrimSpace(id), "#")
+	n, err := strconv.Atoi(clean)
+	if err != nil || n <= 0 || strconv.Itoa(n) != clean {
+		return ""
+	}
+	return clean
+}
+
+func (g *GitHubProvider) Enabled(project model.Project) bool {
+	return strings.TrimSpace(project.Owner) != "" && strings.TrimSpace(project.Repo) != ""
+}
+
 func (g *GitHubProvider) StatusNote() string {
 	if g.Available() {
 		return "GitHub issues via gh-axi"
@@ -78,9 +107,9 @@ func (g *GitHubProvider) Get(ctx context.Context, project model.Project, id stri
 	if strings.TrimSpace(project.Owner) == "" || strings.TrimSpace(project.Repo) == "" {
 		return nil, fmt.Errorf("project %q is missing GitHub owner/repo metadata", project.Name)
 	}
-	cleanID := strings.TrimPrefix(strings.TrimSpace(id), "#")
+	cleanID := githubIssueNumber(id)
 	if cleanID == "" {
-		return nil, fmt.Errorf("issue id is required")
+		return nil, fmt.Errorf("%q is not a GitHub issue number", strings.TrimSpace(id))
 	}
 	args := []string{
 		"issue", "view", cleanID,

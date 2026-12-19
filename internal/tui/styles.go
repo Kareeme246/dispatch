@@ -286,6 +286,9 @@ func formatIssueBadge(source string, issueID string) string {
 	case "github", "":
 		prefix = "gh"
 	case "linear":
+		if id := strings.TrimSpace(issueID); id != "" {
+			return id
+		}
 		prefix = "lin"
 	}
 	id := strings.TrimPrefix(strings.TrimSpace(issueID), "#")

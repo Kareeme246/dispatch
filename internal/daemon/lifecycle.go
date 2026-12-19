@@ -53,7 +53,7 @@ func (d *Daemon) SweepDelivery(ctx context.Context) error {
 			continue
 		}
 		state, cerr := d.checkDelivery(ctx, candidate)
-		if cerr != nil {
+		if cerr != nil && state.PRNumber == 0 {
 			continue
 		}
 		d.pollMu.Lock()
@@ -248,11 +248,9 @@ func (d *Daemon) logWorktreeKept(run model.Run, host, reason string, err error) 
 
 func (d *Daemon) settleStoppedRun(ctx context.Context, run model.Run, reason string, crashed bool) model.Run {
 	state, err := d.checkDelivery(ctx, run)
-	if err == nil {
-		run = applyPR(run, state)
-		if state.Delivered() {
-			return d.wrapUpDelivered(ctx, run, state, "delivered: "+state.Summary(), "daemon")
-		}
+	run = applyPR(run, state)
+	if err == nil && state.Delivered() {
+		return d.wrapUpDelivered(ctx, run, state, "delivered: "+state.Summary(), "daemon")
 	}
 	now := time.Now().UTC()
 	evType := "parked"
