@@ -75,19 +75,38 @@ type HooksConfig struct {
 	Delivery        []HookConfig `yaml:"delivery,omitempty" json:"delivery,omitempty"`
 }
 
+const LinearAPIKeyEnv = "LINEAR_API_KEY"
+
 type LinearConfig struct {
-	Enabled bool   `yaml:"enabled" json:"enabled"`
-	APIKey  string `yaml:"api_key,omitempty" json:"api_key,omitempty"`
+	APIKey string `yaml:"api_key,omitempty" json:"-"`
+	APIURL string `yaml:"api_url,omitempty" json:"api_url,omitempty"`
+}
+
+type ConnectorConfig struct {
+	Command string            `yaml:"command" json:"command"`
+	Args    []string          `yaml:"args,omitempty" json:"args,omitempty"`
+	Env     map[string]string `yaml:"env,omitempty" json:"-"`
+	PassEnv []string          `yaml:"pass_env,omitempty" json:"pass_env,omitempty"`
+	Timeout string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+}
+
+func (c ConnectorConfig) TimeoutDuration() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(c.Timeout))
+	if err != nil || d <= 0 {
+		return 30 * time.Second
+	}
+	return d
 }
 
 type Config struct {
-	BaseDir             string                   `yaml:"-" json:"base_dir"`
-	OnboardingCompleted bool                     `yaml:"onboarding_completed,omitempty" json:"onboarding_completed,omitempty"`
-	Scheduler           SchedulerConfig          `yaml:"scheduler" json:"scheduler"`
-	Hosts               []HostConfig             `yaml:"hosts,omitempty" json:"hosts,omitempty"`
-	Harnesses           map[string]HarnessConfig `yaml:"harnesses,omitempty" json:"harnesses,omitempty"`
-	Hooks               HooksConfig              `yaml:"hooks" json:"hooks"`
-	Linear              LinearConfig             `yaml:"linear,omitempty" json:"linear,omitempty"`
+	BaseDir             string                     `yaml:"-" json:"base_dir"`
+	OnboardingCompleted bool                       `yaml:"onboarding_completed,omitempty" json:"onboarding_completed,omitempty"`
+	Scheduler           SchedulerConfig            `yaml:"scheduler" json:"scheduler"`
+	Hosts               []HostConfig               `yaml:"hosts,omitempty" json:"hosts,omitempty"`
+	Harnesses           map[string]HarnessConfig   `yaml:"harnesses,omitempty" json:"harnesses,omitempty"`
+	Hooks               HooksConfig                `yaml:"hooks" json:"hooks"`
+	Linear              LinearConfig               `yaml:"linear,omitempty" json:"linear,omitempty"`
+	Connectors          map[string]ConnectorConfig `yaml:"connectors,omitempty" json:"connectors,omitempty"`
 }
 
 func DefaultBaseDir() string {
@@ -243,7 +262,10 @@ func (c *Config) Save() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(c.ConfigPath(), data, 0o644)
+	if err := os.WriteFile(c.ConfigPath(), data, 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(c.ConfigPath(), 0o600)
 }
 
 func mergeConfig(dst, src *Config) {
@@ -314,12 +336,28 @@ func mergeConfig(dst, src *Config) {
 	if len(src.Hooks.Delivery) > 0 {
 		dst.Hooks.Delivery = mergeHooks(dst.Hooks.Delivery, src.Hooks.Delivery)
 	}
-	if src.Linear.Enabled {
-		dst.Linear.Enabled = true
-	}
 	if src.Linear.APIKey != "" {
 		dst.Linear.APIKey = src.Linear.APIKey
 	}
+	if src.Linear.APIURL != "" {
+		dst.Linear.APIURL = src.Linear.APIURL
+	}
+	if len(src.Connectors) > 0 {
+		dst.Connectors = make(map[string]ConnectorConfig, len(src.Connectors))
+		for name, c := range src.Connectors {
+			dst.Connectors[strings.ToLower(strings.TrimSpace(name))] = c
+		}
+	}
+}
+
+func (c *Config) LinearAPIKey() (key string, origin string) {
+	if env := strings.TrimSpace(os.Getenv(LinearAPIKeyEnv)); env != "" {
+		return env, LinearAPIKeyEnv
+	}
+	if fromFile := strings.TrimSpace(c.Linear.APIKey); fromFile != "" {
+		return fromFile, "linear.api_key"
+	}
+	return "", ""
 }
 
 func mergeHooks(defaults, overrides []HookConfig) []HookConfig {

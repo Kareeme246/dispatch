@@ -110,6 +110,9 @@ func (s *Store) readStateLocked() (*persistedState, error) {
 	if st.Projects == nil {
 		st.Projects = map[string]model.Project{}
 	}
+	for name, p := range st.Projects {
+		st.Projects[name] = p.Normalized()
+	}
 	if st.Runs == nil {
 		st.Runs = map[string]model.Run{}
 	}
@@ -171,6 +174,7 @@ func (s *Store) UpsertProject(p model.Project) (model.Project, error) {
 			p.CreatedAt = now
 		}
 		p.UpdatedAt = now
+		p = p.Normalized()
 		if p.HostPaths == nil {
 			p.HostPaths = map[string]string{}
 		}

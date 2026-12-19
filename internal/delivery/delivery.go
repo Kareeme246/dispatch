@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/execx"
+	"github.com/Kareeme246/dispatch/internal/issues"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
@@ -50,47 +51,86 @@ func (s State) Summary() string {
 	}
 }
 
+type IssueTracker interface {
+	IssueClosed(ctx context.Context, project model.Project, id string) (bool, error)
+}
+
 type Checker struct {
-	runner execx.Runner
-	binary string
+	runner   execx.Runner
+	binary   string
+	trackers map[string]IssueTracker
 }
 
 func NewChecker(runner execx.Runner) *Checker {
 	if runner == nil {
 		runner = execx.NewOSRunner()
 	}
-	return &Checker{runner: runner, binary: "gh"}
+	return &Checker{runner: runner, binary: "gh", trackers: make(map[string]IssueTracker)}
+}
+
+func (c *Checker) Track(source string, tracker IssueTracker) {
+	if tracker != nil {
+		c.trackers[normalizeSource(source)] = tracker
+	}
 }
 
 func (c *Checker) Check(ctx context.Context, project model.Project, run model.Run) (State, error) {
-	if !strings.EqualFold(strings.TrimSpace(run.Source), "github") && strings.TrimSpace(run.Source) != "" {
-		return State{}, ErrUnsupported
-	}
 	repo := repoArg(project)
-	if repo == "" {
+	issueClosed := c.issueClosedFunc(normalizeSource(run.Source), project, repo)
+	if repo == "" && issueClosed == nil {
 		return State{}, ErrUnsupported
 	}
 	var st State
-	if branch := strings.TrimSpace(run.Branch); branch != "" {
+	if branch := strings.TrimSpace(run.Branch); branch != "" && repo != "" {
 		pr, err := c.pullRequest(ctx, repo, branch)
 		if err != nil {
 			return State{}, err
 		}
 		st = pr
 	}
-	if st.PRState == PRMerged {
-		return st, nil
-	}
 	issueID := strings.TrimPrefix(strings.TrimSpace(run.IssueID), "#")
-	if !isIssueNumber(issueID) {
+	if st.PRState == PRMerged || issueClosed == nil || issueID == "" {
 		return st, nil
 	}
-	closed, err := c.issueClosed(ctx, repo, issueID)
+	closed, err := issueClosed(ctx, issueID)
 	if err != nil {
 		return State{}, err
 	}
 	st.IssueClosed = closed
 	return st, nil
+}
+
+func (c *Checker) issueClosedFunc(source string, project model.Project, repo string) func(context.Context, string) (bool, error) {
+	if source == model.SourceGitHub {
+		if repo == "" {
+			return nil
+		}
+		return func(ctx context.Context, id string) (bool, error) {
+			if !isIssueNumber(id) {
+				return false, nil
+			}
+			return c.issueClosed(ctx, repo, id)
+		}
+	}
+	tracker, ok := c.trackers[source]
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context, id string) (bool, error) {
+		closed, err := tracker.IssueClosed(ctx, project, id)
+		if errors.Is(err, issues.ErrUnsupported) {
+			return false, nil
+		}
+		return closed, err
+	}
+}
+
+func normalizeSource(source string) string {
+	source = strings.ToLower(strings.TrimSpace(source))
+	if source == "" {
+		return model.SourceGitHub
+	}
+	return source
 }
 
 type prRecord struct {

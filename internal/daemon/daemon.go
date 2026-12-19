@@ -93,7 +93,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		resources:        resClient,
 		rex:              rexClient,
 		worktree:         wtMgr,
-		delivery:         delivery.NewChecker(runner),
+		delivery:         newDeliveryChecker(runner, issueReg),
 		harnesses:        harnessReg,
 		issues:           issueReg,
 		hosts:            hostsMgr,
@@ -435,9 +435,9 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		return model.Run{}, fmt.Errorf("issue_id is required")
 	}
 
-	req.Source = strings.ToLower(strings.TrimSpace(req.Source))
-	if req.Source == "" {
-		req.Source = "github"
+	prov, err := d.issueSource(project, &req)
+	if err != nil {
+		return model.Run{}, err
 	}
 
 	if req.Task == "" {
@@ -516,14 +516,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		return existing, nil
 	}
 
-	var detail *model.IssueDetail
-	if d.issues != nil {
-		if prov, exists := d.issues.Get(req.Source); exists && prov.Available() {
-			if fetched, ferr := prov.Get(ctx, project, req.IssueID); ferr == nil && fetched != nil {
-				detail = fetched
-			}
-		}
-	}
+	detail := d.fetchIssue(ctx, prov, project, req.IssueID)
 	req.IssueTitle = strings.TrimSpace(req.IssueTitle)
 	if req.IssueTitle == "" && detail != nil {
 		req.IssueTitle = strings.TrimSpace(detail.Title)

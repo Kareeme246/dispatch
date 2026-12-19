@@ -30,11 +30,12 @@ func (a *app) newProjectCmd() *cobra.Command {
 		addName       string
 		addHosts      []string
 		addLinearTeam string
+		addSources    []string
 	)
 	addCmd := &cobra.Command{
 		Use:     "add <path>",
 		Short:   "Register a git repository as a project",
-		Example: "dispatch project add /path/to/repo\ndispatch project add . --name app --host gpu1:/srv/app",
+		Example: "dispatch project add /path/to/repo\ndispatch project add . --name app --host gpu1:/srv/app --source linear=ENG",
 		Args: exactArgs(1, "missing required argument <path>",
 			"Run 'dispatch project add /path/to/repo' to register a repository",
 			"Run 'dispatch project ls' to view existing projects",
@@ -80,14 +81,20 @@ func (a *app) newProjectCmd() *cobra.Command {
 			}
 
 			proj := model.Project{
-				Name:       name,
-				LocalPath:  info.RootPath,
-				RemoteURL:  info.RemoteURL,
-				GitHost:    info.Host,
-				Owner:      info.Owner,
-				Repo:       info.Repo,
-				HostPaths:  hostPaths,
-				LinearTeam: strings.TrimSpace(addLinearTeam),
+				Name:      name,
+				LocalPath: info.RootPath,
+				RemoteURL: info.RemoteURL,
+				GitHost:   info.Host,
+				Owner:     info.Owner,
+				Repo:      info.Repo,
+				HostPaths: hostPaths,
+			}
+			if team := strings.TrimSpace(addLinearTeam); team != "" {
+				addSources = append(addSources, model.SourceLinear+"="+team)
+			}
+			proj, notes, err := a.applySourceFlags(ctx, proj, addSources, nil)
+			if err != nil {
+				return err
 			}
 			saved, err := a.store.UpsertProject(proj)
 			if err != nil {
@@ -96,16 +103,18 @@ func (a *app) newProjectCmd() *cobra.Command {
 				)
 			}
 
-			doc := projectDetailDoc(saved,
+			doc := projectDetailDoc(saved, append(notes,
 				fmt.Sprintf("Run 'dispatch issue ls --project %s' to browse issues", saved.Name),
 				fmt.Sprintf("Run 'dispatch run start --project %s --issue <id> --harness claude' to start a run", saved.Name),
-			)
+			)...)
 			return a.writeOutput(saved, doc)
 		},
 	}
 	addCmd.Flags().StringVar(&addName, "name", "", "Override project name")
 	addCmd.Flags().StringArrayVar(&addHosts, "host", nil, "Remote host repo mapping in alias:path format (repeatable)")
+	addCmd.Flags().StringArrayVar(&addSources, "source", nil, "Issue source to enable as name=scope, such as linear=ENG (repeatable)")
 	addCmd.Flags().StringVar(&addLinearTeam, "linear-team", "", "Linear team key for issue tracking")
+	_ = addCmd.Flags().MarkDeprecated("linear-team", "use --source linear=TEAM")
 
 	var lsFields string
 	lsCmd := &cobra.Command{
@@ -127,7 +136,7 @@ func (a *app) newProjectCmd() *cobra.Command {
 				return a.writeJSON(projects)
 			}
 
-			allCols := []string{"name", "repo", "path", "git_host", "linear_team", "hosts"}
+			allCols := []string{"name", "repo", "path", "git_host", "sources", "hosts"}
 			allRows := make([][]string, 0, len(projects))
 			for _, p := range projects {
 				allRows = append(allRows, []string{
@@ -135,7 +144,7 @@ func (a *app) newProjectCmd() *cobra.Command {
 					p.RepoSlug(),
 					axi.CollapseHome(p.LocalPath),
 					p.GitHost,
-					p.LinearTeam,
+					p.SourceSummary(),
 					formatHostPathsSummary(p.HostPaths),
 				})
 			}
@@ -158,7 +167,7 @@ func (a *app) newProjectCmd() *cobra.Command {
 			return a.writeDoc(doc)
 		},
 	}
-	lsCmd.Flags().StringVar(&lsFields, "fields", "", "Comma-separated columns (name,repo,path,git_host,linear_team,hosts)")
+	lsCmd.Flags().StringVar(&lsFields, "fields", "", "Comma-separated columns (name,repo,path,git_host,sources,hosts)")
 
 	inspectCmd := &cobra.Command{
 		Use:     "inspect <name>",
@@ -224,7 +233,7 @@ func (a *app) newProjectCmd() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(addCmd, lsCmd, inspectCmd, removeCmd)
+	cmd.AddCommand(addCmd, lsCmd, inspectCmd, a.newProjectSetCmd(), removeCmd)
 	return cmd
 }
 
@@ -236,8 +245,8 @@ func projectDetailDoc(p model.Project, hints ...string) *axi.Doc {
 		{"remote_url", p.RemoteURL},
 		{"git_host", p.GitHost},
 	}
-	if p.LinearTeam != "" {
-		fields = append(fields, [2]any{"linear_team", p.LinearTeam})
+	if summary := p.SourceSummary(); summary != "" {
+		fields = append(fields, [2]any{"sources", summary})
 	}
 	if !p.CreatedAt.IsZero() {
 		fields = append(fields, [2]any{"created_at", shortTime(p.CreatedAt)})

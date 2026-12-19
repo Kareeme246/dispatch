@@ -43,16 +43,16 @@ func TestRegistryOrderAndLookup(t *testing.T) {
 	reg := NewDefaultRegistry(runner, config.DefaultConfig(""))
 
 	all := reg.All()
-	if len(all) != 1 || all[0].Name() != "github" {
-		t.Fatalf("expected only the implemented github provider, got %v", reg.Names())
+	if len(all) != 2 || all[0].Name() != "github" || all[1].Name() != "linear" {
+		t.Fatalf("expected the built-in github and linear connectors in order, got %v", reg.Names())
 	}
 
 	gh, ok := reg.Get("github")
 	if !ok || gh.Name() != "github" || !gh.Available() {
 		t.Fatalf("expected available github provider, got ok=%v", ok)
 	}
-	if _, ok := reg.Get("linear"); ok {
-		t.Fatalf("expected unimplemented linear source to be unregistered")
+	if lin, ok := reg.Get("linear"); !ok || lin.DisplayName() != "Linear" {
+		t.Fatalf("expected the linear connector to be registered, got ok=%v", ok)
 	}
 	if _, ok := reg.Get("jira"); ok {
 		t.Fatalf("expected unknown provider lookup to return false")

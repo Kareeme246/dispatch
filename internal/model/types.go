@@ -1,6 +1,11 @@
 package model
 
-import "time"
+import (
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
 
 type TaskType string
 
@@ -133,16 +138,73 @@ func ValidRunStatus(s RunStatus) bool {
 var AllRunStatuses = []RunStatus{RunQueued, RunProvisioning, RunWorking, RunBlocked, RunIdle, RunParked, RunFinished, RunFailed, RunCancelled}
 
 type Project struct {
-	Name       string            `json:"name"`
-	LocalPath  string            `json:"local_path"`
-	RemoteURL  string            `json:"remote_url"`
-	GitHost    string            `json:"git_host"`
-	Owner      string            `json:"owner"`
-	Repo       string            `json:"repo"`
-	HostPaths  map[string]string `json:"host_paths,omitempty"`
-	LinearTeam string            `json:"linear_team,omitempty"`
-	CreatedAt  time.Time         `json:"created_at"`
-	UpdatedAt  time.Time         `json:"updated_at"`
+	Name             string            `json:"name"`
+	LocalPath        string            `json:"local_path"`
+	RemoteURL        string            `json:"remote_url"`
+	GitHost          string            `json:"git_host"`
+	Owner            string            `json:"owner"`
+	Repo             string            `json:"repo"`
+	HostPaths        map[string]string `json:"host_paths,omitempty"`
+	Sources          map[string]string `json:"sources,omitempty"`
+	LegacyLinearTeam string            `json:"linear_team,omitempty"`
+	CreatedAt        time.Time         `json:"created_at"`
+	UpdatedAt        time.Time         `json:"updated_at"`
+}
+
+func (p Project) Normalized() Project {
+	if team := strings.TrimSpace(p.LegacyLinearTeam); team != "" {
+		if _, set := p.Sources[SourceLinear]; !set {
+			p = p.WithSource(SourceLinear, team)
+		}
+	}
+	p.LegacyLinearTeam = ""
+	return p
+}
+
+func (p Project) SourceScope(source string) (string, bool) {
+	scope, ok := p.Sources[strings.ToLower(strings.TrimSpace(source))]
+	return strings.TrimSpace(scope), ok
+}
+
+func (p Project) WithSource(source, scope string) Project {
+	sources := make(map[string]string, len(p.Sources)+1)
+	for k, v := range p.Sources {
+		sources[k] = v
+	}
+	sources[strings.ToLower(strings.TrimSpace(source))] = strings.TrimSpace(scope)
+	p.Sources = sources
+	return p
+}
+
+func (p Project) WithoutSource(source string) Project {
+	sources := make(map[string]string, len(p.Sources))
+	for k, v := range p.Sources {
+		if k != strings.ToLower(strings.TrimSpace(source)) {
+			sources[k] = v
+		}
+	}
+	if len(sources) == 0 {
+		sources = nil
+	}
+	p.Sources = sources
+	return p
+}
+
+func (p Project) SourceSummary() string {
+	names := make([]string, 0, len(p.Sources))
+	for name := range p.Sources {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		if scope := strings.TrimSpace(p.Sources[name]); scope != "" {
+			parts = append(parts, name+"="+scope)
+		} else {
+			parts = append(parts, name)
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 func (p Project) RepoSlug() string {
@@ -150,6 +212,26 @@ func (p Project) RepoSlug() string {
 		return p.Owner + "/" + p.Repo
 	}
 	return p.Name
+}
+
+const (
+	SourceGitHub = "github"
+	SourceLinear = "linear"
+)
+
+var issueIDPattern = regexp.MustCompile(`^#?[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+func ValidIssueID(id string) bool {
+	return issueIDPattern.MatchString(strings.TrimSpace(id))
+}
+
+func IssueRef(source, id string) string {
+	id = strings.TrimSpace(id)
+	src := strings.ToLower(strings.TrimSpace(source))
+	if id == "" || (src != "" && src != SourceGitHub) {
+		return id
+	}
+	return "#" + strings.TrimPrefix(id, "#")
 }
 
 type Issue struct {

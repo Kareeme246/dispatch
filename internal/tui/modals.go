@@ -2069,7 +2069,7 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 		}
 	}
 
-	idStr := "#" + strings.TrimPrefix(strings.TrimSpace(issue.ID), "#")
+	idStr := model.IssueRef(m.source, issue.ID)
 	srcName := providerDisplayName(m.source)
 	headerTitle := fmt.Sprintf("%s · %s", idStr, srcName)
 	if m.project != "" {
@@ -2231,8 +2231,8 @@ func (m *projectInfoView) render(st styles, km keyMap, innerWidth int, height in
 	addField("Repo Slug", m.project.RepoSlug())
 	addField("Git Host", m.project.GitHost)
 	addField("Remote URL", m.project.RemoteURL)
-	if strings.TrimSpace(m.project.LinearTeam) != "" {
-		addField("Linear Team", m.project.LinearTeam)
+	if sources := projectSourcesLabel(m.project); sources != "" {
+		addField("Sources", sources)
 	}
 	addField("Runs", fmt.Sprintf("%d active · %d queued · %d total", m.activeRuns, m.queuedRuns, m.totalRuns))
 

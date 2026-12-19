@@ -221,7 +221,7 @@ func TestProjectCRUDAndFormats(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("project ls failed (%d): %s", code, out)
 	}
-	if !strings.Contains(out, "projects[1]{name,repo,path,git_host,linear_team,hosts}:") || !strings.Contains(out, "demo-app,acme/demo-app,") {
+	if !strings.Contains(out, "projects[1]{name,repo,path,git_host,sources,hosts}:") || !strings.Contains(out, "demo-app,acme/demo-app,") {
 		t.Errorf("unexpected project ls output:\n%s", out)
 	}
 
@@ -241,7 +241,7 @@ func TestProjectCRUDAndFormats(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &listed); err != nil {
 		t.Fatalf("invalid json from project ls: %v\nout=%s", err, out)
 	}
-	if len(listed) != 1 || listed[0].Name != "demo-app" || listed[0].LinearTeam != "ENG" {
+	if len(listed) != 1 || listed[0].Name != "demo-app" || listed[0].Sources["linear"] != "ENG" {
 		t.Fatalf("unexpected json projects: %+v", listed)
 	}
 

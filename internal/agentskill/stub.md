@@ -1,6 +1,6 @@
 ---
 name: dispatch
-description: Use the dispatch CLI to run coding agents on GitHub issues on this machine or on remote Rex hosts (for example "run this on pro16"), follow their progress, and resume, clean up or review past runs. Use when the user asks to hand an issue to an agent, run work on another machine or in parallel, or check on dispatched agents.
+description: Use the dispatch CLI to run coding agents on GitHub or Linear issues on this machine or on remote Rex hosts (for example "run this on pro16"), follow their progress, and resume, clean up or review past runs. Use when the user asks to hand an issue to an agent, run work on another machine or in parallel, or check on dispatched agents.
 metadata:
   dispatch-stub: "1"
 ---

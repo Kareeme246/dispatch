@@ -18,9 +18,24 @@ go install github.com/Kareeme246/dispatch/cmd/dispatch@latest
 
 ```sh
 dispatch                       # Open the TUI
-dispatch doctor --all          # Check the orchestrator and remote workers are ready
+dispatch doctor --all          # Check the orchestrator, remote workers and issue sources are ready
 dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor
 ```
+
+## Issue Sources
+
+Dispatch reads issues from GitHub and Linear, and from any tracker you connect through an external connector.
+
+```sh
+export LINEAR_API_KEY=lin_api_...                 # or linear.api_key in ~/.dispatch/config.yaml
+dispatch project set my-repo --source linear=ENG  # use Linear team ENG for this project
+dispatch issue ls --project my-repo               # GitHub and Linear issues together
+dispatch run start --project my-repo --issue ENG-42
+```
+
+GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. Dispatch infers the source from the issue ID (`42` or `ENG-42`); pass `--source` to choose. `dispatch connector ls` shows which sources are ready.
+
+To add another tracker, write a small executable that speaks the [connector protocol](docs/connectors.md) and register it with `dispatch connector add`. Connectors run without a shell, with a minimal environment, a timeout and capped output, and everything they return is validated and stripped of terminal escape sequences. The [security model](docs/connectors.md#security-model) has the details.
 
 ## How Dispatch Gives Your Agents Context
 

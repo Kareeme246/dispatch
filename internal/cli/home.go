@@ -280,16 +280,17 @@ type doctorToolStatus struct {
 }
 
 type doctorReport struct {
-	OK        bool                  `json:"ok"`
-	Host      string                `json:"host"`
-	Role      string                `json:"role"`
-	SSH       string                `json:"ssh,omitempty"`
-	Reachable bool                  `json:"reachable"`
-	Error     string                `json:"error,omitempty"`
-	Tools     []doctorToolStatus    `json:"tools"`
-	Harnesses []harness.HarnessInfo `json:"harnesses"`
-	Daemon    *model.DaemonStatus   `json:"daemon,omitempty"`
-	Hints     []string              `json:"hints"`
+	OK         bool                  `json:"ok"`
+	Host       string                `json:"host"`
+	Role       string                `json:"role"`
+	SSH        string                `json:"ssh,omitempty"`
+	Reachable  bool                  `json:"reachable"`
+	Error      string                `json:"error,omitempty"`
+	Tools      []doctorToolStatus    `json:"tools"`
+	Harnesses  []harness.HarnessInfo `json:"harnesses"`
+	Connectors []connectorStatus     `json:"connectors,omitempty"`
+	Daemon     *model.DaemonStatus   `json:"daemon,omitempty"`
+	Hints      []string              `json:"hints"`
 }
 
 type doctorAllReport struct {
@@ -440,15 +441,24 @@ func (a *app) inspectLocalOrchestrator(ctx context.Context) doctorReport {
 		)
 	}
 
+	connectors := a.connectorStatuses(ctx)
+	for _, c := range connectors {
+		if c.Status == "error" || (c.Kind == "external" && c.Status == "unavailable") {
+			hints = append(hints, fmt.Sprintf("Connector %s: %s", c.Name, c.Note))
+		}
+	}
+	hints = append(hints, a.issues.Problems()...)
+
 	return doctorReport{
-		OK:        allRequiredOK,
-		Host:      "local",
-		Role:      "orchestrator",
-		Reachable: true,
-		Tools:     tools,
-		Harnesses: detectedHarnesses,
-		Daemon:    &daemonStatus,
-		Hints:     hints,
+		OK:         allRequiredOK,
+		Host:       "local",
+		Role:       "orchestrator",
+		Reachable:  true,
+		Tools:      tools,
+		Harnesses:  detectedHarnesses,
+		Connectors: connectors,
+		Daemon:     &daemonStatus,
+		Hints:      hints,
 	}
 }
 
@@ -820,6 +830,13 @@ func (a *app) writeDoctorReport(report doctorReport) error {
 		})
 	}
 	doc.Table("harnesses", []string{"name", "binary", "installed", "default_model"}, harnessRows)
+	if len(report.Connectors) > 0 {
+		connectorRows := make([][]string, 0, len(report.Connectors))
+		for _, c := range report.Connectors {
+			connectorRows = append(connectorRows, []string{c.Name, c.Kind, c.Status, c.Note})
+		}
+		doc.Table("connectors", []string{"name", "kind", "status", "note"}, connectorRows)
+	}
 	doc.Help(report.Hints...)
 
 	return a.writeDoc(doc)
