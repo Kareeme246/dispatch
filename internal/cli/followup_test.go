@@ -51,6 +51,11 @@ func TestUnreadySourcesAreReportedNotSkippedSilently(t *testing.T) {
 		t.Fatalf("expected a hint that Linear was skipped (%d):\n%s", code, out)
 	}
 
+	code, out, _ = runCLI(t, baseDir, runner, nil, "issue", "ls", "--project", "demo-app", "--source", "github")
+	if code != 0 || strings.Contains(out, "Linear skipped") {
+		t.Fatalf("expected explicit --source github to omit skipped Linear hint (%d):\n%s", code, out)
+	}
+
 	code, out, _ = runCLI(t, baseDir, runner, nil, "doctor", "--json")
 	var report struct {
 		Connectors []connectorStatus `json:"connectors"`

@@ -78,6 +78,13 @@ func (m *Model) sourceDisplayName(source string) string {
 	return providerDisplayName(source)
 }
 
+func issueDetailSourceName(source, sourceName string) string {
+	if s := strings.TrimSpace(sourceName); s != "" {
+		return s
+	}
+	return providerDisplayName(source)
+}
+
 func (m *Model) noIssueSourcesNote() string {
 	proj, hasProj := m.selectedProject()
 	notes := make([]string, 0, len(m.issueProviders))

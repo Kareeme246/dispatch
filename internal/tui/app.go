@@ -1081,7 +1081,7 @@ func (m *Model) openSelectedIssueDetail() tea.Cmd {
 	shouldFetch := cached == nil && hasProj && prov != nil && prov.Available()
 	m.closeFocusView()
 	m.activePane = paneMain
-	m.issueDetail = newIssueDetailView(proj.Name, issue.Source, key, issue, cached, shouldFetch)
+	m.issueDetail = newIssueDetailView(proj.Name, issue.Source, m.sourceDisplayName(issue.Source), key, issue, cached, shouldFetch)
 	if !shouldFetch {
 		return nil
 	}

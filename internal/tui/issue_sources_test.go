@@ -137,3 +137,43 @@ func TestIssueSourceNotesExplainHowToSetUpAProject(t *testing.T) {
 		t.Fatalf("expected the provider display name, got %q", got)
 	}
 }
+
+type namedIssueProvider struct {
+	*scopedIssueProvider
+	displayName string
+}
+
+func (p *namedIssueProvider) DisplayName() string { return p.displayName }
+
+func TestIssueDetailHeaderUsesProviderDisplayName(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	jira := &namedIssueProvider{
+		scopedIssueProvider: &scopedIssueProvider{fakeIssueProvider: &fakeIssueProvider{
+			name:      "jira",
+			available: true,
+			note:      "Jira Cloud",
+			items:     []model.Issue{{Source: "jira", ID: "PROJ-12", Title: "External tracker issue", State: "Open"}},
+			details: map[string]*model.IssueDetail{
+				"PROJ-12": {
+					Issue: model.Issue{Source: "jira", ID: "PROJ-12", Title: "External tracker issue", State: "Open"},
+					Body:  "Details from Jira Cloud",
+				},
+			},
+		}},
+		displayName: "Jira Cloud",
+	}
+	m.issueProviders = []issues.Provider{jira}
+	setSelectedProjectSource(m, "jira", "PROJ")
+	m.activePane = paneMain
+	m.mainTab = tabAgents
+	pumpCmd(m, sendKey(m, "e"))
+	pumpCmd(m, sendKey(m, "enter"))
+
+	if m.issueDetail == nil {
+		t.Fatal("expected Enter on issue to open issueDetailView")
+	}
+	view := viewText(m)
+	if !strings.Contains(view, "PROJ-12 · Jira Cloud") {
+		t.Fatalf("expected provider display name in detail header:\n%s", view)
+	}
+}

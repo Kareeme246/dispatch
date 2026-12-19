@@ -160,7 +160,11 @@ func (a *app) newIssueCmd() *cobra.Command {
 				)
 			}
 
-			hints := append(a.skippedSources(proj), failures...)
+			var hints []string
+			if source == "" || source == "all" {
+				hints = append(hints, a.skippedSources(proj)...)
+			}
+			hints = append(hints, failures...)
 			if len(allIssues) > 0 {
 				first := allIssues[0]
 				hints = append(hints,

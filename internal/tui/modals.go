@@ -2018,24 +2018,23 @@ func (m *runDetailView) renderEvents(st styles, innerWidth int) []string {
 }
 
 type issueDetailView struct {
-	project  string
-	source   string
-	cacheKey string
-	issue    model.Issue
-	detail   *model.IssueDetail
-	loading  bool
-	errText  string
-	scroll   int
+	project, source, sourceName, cacheKey string
+	issue                                 model.Issue
+	detail                                *model.IssueDetail
+	loading                               bool
+	errText                               string
+	scroll                                int
 }
 
-func newIssueDetailView(project, source, cacheKey string, issue model.Issue, detail *model.IssueDetail, loading bool) *issueDetailView {
+func newIssueDetailView(project, source, sourceName, cacheKey string, issue model.Issue, detail *model.IssueDetail, loading bool) *issueDetailView {
 	return &issueDetailView{
-		project:  project,
-		source:   source,
-		cacheKey: cacheKey,
-		issue:    issue,
-		detail:   detail,
-		loading:  loading,
+		project:    project,
+		source:     source,
+		sourceName: sourceName,
+		cacheKey:   cacheKey,
+		issue:      issue,
+		detail:     detail,
+		loading:    loading,
 	}
 }
 
@@ -2070,7 +2069,7 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 	}
 
 	idStr := model.IssueRef(m.source, issue.ID)
-	srcName := providerDisplayName(m.source)
+	srcName := issueDetailSourceName(m.source, m.sourceName)
 	headerTitle := fmt.Sprintf("%s · %s", idStr, srcName)
 	if m.project != "" {
 		headerTitle += " · " + m.project
