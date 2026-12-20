@@ -38,20 +38,21 @@ func (a *app) applySourceFlags(ctx context.Context, proj model.Project, set []st
 				"Run 'dispatch connector add <name> --command <path>' to add a connector",
 			)
 		}
-		if name == model.SourceGitHub {
-			return proj, nil, usageError("github issues follow the project's git remote and need no --source",
-				fmt.Sprintf("Run 'dispatch project inspect %s' to check the repository", proj.Name),
+		if name == model.SourceGitHub && scope == "" {
+			return proj, nil, usageError("github needs a repository slug (owner/repo) or off",
+				fmt.Sprintf("Run 'dispatch project set %s --source github=owner/repo'", proj.Name),
+				fmt.Sprintf("Run 'dispatch project set %s --source github=off' to disable GitHub issues", proj.Name),
 			)
 		}
 		if name == model.SourceLinear && scope == "" {
-			return proj, nil, usageError("linear needs a team key, such as --source linear=ENG",
-				fmt.Sprintf("Run 'dispatch project set %s --source linear=<TEAM>'", proj.Name),
+			return proj, nil, usageError("linear needs a team key or project name, such as --source linear=ENG or --source linear=ENG/Project",
+				fmt.Sprintf("Run 'dispatch project set %s --source linear=<TEAM>' or '--source linear=<TEAM>/<Project>'", proj.Name),
 			)
 		}
 		if !issues.ValidScope(scope) {
 			return proj, nil, usageError(fmt.Sprintf("invalid scope for %s: use up to 128 printable characters", name))
 		}
-		if prov.Available() {
+		if name == model.SourceGitHub || prov.Available() {
 			canonical, err := prov.ValidateScope(ctx, scope)
 			if err != nil {
 				return proj, nil, runtimeError(fmt.Errorf("check %s scope %q: %w", name, scope, err),

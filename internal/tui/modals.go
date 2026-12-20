@@ -2134,7 +2134,7 @@ func (m *projectInfoView) render(st styles, km keyMap, innerWidth int, height in
 		}
 	}
 
-	return layoutDetailPane(st, km, innerWidth, height, headerLines, body, &m.scroll, nil)
+	return layoutDetailPane(st, km, innerWidth, height, headerLines, body, &m.scroll, []string{km.hint(ctxDetail, actProjectSources, "sources")})
 }
 
 func layoutDetailPane(st styles, km keyMap, width int, height int, header []string, body []string, scroll *int, hints []string) []string {

@@ -20,6 +20,47 @@ var (
 	connectorName    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}[a-z0-9]$`)
 )
 
+type ScopeOption struct {
+	Scope string
+	Label string
+	Kind  string
+}
+
+type ScopeLister interface {
+	ListScopes(ctx context.Context) ([]ScopeOption, error)
+}
+
+func ListProviderScopes(ctx context.Context, p Provider) ([]ScopeOption, error) {
+	if p == nil {
+		return nil, ErrUnsupported
+	}
+	lister, ok := Unwrap(p).(ScopeLister)
+	if !ok {
+		return nil, ErrUnsupported
+	}
+	raw, err := lister.ListScopes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ScopeOption, 0, len(raw))
+	for _, opt := range raw {
+		scope := strings.TrimSpace(opt.Scope)
+		if !ValidScope(scope) {
+			continue
+		}
+		label := SanitizeLine(opt.Label)
+		if label == "" {
+			label = scope
+		}
+		out = append(out, ScopeOption{
+			Scope: scope,
+			Label: label,
+			Kind:  SanitizeLine(opt.Kind),
+		})
+	}
+	return out, nil
+}
+
 type Provider interface {
 	Name() string
 	DisplayName() string
@@ -181,6 +222,9 @@ func scopePrefixMatch(project model.Project, candidates []Provider, id string) P
 	var found Provider
 	for _, p := range candidates {
 		scope, _ := project.SourceScope(p.Name())
+		if prefix, _, ok := strings.Cut(scope, "/"); ok {
+			scope = strings.TrimSpace(prefix)
+		}
 		if scope == "" || !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(id)), strings.ToUpper(scope)+"-") {
 			continue
 		}

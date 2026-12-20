@@ -48,8 +48,45 @@ func (g *GitHubProvider) IssueClosed(context.Context, model.Project, string) (bo
 	return false, ErrUnsupported
 }
 
-func (g *GitHubProvider) ValidateScope(context.Context, string) (string, error) {
-	return "", fmt.Errorf("github issues follow the project's git remote: %w", ErrUnsupported)
+func parseGitHubScope(scope string) (owner, repo string, disabled bool, ok bool) {
+	s := strings.TrimSpace(scope)
+	if strings.EqualFold(s, "off") || strings.EqualFold(s, "none") {
+		return "", "", true, true
+	}
+	o, r, hasSlash := strings.Cut(s, "/")
+	o = strings.TrimSpace(o)
+	r = strings.TrimSpace(r)
+	if !hasSlash || o == "" || r == "" || strings.ContainsAny(o, "/ \t\r\n") || strings.ContainsAny(r, "/ \t\r\n") {
+		return "", "", false, false
+	}
+	return o, r, false, true
+}
+
+func githubTargetRepo(project model.Project) (owner, repo string, ok bool) {
+	if scope, set := project.SourceScope(model.SourceGitHub); set && scope != "" {
+		o, r, disabled, valid := parseGitHubScope(scope)
+		if disabled || !valid {
+			return "", "", false
+		}
+		return o, r, true
+	}
+	o := strings.TrimSpace(project.Owner)
+	r := strings.TrimSpace(project.Repo)
+	if o == "" || r == "" {
+		return "", "", false
+	}
+	return o, r, true
+}
+
+func (g *GitHubProvider) ValidateScope(_ context.Context, scope string) (string, error) {
+	o, r, disabled, ok := parseGitHubScope(scope)
+	if !ok {
+		return "", fmt.Errorf("invalid GitHub scope %q (expected owner/repo or off)", strings.TrimSpace(scope))
+	}
+	if disabled {
+		return "off", nil
+	}
+	return o + "/" + r, nil
 }
 
 func githubIssueNumber(id string) string {
@@ -62,7 +99,8 @@ func githubIssueNumber(id string) string {
 }
 
 func (g *GitHubProvider) Enabled(project model.Project) bool {
-	return strings.TrimSpace(project.Owner) != "" && strings.TrimSpace(project.Repo) != ""
+	_, _, ok := githubTargetRepo(project)
+	return ok
 }
 
 func (g *GitHubProvider) StatusNote() string {
@@ -73,7 +111,8 @@ func (g *GitHubProvider) StatusNote() string {
 }
 
 func (g *GitHubProvider) List(ctx context.Context, project model.Project, state string, limit int) ([]model.Issue, error) {
-	if strings.TrimSpace(project.Owner) == "" || strings.TrimSpace(project.Repo) == "" {
+	owner, repo, ok := githubTargetRepo(project)
+	if !ok {
 		return nil, fmt.Errorf("project %q is missing GitHub owner/repo metadata", project.Name)
 	}
 	state = strings.TrimSpace(state)
@@ -85,7 +124,7 @@ func (g *GitHubProvider) List(ctx context.Context, project model.Project, state 
 	}
 	args := []string{
 		"issue", "list",
-		"-R", project.Owner + "/" + project.Repo,
+		"-R", owner + "/" + repo,
 		"--state", state,
 		"--limit", strconv.Itoa(limit),
 	}
@@ -104,7 +143,8 @@ func (g *GitHubProvider) List(ctx context.Context, project model.Project, state 
 }
 
 func (g *GitHubProvider) Get(ctx context.Context, project model.Project, id string) (*model.IssueDetail, error) {
-	if strings.TrimSpace(project.Owner) == "" || strings.TrimSpace(project.Repo) == "" {
+	owner, repo, ok := githubTargetRepo(project)
+	if !ok {
 		return nil, fmt.Errorf("project %q is missing GitHub owner/repo metadata", project.Name)
 	}
 	cleanID := githubIssueNumber(id)
@@ -113,7 +153,7 @@ func (g *GitHubProvider) Get(ctx context.Context, project model.Project, id stri
 	}
 	args := []string{
 		"issue", "view", cleanID,
-		"-R", project.Owner + "/" + project.Repo,
+		"-R", owner + "/" + repo,
 		"--comments", "--full",
 	}
 	if project.GitHost != "" && !strings.EqualFold(project.GitHost, "github.com") {
@@ -371,7 +411,11 @@ func issueURL(project model.Project, id string) string {
 	if host == "" {
 		host = "github.com"
 	}
-	return fmt.Sprintf("https://%s/%s/%s/issues/%s", host, project.Owner, project.Repo, id)
+	owner, repo, ok := githubTargetRepo(project)
+	if !ok {
+		owner, repo = project.Owner, project.Repo
+	}
+	return fmt.Sprintf("https://%s/%s/%s/issues/%s", host, owner, repo, id)
 }
 
 func splitLines(s string) []string {

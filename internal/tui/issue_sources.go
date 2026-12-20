@@ -99,7 +99,7 @@ func (m *Model) noIssueSourcesNote() string {
 		}
 	}
 	if hasProj && !configured {
-		return "No issue source for " + proj.Name + ". Add a GitHub remote, or run: dispatch project set " + proj.Name + " --source linear=TEAM"
+		return "No issue source for " + proj.Name + ". Press S to configure sources, or run: dispatch project set " + proj.Name + " --source linear=TEAM"
 	}
 	if len(notes) == 0 {
 		return "No issue sources are available."
@@ -146,7 +146,7 @@ func (m *Model) alignedIssueBadge(issue model.Issue) string {
 
 func projectSourcesLabel(p model.Project) string {
 	parts := make([]string, 0, 2)
-	if p.Owner != "" && p.Repo != "" {
+	if _, hasExplicitGH := p.SourceScope(model.SourceGitHub); !hasExplicitGH && p.Owner != "" && p.Repo != "" {
 		parts = append(parts, model.SourceGitHub)
 	}
 	if summary := p.SourceSummary(); summary != "" {

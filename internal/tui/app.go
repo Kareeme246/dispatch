@@ -168,6 +168,7 @@ type Model struct {
 	addProjModal    *addProjectModal
 	addHostModal    *registerHostModal
 	settingsModal   *harnessSettingsModal
+	sourcesModal    *projectSourcesModal
 	showHelp        bool
 
 	runDetail   *runDetailView
@@ -701,68 +702,18 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 			return m, m.openDispatchWizardForIssue(issue)
 		}
 	case m.projectInfo != nil:
-		if action == actBack {
+		switch action {
+		case actBack:
 			m.projectInfo = nil
+		case actProjectSources:
+			return m, m.openProjectSources()
 		}
-	}
-	return m, nil
-}
-
-func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if m.wizard != nil {
-		done, cancelled, req, cmd := m.wizard.update(msg)
-		if cancelled {
-			m.wizard = nil
-			return m, nil
-		}
-		if done {
-			m.wizard = nil
-			return m, tea.Batch(cmd, m.startRunCmd(req))
-		}
-		return m, cmd
-	}
-	if m.addProjModal != nil {
-		closed, added, cmd := m.addProjModal.update(msg)
-		if closed {
-			m.addProjModal = nil
-		}
-		if added != nil {
-			m.snapshotCurrentIssuesSelection()
-			m.loadProjectsFromStore()
-			m.selectProjectByName(added.Name)
-			return m, tea.Batch(cmd, m.refreshIssuesForCurrentProjectCmd())
-		}
-		return m, cmd
-	}
-	if m.settingsModal != nil {
-		closed, changed, launchOnboarding, cmd := m.settingsModal.update(msg)
-		if changed || closed {
-			m.reloadAfterSettings(changed)
-		}
-		if closed {
-			m.settingsModal = nil
-		}
-		if launchOnboarding {
-			m.onboardingModal = newOnboardingModal(m.cfg, m.toolMgr, m.harnessReg)
-		}
-		return m, cmd
-	}
-	if m.addHostModal != nil {
-		closed, res, cmd := m.addHostModal.update(msg)
-		if closed {
-			m.addHostModal = nil
-		}
-		if res != nil {
-			m.hosts = appendHostConfigIfMissing(m.hosts, res.Host)
-			return m, tea.Batch(cmd, m.fetchSnapshotCmd())
-		}
-		return m, cmd
 	}
 	return m, nil
 }
 
 func (m *Model) hasOpenModal() bool {
-	return m.onboardingModal != nil || m.wizard != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.showHelp
+	return m.onboardingModal != nil || m.wizard != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.sourcesModal != nil || m.showHelp
 }
 
 func (m *Model) hasFocusView() bool {
@@ -862,6 +813,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 	case actSettings:
 		m.settingsModal = newSettingsModalWithConnectors(m.harnessReg, m.toolMgr, m.cfg, m.runner, m.issueReg)
 		return m, nil
+
+	case actProjectSources:
+		return m, m.openProjectSources()
 
 	case actAddHost:
 		return m, m.openAddHost()
@@ -1682,27 +1636,25 @@ func (m *Model) render() string {
 	lay := m.computeLayout()
 
 	if m.onboardingModal != nil {
-		modal := m.onboardingModal.view(m.styles, lay.width, m.spinner.View())
-		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, modal)
+		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, m.onboardingModal.view(m.styles, lay.width, m.spinner.View()))
 	}
 	if m.wizard != nil {
 		return m.wizard.view(m.styles, lay.width, lay.height, m.spinner.View())
 	}
 	if m.addProjModal != nil {
-		modal := m.addProjModal.view(m.styles, lay.width)
-		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, modal)
+		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, m.addProjModal.view(m.styles, lay.width))
 	}
 	if m.settingsModal != nil {
-		modal := m.settingsModal.view(m.styles, lay.width, m.spinner.View())
-		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, modal)
+		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, m.settingsModal.view(m.styles, lay.width, m.spinner.View()))
+	}
+	if m.sourcesModal != nil {
+		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, m.sourcesModal.view(m.styles, lay.width, m.spinner.View()))
 	}
 	if m.addHostModal != nil {
-		modal := m.addHostModal.view(m.styles, lay.width, m.spinner.View())
-		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, modal)
+		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, m.addHostModal.view(m.styles, lay.width, m.spinner.View()))
 	}
 	if m.showHelp {
-		modal := renderHelpOverlay(m.styles, m.keys, lay.width, lay.height)
-		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, modal)
+		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height))
 	}
 
 	leftPane := m.renderProjectsPane(lay)
@@ -2159,6 +2111,7 @@ func (m *Model) renderFooter(width int) string {
 		keys := joinHints(
 			m.keys.hint(ctxMain, actOpen, "open"),
 			overview,
+			m.keys.hint(ctxMain, actProjectSources, "sources"),
 			m.keys.hint(ctxMain, actInfo, "info"),
 			m.keys.hint(ctxMain, actRefresh, "refresh"),
 			m.keys.hint(ctxMain, actSettings, "settings"),
