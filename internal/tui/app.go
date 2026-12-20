@@ -2034,6 +2034,7 @@ func (m *Model) renderSidebarHost(h model.HostMetrics, width int) []string {
 }
 
 func (m *Model) renderIssueRow(issue model.Issue, width int, highlighted bool, cursorMark bool) string {
+	sourcePart := m.alignedIssueSourceTag(issue)
 	idPart := m.alignedIssueBadge(issue)
 	meta := ""
 	switch {
@@ -2045,11 +2046,9 @@ func (m *Model) renderIssueRow(issue model.Issue, width int, highlighted bool, c
 		meta = "  " + issue.Created
 	}
 
-	prefix := ""
-	prefixW := 0
+	prefix, prefixW := "", 0
 	if cursorMark {
-		prefix = "› "
-		prefixW = 2
+		prefix, prefixW = "› ", 2
 	}
 
 	metaW := lipgloss.Width(meta)
@@ -2057,18 +2056,19 @@ func (m *Model) renderIssueRow(issue model.Issue, width int, highlighted bool, c
 		meta = truncateText(meta, width/3)
 		metaW = lipgloss.Width(meta)
 	}
-	titleBudget := maxInt(6, width-prefixW-lipgloss.Width(idPart)-2-metaW)
+	leadW := lipgloss.Width(sourcePart) + 1 + lipgloss.Width(idPart)
+	titleBudget := maxInt(6, width-prefixW-leadW-2-metaW)
 	title := truncateText(issue.Title, titleBudget)
-	rowText := fmt.Sprintf("%s  %s%s", idPart, title, meta)
-	rowText = truncateText(rowText, width)
+	rowText := truncateText(fmt.Sprintf("%s %s  %s%s", sourcePart, idPart, title, meta), width)
 
 	if highlighted {
 		return m.styles.rowSelected.Width(width).MaxWidth(width).MaxHeight(1).Render(rowText)
 	}
+	lead := m.styles.rowMuted.Render(sourcePart) + " " + m.styles.badgeIssue.Render(idPart)
 	if cursorMark {
-		return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(m.styles.rowMuted.Render(prefix) + m.styles.badgeIssue.Render(idPart) + "  " + m.styles.rowNormal.Render(title) + m.styles.rowMuted.Render(meta))
+		lead = m.styles.rowMuted.Render(prefix) + lead
 	}
-	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(m.styles.badgeIssue.Render(idPart) + "  " + m.styles.rowNormal.Render(title) + m.styles.rowMuted.Render(meta))
+	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(lead + "  " + m.styles.rowNormal.Render(title) + m.styles.rowMuted.Render(meta))
 }
 
 func (m *Model) renderIssuePreview(width int, maxLines int) []string {
@@ -2086,7 +2086,7 @@ func (m *Model) renderIssuePreview(width int, maxLines int) []string {
 	detail := m.issueDetailCache[issueDetailKey(proj.Name, issue.Source, issue.ID)]
 
 	out := make([]string, 0, maxLines)
-	out = append(out, m.styles.previewTitle.MaxWidth(width).MaxHeight(1).Render(truncateText(formatIssueBadge(issue.Source, issue.ID)+" "+issue.Title, width)))
+	out = append(out, m.styles.previewTitle.MaxWidth(width).MaxHeight(1).Render(truncateText(formatIssueSourceTag(issue.Source)+" "+formatIssueBadge(issue.Source, issue.ID)+" "+issue.Title, width)))
 
 	metaParts := make([]string, 0, 4)
 	if issue.State != "" {

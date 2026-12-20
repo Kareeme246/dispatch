@@ -107,7 +107,30 @@ func (m *Model) noIssueSourcesNote() string {
 	return strings.Join(notes, " · ")
 }
 
-const maxAlignedBadgeWidth = 16
+const (
+	maxAlignedBadgeWidth  = 16
+	maxAlignedSourceWidth = 14
+)
+
+func formatIssueSourceTag(source string) string {
+	src := strings.ToLower(strings.TrimSpace(source))
+	if src == "" {
+		src = model.SourceGitHub
+	}
+	return "(" + src + ")"
+}
+
+func (m *Model) alignedIssueSourceTag(issue model.Issue) string {
+	tag := formatIssueSourceTag(issue.Source)
+	widest := 0
+	for _, it := range m.issues {
+		widest = max(widest, lipgloss.Width(formatIssueSourceTag(it.Source)))
+	}
+	if pad := min(widest, maxAlignedSourceWidth) - lipgloss.Width(tag); pad > 0 {
+		tag += strings.Repeat(" ", pad)
+	}
+	return tag
+}
 
 func (m *Model) alignedIssueBadge(issue model.Issue) string {
 	badge := formatIssueBadge(issue.Source, issue.ID)
