@@ -91,7 +91,7 @@ func TestShiftIExploresIssueWithClickableLinkAndSpaceIsNeverAnAction(t *testing.
 	if m.settingsModal == nil {
 		t.Fatalf("expected Settings open on ,")
 	}
-	sendKey(m, "2")
+	sendKey(m, "e")
 	before := m.settingsModal.items[0].Enabled
 	sendKey(m, " ")
 	sendKey(m, "space")
@@ -107,7 +107,7 @@ func TestSettingsLeadingLeftCheckmarkAlignmentAndNoDoubleBorder(t *testing.T) {
 	m.height = 36
 
 	sendKey(m, ",")
-	sendKey(m, "2")
+	sendKey(m, "e")
 	harnessesView := viewText(m)
 	for _, line := range strings.Split(harnessesView, "\n") {
 		if strings.Contains(line, "claude") && (strings.Contains(line, "✓") || strings.Contains(line, "○")) {
@@ -133,8 +133,12 @@ func TestSettingsLeadingLeftCheckmarkAlignmentAndNoDoubleBorder(t *testing.T) {
 		}
 	}
 	sendKey(m, "q")
-	if m.quitting || m.showHelp {
-		t.Fatalf("expected q in help overlay to close help without quitting app, quitting=%v showHelp=%v", m.quitting, m.showHelp)
+	if m.quitting {
+		t.Fatalf("expected q in help overlay not to quit app")
+	}
+	sendKey(m, "esc")
+	if m.showHelp {
+		t.Fatalf("expected esc in help overlay to close help")
 	}
 
 	sendKey(m, "n")
@@ -213,4 +217,72 @@ func TestExtensibleGhosttyThemeImportAndKanagawaDefault(t *testing.T) {
 	if fallback.Name != "kanagawa" || fallback.PanelBg != "#1f1f28" {
 		t.Fatalf("expected unknown theme to fall back to Kanagawa, got %+v", fallback)
 	}
+}
+
+func TestKeyBindingsAndHelpSectionsOverhaul(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	m.width = 140
+	m.height = 42
+
+	sendKey(m, "?")
+	help := viewText(m)
+
+	for _, want := range []string{
+		"workspace",
+		"agents",
+		"issues",
+		"history",
+		"detail views",
+		"modals & dispatch",
+		"q / e",
+		"j / k",
+		"Ctrl+C",
+	} {
+		if !strings.Contains(help, want) {
+			t.Fatalf("expected %q in help overlay:\n%s", want, help)
+		}
+	}
+
+	for _, forbidden := range []string{
+		"Back to Projects sidebar",
+		"Jump to Agents tab",
+		"Jump to Issues tab",
+		"Jump to History tab",
+		"Issues tab:",
+		"Tab / Shift+Tab",
+		"space is never used as an action",
+		"j / down",
+		"k / up",
+		"h / left",
+		"l / right",
+	} {
+		if strings.Contains(help, forbidden) {
+			t.Fatalf("expected %q removed from help overlay:\n%s", forbidden, help)
+		}
+	}
+	sendKey(m, "esc")
+
+	m.activePane = paneMain
+	m.mainTab = tabIssues
+	sendKey(m, "enter")
+	if m.wizard == nil || m.wizard.currentStep() != stepTask {
+		t.Fatalf("expected dispatch wizard open at stepTask")
+	}
+	sendKey(m, "e")
+	if m.wizard.stepIdx != 1 {
+		t.Fatalf("expected e in dispatch wizard to advance step, got %d", m.wizard.stepIdx)
+	}
+	sendKey(m, "q")
+	if m.wizard.stepIdx != 0 {
+		t.Fatalf("expected q in dispatch wizard to go back one step, got %d", m.wizard.stepIdx)
+	}
+	sendKey(m, "esc")
+
+	m.addProjModal = newAddProjectModalAt(m.runner, m.store, t.TempDir())
+	sendKey(m, "e")
+	if !m.addProjModal.manualMode {
+		t.Fatalf("expected e in Add Project explorer to switch to manual path tab")
+	}
+	sendKey(m, "esc")
+	sendKey(m, "esc")
 }

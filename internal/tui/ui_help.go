@@ -1,0 +1,198 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+)
+
+type helpRowSpec struct {
+	ctx     keyContext
+	actions []keyAction
+	literal string
+	about   string
+}
+
+func formatHelpKeys(km keyMap, spec helpRowSpec) string {
+	if spec.literal != "" {
+		return spec.literal
+	}
+	seen := make(map[string]bool)
+	var shown []string
+	if len(spec.actions) > 1 {
+		for _, act := range spec.actions {
+			keys := km.helpKeysFor(spec.ctx, act)
+			if len(keys) == 0 {
+				continue
+			}
+			label := displayKey(keys[0])
+			if !seen[label] {
+				seen[label] = true
+				shown = append(shown, label)
+			}
+		}
+		return strings.Join(shown, " / ")
+	}
+	for _, act := range spec.actions {
+		for _, k := range km.helpKeysFor(spec.ctx, act) {
+			label := displayKey(k)
+			if !seen[label] {
+				seen[label] = true
+				shown = append(shown, label)
+			}
+		}
+	}
+	return strings.Join(shown, " / ")
+}
+
+func renderHelpSection(st styles, km keyMap, title string, specs []helpRowSpec, keyCol int, width int) []string {
+	rows := []string{st.overlaySection.Render(" " + title)}
+	descBudget := maxInt(10, width-keyCol-2)
+	for _, spec := range specs {
+		label := formatHelpKeys(km, spec)
+		if label == "" {
+			continue
+		}
+		rows = append(rows,
+			st.overlayLine.Render(" ")+
+				st.overlayAuto.Render(fmt.Sprintf("%-*s", keyCol, truncateText(label, keyCol-1)))+
+				st.overlayLine.Render(truncateText(spec.about, descBudget)),
+		)
+	}
+	return rows
+}
+
+func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string {
+	const keyCol = 15
+
+	workspaceSpecs := []helpRowSpec{
+		{ctx: ctxMain, actions: []keyAction{actMoveDown, actMoveUp}, about: "Move down / up"},
+		{ctx: ctxMain, actions: []keyAction{actTop, actBottom}, about: "Jump to top / bottom"},
+		{ctx: ctxMain, actions: []keyAction{actFocusList}, about: "Move focus into main pane"},
+		{ctx: ctxMain, actions: []keyAction{actPrevTab, actNextTab}, about: "Previous / next tab"},
+		{ctx: ctxMain, actions: []keyAction{actOpen}, about: "Open selection"},
+		{ctx: ctxMain, actions: []keyAction{actInfo}, about: "Show details of selection"},
+		{ctx: ctxMain, actions: []keyAction{actRefresh}, about: "Refresh issues, hosts and daemon"},
+		{ctx: ctxMain, actions: []keyAction{actSettings}, about: "Settings"},
+		{ctx: ctxMain, actions: []keyAction{actAddHost}, about: "Add a host"},
+		{ctx: ctxMain, actions: []keyAction{actHelp}, about: "Show key bindings"},
+		{ctx: ctxMain, actions: []keyAction{actQuit}, about: "Quit"},
+	}
+
+	agentsSpecs := []helpRowSpec{
+		{ctx: ctxMain, actions: []keyAction{actOpen}, about: "Jump to agent or inspect run"},
+		{ctx: ctxMain, actions: []keyAction{actJumpToBlock}, about: "Jump to the agent's Rex block"},
+		{ctx: ctxMain, actions: []keyAction{actProxy}, about: "Open remote run's board or server"},
+		{ctx: ctxMain, actions: []keyAction{actCancelOrCleanup}, about: "Cancel a live run"},
+		{ctx: ctxMain, actions: []keyAction{actToggleFilter}, about: "Filter this project or all projects"},
+		{ctx: ctxMain, actions: []keyAction{actInfo}, about: "Show run details"},
+	}
+
+	issuesSpecs := []helpRowSpec{
+		{ctx: ctxMain, actions: []keyAction{actOpen, actDispatch}, about: "Dispatch the selected issue"},
+		{ctx: ctxMain, actions: []keyAction{actExploreIssue}, about: "Explore issue in full workspace"},
+		{ctx: ctxMain, actions: []keyAction{actOpenBrowser}, about: "Open original issue in browser"},
+		{ctx: ctxMain, actions: []keyAction{actInfo}, about: "Show issue details"},
+	}
+
+	historySpecs := []helpRowSpec{
+		{ctx: ctxMain, actions: []keyAction{actOpen, actInfo}, about: "Show run details"},
+		{ctx: ctxMain, actions: []keyAction{actResume}, about: "Resume parked run in kept worktree"},
+		{ctx: ctxMain, actions: []keyAction{actCancelOrCleanup}, about: "Clean up a past run's worktree"},
+		{ctx: ctxMain, actions: []keyAction{actToggleFilter}, about: "Filter this project or all projects"},
+	}
+
+	detailSpecs := []helpRowSpec{
+		{ctx: ctxDetail, actions: []keyAction{actBack}, about: "Go back"},
+		{ctx: ctxDetail, actions: []keyAction{actScrollDown, actScrollUp}, about: "Scroll down / up"},
+		{ctx: ctxDetail, actions: []keyAction{actPageDown, actPageUp}, about: "Page down / up"},
+		{ctx: ctxDetail, actions: []keyAction{actScrollTop, actScrollBottom}, about: "Scroll to top / bottom"},
+		{ctx: ctxDetail, actions: []keyAction{actJumpToBlock}, about: "Run: jump to Rex block"},
+		{ctx: ctxDetail, actions: []keyAction{actResume}, about: "Run: resume"},
+		{ctx: ctxDetail, actions: []keyAction{actCancelOrCleanup}, about: "Run: cancel or clean up"},
+		{ctx: ctxDetail, actions: []keyAction{actDispatch}, about: "Issue: dispatch"},
+		{ctx: ctxDetail, actions: []keyAction{actOpenBrowser}, about: "Issue: open URL in browser"},
+		{ctx: ctxDetail, actions: []keyAction{actSettings}, about: "Open settings"},
+	}
+
+	modalSpecs := []helpRowSpec{
+		{literal: "Enter", about: "Confirm, toggle, or dispatch"},
+		{literal: "Esc", about: "Go back or close overlay"},
+		{literal: "q / e", about: "Switch section tabs or step"},
+		{literal: "J / K", about: "Scroll issue context (dispatch)"},
+		{literal: "o", about: "Open issue URL (dispatch)"},
+	}
+
+	notes := func(width int) []string {
+		return []string{
+			st.overlayMuted.Render(truncateText(" override keys in ~/.dispatch/keys.toml", width)),
+			st.overlayMuted.Render(truncateText(" [keys.main] or [keys.detail] · \"no_op\" to unbind", width)),
+		}
+	}
+
+	boxWidth := overlayWidthWide
+	if maxWidth >= 120 {
+		boxWidth = 114
+	}
+	boxWidth, innerWidth := resolveOverlayWidths(boxWidth, maxWidth)
+
+	var body []string
+	if innerWidth >= 96 {
+		colWidth := (innerWidth - 3) / 2
+		rightWidth := innerWidth - colWidth - 3
+
+		left := renderHelpSection(st, km, "workspace", workspaceSpecs, keyCol, colWidth)
+		left = append(left, "")
+		left = append(left, renderHelpSection(st, km, "agents", agentsSpecs, keyCol, colWidth)...)
+		left = append(left, "")
+		left = append(left, renderHelpSection(st, km, "issues", issuesSpecs, keyCol, colWidth)...)
+
+		right := renderHelpSection(st, km, "history", historySpecs, keyCol, rightWidth)
+		right = append(right, "")
+		right = append(right, renderHelpSection(st, km, "detail views", detailSpecs, keyCol, rightWidth)...)
+		right = append(right, "")
+		right = append(right, renderHelpSection(st, km, "modals & dispatch", modalSpecs, keyCol, rightWidth)...)
+		right = append(right, "")
+		right = append(right, notes(rightWidth)...)
+
+		rowsCount := maxInt(len(left), len(right))
+		for i := 0; i < rowsCount; i++ {
+			l := ""
+			if i < len(left) {
+				l = left[i]
+			}
+			r := ""
+			if i < len(right) {
+				r = right[i]
+			}
+			body = append(body, overlayPadLine(st, l, colWidth)+st.overlayLine.Render(" │ ")+overlayPadLine(st, r, rightWidth))
+		}
+	} else {
+		body = append(body, renderHelpSection(st, km, "workspace", workspaceSpecs, keyCol, innerWidth)...)
+		body = append(body, "")
+		body = append(body, renderHelpSection(st, km, "agents", agentsSpecs, keyCol, innerWidth)...)
+		body = append(body, "")
+		body = append(body, renderHelpSection(st, km, "issues", issuesSpecs, keyCol, innerWidth)...)
+		body = append(body, "")
+		body = append(body, renderHelpSection(st, km, "history", historySpecs, keyCol, innerWidth)...)
+		body = append(body, "")
+		body = append(body, renderHelpSection(st, km, "detail views", detailSpecs, keyCol, innerWidth)...)
+		body = append(body, "")
+		body = append(body, renderHelpSection(st, km, "modals & dispatch", modalSpecs, keyCol, innerWidth)...)
+		body = append(body, "")
+		body = append(body, notes(innerWidth)...)
+	}
+
+	maxBody := maxHeight - 8
+	if maxBody > 6 && len(body) > maxBody {
+		body = append(body[:maxBody-1], st.overlayMuted.Render(" ... widen or heighten terminal to see all bindings"))
+	}
+
+	return renderOverlayFrame(st, overlaySpec{
+		title:        "key bindings",
+		body:         body,
+		hint:         "esc or ? to close",
+		cancelLabel:  " esc close ",
+		minBodyLines: 10,
+		boxWidth:     boxWidth,
+	})
+}

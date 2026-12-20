@@ -229,13 +229,13 @@ func (m *harnessSettingsModal) renderHarnessesTab(st styles, innerWidth int) ([]
 	}
 	if len(m.items) == 0 {
 		body = append(body, st.overlayMuted.Render("   no harnesses configured"))
-		return body, "tab section  n add profile  o setup", ""
+		return body, "q/e section  n add profile  o setup", ""
 	}
 	end := minInt(len(m.items), m.offset+settingsMaxRows)
 	for i := m.offset; i < end; i++ {
 		body = append(body, renderHarnessCheckRow(st, m.items[i], innerWidth, i == m.cursor))
 	}
-	return body, "↑↓ select  tab section  n add profile  o setup", " ↵ toggle "
+	return body, "j/k select  q/e section  n add profile  o setup", " ↵ toggle "
 }
 
 func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]string, string, string) {
@@ -259,7 +259,7 @@ func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]stri
 			}
 		}
 	}
-	return body, "↑↓ select  tab section  i install  u update  I/U all  o setup", primaryLabel
+	return body, "j/k select  q/e section  i install  u update  I/U all  o setup", primaryLabel
 }
 
 func (m *harnessSettingsModal) renderConnectorsTab(st styles, innerWidth int) ([]string, string, string) {
@@ -271,12 +271,12 @@ func (m *harnessSettingsModal) renderConnectorsTab(st styles, innerWidth int) ([
 	}
 	if c == nil || len(c.items) == 0 {
 		body = append(body, st.overlayMuted.Render("   no issue source connectors registered"))
-		return body, "tab section", ""
+		return body, "q/e section", ""
 	}
 	for i, item := range c.items {
 		body = append(body, renderConnectorCheckRow(st, item, innerWidth, i == c.cursor))
 	}
-	hint := "↑↓ select  tab section"
+	hint := "j/k select  q/e section"
 	primaryLabel := ""
 	if sel, ok := c.selected(); ok && sel.name == model.SourceLinear {
 		oauth := issues.NewLinearOAuthClient(c.cfg)
@@ -289,7 +289,7 @@ func (m *harnessSettingsModal) renderConnectorsTab(st styles, innerWidth int) ([
 			st.overlaySection.Render(" linear auth"),
 			st.overlayMuted.Render(truncateText(" oauth client id: "+clientStatus+" · callback: "+oauth.RedirectURI, innerWidth)),
 		)
-		hint = "↑↓ select  tab section  a api key  c client id  o oauth  x clear"
+		hint = "j/k select  q/e section  a api key  c client id  o oauth  x clear"
 		primaryLabel = " ↵ api key "
 	}
 	return body, hint, primaryLabel
@@ -304,9 +304,9 @@ func (m *harnessSettingsModal) viewAddHarnessForm(st styles, boxWidth, innerWidt
 	if m.formField == 0 {
 		nameLbl = st.overlaySection.Render(" ▸ profile name")
 	}
-	adapterLbl := st.overlaySubtitle.Render("   base adapter (←/→ or 1-5)")
+	adapterLbl := st.overlaySubtitle.Render("   base adapter (h/l or 1-5)")
 	if m.formField == 1 {
-		adapterLbl = st.overlaySection.Render(" ▸ base adapter (←/→ or 1-5)")
+		adapterLbl = st.overlaySection.Render(" ▸ base adapter (h/l or 1-5)")
 	}
 	envLbl := st.overlaySubtitle.Render("   env override (optional, e.g. CLAUDE_CONFIG_DIR=~/.claude-work)")
 	if m.formField == 2 {

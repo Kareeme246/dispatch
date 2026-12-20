@@ -84,18 +84,6 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) jumpMainTab(target mainTab) tea.Cmd {
-	if m.inOverview() {
-		if target == tabAgents {
-			m.activePane = paneMain
-			m.clampAgentCursor()
-		}
-		return nil
-	}
-	m.activePane = paneMain
-	return m.selectMainTab(target)
-}
-
 func (m *Model) openAddHost() tea.Cmd {
 	m.addHostModal = newRegisterHostModal(m.hostsMgr)
 	existing := make([]string, 0, len(m.hosts)+len(m.cfg.Hosts))
