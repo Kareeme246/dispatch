@@ -563,7 +563,7 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 			return false, false, model.DispatchRequest{}, nil
 		}
 		return false, true, model.DispatchRequest{}, nil
-	case "h", "left", "backspace":
+	case "q", "h", "left", "backspace":
 		if w.stepIdx > 0 {
 			w.stepIdx--
 			w.syncCursorForCurrentStep()
@@ -580,7 +580,7 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 			return false, false, model.DispatchRequest{}, openExternalURLCmd(u)
 		}
 		return false, false, model.DispatchRequest{}, nil
-	case "enter", "l", "right":
+	case "enter", "e", "l", "right":
 		if w.cursor >= 0 && w.cursor < len(opts) {
 			return w.selectOption(opts[w.cursor])
 		}
@@ -750,9 +750,9 @@ func (w *dispatchWizard) footerHint() string {
 	case w.editingSubagentNote:
 		return "type optional note · Enter skip/continue · Esc back"
 	case w.stepIdx == 0:
-		return "↑↓ move · Enter/1-9 confirm · J/K scroll issue · o open link · Esc cancel"
+		return "j/k move · Enter/e/1-9 confirm · J/K scroll issue · o open link · Esc cancel"
 	default:
-		return "↑↓ move · Enter/1-9 confirm · Esc/Bksp prev step · J/K scroll issue · o open link"
+		return "j/k move · Enter/e/1-9 confirm · q/Esc prev step · J/K scroll issue · o open link"
 	}
 }
 

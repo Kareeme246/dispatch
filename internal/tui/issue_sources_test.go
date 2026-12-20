@@ -58,7 +58,7 @@ func TestLinearIssuesShowOnlyForProjectsWithATeam(t *testing.T) {
 	m.issueProviders = append(m.issueProviders, linear)
 	m.activePane = paneMain
 	m.mainTab = tabAgents
-	pumpCmd(m, sendKey(m, "tab"))
+	pumpCmd(m, sendKey(m, "e"))
 
 	if linear.lists.Load() != 0 {
 		t.Fatal("expected no Linear request for a project without a Linear team")
@@ -112,7 +112,7 @@ func TestUnavailableSourceIsFlaggedNextToOtherIssues(t *testing.T) {
 	setSelectedProjectSource(m, "linear", "ENG")
 	m.activePane = paneMain
 	m.mainTab = tabAgents
-	pumpCmd(m, sendKey(m, "tab"))
+	pumpCmd(m, sendKey(m, "e"))
 
 	view := viewText(m)
 	if !strings.Contains(view, "gh#42") || !strings.Contains(view, "Linear unavailable") {
@@ -170,7 +170,7 @@ func TestIssueDetailHeaderUsesProviderDisplayName(t *testing.T) {
 	setSelectedProjectSource(m, "jira", "PROJ")
 	m.activePane = paneMain
 	m.mainTab = tabAgents
-	pumpCmd(m, sendKey(m, "tab"))
+	pumpCmd(m, sendKey(m, "e"))
 	pumpCmd(m, sendKey(m, "I"))
 
 	if m.issueDetail == nil {

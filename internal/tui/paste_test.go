@@ -11,7 +11,7 @@ func TestPasteWorksAcrossAllModalInputs(t *testing.T) {
 	t.Run("settings add harness profile", func(t *testing.T) {
 		m, _, _, _ := newTestHarnessModel(t)
 		sendKey(m, ",")
-		sendKey(m, "2")
+		sendKey(m, "e")
 		sendKey(m, "n")
 		m.Update(tea.PasteMsg{Content: "claude-work"})
 		if got := m.settingsModal.nameInput.Value(); got != "claude-work" {

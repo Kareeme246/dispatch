@@ -130,16 +130,10 @@ func (m *harnessSettingsModal) switchSettingsTab(key string) bool {
 	}
 	var next settingsTab
 	switch key {
-	case "tab", "right", "l", "]":
+	case "e", "right", "l":
 		next = tabs[(cur+1)%len(tabs)]
-	case "shift+tab", "left", "h", "[":
+	case "q", "left", "h":
 		next = tabs[(cur+len(tabs)-1)%len(tabs)]
-	case "1", "2", "3", "4":
-		idx := int(key[0] - '1')
-		if idx >= len(tabs) {
-			return false
-		}
-		next = tabs[idx]
 	default:
 		return false
 	}

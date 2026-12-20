@@ -28,9 +28,6 @@ const (
 	actAddHost         keyAction = "add_host"
 	actPrevTab         keyAction = "prev_tab"
 	actNextTab         keyAction = "next_tab"
-	actTabAgents       keyAction = "tab_agents"
-	actTabIssues       keyAction = "tab_issues"
-	actTabHistory      keyAction = "tab_history"
 	actMoveDown        keyAction = "move_down"
 	actMoveUp          keyAction = "move_up"
 	actTop             keyAction = "top"
@@ -62,20 +59,17 @@ type keyBindingDoc struct {
 
 var keyBindingDocs = map[keyContext][]keyBindingDoc{
 	ctxMain: {
-		{actBack, "Back to Projects sidebar; from sidebar, show all projects' agents"},
+		{actBack, "Go back"},
 		{actFocusList, "Move focus into the main pane"},
 		{actPrevTab, "Previous tab (Agents, Issues, History)"},
 		{actNextTab, "Next tab (Agents, Issues, History)"},
-		{actTabAgents, "Jump to Agents tab"},
-		{actTabIssues, "Jump to Issues tab"},
-		{actTabHistory, "Jump to History tab"},
 		{actMoveDown, "Move down"},
 		{actMoveUp, "Move up"},
 		{actTop, "Jump to the top"},
 		{actBottom, "Jump to the bottom"},
-		{actOpen, "Open selection (enter project, add project/host, jump to agent, dispatch issue)"},
-		{actExploreIssue, "Issues tab: explore the selected issue in the full main workspace"},
-		{actOpenBrowser, "Issues tab: open the original GitHub or Linear issue in your browser"},
+		{actOpen, "Open selection"},
+		{actExploreIssue, "Explore the selected issue in the full workspace"},
+		{actOpenBrowser, "Open the original GitHub or Linear issue in your browser"},
 		{actInfo, "Show details of the selection"},
 		{actDispatch, "Dispatch the selected issue"},
 		{actJumpToBlock, "Jump to the agent's Rex block"},
@@ -90,7 +84,7 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actQuit, "Quit"},
 	},
 	ctxDetail: {
-		{actBack, "Back to the list"},
+		{actBack, "Go back"},
 		{actScrollDown, "Scroll down"},
 		{actScrollUp, "Scroll up"},
 		{actPageDown, "Page down"},
@@ -110,32 +104,31 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 	ctxMain: {
 		"esc": actBack, "h": actBack, "left": actBack,
 		"l": actFocusList, "right": actFocusList,
-		"shift+tab": actPrevTab, "[": actPrevTab,
-		"tab": actNextTab, "]": actNextTab,
-		"1": actTabAgents, "2": actTabIssues, "3": actTabHistory,
+		"q": actPrevTab,
+		"e": actNextTab,
 		"j": actMoveDown, "down": actMoveDown,
 		"k": actMoveUp, "up": actMoveUp,
-		"g":     actTop,
-		"G":     actBottom,
-		"enter": actOpen,
-		"I":     actExploreIssue,
-		"o":     actOpenBrowser,
-		"i":     actInfo,
-		"d":     actDispatch,
-		"b":     actJumpToBlock,
-		"u":     actResume,
-		"p":     actProxy,
-		"x":     actCancelOrCleanup,
-		"f":     actToggleFilter,
-		"r":     actRefresh,
-		",":     actSettings,
-		"n":     actAddHost,
-		"?":     actHelp,
-		"q":     actQuit,
+		"g":      actTop,
+		"G":      actBottom,
+		"enter":  actOpen,
+		"I":      actExploreIssue,
+		"o":      actOpenBrowser,
+		"i":      actInfo,
+		"d":      actDispatch,
+		"b":      actJumpToBlock,
+		"u":      actResume,
+		"p":      actProxy,
+		"x":      actCancelOrCleanup,
+		"f":      actToggleFilter,
+		"r":      actRefresh,
+		",":      actSettings,
+		"n":      actAddHost,
+		"?":      actHelp,
+		"ctrl+c": actQuit,
 	},
 	ctxDetail: {
-		"esc": actBack, "q": actBack,
-		"j": actScrollDown, "down": actScrollDown,
+		"esc": actBack,
+		"j":   actScrollDown, "down": actScrollDown,
 		"k": actScrollUp, "up": actScrollUp,
 		"pgdown": actPageDown, "ctrl+d": actPageDown,
 		"pgup": actPageUp, "ctrl+u": actPageUp,
@@ -251,12 +244,61 @@ func keyRank(key string) int {
 	}
 }
 
+func (k keyMap) helpKeysFor(ctx keyContext, action keyAction) []string {
+	keys := k.keysFor(ctx, action)
+	if len(keys) <= 1 {
+		return keys
+	}
+	present := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		present[key] = true
+	}
+	out := make([]string, 0, len(keys))
+	for _, key := range keys {
+		switch key {
+		case "left":
+			if present["h"] {
+				continue
+			}
+		case "down":
+			if present["j"] {
+				continue
+			}
+		case "up":
+			if present["k"] {
+				continue
+			}
+		case "right":
+			if present["l"] {
+				continue
+			}
+		}
+		out = append(out, key)
+	}
+	return out
+}
+
 func (k keyMap) hint(ctx keyContext, action keyAction, label string) string {
 	keys := k.keysFor(ctx, action)
 	if len(keys) == 0 {
 		return ""
 	}
 	return displayKey(keys[0]) + " " + label
+}
+
+func (k keyMap) pairHint(ctx keyContext, first, second keyAction, label string) string {
+	k1 := k.keysFor(ctx, first)
+	k2 := k.keysFor(ctx, second)
+	switch {
+	case len(k1) > 0 && len(k2) > 0:
+		return displayKey(k1[0]) + "/" + displayKey(k2[0]) + " " + label
+	case len(k1) > 0:
+		return displayKey(k1[0]) + " " + label
+	case len(k2) > 0:
+		return displayKey(k2[0]) + " " + label
+	default:
+		return ""
+	}
 }
 
 func displayKey(key string) string {
@@ -273,6 +315,16 @@ func displayKey(key string) string {
 		return "Space"
 	case "I":
 		return "Shift+I"
+	case "ctrl+c":
+		return "Ctrl+C"
+	case "ctrl+d":
+		return "Ctrl+D"
+	case "ctrl+u":
+		return "Ctrl+U"
+	case "pgdown":
+		return "PgDn"
+	case "pgup":
+		return "PgUp"
 	}
 	return key
 }

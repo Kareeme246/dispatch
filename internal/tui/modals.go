@@ -263,7 +263,7 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 		}
 		if m.manualMode {
 			switch msg.String() {
-			case "esc", "tab":
+			case "esc":
 				m.manualMode = false
 				m.input.Blur()
 				m.errText = ""
@@ -285,7 +285,7 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 		switch msg.String() {
 		case "esc":
 			return true, nil, nil
-		case "t":
+		case "t", "q", "e":
 			m.manualMode = true
 			m.input.Focus()
 			return false, nil, textinput.Blink
@@ -354,7 +354,7 @@ func (m *addProjectModal) view(st styles, maxWidth int) string {
 			tabs:         []tabItem{{label: "explorer", active: false}, {label: "manual path", active: true}},
 			body:         body,
 			statusLines:  statusLines,
-			hint:         "paste or type  enter add  tab/esc back",
+			hint:         "paste or type  enter add  esc back",
 			primaryLabel: " ↵ add project ",
 			cancelLabel:  " esc back ",
 			minBodyLines: 9,
@@ -421,7 +421,7 @@ func (m *addProjectModal) view(st styles, maxWidth int) string {
 		tabs:         []tabItem{{label: "explorer", active: true}, {label: "manual path", active: false}},
 		body:         body,
 		statusLines:  statusLines,
-		hint:         "↑↓ move  enter/l open  a add [git]  h/bksp up  t manual path",
+		hint:         "j/k move  enter/l open  a add [git]  h/bksp up  q/e manual path",
 		primaryLabel: primary,
 		cancelLabel:  " esc close ",
 		minBodyLines: explorerMaxRows + 2,
@@ -701,7 +701,7 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 				m.busyText = "Updating installed tools..."
 				m.statusMsg = ""
 				return onboardNone, false, updateInstalledToolsCmd("onboarding", m.toolMgr)
-			case "enter", "l", "right", "tab":
+			case "enter", "l", "right", "e":
 				m.step = onboardStepHarnesses
 				m.statusMsg = ""
 				m.errText = ""
@@ -719,7 +719,7 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 			case "esc":
 				m.markCompleted()
 				return onboardFinished, false, nil
-			case "backspace", "h", "left", "shift+tab":
+			case "backspace", "h", "left", "q":
 				m.step = onboardStepTools
 				m.statusMsg = ""
 				m.errText = ""
@@ -742,7 +742,7 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 				}
 				m.statusMsg = fmt.Sprintf("%s %s (saved)", item.Name, state)
 				return onboardNone, true, nil
-			case "l", "right", "tab":
+			case "l", "right", "e":
 				m.step = onboardStepProject
 				m.statusMsg = ""
 				m.errText = ""
@@ -758,7 +758,7 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 			case "s", "esc":
 				m.markCompleted()
 				return onboardFinished, false, nil
-			case "backspace", "h", "left", "shift+tab":
+			case "backspace", "h", "left", "q":
 				m.step = onboardStepHarnesses
 				m.statusMsg = ""
 				m.errText = ""
@@ -803,7 +803,7 @@ func (m *onboardingModal) view(st styles, maxWidth int, spinnerFrame string) str
 				body = append(body, renderToolCheckRow(st, t, innerWidth, i == m.toolCursor))
 			}
 		}
-		hint = "↑↓ move  i install  u update  I/U all  tab/enter next"
+		hint = "j/k move  i install  u update  I/U all  e/enter next"
 		primary = " ↵ next "
 
 	case onboardStepHarnesses:
@@ -820,7 +820,7 @@ func (m *onboardingModal) view(st styles, maxWidth int, spinnerFrame string) str
 				body = append(body, renderHarnessCheckRow(st, m.harnesses[i], innerWidth, i == m.harnessCursor))
 			}
 		}
-		hint = "↑↓ move  enter toggle  tab/→ next  shift+tab/← back"
+		hint = "j/k move  enter toggle  q back  e next"
 		primary = " ↵ toggle "
 
 	case onboardStepProject:
@@ -831,7 +831,7 @@ func (m *onboardingModal) view(st styles, maxWidth int, spinnerFrame string) str
 			renderOverlayChoiceRow(st, innerWidth, "open directory explorer to add a project", true),
 			overlayPadLine(st, st.overlayMuted.Render("   press s or esc to skip and go straight to the dashboard"), innerWidth),
 		)
-		hint = "enter open explorer  shift+tab/← back  s skip"
+		hint = "enter open explorer  q back  s skip"
 		primary = " ↵ add project "
 		cancel = " esc skip "
 	}
@@ -1432,7 +1432,7 @@ func (m *registerHostModal) viewPick(st styles, innerWidth int, spinnerFrame str
 		body = append(body, st.overlayMuted.Render("   no new machines found on rex or tailscale"))
 	}
 	body = append(body, renderOverlayChoiceRow(st, innerWidth, "+ enter an address manually", m.pickCursor == len(m.candidates)))
-	return body, "↑↓ move  enter choose"
+	return body, "j/k move  enter choose"
 }
 
 func (m *registerHostModal) view(st styles, maxWidth int, spinnerFrame string) string {
@@ -1895,95 +1895,6 @@ func layoutDetailPane(st styles, width int, height int, header []string, body []
 		lines[height-1] = clamp.Render(st.syncTag.Render(fmt.Sprintf("↕ lines %d-%d of %d", *scroll+1, end, len(body))))
 	}
 	return lines[:height]
-}
-
-func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string {
-	keyCol := 18
-	section := func(title string, ctx keyContext, width int) []string {
-		rows := []string{st.overlaySection.Render(" " + title)}
-		for _, doc := range keyBindingDocs[ctx] {
-			keys := km.keysFor(ctx, doc.action)
-			if len(keys) == 0 {
-				continue
-			}
-			shown := make([]string, len(keys))
-			for i, k := range keys {
-				shown[i] = displayKey(k)
-			}
-			label := truncateText(strings.Join(shown, " / "), keyCol-1)
-			rows = append(rows,
-				st.overlayLine.Render(" ")+
-					st.overlayAuto.Render(fmt.Sprintf("%-*s", keyCol, label))+
-					st.overlayLine.Render(truncateText(doc.about, maxInt(10, width-keyCol-2))),
-			)
-		}
-		return rows
-	}
-
-	modalRows := []string{
-		st.overlaySection.Render(" modals & dispatch"),
-		st.overlayLine.Render(" ") + st.overlayAuto.Render(fmt.Sprintf("%-*s", keyCol, "Enter")) + st.overlayLine.Render("Confirm, toggle, or dispatch issue"),
-		st.overlayLine.Render(" ") + st.overlayAuto.Render(fmt.Sprintf("%-*s", keyCol, "Esc")) + st.overlayLine.Render("Step back one level or close overlay"),
-		st.overlayLine.Render(" ") + st.overlayAuto.Render(fmt.Sprintf("%-*s", keyCol, "Tab / Shift+Tab")) + st.overlayLine.Render("Switch section tabs"),
-		st.overlayLine.Render(" ") + st.overlayAuto.Render(fmt.Sprintf("%-*s", keyCol, "J / K (dispatch)")) + st.overlayLine.Render("Scroll issue context pane"),
-		st.overlayLine.Render(" ") + st.overlayAuto.Render(fmt.Sprintf("%-*s", keyCol, "o (issues/dispatch)")) + st.overlayLine.Render("Open original GitHub or Linear URL"),
-	}
-
-	notes := []string{
-		st.overlayMuted.Render(" override keys in ~/.dispatch/keys.toml ([keys.main] or [keys.detail])"),
-		st.overlayMuted.Render(" set key = \"no_op\" to unbind; space is never used as an action"),
-	}
-
-	boxWidth := overlayWidthWide
-	if maxWidth >= 120 {
-		boxWidth = 114
-	}
-	boxWidth, innerWidth := resolveOverlayWidths(boxWidth, maxWidth)
-
-	var body []string
-	if innerWidth >= 96 {
-		colWidth := (innerWidth - 3) / 2
-		left := section("lists & workspace", ctxMain, colWidth)
-		right := section("detail views", ctxDetail, colWidth)
-		right = append(right, "")
-		right = append(right, modalRows...)
-		right = append(right, "")
-		right = append(right, notes...)
-		rowsCount := maxInt(len(left), len(right))
-		for i := 0; i < rowsCount; i++ {
-			l := ""
-			if i < len(left) {
-				l = left[i]
-			}
-			r := ""
-			if i < len(right) {
-				r = right[i]
-			}
-			body = append(body, overlayPadLine(st, l, colWidth)+st.overlayLine.Render(" │ ")+overlayPadLine(st, r, innerWidth-colWidth-3))
-		}
-	} else {
-		body = append(body, section("lists & workspace", ctxMain, innerWidth)...)
-		body = append(body, "")
-		body = append(body, section("detail views", ctxDetail, innerWidth)...)
-		body = append(body, "")
-		body = append(body, modalRows...)
-		body = append(body, "")
-		body = append(body, notes...)
-	}
-
-	maxBody := maxHeight - 8
-	if maxBody > 6 && len(body) > maxBody {
-		body = append(body[:maxBody-1], st.overlayMuted.Render(" ... widen or heighten terminal to see all bindings"))
-	}
-
-	return renderOverlayFrame(st, overlaySpec{
-		title:        "key bindings",
-		body:         body,
-		hint:         "esc or ? to close",
-		cancelLabel:  " esc close ",
-		minBodyLines: 10,
-		boxWidth:     boxWidth,
-	})
 }
 
 func expandTilde(p string) string {

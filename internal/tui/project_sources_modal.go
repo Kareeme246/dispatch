@@ -459,7 +459,7 @@ func (m *harnessSettingsModal) takeUpdatedProject() *model.Project {
 func (m *harnessSettingsModal) renderProjectTab(st styles, innerWidth int) ([]string, string, string) {
 	p := m.project
 	if p == nil {
-		return []string{st.overlayMuted.Render("   select a project to configure its issue sources")}, "tab section", ""
+		return []string{st.overlayMuted.Render("   select a project to configure its issue sources")}, "q/e section", ""
 	}
 	body := []string{
 		st.overlaySection.Render(truncateText(" project · "+p.project.Name, innerWidth)),
@@ -468,7 +468,7 @@ func (m *harnessSettingsModal) renderProjectTab(st styles, innerWidth int) ([]st
 	}
 	if len(p.providers) == 0 {
 		body = append(body, st.overlayMuted.Render("   no issue sources registered"))
-		return body, "tab section", ""
+		return body, "q/e section", ""
 	}
 	for i, prov := range p.providers {
 		summary, enabled := p.providerSummary(prov)
@@ -489,7 +489,7 @@ func (m *harnessSettingsModal) renderProjectTab(st styles, innerWidth int) ([]st
 			i == p.providerCursor,
 		))
 	}
-	return body, "↑↓ select  tab section", " ↵ configure "
+	return body, "j/k select  q/e section", " ↵ configure "
 }
 
 func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidth int, spinnerFrame string) string {
@@ -567,7 +567,7 @@ func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidt
 		))
 	}
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	return m.renderSettingsOverlay(st, boxWidth, body, statusLines, "↑↓ select  / custom", " ↵ apply ", " esc back ")
+	return m.renderSettingsOverlay(st, boxWidth, body, statusLines, "j/k select  / custom", " ↵ apply ", " esc back ")
 }
 
 func (m *Model) targetProjectForSettings() *model.Project {

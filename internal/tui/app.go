@@ -595,7 +595,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.showHelp {
 			key := msg.String()
-			if key == "esc" || key == "enter" || key == "q" || m.keys.action(ctxMain, key) == actHelp {
+			if key == "esc" || key == "enter" || m.keys.action(ctxMain, key) == actHelp {
 				m.showHelp = false
 			}
 			return m, nil
@@ -645,7 +645,7 @@ func (m *Model) handleFocusViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch action := m.keys.action(ctxMain, key); action {
 	case actHelp, actQuit, actRefresh, actSettings, actAddHost:
 		return m.runMainAction(action)
-	case actPrevTab, actNextTab, actTabAgents, actTabIssues, actTabHistory:
+	case actPrevTab, actNextTab:
 		m.closeFocusView()
 		return m.runMainAction(action)
 	}
@@ -842,13 +842,6 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 			return m, m.cycleMainTab(-1)
 		}
 		return m, m.cycleMainTab(1)
-
-	case actTabAgents:
-		return m, m.jumpMainTab(tabAgents)
-	case actTabIssues:
-		return m, m.jumpMainTab(tabIssues)
-	case actTabHistory:
-		return m, m.jumpMainTab(tabHistory)
 
 	case actSettings:
 		return m, m.openSettings()
