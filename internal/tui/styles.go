@@ -30,52 +30,62 @@ const (
 const paneGutter = 1
 
 type styles struct {
-	paneTitleAct    lipgloss.Style
-	paneTitleInact  lipgloss.Style
-	dividerMuted    lipgloss.Style
-	dividerActive   lipgloss.Style
-	sectionLabel    lipgloss.Style
-	syncTag         lipgloss.Style
-	rowNormal       lipgloss.Style
-	rowSelected     lipgloss.Style
-	rowMuted        lipgloss.Style
-	rowAdd          lipgloss.Style
-	rowAddSelected  lipgloss.Style
-	tabActive       lipgloss.Style
-	tabInactive     lipgloss.Style
-	badgeIssue      lipgloss.Style
-	badgePriority   lipgloss.Style
-	badgeP0         lipgloss.Style
-	badgeP1         lipgloss.Style
-	hostFree        lipgloss.Style
-	hostBusy        lipgloss.Style
-	hostSaturated   lipgloss.Style
-	hostUnknown     lipgloss.Style
-	previewTitle    lipgloss.Style
-	previewMeta     lipgloss.Style
-	previewBody     lipgloss.Style
-	footerKeys      lipgloss.Style
-	toastInfo       lipgloss.Style
-	toastErr        lipgloss.Style
-	toastCLI        lipgloss.Style
-	modalBox        lipgloss.Style
-	modalTitle      lipgloss.Style
-	modalSubtitle   lipgloss.Style
-	modalErr        lipgloss.Style
-	modalHint       lipgloss.Style
-	stepDone        lipgloss.Style
-	stepCurrent     lipgloss.Style
-	stepPending     lipgloss.Style
-	chainArrowDone  lipgloss.Style
-	chainArrowMuted lipgloss.Style
-	checkEnabled    lipgloss.Style
-	checkDisabled   lipgloss.Style
-	badgeGit        lipgloss.Style
-	badgeAuto       lipgloss.Style
-	badgeWarn       lipgloss.Style
-	detailLabel     lipgloss.Style
-	detailValue     lipgloss.Style
-	errorLine       lipgloss.Style
+	paneTitleAct     lipgloss.Style
+	paneTitleInact   lipgloss.Style
+	dividerMuted     lipgloss.Style
+	dividerActive    lipgloss.Style
+	sectionLabel     lipgloss.Style
+	syncTag          lipgloss.Style
+	rowNormal        lipgloss.Style
+	rowSelected      lipgloss.Style
+	rowMuted         lipgloss.Style
+	rowAdd           lipgloss.Style
+	rowAddSelected   lipgloss.Style
+	tabActive        lipgloss.Style
+	tabInactive      lipgloss.Style
+	badgeIssue       lipgloss.Style
+	badgePriority    lipgloss.Style
+	badgeP0          lipgloss.Style
+	badgeP1          lipgloss.Style
+	hostFree         lipgloss.Style
+	hostBusy         lipgloss.Style
+	hostSaturated    lipgloss.Style
+	hostUnknown      lipgloss.Style
+	previewTitle     lipgloss.Style
+	previewMeta      lipgloss.Style
+	previewBody      lipgloss.Style
+	footerKeys       lipgloss.Style
+	toastInfo        lipgloss.Style
+	toastErr         lipgloss.Style
+	toastCLI         lipgloss.Style
+	modalBox         lipgloss.Style
+	modalTitle       lipgloss.Style
+	modalSubtitle    lipgloss.Style
+	modalErr         lipgloss.Style
+	modalHint        lipgloss.Style
+	settingsBox      lipgloss.Style
+	settingsTitle    lipgloss.Style
+	settingsTabAct   lipgloss.Style
+	settingsTabInact lipgloss.Style
+	settingsTabBadge lipgloss.Style
+	settingsRule     lipgloss.Style
+	settingsSection  lipgloss.Style
+	settingsRowSel   lipgloss.Style
+	settingsBtnPrim  lipgloss.Style
+	settingsBtnSec   lipgloss.Style
+	stepDone         lipgloss.Style
+	stepCurrent      lipgloss.Style
+	stepPending      lipgloss.Style
+	chainArrowDone   lipgloss.Style
+	chainArrowMuted  lipgloss.Style
+	checkEnabled     lipgloss.Style
+	checkDisabled    lipgloss.Style
+	badgeGit         lipgloss.Style
+	badgeAuto        lipgloss.Style
+	badgeWarn        lipgloss.Style
+	detailLabel      lipgloss.Style
+	detailValue      lipgloss.Style
+	errorLine        lipgloss.Style
 }
 
 func defaultStyles() styles {
@@ -171,6 +181,38 @@ func defaultStyles() styles {
 			Bold(true),
 		modalHint: lipgloss.NewStyle().
 			Foreground(lipgloss.Color(colorDim)),
+		settingsBox: lipgloss.NewStyle().
+			Border(lipgloss.NormalBorder()).
+			BorderForeground(lipgloss.Color(colorAccent)),
+		settingsTitle: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color(colorText)),
+		settingsTabAct: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("#0f172a")).
+			Background(lipgloss.Color(colorAccent)),
+		settingsTabInact: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(colorMuted)),
+		settingsTabBadge: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color(colorAccent)),
+		settingsRule: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(colorBorder)),
+		settingsSection: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color(colorText)),
+		settingsRowSel: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("#0f172a")).
+			Background(lipgloss.Color(colorAccent)),
+		settingsBtnPrim: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("#0f172a")).
+			Background(lipgloss.Color(colorAccent)),
+		settingsBtnSec: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color(colorText)).
+			Background(lipgloss.Color(colorSelectBg)),
 		stepDone: lipgloss.NewStyle().
 			Foreground(lipgloss.Color(colorGreen)),
 		stepCurrent: lipgloss.NewStyle().
