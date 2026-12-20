@@ -73,7 +73,7 @@ func TestLinearIssuesShowOnlyForProjectsWithATeam(t *testing.T) {
 		t.Fatalf("expected one Linear request once the project has a team, got %d", linear.lists.Load())
 	}
 	view := viewText(m)
-	for _, want := range []string{"gh#42", "ENG-12", "Linear sourced issue"} {
+	for _, want := range []string{"(github)", "gh#42", "(linear)", "ENG-12", "Linear sourced issue"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q on the Issues tab:\n%s", want, view)
 		}
@@ -93,6 +93,10 @@ func TestMixedSourceBadgesLineUp(t *testing.T) {
 	col := -1
 	for _, it := range m.issues {
 		row := m.renderIssueRow(it, 80, false, false)
+		wantTag := "(" + it.Source + ")"
+		if !strings.Contains(row, wantTag) {
+			t.Fatalf("expected source prefix %q in row %q", wantTag, row)
+		}
 		idx := strings.Index(row, it.Title)
 		if col >= 0 && idx != col {
 			t.Fatalf("expected titles to start in one column, got %d and %d in %q", col, idx, row)
