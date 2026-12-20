@@ -36,7 +36,7 @@ func TestEndedRunsMoveFromAgentsToHistory(t *testing.T) {
 
 	m.selectMainTab(tabHistory)
 	view := viewText(m)
-	for _, want := range []string{"[History]", "gh#7", "delivered: PR #8 merged · 3h ago"} {
+	for _, want := range []string{"history", "gh#7", "delivered: PR #8 merged · 3h ago"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q on the History tab:\n%s", want, view)
 		}
@@ -69,7 +69,7 @@ func TestParkedRunsStayOnAgentsWithResumeAndCleanup(t *testing.T) {
 			t.Fatalf("expected %q for a parked run:\n%s", want, view)
 		}
 	}
-	if m.agentsTabLabel() != "[Agents (3)]" {
+	if m.agentsTabLabel() != "agents 3" {
 		t.Fatalf("expected parked runs not to count as running agents, got %q", m.agentsTabLabel())
 	}
 

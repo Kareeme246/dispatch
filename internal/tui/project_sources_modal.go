@@ -59,9 +59,7 @@ type projectSettingsState struct {
 }
 
 func newProjectSettingsState(proj model.Project, providers []issues.Provider) *projectSettingsState {
-	in := textinput.New()
-	in.CharLimit = 128
-	in.SetWidth(54)
+	in := newFormInput("", 128, 54)
 
 	return &projectSettingsState{
 		project:      proj.Normalized(),
@@ -237,7 +235,7 @@ func (p *projectSettingsState) syncChoiceCursor() {
 			break
 		}
 	}
-	p.choiceOffset = adjustOffset(p.choiceCursor, 0, projectSourcesMaxRows, len(choices))
+	p.choiceOffset = clampScrollWindow(p.choiceCursor, 0, len(choices), projectSourcesMaxRows)
 }
 
 func (p *projectSettingsState) openCustomInput() tea.Cmd {
@@ -355,24 +353,11 @@ func (m *harnessSettingsModal) updateProjectSubView(msg tea.Msg) (bool, bool, bo
 	if len(choices) == 0 {
 		return false, false, false, nil
 	}
-	switch keyMsg.String() {
-	case "j", "down":
-		if p.choiceCursor < len(choices)-1 {
-			p.choiceCursor++
-			p.choiceOffset = adjustOffset(p.choiceCursor, p.choiceOffset, projectSourcesMaxRows, len(choices))
-		}
-	case "k", "up":
-		if p.choiceCursor > 0 {
-			p.choiceCursor--
-			p.choiceOffset = adjustOffset(p.choiceCursor, p.choiceOffset, projectSourcesMaxRows, len(choices))
-		}
-	case "g":
-		p.choiceCursor = 0
-		p.choiceOffset = adjustOffset(p.choiceCursor, p.choiceOffset, projectSourcesMaxRows, len(choices))
-	case "G":
-		p.choiceCursor = len(choices) - 1
-		p.choiceOffset = adjustOffset(p.choiceCursor, p.choiceOffset, projectSourcesMaxRows, len(choices))
-	case "enter", "space", " ":
+	if handleListNavKey(keyMsg.String(), &p.choiceCursor, len(choices)) {
+		p.choiceOffset = clampScrollWindow(p.choiceCursor, p.choiceOffset, len(choices), projectSourcesMaxRows)
+		return false, false, false, nil
+	}
+	if keyMsg.String() == "enter" {
 		return m.applyProjectChoice(choices[p.choiceCursor])
 	}
 	return false, false, false, nil
@@ -383,20 +368,10 @@ func (m *harnessSettingsModal) updateProjectTab(keyMsg tea.KeyMsg) (bool, bool, 
 	if p == nil || len(p.providers) == 0 {
 		return false, false, false, nil
 	}
-	switch keyMsg.String() {
-	case "j", "down":
-		if p.providerCursor < len(p.providers)-1 {
-			p.providerCursor++
-		}
-	case "k", "up":
-		if p.providerCursor > 0 {
-			p.providerCursor--
-		}
-	case "g":
-		p.providerCursor = 0
-	case "G":
-		p.providerCursor = len(p.providers) - 1
-	case "enter", "space", " ":
+	if handleListNavKey(keyMsg.String(), &p.providerCursor, len(p.providers)) {
+		return false, false, false, nil
+	}
+	if keyMsg.String() == "enter" {
 		p.picking = true
 		p.syncChoiceCursor()
 		m.statusMsg = ""
@@ -484,33 +459,35 @@ func (m *harnessSettingsModal) takeUpdatedProject() *model.Project {
 func (m *harnessSettingsModal) renderProjectTab(st styles, innerWidth int) ([]string, string, string) {
 	p := m.project
 	if p == nil {
-		return []string{st.rowMuted.Render("   select a project to configure its issue sources")}, "tab section", ""
+		return []string{st.overlayMuted.Render("   select a project to configure its issue sources")}, "tab section", ""
 	}
 	body := []string{
-		st.settingsSection.Render(truncateText(" project · "+p.project.Name, innerWidth)),
-		st.modalSubtitle.Render(truncateText(" configure issue sources for this repository", innerWidth)),
+		st.overlaySection.Render(truncateText(" project · "+p.project.Name, innerWidth)),
+		st.overlaySubtitle.Render(truncateText(" configure issue sources for this repository", innerWidth)),
 		"",
 	}
 	if len(p.providers) == 0 {
-		body = append(body, st.rowMuted.Render("   no issue sources registered"))
+		body = append(body, st.overlayMuted.Render("   no issue sources registered"))
 		return body, "tab section", ""
 	}
 	for i, prov := range p.providers {
 		summary, enabled := p.providerSummary(prov)
-		markPlain := "○"
-		markStyled := st.checkDisabled.Render("○")
+		state := checkDisabledState
 		if enabled {
-			markPlain = "✓"
-			markStyled = st.checkEnabled.Render("✓")
+			state = checkEnabledState
 		}
-		name := fmt.Sprintf("%-10s", prov.Name())
-		if i == p.providerCursor {
-			text := truncateText(name+" "+summary, maxInt(8, innerWidth-6)) + " " + markPlain
-			body = append(body, renderSettingsChoiceRow(st, innerWidth, text, true))
-		} else {
-			sumBudget := maxInt(8, innerWidth-18)
-			body = append(body, "   "+st.rowNormal.Render(name)+" "+st.rowMuted.Render(truncateText(summary, sumBudget))+" "+markStyled)
-		}
+		budget := maxInt(8, innerWidth-20)
+		shortSum := truncateText(summary, budget)
+		body = append(body, renderOverlayCheckRow(
+			st,
+			innerWidth,
+			state,
+			prov.Name(),
+			10,
+			shortSum,
+			st.overlayMuted.Render(shortSum),
+			i == p.providerCursor,
+		))
 	}
 	return body, "↑↓ select  tab section", " ↵ configure "
 }
@@ -522,7 +499,6 @@ func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidt
 	if prov != nil {
 		name = prov.Name()
 	}
-	p.input.SetWidth(maxInt(20, innerWidth-6))
 
 	if p.editing {
 		subtitle := fmt.Sprintf(" enter a custom %s scope for %s", name, p.project.Name)
@@ -536,17 +512,17 @@ func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidt
 			label = " linear team or project"
 		}
 		body := []string{
-			st.settingsSection.Render(truncateText(" "+p.project.Name+" · custom "+name+" scope", innerWidth)),
-			st.modalSubtitle.Render(truncateText(subtitle, innerWidth)),
+			st.overlaySection.Render(truncateText(" "+p.project.Name+" · custom "+name+" scope", innerWidth)),
+			st.overlaySubtitle.Render(truncateText(subtitle, innerWidth)),
 			"",
-			st.settingsSection.Render(" ▸" + label),
-			"   " + p.input.View(),
+			st.overlaySection.Render(" ▸" + label),
+			renderOverlayFormField(st, &p.input, innerWidth, true),
 		}
 		statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
 		if p.validating {
-			statusLines = append([]string{" " + renderStatusIcon(model.RunWorking, spinnerFrame) + " " + st.modalSubtitle.Render("validating scope...")}, statusLines...)
+			statusLines = append([]string{st.overlayLine.Render(" ") + renderStatusIconWith(st, model.RunWorking, spinnerFrame) + st.overlayLine.Render(" ") + st.overlaySubtitle.Render("validating scope...")}, statusLines...)
 		}
-		return m.renderSettingsShell(st, boxWidth, innerWidth, body, statusLines, "paste or type  enter save", " ↵ save ", " esc back ")
+		return m.renderSettingsOverlay(st, boxWidth, body, statusLines, "paste or type  enter save", " ↵ save ", " esc back ")
 	}
 
 	subtitle := fmt.Sprintf(" choose a %s scope for %s", name, p.project.Name)
@@ -557,38 +533,41 @@ func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidt
 		subtitle = fmt.Sprintf(" choose a linear project or team for %s", p.project.Name)
 	}
 	body := []string{
-		st.settingsSection.Render(truncateText(" "+p.project.Name+" · "+name+" scope", innerWidth)),
-		st.modalSubtitle.Render(truncateText(subtitle, innerWidth)),
+		st.overlaySection.Render(truncateText(" "+p.project.Name+" · "+name+" scope", innerWidth)),
+		st.overlaySubtitle.Render(truncateText(subtitle, innerWidth)),
 		"",
 	}
 	if name == model.SourceLinear && prov != nil && !prov.Available() {
-		body = append(body, st.rowMuted.Render(truncateText(" set a linear api key in the connectors tab to browse projects", innerWidth)), "")
+		body = append(body, st.overlayMuted.Render(truncateText(" set a linear api key in the connectors tab to browse projects", innerWidth)), "")
 	} else if p.loading[name] {
-		body = append(body, " "+renderStatusIcon(model.RunWorking, spinnerFrame)+" "+st.modalSubtitle.Render("loading "+name+" scopes..."), "")
+		body = append(body, st.overlayLine.Render(" ")+renderStatusIconWith(st, model.RunWorking, spinnerFrame)+st.overlayLine.Render(" ")+st.overlaySubtitle.Render("loading "+name+" scopes..."), "")
 	} else if loadErr := p.loadErr[name]; loadErr != "" {
-		body = append(body, " "+st.modalErr.Render(truncateText("could not load scopes: "+loadErr, maxInt(10, innerWidth-2))), "")
+		body = append(body, st.overlayErr.Render(truncateText(" could not load scopes: "+loadErr, maxInt(10, innerWidth-2))), "")
 	}
 
 	choices := p.choicesForSelected()
 	end := minInt(len(choices), p.choiceOffset+projectSourcesMaxRows)
 	for i := p.choiceOffset; i < end; i++ {
 		c := choices[i]
-		if i == p.choiceCursor {
-			text := c.label
-			if c.active {
-				text += " ✓"
-			}
-			body = append(body, renderSettingsChoiceRow(st, innerWidth, text, true))
-		} else {
-			line := "   " + st.rowNormal.Render(truncateText(c.label, maxInt(10, innerWidth-6)))
-			if c.active {
-				line += " " + st.checkEnabled.Render("✓")
-			}
-			body = append(body, line)
+		state := checkDisabledState
+		if c.active {
+			state = checkEnabledState
+		} else if c.kind == sourceChoiceCustom {
+			state = checkNone
 		}
+		body = append(body, renderOverlayCheckRow(
+			st,
+			innerWidth,
+			state,
+			truncateText(c.label, maxInt(10, innerWidth-8)),
+			0,
+			"",
+			"",
+			i == p.choiceCursor,
+		))
 	}
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	return m.renderSettingsShell(st, boxWidth, innerWidth, body, statusLines, "↑↓ select  / custom", " ↵ apply ", " esc back ")
+	return m.renderSettingsOverlay(st, boxWidth, body, statusLines, "↑↓ select  / custom", " ↵ apply ", " esc back ")
 }
 
 func (m *Model) targetProjectForSettings() *model.Project {

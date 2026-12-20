@@ -174,9 +174,10 @@ type Model struct {
 	issueDetail *issueDetailView
 	projectInfo *projectInfoView
 
-	toastText string
-	toastErr  bool
-	toastCLI  string
+	toastText      string
+	toastErr       bool
+	toastCLI       string
+	toastExpiresAt time.Time
 
 	subCh     <-chan ipc.Event
 	subCancel context.CancelFunc
@@ -237,7 +238,7 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 		rexClient:             rexClient,
 		toolMgr:               toolMgr,
 		viewerBlock:           strings.TrimSpace(os.Getenv("REX_BLOCK")),
-		styles:                defaultStyles(),
+		styles:                stylesFromTheme(ResolveTheme(cfg.Theme, cfg.ThemesDir())),
 		spinner:               sp,
 		width:                 120,
 		height:                36,
@@ -361,6 +362,14 @@ func (m *Model) Init() tea.Cmd {
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case externalURLOpenedMsg:
+		if msg.err != nil {
+			m.setToast(fmt.Sprintf("Failed to open link: %v", msg.err), true)
+		} else {
+			m.setToast("Opened "+shortDisplayURL(msg.url), false)
+		}
+		return m, nil
+
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
@@ -368,6 +377,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case spinner.TickMsg:
+		if m.toastText != "" && !m.toastExpiresAt.IsZero() && time.Now().After(m.toastExpiresAt) {
+			m.toastText = ""
+			m.toastCLI = ""
+			m.toastErr = false
+			m.toastExpiresAt = time.Time{}
+		}
 		var cmd tea.Cmd
 		m.spinner, cmd = m.spinner.Update(msg)
 		return m, cmd
@@ -455,19 +470,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.issueDetail.errText = ""
 			}
 		}
+		if m.wizard != nil && msg.err == nil && msg.detail != nil {
+			wKey := issueDetailKey(m.wizard.req.Project, m.wizard.issue.Source, m.wizard.issue.ID)
+			if wKey == msg.key {
+				m.wizard.issueDetail = msg.detail
+			}
+		}
 		return m, nil
 
 	case runStartedMsg:
 		cliCmd := formatDispatchCLI(msg.req)
-		m.toastCLI = cliCmd
 		if msg.err != nil {
-			m.toastText = fmt.Sprintf("Dispatch failed (daemon unavailable?): %v", msg.err)
-			m.toastErr = true
+			m.setToast(fmt.Sprintf("Dispatch failed (daemon unavailable?): %v", msg.err), true)
+			m.toastCLI = cliCmd
 			return m, nil
 		}
 		m.upsertRun(msg.run)
-		m.toastText = fmt.Sprintf("Dispatched %s (%s)", formatIssueBadge(msg.run.Source, msg.run.IssueID), msg.run.Status)
-		m.toastErr = false
+		m.setToast(fmt.Sprintf("Dispatched %s (%s)", formatIssueBadge(msg.run.Source, msg.run.IssueID), msg.run.Status), false)
+		m.toastCLI = cliCmd
 		return m, m.fetchSnapshotCmd()
 
 	case runFocusedMsg:
@@ -575,13 +595,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.showHelp {
 			key := msg.String()
-			switch {
-			case key == "esc" || key == "enter" || m.keys.action(ctxMain, key) == actHelp:
+			if key == "esc" || key == "enter" || key == "q" || m.keys.action(ctxMain, key) == actHelp {
 				m.showHelp = false
-			case m.keys.action(ctxMain, key) == actQuit:
-				m.quitting = true
-				m.close()
-				return m, tea.Quit
 			}
 			return m, nil
 		}
@@ -699,6 +714,11 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 		case actDispatch:
 			m.issueDetail = nil
 			return m, m.openDispatchWizardForIssue(issue)
+		case actOpenBrowser:
+			if u := m.issueDetail.resolvedURL(); u != "" {
+				return m, openExternalURLCmd(u)
+			}
+			m.setToast("This issue has no external URL", true)
 		}
 	case m.projectInfo != nil:
 		switch action {
@@ -835,6 +855,28 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 
 	case actAddHost:
 		return m, m.openAddHost()
+
+	case actExploreIssue:
+		if m.activePane == paneMain && m.isIssuesTab() {
+			return m, m.openSelectedIssueDetail()
+		}
+		m.setToast("Select an issue on the issues tab to explore", true)
+		return m, nil
+
+	case actOpenBrowser:
+		if m.activePane == paneMain && m.isIssuesTab() {
+			if m.issueCursor >= 0 && m.issueCursor < len(m.issues) {
+				if u := strings.TrimSpace(m.issues[m.issueCursor].URL); u != "" {
+					return m, openExternalURLCmd(u)
+				}
+				m.setToast("This issue has no external URL", true)
+				return m, nil
+			}
+			m.setToast("No issue selected", true)
+			return m, nil
+		}
+		m.setToast("Select an issue on the issues tab to open its link", true)
+		return m, nil
 
 	case actDispatch:
 		if m.activePane == paneMain && m.isIssuesTab() {
@@ -1010,8 +1052,24 @@ func (m *Model) openDispatchWizardForIssue(issue model.Issue) tea.Cmd {
 	if m.harnessReg != nil {
 		m.harnesses = m.harnessReg.DetectLocal(context.Background())
 	}
+	m.closeFocusView()
+	m.activePane = paneMain
 	m.wizard = newDispatchWizard(m.cfg, proj, issue, m.harnesses, m.hosts, m.harnessReg)
-	return nil
+	key := issueDetailKey(proj.Name, issue.Source, issue.ID)
+	if cached := m.issueDetailCache[key]; cached != nil {
+		m.wizard.issueDetail = cached
+		return nil
+	}
+	prov := m.providerFor(issue.Source)
+	if prov == nil || !prov.Available() {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		detail, err := prov.Get(ctx, proj, issue.ID)
+		return issueDetailLoadedMsg{key: key, detail: detail, err: err}
+	}
 }
 
 func (m *Model) openSelectedIssueDetail() tea.Cmd {
@@ -1068,6 +1126,13 @@ func (m *Model) triggerEnter() tea.Cmd {
 				}
 				return m.focusRunCmd(run.ID)
 			}
+			return nil
+		}
+		if m.isIssuesTab() {
+			if m.issueCursor >= 0 && m.issueCursor < len(m.issues) {
+				return m.openDispatchWizardForIssue(m.issues[m.issueCursor])
+			}
+			m.setToast("No issue selected to dispatch", true)
 			return nil
 		}
 		return m.openSelectedIssueDetail()
@@ -1481,6 +1546,15 @@ func (m *Model) setToast(text string, isErr bool) {
 	m.toastText = text
 	m.toastErr = isErr
 	m.toastCLI = ""
+	if text == "" {
+		m.toastExpiresAt = time.Time{}
+		return
+	}
+	d := toastDurationInfo
+	if isErr {
+		d = toastDurationErr
+	}
+	m.toastExpiresAt = time.Now().Add(d)
 }
 
 func (m *Model) clampAllOffsets() {
@@ -1617,7 +1691,7 @@ func (m *Model) computeLayout() layoutMetrics {
 
 const overviewListMaxWidth = 72
 
-const issuesTabLabel = "[Issues]"
+const issuesTabLabel = "issues"
 
 const sidebarHostRowsPerHost = 2
 
@@ -1640,22 +1714,19 @@ func (m *Model) render() string {
 	lay := m.computeLayout()
 
 	if m.onboardingModal != nil {
-		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, m.onboardingModal.view(m.styles, lay.width, m.spinner.View()))
-	}
-	if m.wizard != nil {
-		return m.wizard.view(m.styles, lay.width, lay.height, m.spinner.View())
+		return renderOverlayCenter(lay.width, lay.height, m.onboardingModal.view(m.styles, lay.width, m.spinner.View()))
 	}
 	if m.addProjModal != nil {
-		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, m.addProjModal.view(m.styles, lay.width))
+		return renderOverlayCenter(lay.width, lay.height, m.addProjModal.view(m.styles, lay.width))
 	}
 	if m.settingsModal != nil {
-		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, m.settingsModal.view(m.styles, lay.width, m.spinner.View()))
+		return renderOverlayCenter(lay.width, lay.height, m.settingsModal.view(m.styles, lay.width, m.spinner.View()))
 	}
 	if m.addHostModal != nil {
-		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, m.addHostModal.view(m.styles, lay.width, m.spinner.View()))
+		return renderOverlayCenter(lay.width, lay.height, m.addHostModal.view(m.styles, lay.width, m.spinner.View()))
 	}
 	if m.showHelp {
-		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height))
+		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height))
 	}
 
 	leftPane := m.renderProjectsPane(lay)
@@ -1693,14 +1764,14 @@ func (m *Model) renderProjectsPane(lay layoutMetrics) string {
 	}
 
 	lines := make([]string, 0, lay.paneInnerH)
-	lines = append(lines, titleStyle.MaxWidth(lay.leftInnerW).MaxHeight(1).Render(truncateText("PROJECTS", lay.leftInnerW)))
+	lines = append(lines, titleStyle.MaxWidth(lay.leftInnerW).MaxHeight(1).Render(truncateText("projects", lay.leftInnerW)))
 	lines = append(lines, divStyle.Render(strings.Repeat("─", lay.leftInnerW)))
 
 	total := len(m.projects) + 1
 	end := minInt(total, m.projectOffset+lay.projectsListRows)
 	for i := m.projectOffset; i < end; i++ {
 		if i == 0 {
-			label := truncateText("[+ Add Project]", lay.leftInnerW-2)
+			label := truncateText("+ add project", lay.leftInnerW-2)
 			if focused && i == m.projectCursor {
 				lines = append(lines, m.styles.rowAddSelected.Width(lay.leftInnerW).MaxWidth(lay.leftInnerW).MaxHeight(1).Render("▸ "+label))
 			} else {
@@ -1735,6 +1806,15 @@ func (m *Model) renderProjectsPane(lay layoutMetrics) string {
 }
 
 func (m *Model) renderMainPane(lay layoutMetrics) string {
+	if m.wizard != nil {
+		lines := m.wizard.renderMainWorkspace(m.styles, lay.mainInnerW, lay.paneInnerH, m.spinner.View())
+		for len(lines) < lay.paneInnerH {
+			lines = append(lines, "")
+		}
+		content := strings.Join(lines[:lay.paneInnerH], "\n")
+		return lipgloss.NewStyle().Padding(0, paneGutter).Width(lay.mainOuterW).MaxWidth(lay.mainOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
+	}
+
 	focused := m.activePane == paneMain
 	divStyle := m.styles.dividerMuted
 	if focused {
@@ -1755,7 +1835,7 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 	case m.isIssuesTab() && len(sources) > 0 && m.issuesLoading() && len(m.issues) > 0:
 		tabLine += " " + m.styles.syncTag.Render("· syncing")
 	case m.isIssuesTab() && m.issueSourceWarning() != "":
-		tabLine += " " + m.styles.modalErr.Render("· "+m.issueSourceWarning())
+		tabLine += " " + m.styles.errorLine.Render("· "+m.issueSourceWarning())
 	}
 
 	if crumb := m.focusViewCrumb(); crumb != "" {
@@ -1782,13 +1862,13 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 	} else {
 		switch {
 		case !hasProj:
-			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText("Add a project (press a) to browse issues.", lay.mainInnerW)))
+			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText("Select + add project in the sidebar to browse issues.", lay.mainInnerW)))
 		case len(sources) == 0:
 			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.noIssueSourcesNote(), lay.mainInnerW)))
 		case m.issuesLoading() && len(m.issues) == 0:
 			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(m.spinner.View()+" Loading issues..."))
 		case m.issuesErrText() != "" && len(m.issues) == 0:
-			lines = append(lines, m.styles.modalErr.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.issuesErrText(), lay.mainInnerW)))
+			lines = append(lines, m.styles.errorLine.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.issuesErrText(), lay.mainInnerW)))
 		case len(m.issues) == 0:
 			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render("No open issues found."))
 		default:
@@ -1932,7 +2012,7 @@ func (m *Model) renderAgentRow(run model.Run, width int, highlighted bool, curso
 func (m *Model) renderSidebarHosts(width int, rows int) []string {
 	lines := []string{
 		m.styles.dividerMuted.Render(strings.Repeat("─", width)),
-		m.styles.sectionLabel.MaxWidth(width).MaxHeight(1).Render(truncateText("ADDED HOSTS", width)),
+		m.styles.sectionLabel.MaxWidth(width).MaxHeight(1).Render(truncateText("hosts", width)),
 	}
 	if len(m.hosts) == 0 {
 		lines = append(lines, m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText("No hosts added yet", width)))
@@ -1941,7 +2021,7 @@ func (m *Model) renderSidebarHosts(width int, rows int) []string {
 	for i := 0; i < limit; i++ {
 		lines = append(lines, m.renderSidebarHost(m.hosts[i], width)...)
 	}
-	label := truncateText("[+ Add Host]", width-2)
+	label := truncateText("+ add host", width-2)
 	if m.activePane == paneProjects && m.projectCursor == m.sidebarAddHostIdx() {
 		lines = append(lines, m.styles.rowAddSelected.Width(width).MaxWidth(width).MaxHeight(1).Render("▸ "+label))
 	} else {
@@ -2024,120 +2104,10 @@ func (m *Model) renderIssueRow(issue model.Issue, width int, highlighted bool, c
 	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(lead + "  " + m.styles.rowNormal.Render(title) + m.styles.rowMuted.Render(meta))
 }
 
-func (m *Model) renderIssuePreview(width int, maxLines int) []string {
-	if maxLines <= 0 {
-		return nil
-	}
-	if len(m.availableIssueSources()) == 0 {
-		return nil
-	}
-	if len(m.issues) == 0 || m.issueCursor < 0 || m.issueCursor >= len(m.issues) {
-		return []string{m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText("Select an issue to preview, press Enter to expand, or d to dispatch.", width))}
-	}
-	issue := m.issues[m.issueCursor]
-	proj, _ := m.selectedProject()
-	detail := m.issueDetailCache[issueDetailKey(proj.Name, issue.Source, issue.ID)]
-
-	out := make([]string, 0, maxLines)
-	out = append(out, m.styles.previewTitle.MaxWidth(width).MaxHeight(1).Render(truncateText(formatIssueSourceTag(issue.Source)+" "+formatIssueBadge(issue.Source, issue.ID)+" "+issue.Title, width)))
-
-	metaParts := make([]string, 0, 4)
-	if issue.State != "" {
-		metaParts = append(metaParts, "state:"+issue.State)
-	}
-	if issue.Author != "" {
-		metaParts = append(metaParts, "@"+issue.Author)
-	}
-	if issue.Created != "" {
-		metaParts = append(metaParts, issue.Created)
-	}
-	labels := issue.Labels
-	if detail != nil && len(detail.Labels) > 0 {
-		labels = detail.Labels
-	}
-	if len(labels) > 0 {
-		metaParts = append(metaParts, "["+strings.Join(labels, ", ")+"]")
-	}
-	if len(metaParts) > 0 && len(out) < maxLines {
-		out = append(out, m.styles.previewMeta.MaxWidth(width).MaxHeight(1).Render(truncateText(strings.Join(metaParts, " · "), width)))
-	}
-
-	if detail != nil && strings.TrimSpace(detail.Body) != "" {
-		for _, bl := range renderMarkdown(detail.Body, width) {
-			if len(out) >= maxLines {
-				break
-			}
-			out = append(out, bl)
-		}
-	} else if issue.URL != "" && len(out) < maxLines {
-		out = append(out, m.styles.previewMeta.MaxWidth(width).MaxHeight(1).Render(truncateText(issue.URL, width)))
-	}
-
-	return out[:minInt(len(out), maxLines)]
-}
-
 func (m *Model) renderFooter(width int) string {
 	avail := maxInt(16, width-2)
-	var line string
-	switch {
-	case m.toastText != "" && m.toastCLI != "":
-		if m.toastErr {
-			msg := m.toastText + "  |  CLI: " + m.toastCLI
-			line = " " + m.styles.toastErr.Render(truncateText(msg, avail))
-		} else {
-			prefix := truncateText(m.toastText, avail/2)
-			cliBudget := maxInt(10, avail-lipgloss.Width(prefix)-3)
-			line = " " + m.styles.toastInfo.Render(prefix) + " · " + m.styles.toastCLI.Render(truncateText(m.toastCLI, cliBudget))
-		}
-	case m.toastText != "":
-		if m.toastErr {
-			line = " " + m.styles.toastErr.Render(truncateText(m.toastText, avail))
-		} else {
-			line = " " + m.styles.toastInfo.Render(truncateText(m.toastText, avail))
-		}
-	case m.toastCLI != "":
-		line = " " + m.styles.toastCLI.Render(truncateText("CLI: "+m.toastCLI, avail))
-	case m.hasFocusView():
-		keys := joinHints(
-			m.keys.hint(ctxDetail, actBack, "back"),
-			m.keys.hint(ctxMain, actNextTab, "next tab"),
-			m.keys.hint(ctxMain, actHelp, "keys"),
-		)
-		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
-	case m.activePane == paneProjects:
-		keys := joinHints(
-			m.keys.hint(ctxMain, actOpen, "open"),
-			m.keys.hint(ctxMain, actFocusList, "pane"),
-			m.keys.hint(ctxMain, actInfo, "info"),
-			m.keys.hint(ctxMain, actSettings, "settings"),
-			m.keys.hint(ctxMain, actRefresh, "refresh"),
-			m.keys.hint(ctxMain, actHelp, "keys"),
-			m.keys.hint(ctxMain, actQuit, "quit"),
-		)
-		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
-	default:
-		action := m.keys.hint(ctxMain, actDispatch, "dispatch")
-		if m.isRunsTab() {
-			action = m.runsTabActionHint()
-		}
-		tabsHint := ""
-		if !m.inOverview() {
-			tabsHint = m.keys.hint(ctxMain, actNextTab, "tabs")
-		}
-		keys := joinHints(
-			m.keys.hint(ctxMain, actOpen, "open"),
-			action,
-			m.keys.hint(ctxMain, actInfo, "info"),
-			tabsHint,
-			m.keys.hint(ctxMain, actBack, "projects"),
-			m.keys.hint(ctxMain, actSettings, "settings"),
-			m.keys.hint(ctxMain, actRefresh, "refresh"),
-			m.keys.hint(ctxMain, actHelp, "keys"),
-			m.keys.hint(ctxMain, actQuit, "quit"),
-		)
-		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
-	}
-	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(line)
+	bar := " " + renderFooterBar(m.styles, avail, m.footerHints(), m.toastText, m.toastErr, m.toastCLI)
+	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(bar)
 }
 
 func issuesCacheKey(project, source string) string {

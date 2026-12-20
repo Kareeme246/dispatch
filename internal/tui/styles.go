@@ -2,34 +2,237 @@ package tui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/glamour/v2/ansi"
+	glamourstyles "charm.land/glamour/v2/styles"
 	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
-const (
-	colorPrimary   = "#38bdf8"
-	colorAccent    = "#818cf8"
-	colorWorking   = "#06b6d4"
-	colorFinished  = "#3b82f6"
-	colorBlocked   = "#eab308"
-	colorFailed    = "#ef4444"
-	colorIdle      = "#6b7280"
-	colorQueued    = "#f59e0b"
-	colorProvision = "#d946ef"
-	colorParked    = "#fb923c"
-	colorGreen     = "#22c55e"
-	colorBorder    = "#374151"
-	colorText      = "#e5e7eb"
-	colorMuted     = "#9ca3af"
-	colorDim       = "#6b7280"
-	colorSelectBg  = "#1e293b"
-)
+type TerminalPalette struct {
+	Background  string
+	Foreground  string
+	SelectionBg string
+	SelectionFg string
+	CursorColor string
+	ANSI        [16]string
+}
+
+type Theme struct {
+	Name     string
+	PanelBg  string
+	Surface0 string
+	Surface1 string
+	Accent   string
+	Text     string
+	Subtext0 string
+	Overlay1 string
+	Overlay0 string
+	Green    string
+	Teal     string
+	Yellow   string
+	Peach    string
+	Mauve    string
+	Red      string
+	Blue     string
+}
+
+func KanagawaPalette() TerminalPalette {
+	return TerminalPalette{
+		Background:  "#1f1f28",
+		Foreground:  "#dcd7ba",
+		SelectionBg: "#363646",
+		SelectionFg: "#dcd7ba",
+		CursorColor: "#c8c093",
+		ANSI: [16]string{
+			"#2a2a37",
+			"#c34043",
+			"#76946a",
+			"#c0a36e",
+			"#7e9cd8",
+			"#957fb8",
+			"#7fb4ca",
+			"#c8c3aa",
+			"#727169",
+			"#e82424",
+			"#98bb6c",
+			"#ffa066",
+			"#7fb4ca",
+			"#938aa9",
+			"#7aa89f",
+			"#dcd7ba",
+		},
+	}
+}
+
+func FromTerminalPalette(name string, p TerminalPalette) Theme {
+	bg := normalizeHexColor(p.Background, "#1f1f28")
+	fg := normalizeHexColor(p.Foreground, "#dcd7ba")
+	surface0 := normalizeHexColor(p.ANSI[0], "")
+	if surface0 == "" || strings.EqualFold(surface0, bg) {
+		surface0 = mixHexColor(bg, fg, 0.08)
+	}
+	surface1 := normalizeHexColor(p.SelectionBg, "")
+	if surface1 == "" || strings.EqualFold(surface1, bg) {
+		surface1 = mixHexColor(bg, fg, 0.16)
+	}
+	subtext0 := normalizeHexColor(p.ANSI[7], mixHexColor(fg, bg, 0.12))
+	overlay0 := normalizeHexColor(p.ANSI[8], mixHexColor(bg, fg, 0.45))
+	overlay1 := mixHexColor(overlay0, subtext0, 0.25)
+	blue := normalizeHexColor(p.ANSI[4], "#7e9cd8")
+	yellow := normalizeHexColor(p.ANSI[3], "#c0a36e")
+
+	return Theme{
+		Name:     strings.ToLower(strings.TrimSpace(name)),
+		PanelBg:  bg,
+		Surface0: surface0,
+		Surface1: surface1,
+		Accent:   blue,
+		Text:     fg,
+		Subtext0: subtext0,
+		Overlay1: overlay1,
+		Overlay0: overlay0,
+		Green:    normalizeHexColor(p.ANSI[2], "#76946a"),
+		Teal:     normalizeHexColor(p.ANSI[6], "#7fb4ca"),
+		Yellow:   yellow,
+		Peach:    normalizeHexColor(p.ANSI[11], yellow),
+		Mauve:    normalizeHexColor(p.ANSI[5], "#957fb8"),
+		Red:      normalizeHexColor(p.ANSI[1], "#c34043"),
+		Blue:     blue,
+	}
+}
+
+func KanagawaTheme() Theme {
+	return FromTerminalPalette("kanagawa", KanagawaPalette())
+}
+
+func ParseGhosttyTheme(src string) (TerminalPalette, error) {
+	var p TerminalPalette
+	found := 0
+	for _, rawLine := range strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		val = strings.TrimSpace(val)
+		switch key {
+		case "background":
+			if hex := normalizeHexColor(val, ""); hex != "" {
+				p.Background = hex
+				found++
+			}
+		case "foreground":
+			if hex := normalizeHexColor(val, ""); hex != "" {
+				p.Foreground = hex
+				found++
+			}
+		case "selection-background", "selection_background":
+			if hex := normalizeHexColor(val, ""); hex != "" {
+				p.SelectionBg = hex
+			}
+		case "selection-foreground", "selection_foreground":
+			if hex := normalizeHexColor(val, ""); hex != "" {
+				p.SelectionFg = hex
+			}
+		case "cursor-color", "cursor_color":
+			if hex := normalizeHexColor(val, ""); hex != "" {
+				p.CursorColor = hex
+			}
+		case "palette":
+			idxStr, colorStr, hasEq := strings.Cut(val, "=")
+			if !hasEq {
+				continue
+			}
+			idx, err := strconv.Atoi(strings.TrimSpace(idxStr))
+			if err != nil || idx < 0 || idx >= 16 {
+				continue
+			}
+			if hex := normalizeHexColor(colorStr, ""); hex != "" {
+				p.ANSI[idx] = hex
+				found++
+			}
+		}
+	}
+	if found == 0 {
+		return TerminalPalette{}, fmt.Errorf("no valid theme colors found")
+	}
+	return p, nil
+}
+
+func ResolveTheme(name string, themesDir string) Theme {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || strings.EqualFold(trimmed, "kanagawa") {
+		return KanagawaTheme()
+	}
+	if strings.TrimSpace(themesDir) != "" && !strings.ContainsAny(trimmed, "/\\") && trimmed != "." && trimmed != ".." {
+		for _, candidate := range []string{
+			filepath.Join(themesDir, trimmed),
+			filepath.Join(themesDir, trimmed+".theme"),
+			filepath.Join(themesDir, trimmed+".conf"),
+		} {
+			data, err := os.ReadFile(candidate)
+			if err != nil {
+				continue
+			}
+			if pal, perr := ParseGhosttyTheme(string(data)); perr == nil {
+				return FromTerminalPalette(trimmed, pal)
+			}
+		}
+	}
+	return KanagawaTheme()
+}
+
+func normalizeHexColor(raw string, fallback string) string {
+	s := strings.TrimSpace(strings.Trim(raw, `"'`))
+	s = strings.TrimPrefix(s, "#")
+	if len(s) != 6 {
+		return fallback
+	}
+	if _, err := strconv.ParseUint(s, 16, 32); err != nil {
+		return fallback
+	}
+	return "#" + strings.ToLower(s)
+}
+
+func mixHexColor(a string, b string, t float64) string {
+	ar, ag, ab, okA := parseHexRGB(a)
+	br, bg, bb, okB := parseHexRGB(b)
+	if !okA || !okB {
+		return a
+	}
+	r := uint8(float64(ar) + (float64(br)-float64(ar))*t)
+	g := uint8(float64(ag) + (float64(bg)-float64(ag))*t)
+	bl := uint8(float64(ab) + (float64(bb)-float64(ab))*t)
+	return fmt.Sprintf("#%02x%02x%02x", r, g, bl)
+}
+
+func parseHexRGB(hex string) (uint8, uint8, uint8, bool) {
+	s := strings.TrimPrefix(strings.TrimSpace(hex), "#")
+	if len(s) != 6 {
+		return 0, 0, 0, false
+	}
+	v, err := strconv.ParseUint(s, 16, 32)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	return uint8(v >> 16), uint8((v >> 8) & 0xff), uint8(v & 0xff), true
+}
 
 const paneGutter = 1
 
 type styles struct {
+	theme            Theme
 	paneTitleAct     lipgloss.Style
 	paneTitleInact   lipgloss.Style
 	dividerMuted     lipgloss.Style
@@ -42,6 +245,7 @@ type styles struct {
 	rowAdd           lipgloss.Style
 	rowAddSelected   lipgloss.Style
 	tabActive        lipgloss.Style
+	tabActiveDim     lipgloss.Style
 	tabInactive      lipgloss.Style
 	badgeIssue       lipgloss.Style
 	badgePriority    lipgloss.Style
@@ -58,26 +262,36 @@ type styles struct {
 	toastInfo        lipgloss.Style
 	toastErr         lipgloss.Style
 	toastCLI         lipgloss.Style
-	modalBox         lipgloss.Style
-	modalTitle       lipgloss.Style
-	modalSubtitle    lipgloss.Style
-	modalErr         lipgloss.Style
-	modalHint        lipgloss.Style
-	settingsBox      lipgloss.Style
-	settingsTitle    lipgloss.Style
-	settingsTabAct   lipgloss.Style
-	settingsTabInact lipgloss.Style
-	settingsTabBadge lipgloss.Style
-	settingsRule     lipgloss.Style
-	settingsSection  lipgloss.Style
-	settingsRowSel   lipgloss.Style
-	settingsBtnPrim  lipgloss.Style
-	settingsBtnSec   lipgloss.Style
+	toastInfoPill    lipgloss.Style
+	toastErrPill     lipgloss.Style
+	toastCLIPill     lipgloss.Style
+	overlayBox       lipgloss.Style
+	overlayLine      lipgloss.Style
+	overlayTitle     lipgloss.Style
+	overlaySubtitle  lipgloss.Style
+	overlayErr       lipgloss.Style
+	overlayHint      lipgloss.Style
+	overlayTabAct    lipgloss.Style
+	overlayTabInact  lipgloss.Style
+	overlayTabBadge  lipgloss.Style
+	overlayRule      lipgloss.Style
+	overlaySection   lipgloss.Style
+	overlayRowSel    lipgloss.Style
+	overlayBtnPrim   lipgloss.Style
+	overlayBtnSec    lipgloss.Style
+	overlayMuted     lipgloss.Style
+	overlayDone      lipgloss.Style
+	overlayWarn      lipgloss.Style
+	overlayAuto      lipgloss.Style
+	overlayDim       lipgloss.Style
+	fieldFocused     lipgloss.Style
+	fieldBlurred     lipgloss.Style
+	fieldBarActive   lipgloss.Style
+	fieldBarInactive lipgloss.Style
+	linkStyle        lipgloss.Style
 	stepDone         lipgloss.Style
 	stepCurrent      lipgloss.Style
 	stepPending      lipgloss.Style
-	chainArrowDone   lipgloss.Style
-	chainArrowMuted  lipgloss.Style
 	checkEnabled     lipgloss.Style
 	checkDisabled    lipgloss.Style
 	badgeGit         lipgloss.Style
@@ -86,227 +300,362 @@ type styles struct {
 	detailLabel      lipgloss.Style
 	detailValue      lipgloss.Style
 	errorLine        lipgloss.Style
+	inputStyles      textinput.Styles
+	paneInputStyles  textinput.Styles
 }
 
 func defaultStyles() styles {
+	return stylesFromTheme(KanagawaTheme())
+}
+
+func stylesFromTheme(t Theme) styles {
+	panelBg := lipgloss.Color(t.PanelBg)
+	surface0 := lipgloss.Color(t.Surface0)
+	surface1 := lipgloss.Color(t.Surface1)
+	accent := lipgloss.Color(t.Accent)
+	text := lipgloss.Color(t.Text)
+	subtext := lipgloss.Color(t.Subtext0)
+	overlay1 := lipgloss.Color(t.Overlay1)
+	overlay0 := lipgloss.Color(t.Overlay0)
+	green := lipgloss.Color(t.Green)
+	teal := lipgloss.Color(t.Teal)
+	yellow := lipgloss.Color(t.Yellow)
+	peach := lipgloss.Color(t.Peach)
+	mauve := lipgloss.Color(t.Mauve)
+	red := lipgloss.Color(t.Red)
+
+	overlayInput := textinput.Styles{
+		Focused: textinput.StyleState{
+			Text:        lipgloss.NewStyle().Foreground(text).Background(surface0),
+			Placeholder: lipgloss.NewStyle().Foreground(overlay0).Background(surface0),
+			Suggestion:  lipgloss.NewStyle().Foreground(overlay1).Background(surface0),
+			Prompt:      lipgloss.NewStyle().Foreground(accent).Background(surface0),
+		},
+		Blurred: textinput.StyleState{
+			Text:        lipgloss.NewStyle().Foreground(subtext).Background(surface0),
+			Placeholder: lipgloss.NewStyle().Foreground(overlay0).Background(surface0),
+			Suggestion:  lipgloss.NewStyle().Foreground(overlay0).Background(surface0),
+			Prompt:      lipgloss.NewStyle().Foreground(overlay0).Background(surface0),
+		},
+		Cursor: textinput.CursorStyle{
+			Color: accent,
+			Shape: tea.CursorBar,
+			Blink: true,
+		},
+	}
+
 	return styles{
+		theme: t,
 		paneTitleAct: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color(colorPrimary)),
+			Foreground(accent),
 		paneTitleInact: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color(colorMuted)),
+			Foreground(overlay1),
 		dividerMuted: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorBorder)),
+			Foreground(surface0),
 		dividerActive: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorPrimary)),
+			Foreground(accent),
 		sectionLabel: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color(colorAccent)),
+			Foreground(accent),
 		syncTag: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorDim)),
+			Foreground(overlay0),
 		rowNormal: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorText)),
+			Foreground(text),
 		rowSelected: lipgloss.NewStyle().
-			Background(lipgloss.Color(colorSelectBg)).
-			Foreground(lipgloss.Color("#ffffff")).
+			Background(surface1).
+			Foreground(text).
 			Bold(true),
 		rowMuted: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorMuted)),
+			Foreground(overlay1),
 		rowAdd: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorPrimary)),
+			Foreground(accent),
 		rowAddSelected: lipgloss.NewStyle().
-			Background(lipgloss.Color(colorSelectBg)).
-			Foreground(lipgloss.Color(colorPrimary)).
+			Background(surface1).
+			Foreground(accent).
 			Bold(true),
 		tabActive: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#0f172a")).
-			Background(lipgloss.Color(colorPrimary)).
+			Foreground(panelBg).
+			Background(accent).
+			Padding(0, 1),
+		tabActiveDim: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(text).
+			Background(surface0).
 			Padding(0, 1),
 		tabInactive: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorMuted)).
+			Foreground(overlay1).
 			Padding(0, 1),
 		badgeIssue: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorAccent)).
+			Foreground(mauve).
 			Bold(true),
 		badgePriority: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorQueued)).
+			Foreground(yellow).
 			Bold(true),
 		badgeP0: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorFailed)).
+			Foreground(red).
 			Bold(true),
 		badgeP1: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorBlocked)).
+			Foreground(peach).
 			Bold(true),
 		hostFree: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorGreen)).
+			Foreground(green).
 			Bold(true),
 		hostBusy: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorBlocked)).
+			Foreground(yellow).
 			Bold(true),
 		hostSaturated: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorFailed)).
+			Foreground(red).
 			Bold(true),
 		hostUnknown: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorDim)),
+			Foreground(overlay0),
 		previewTitle: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color(colorText)),
+			Foreground(text),
 		previewMeta: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorMuted)),
+			Foreground(overlay1),
 		previewBody: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorText)),
+			Foreground(subtext),
 		footerKeys: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorMuted)),
+			Foreground(overlay1),
 		toastInfo: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorGreen)).
+			Foreground(green).
 			Bold(true),
 		toastErr: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorFailed)).
+			Foreground(red).
 			Bold(true),
 		toastCLI: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorPrimary)),
-		modalBox: lipgloss.NewStyle().
-			Border(lipgloss.DoubleBorder()).
-			BorderForeground(lipgloss.Color(colorPrimary)).
-			Padding(1, 2),
-		modalTitle: lipgloss.NewStyle().
+			Foreground(teal),
+		toastInfoPill: lipgloss.NewStyle().
+			Background(surface0).
+			Foreground(green).
 			Bold(true).
-			Foreground(lipgloss.Color(colorPrimary)),
-		modalSubtitle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorMuted)),
-		modalErr: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorFailed)).
-			Bold(true),
-		modalHint: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorDim)),
-		settingsBox: lipgloss.NewStyle().
+			Padding(0, 1),
+		toastErrPill: lipgloss.NewStyle().
+			Background(surface0).
+			Foreground(red).
+			Bold(true).
+			Padding(0, 1),
+		toastCLIPill: lipgloss.NewStyle().
+			Background(surface0).
+			Foreground(teal).
+			Padding(0, 1),
+		overlayBox: lipgloss.NewStyle().
 			Border(lipgloss.NormalBorder()).
-			BorderForeground(lipgloss.Color(colorAccent)),
-		settingsTitle: lipgloss.NewStyle().
+			BorderForeground(accent).
+			BorderBackground(panelBg).
+			Background(panelBg).
+			Foreground(text),
+		overlayLine: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(text),
+		overlayTitle: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color(colorText)),
-		settingsTabAct: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(text),
+		overlaySubtitle: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(overlay1),
+		overlayErr: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(red).
+			Bold(true),
+		overlayHint: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(overlay0),
+		overlayTabAct: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#0f172a")).
-			Background(lipgloss.Color(colorAccent)),
-		settingsTabInact: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorMuted)),
-		settingsTabBadge: lipgloss.NewStyle().
+			Foreground(panelBg).
+			Background(accent),
+		overlayTabInact: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(overlay1),
+		overlayTabBadge: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color(colorAccent)),
-		settingsRule: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorBorder)),
-		settingsSection: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(accent),
+		overlayRule: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(surface0),
+		overlaySection: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color(colorText)),
-		settingsRowSel: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(text),
+		overlayRowSel: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#0f172a")).
-			Background(lipgloss.Color(colorAccent)),
-		settingsBtnPrim: lipgloss.NewStyle().
+			Foreground(panelBg).
+			Background(accent),
+		overlayBtnPrim: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#0f172a")).
-			Background(lipgloss.Color(colorAccent)),
-		settingsBtnSec: lipgloss.NewStyle().
+			Foreground(panelBg).
+			Background(accent),
+		overlayBtnSec: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color(colorText)).
-			Background(lipgloss.Color(colorSelectBg)),
+			Foreground(text).
+			Background(surface0),
+		overlayMuted: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(overlay1),
+		overlayDone: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(green).
+			Bold(true),
+		overlayWarn: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(yellow),
+		overlayAuto: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(teal),
+		overlayDim: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(overlay0),
+		fieldFocused: lipgloss.NewStyle().
+			Background(surface0).
+			Foreground(text).
+			Padding(0, 1),
+		fieldBlurred: lipgloss.NewStyle().
+			Background(surface0).
+			Foreground(subtext).
+			Padding(0, 1),
+		fieldBarActive: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(accent).
+			Bold(true),
+		fieldBarInactive: lipgloss.NewStyle().
+			Background(panelBg).
+			Foreground(overlay0),
+		linkStyle: lipgloss.NewStyle().
+			Foreground(accent).
+			Underline(true),
 		stepDone: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorGreen)),
+			Foreground(green),
 		stepCurrent: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorPrimary)).
+			Foreground(accent).
 			Bold(true),
 		stepPending: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorDim)),
-		chainArrowDone: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorGreen)),
-		chainArrowMuted: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorDim)),
+			Foreground(overlay0),
 		checkEnabled: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorGreen)).
+			Foreground(green).
 			Bold(true),
 		checkDisabled: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorDim)),
+			Foreground(overlay0),
 		badgeGit: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorGreen)).
+			Foreground(green).
 			Bold(true),
 		badgeAuto: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorPrimary)),
+			Foreground(teal),
 		badgeWarn: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorBlocked)),
+			Foreground(yellow),
 		detailLabel: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorMuted)).
+			Foreground(overlay1).
 			Bold(true),
 		detailValue: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorText)),
+			Foreground(text),
 		errorLine: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colorFailed)),
+			Foreground(red),
+		inputStyles:     overlayInput,
+		paneInputStyles: overlayInput,
 	}
+}
+
+func (s styles) paneInputBar(focused bool) lipgloss.Style {
+	if focused {
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(s.theme.Accent)).Bold(true)
+	}
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(s.theme.Overlay0))
+}
+
+func (s styles) statusStyle(status model.RunStatus) lipgloss.Style {
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(s.statusColorHex(status)))
+}
+
+func (s styles) statusColorHex(status model.RunStatus) string {
+	switch status {
+	case model.RunWorking:
+		return s.theme.Teal
+	case model.RunFinished:
+		return s.theme.Blue
+	case model.RunBlocked:
+		return s.theme.Yellow
+	case model.RunFailed:
+		return s.theme.Red
+	case model.RunIdle:
+		return s.theme.Overlay0
+	case model.RunQueued:
+		return s.theme.Yellow
+	case model.RunProvisioning:
+		return s.theme.Mauve
+	case model.RunCancelled:
+		return s.theme.Overlay0
+	case model.RunParked:
+		return s.theme.Peach
+	default:
+		return s.theme.Overlay0
+	}
+}
+
+func (s styles) markdownStyleConfig() ansi.StyleConfig {
+	cfg := glamourstyles.DarkStyleConfig
+	zero := uint(0)
+	cfg.Document.Margin = &zero
+	cfg.Document.BlockPrefix = ""
+	cfg.Document.BlockSuffix = ""
+	cfg.Document.Color = &s.theme.Subtext0
+	cfg.Heading.Color = &s.theme.Accent
+	cfg.H1.Color = &s.theme.Text
+	cfg.H1.BackgroundColor = nil
+	cfg.H2.Color = &s.theme.Accent
+	cfg.H3.Color = &s.theme.Teal
+	cfg.Code.Color = &s.theme.Peach
+	cfg.Code.BackgroundColor = &s.theme.Surface0
+	cfg.Link.Color = &s.theme.Accent
+	cfg.LinkText.Color = &s.theme.Accent
+	cfg.BlockQuote.Color = &s.theme.Overlay1
+	return cfg
 }
 
 func statusColorHex(status model.RunStatus) string {
-	switch status {
-	case model.RunWorking:
-		return colorWorking
-	case model.RunFinished:
-		return colorFinished
-	case model.RunBlocked:
-		return colorBlocked
-	case model.RunFailed:
-		return colorFailed
-	case model.RunIdle:
-		return colorIdle
-	case model.RunQueued:
-		return colorQueued
-	case model.RunProvisioning:
-		return colorProvision
-	case model.RunCancelled:
-		return colorDim
-	case model.RunParked:
-		return colorParked
-	default:
-		return colorIdle
-	}
-}
-
-func statusStyle(status model.RunStatus) lipgloss.Style {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(statusColorHex(status)))
+	return defaultStyles().statusColorHex(status)
 }
 
 func renderStatusIcon(status model.RunStatus, spinnerView string) string {
-	st := statusStyle(status)
+	return renderStatusIconWith(defaultStyles(), status, spinnerView)
+}
+
+func renderStatusIconWith(st styles, status model.RunStatus, spinnerView string) string {
+	style := st.statusStyle(status)
 	switch status {
 	case model.RunWorking:
 		frame := strings.TrimSpace(spinnerView)
 		if frame == "" {
 			frame = "⠋"
 		}
-		return st.Render(frame)
+		return style.Render(frame)
 	case model.RunFinished:
-		return st.Render("✓")
+		return style.Render("✓")
 	case model.RunBlocked:
-		return st.Render("●")
+		return style.Render("●")
 	case model.RunFailed:
-		return st.Render("✗")
+		return style.Render("✗")
 	case model.RunParked:
-		return st.Render("‖")
+		return style.Render("‖")
 	case model.RunIdle:
-		return st.Render("○")
+		return style.Render("○")
 	case model.RunQueued:
-		return st.Render("◷")
+		return style.Render("◷")
 	case model.RunProvisioning:
-		return st.Render("◌")
+		return style.Render("◌")
 	case model.RunCancelled:
-		return st.Render("×")
+		return style.Render("×")
 	default:
-		return st.Render("○")
+		return style.Render("○")
 	}
 }
 
 func renderRunStatusBadge(run model.Run, spinnerView string, st styles) string {
-	icon := renderStatusIcon(run.Status, spinnerView)
+	icon := renderStatusIconWith(st, run.Status, spinnerView)
 	if run.Status == model.RunQueued {
 		badge := run.Priority.Badge()
 		bStyle := st.badgePriority

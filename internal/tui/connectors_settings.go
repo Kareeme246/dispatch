@@ -44,9 +44,7 @@ type connectorSettingsState struct {
 
 func newSettingsModalWithConnectors(reg *harness.Registry, toolMgr *tools.Manager, cfg *config.Config, runner execx.Runner, issueReg *issues.Registry, target *model.Project, providers []issues.Provider) *harnessSettingsModal {
 	m := newHarnessSettingsModal(reg, toolMgr)
-	in := textinput.New()
-	in.CharLimit = 256
-	in.SetWidth(48)
+	in := newFormInput("", 256, 48)
 	m.connectors = &connectorSettingsState{
 		cfg:    cfg,
 		runner: runner,
@@ -217,22 +215,7 @@ func (m *harnessSettingsModal) updateConnectorsTab(keyMsg tea.KeyMsg) (bool, boo
 	if c == nil {
 		return false, false, false, nil
 	}
-	switch keyMsg.String() {
-	case "j", "down":
-		if c.cursor < len(c.items)-1 {
-			c.cursor++
-		}
-		return false, false, false, nil
-	case "k", "up":
-		if c.cursor > 0 {
-			c.cursor--
-		}
-		return false, false, false, nil
-	case "g":
-		c.cursor = 0
-		return false, false, false, nil
-	case "G":
-		c.cursor = maxInt(0, len(c.items)-1)
+	if handleListNavKey(keyMsg.String(), &c.cursor, len(c.items)) {
 		return false, false, false, nil
 	}
 
