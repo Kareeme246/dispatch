@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/issues"
 	"github.com/Kareeme246/dispatch/internal/model"
@@ -85,5 +86,29 @@ func TestSettingsConnectorsTabLinearAPIKeyAndOAuthBoilerplate(t *testing.T) {
 	}
 	if _, err := os.Stat(m.cfg.LinearOAuthTokenPath()); !os.IsNotExist(err) {
 		t.Fatalf("expected linear-oauth.json deleted, err=%v", err)
+	}
+}
+
+func TestSettingsConnectorsTabAcceptsBracketedPaste(t *testing.T) {
+	t.Setenv(config.LinearAPIKeyEnv, "")
+	m, _, _, _ := newTestHarnessModel(t)
+
+	sendKey(m, "s")
+	sendKey(m, "3")
+	for i, item := range m.settingsModal.connectors.items {
+		if item.name == model.SourceLinear {
+			m.settingsModal.connectors.cursor = i
+			break
+		}
+	}
+	sendKey(m, "a")
+	m.Update(tea.PasteMsg{Content: "lin_api_pasted_secret_42\n"})
+	sendKey(m, "enter")
+
+	if m.cfg.Linear.APIKey != "lin_api_pasted_secret_42" {
+		t.Fatalf("expected pasted Linear API key to be saved, got %q", m.cfg.Linear.APIKey)
+	}
+	if prov := m.providerFor(model.SourceLinear); prov == nil || !prov.Available() {
+		t.Fatal("expected Linear provider to be available after pasting API key")
 	}
 }

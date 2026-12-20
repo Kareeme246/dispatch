@@ -557,26 +557,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case toolActionDoneMsg:
-		switch msg.source {
-		case "onboarding":
-			if m.onboardingModal != nil {
-				_, _, cmd := m.onboardingModal.update(msg)
-				return m, cmd
-			}
-		case "settings":
-			if m.settingsModal != nil {
-				_, _, _, cmd := m.settingsModal.update(msg)
-				return m, cmd
-			}
-		default:
-			if m.onboardingModal != nil {
-				_, _, cmd := m.onboardingModal.update(msg)
-				return m, cmd
-			}
-			if m.settingsModal != nil {
-				_, _, _, cmd := m.settingsModal.update(msg)
-				return m, cmd
-			}
+		if msg.source != "settings" && m.onboardingModal != nil {
+			_, _, cmd := m.onboardingModal.update(msg)
+			return m, cmd
+		}
+		if msg.source != "onboarding" && m.settingsModal != nil {
+			_, _, _, cmd := m.settingsModal.update(msg)
+			return m, cmd
 		}
 		return m, nil
 
@@ -620,15 +607,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		if m.hasOpenModal() {
-			return m.updateModalKey(msg)
+			return m.updateModalMsg(msg)
 		}
 		if m.hasFocusView() {
 			return m.handleFocusViewKey(msg)
 		}
 		return m.handleKey(msg)
-	}
 
-	return m, nil
+	default:
+		if m.hasOpenModal() {
+			return m.updateModalMsg(msg)
+		}
+		return m, nil
+	}
 }
 
 func (m *Model) handleFocusViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -717,7 +708,7 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) updateModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.wizard != nil {
 		done, cancelled, req, cmd := m.wizard.update(msg)
 		if cancelled {
