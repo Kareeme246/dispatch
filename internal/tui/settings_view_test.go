@@ -13,13 +13,14 @@ func TestHerdrStyleSettingsNavigationAndActionButtons(t *testing.T) {
 	t.Setenv(config.LinearOAuthClientIDEnv, "")
 	m, _, _, _ := newTestHarnessModel(t)
 
-	sendKey(m, "s")
+	sendKey(m, ",")
 	if m.settingsModal == nil {
-		t.Fatal("expected settingsModal open after s")
+		t.Fatal("expected settingsModal open after ,")
 	}
+	sendKey(m, "2")
 
 	harnessesView := viewText(m)
-	for _, want := range []string{"settings", "harnesses", "tools", "connectors", "↵ toggle", "esc close", "↑↓ select  tab section"} {
+	for _, want := range []string{"settings", "project", "harnesses", "tools", "connectors", "↵ toggle", "esc close", "↑↓ select  tab section"} {
 		if !strings.Contains(harnessesView, want) {
 			t.Fatalf("expected %q in harnesses settings view:\n%s", want, harnessesView)
 		}
@@ -50,7 +51,7 @@ func TestHerdrStyleSettingsNavigationAndActionButtons(t *testing.T) {
 		t.Fatalf("expected h to switch back to harnesses tab, got %v", m.settingsModal.tab)
 	}
 
-	sendKey(m, "3")
+	sendKey(m, "4")
 	for i, item := range m.settingsModal.connectors.items {
 		if item.name == model.SourceLinear {
 			m.settingsModal.connectors.cursor = i

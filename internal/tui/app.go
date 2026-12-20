@@ -168,7 +168,6 @@ type Model struct {
 	addProjModal    *addProjectModal
 	addHostModal    *registerHostModal
 	settingsModal   *harnessSettingsModal
-	sourcesModal    *projectSourcesModal
 	showHelp        bool
 
 	runDetail   *runDetailView
@@ -631,7 +630,7 @@ func (m *Model) handleFocusViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch action := m.keys.action(ctxMain, key); action {
 	case actHelp, actQuit, actRefresh, actSettings, actAddHost:
 		return m.runMainAction(action)
-	case actPrevTab, actNextTab:
+	case actPrevTab, actNextTab, actTabAgents, actTabIssues, actTabHistory:
 		m.closeFocusView()
 		return m.runMainAction(action)
 	}
@@ -705,15 +704,18 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 		switch action {
 		case actBack:
 			m.projectInfo = nil
-		case actProjectSources:
-			return m, m.openProjectSources()
+		case actSettings:
+			return m, m.openSettings()
 		}
+	}
+	if action == actSettings {
+		return m, m.openSettings()
 	}
 	return m, nil
 }
 
 func (m *Model) hasOpenModal() bool {
-	return m.onboardingModal != nil || m.wizard != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.sourcesModal != nil || m.showHelp
+	return m.onboardingModal != nil || m.wizard != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.showHelp
 }
 
 func (m *Model) hasFocusView() bool {
@@ -783,7 +785,15 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case actFocusList:
-		if m.activePane == paneProjects && m.inOverview() {
+		if m.activePane == paneProjects {
+			if m.inOverview() {
+				m.activePane = paneMain
+				m.clampAgentCursor()
+				return m, nil
+			}
+			if m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
+				return m, m.triggerEnter()
+			}
 			m.activePane = paneMain
 			m.clampAgentCursor()
 		}
@@ -803,6 +813,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 
 	case actPrevTab, actNextTab:
 		if m.activePane != paneMain {
+			if action == actNextTab {
+				return m.runMainAction(actFocusList)
+			}
 			return m, nil
 		}
 		if action == actPrevTab {
@@ -810,12 +823,15 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		}
 		return m, m.cycleMainTab(1)
 
-	case actSettings:
-		m.settingsModal = newSettingsModalWithConnectors(m.harnessReg, m.toolMgr, m.cfg, m.runner, m.issueReg)
-		return m, nil
+	case actTabAgents:
+		return m, m.jumpMainTab(tabAgents)
+	case actTabIssues:
+		return m, m.jumpMainTab(tabIssues)
+	case actTabHistory:
+		return m, m.jumpMainTab(tabHistory)
 
-	case actProjectSources:
-		return m, m.openProjectSources()
+	case actSettings:
+		return m, m.openSettings()
 
 	case actAddHost:
 		return m, m.openAddHost()
@@ -904,18 +920,6 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 	}
 
 	return m, nil
-}
-
-func (m *Model) openAddHost() tea.Cmd {
-	m.addHostModal = newRegisterHostModal(m.hostsMgr)
-	existing := make([]string, 0, len(m.hosts)+len(m.cfg.Hosts))
-	for _, h := range m.hosts {
-		existing = append(existing, h.Alias)
-	}
-	for _, h := range m.cfg.Hosts {
-		existing = append(existing, h.Alias)
-	}
-	return m.addHostModal.discoverCmd(existing)
 }
 
 func (m *Model) moveCursor(pane paneID, delta int) tea.Cmd {
@@ -1647,9 +1651,6 @@ func (m *Model) render() string {
 	if m.settingsModal != nil {
 		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, m.settingsModal.view(m.styles, lay.width, m.spinner.View()))
 	}
-	if m.sourcesModal != nil {
-		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, m.sourcesModal.view(m.styles, lay.width, m.spinner.View()))
-	}
 	if m.addHostModal != nil {
 		return lipgloss.Place(lay.width, lay.height, lipgloss.Center, lipgloss.Center, m.addHostModal.view(m.styles, lay.width, m.spinner.View()))
 	}
@@ -2104,18 +2105,13 @@ func (m *Model) renderFooter(width int) string {
 		)
 		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
 	case m.activePane == paneProjects:
-		overview := m.keys.hint(ctxMain, actBack, "all agents")
-		if m.inOverview() {
-			overview = m.keys.hint(ctxMain, actFocusList, "agents")
-		}
 		keys := joinHints(
 			m.keys.hint(ctxMain, actOpen, "open"),
-			overview,
-			m.keys.hint(ctxMain, actProjectSources, "sources"),
+			m.keys.hint(ctxMain, actFocusList, "pane"),
 			m.keys.hint(ctxMain, actInfo, "info"),
-			m.keys.hint(ctxMain, actRefresh, "refresh"),
 			m.keys.hint(ctxMain, actSettings, "settings"),
-			m.keys.hint(ctxMain, actHelp, "all keys"),
+			m.keys.hint(ctxMain, actRefresh, "refresh"),
+			m.keys.hint(ctxMain, actHelp, "keys"),
 			m.keys.hint(ctxMain, actQuit, "quit"),
 		)
 		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))
@@ -2124,19 +2120,19 @@ func (m *Model) renderFooter(width int) string {
 		if m.isRunsTab() {
 			action = m.runsTabActionHint()
 		}
-		nextTab := ""
+		tabsHint := ""
 		if !m.inOverview() {
-			nextTab = m.keys.hint(ctxMain, actNextTab, "next tab")
+			tabsHint = m.keys.hint(ctxMain, actNextTab, "tabs")
 		}
 		keys := joinHints(
 			m.keys.hint(ctxMain, actOpen, "open"),
 			action,
 			m.keys.hint(ctxMain, actInfo, "info"),
-			nextTab,
+			tabsHint,
 			m.keys.hint(ctxMain, actBack, "projects"),
-			m.keys.hint(ctxMain, actRefresh, "refresh"),
 			m.keys.hint(ctxMain, actSettings, "settings"),
-			m.keys.hint(ctxMain, actHelp, "all keys"),
+			m.keys.hint(ctxMain, actRefresh, "refresh"),
+			m.keys.hint(ctxMain, actHelp, "keys"),
 			m.keys.hint(ctxMain, actQuit, "quit"),
 		)
 		line = " " + m.styles.footerKeys.Render(truncateText(keys, avail))

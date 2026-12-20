@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -28,30 +29,35 @@ func (m *harnessSettingsModal) toolsNeedAttention() bool {
 
 func (m *harnessSettingsModal) renderSettingsTabBar(st styles) string {
 	toolsBadge := m.toolsNeedAttention()
-	tabs := []struct {
-		tab   settingsTab
-		label string
-		badge bool
-	}{
-		{settingsTabHarnesses, "harnesses", false},
-		{settingsTabTools, "tools", toolsBadge},
-		{settingsTabConnectors, "connectors", false},
+	labelFor := func(t settingsTab) (string, bool) {
+		switch t {
+		case settingsTabProject:
+			return "project", false
+		case settingsTabTools:
+			return "tools", toolsBadge
+		case settingsTabConnectors:
+			return "connectors", false
+		default:
+			return "harnesses", false
+		}
 	}
+	tabs := m.visibleTabs()
 	parts := make([]string, 0, len(tabs))
-	for _, t := range tabs {
-		active := m.tab == t.tab
+	for _, tab := range tabs {
+		label, badge := labelFor(tab)
+		active := m.tab == tab
 		if active {
-			lbl := " " + t.label + " "
-			if t.badge {
-				lbl = " ● " + t.label + " "
+			lbl := " " + label + " "
+			if badge {
+				lbl = " ● " + label + " "
 			}
 			parts = append(parts, st.settingsTabAct.Render(lbl))
 			continue
 		}
-		if t.badge {
-			parts = append(parts, " "+st.settingsTabBadge.Render("●")+" "+st.settingsTabInact.Render(t.label+" "))
+		if badge {
+			parts = append(parts, " "+st.settingsTabBadge.Render("●")+" "+st.settingsTabInact.Render(label+" "))
 		} else {
-			parts = append(parts, st.settingsTabInact.Render(" "+t.label+" "))
+			parts = append(parts, st.settingsTabInact.Render(" "+label+" "))
 		}
 	}
 	return strings.Join(parts, " ")
@@ -244,12 +250,17 @@ func (m *harnessSettingsModal) view(st styles, maxWidth int, spinnerFrame string
 	if m.connectors.editing() {
 		return m.viewConnectorsForm(st, boxWidth, innerWidth, spinnerFrame)
 	}
+	if m.project.inSubView() {
+		return m.viewProjectSubView(st, boxWidth, innerWidth, spinnerFrame)
+	}
 
 	var body []string
 	var hint string
 	var primaryLabel string
 
 	switch m.tab {
+	case settingsTabProject:
+		body, hint, primaryLabel = m.renderProjectTab(st, innerWidth)
 	case settingsTabConnectors:
 		body, hint, primaryLabel = m.renderConnectorsTab(st, innerWidth)
 	case settingsTabTools:
@@ -408,4 +419,39 @@ func (m *harnessSettingsModal) viewConnectorsForm(st styles, boxWidth, innerWidt
 	}
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
 	return m.renderSettingsShell(st, boxWidth, innerWidth, body, statusLines, "paste or type  enter save", " ↵ save ", " esc back ")
+}
+
+func parseEnvOverrides(raw string) (map[string]string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Fields(raw)
+	out := make(map[string]string, len(parts))
+	for _, p := range parts {
+		k, v, ok := strings.Cut(p, "=")
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if !ok || k == "" || v == "" {
+			return nil, fmt.Errorf("env override must be KEY=VALUE (got %q)", p)
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+func formatEnvSummary(env map[string]string) string {
+	if len(env) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%s", k, shortenHome(env[k])))
+	}
+	return strings.Join(parts, " ")
 }

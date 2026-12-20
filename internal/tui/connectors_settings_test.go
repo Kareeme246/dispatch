@@ -16,13 +16,13 @@ func TestSettingsConnectorsTabLinearAPIKeyAndOAuthBoilerplate(t *testing.T) {
 	t.Setenv(config.LinearOAuthClientIDEnv, "")
 	m, _, _, _ := newTestHarnessModel(t)
 
-	sendKey(m, "s")
+	sendKey(m, ",")
 	if m.settingsModal == nil {
-		t.Fatal("expected settingsModal open after s")
+		t.Fatal("expected settingsModal open after ,")
 	}
-	sendKey(m, "3")
+	sendKey(m, "4")
 	if m.settingsModal.tab != settingsTabConnectors {
-		t.Fatalf("expected settingsTabConnectors after 3, got %v", m.settingsModal.tab)
+		t.Fatalf("expected settingsTabConnectors after 4, got %v", m.settingsModal.tab)
 	}
 	view := viewText(m)
 	if !strings.Contains(view, "connectors") || !strings.Contains(view, "Linear") {
@@ -93,8 +93,8 @@ func TestSettingsConnectorsTabAcceptsBracketedPaste(t *testing.T) {
 	t.Setenv(config.LinearAPIKeyEnv, "")
 	m, _, _, _ := newTestHarnessModel(t)
 
-	sendKey(m, "s")
-	sendKey(m, "3")
+	sendKey(m, ",")
+	sendKey(m, "4")
 	for i, item := range m.settingsModal.connectors.items {
 		if item.name == model.SourceLinear {
 			m.settingsModal.connectors.cursor = i

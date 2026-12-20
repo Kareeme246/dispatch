@@ -23,48 +23,52 @@ func (p *scopeListingProvider) ValidateScope(_ context.Context, scope string) (s
 	return strings.TrimSpace(scope), nil
 }
 
-func TestProjectSourcesModalScopesLinearProjectAndGitHub(t *testing.T) {
+func TestUnifiedSettingsProjectTabScopesLinearAndGitHub(t *testing.T) {
 	m, _, runner, _ := newTestHarnessModel(t)
 	linear := &scopeListingProvider{
 		scopedIssueProvider: &scopedIssueProvider{fakeIssueProvider: &fakeIssueProvider{
 			name:      "linear",
 			available: true,
 			note:      "Linear issues via the Linear API",
-			items:     []model.Issue{{ID: "ENG-77", Title: "Scoped Linear project issue", State: "Todo"}},
+			items:     []model.Issue{{ID: "OFF-77", Title: "Scoped Linear project issue", State: "Todo"}},
 		}},
 		scopes: []issues.ScopeOption{
-			{Scope: "ENG/dispatch", Label: "project: dispatch (ENG)", Kind: "project"},
-			{Scope: "ENG", Label: "team: ENG — Engineering", Kind: "team"},
+			{Scope: "OFF/dispatch", Label: "project: dispatch · team OFF", Kind: "project"},
+			{Scope: "OFF", Label: "team: OFF — Off", Kind: "team"},
 		},
 	}
 	m.issueProviders = []issues.Provider{issues.NewGitHubProvider(runner), linear}
 	m.activePane = paneProjects
 	m.projectCursor = 1
 
-	openCmd := sendKey(m, "S")
-	if m.sourcesModal == nil {
-		t.Fatal("expected sourcesModal open after pressing S on a project")
+	openCmd := sendKey(m, ",")
+	if m.settingsModal == nil {
+		t.Fatal("expected settingsModal open after pressing , on a project")
+	}
+	if m.settingsModal.tab != settingsTabProject {
+		t.Fatalf("expected settingsModal to open on project tab when project is targeted, got %v", m.settingsModal.tab)
 	}
 	pumpCmd(m, openCmd)
 
-	ghView := viewText(m)
-	for _, want := range []string{"project sources · alpha", "github", "linear", "default (acme/alpha from git remote)", "↵ apply", "esc close"} {
-		if !strings.Contains(ghView, want) {
-			t.Fatalf("expected %q in GitHub tab of project sources modal:\n%s", want, ghView)
+	projView := viewText(m)
+	for _, want := range []string{"settings", "project", "harnesses", "tools", "connectors", "project · alpha", "github", "default (acme/alpha)", "linear", "↵ configure", "esc close"} {
+		if !strings.Contains(projView, want) {
+			t.Fatalf("expected %q in Settings project tab:\n%s", want, projView)
 		}
 	}
 
-	sendKey(m, "tab")
+	sendKey(m, "j")
+	sendKey(m, "enter")
 	linView := viewText(m)
-	for _, want := range []string{"linear scope", "project: dispatch (ENG)", "team: ENG — Engineering", "none (disable linear)"} {
+	for _, want := range []string{"alpha · linear scope", "project: dispatch · team OFF", "team: OFF — Off", "none (disable linear)", "↵ apply", "esc back"} {
 		if !strings.Contains(linView, want) {
-			t.Fatalf("expected %q in Linear tab of project sources modal:\n%s", want, linView)
+			t.Fatalf("expected %q in Linear scope picker:\n%s", want, linView)
 		}
 	}
 
-	for i, c := range m.sourcesModal.choicesForActive() {
-		if c.scope == "ENG/dispatch" {
-			m.sourcesModal.cursor = i
+	for i, c := range m.settingsModal.project.choicesForSelected() {
+		if c.scope == "OFF/dispatch" {
+			m.settingsModal.project.choiceCursor = i
 			break
 		}
 	}
@@ -74,16 +78,17 @@ func TestProjectSourcesModalScopesLinearProjectAndGitHub(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetProject: %v", err)
 	}
-	if scope, ok := saved.SourceScope(model.SourceLinear); !ok || scope != "ENG/dispatch" {
-		t.Fatalf("expected linear=ENG/dispatch persisted to store, got %q (ok=%v)", scope, ok)
+	if scope, ok := saved.SourceScope(model.SourceLinear); !ok || scope != "OFF/dispatch" {
+		t.Fatalf("expected linear=OFF/dispatch persisted to store, got %q (ok=%v)", scope, ok)
 	}
 
-	sendKey(m, "shift+tab")
+	sendKey(m, "k")
+	sendKey(m, "enter")
 	sendKey(m, "/")
-	if !m.sourcesModal.editing {
+	if !m.settingsModal.project.editing {
 		t.Fatal("expected / to open custom GitHub scope input")
 	}
-	m.sourcesModal.input.SetValue("")
+	m.settingsModal.project.input.SetValue("")
 	m.Update(tea.PasteMsg{Content: "other/issues-repo\n"})
 	valCmd := sendKey(m, "enter")
 	pumpCmd(m, valCmd)
@@ -97,7 +102,7 @@ func TestProjectSourcesModalScopesLinearProjectAndGitHub(t *testing.T) {
 	}
 
 	sendKey(m, "esc")
-	if m.sourcesModal != nil {
-		t.Fatal("expected Esc to close project sources modal")
+	if m.settingsModal != nil {
+		t.Fatal("expected Esc to close settings modal")
 	}
 }
