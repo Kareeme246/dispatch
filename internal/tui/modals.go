@@ -345,7 +345,7 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 		}
 		return false, nil, nil
 	}
-	if m.manualMode {
+	if m.manualMode && !m.busy {
 		var tiCmd tea.Cmd
 		m.input, tiCmd = m.input.Update(msg)
 		return false, nil, tiCmd
@@ -1623,9 +1623,7 @@ func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.Regi
 				m.step = hostStepEndpoint
 				return false, nil, m.focusCurrentInput()
 			default:
-				var tiCmd tea.Cmd
-				m.aliasInput, tiCmd = m.aliasInput.Update(msg)
-				return false, nil, tiCmd
+				return false, nil, m.updateInputMsg(msg)
 			}
 
 		case hostStepEndpoint:
@@ -1641,9 +1639,7 @@ func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.Regi
 				m.step = hostStepProjectsRoot
 				return false, nil, m.focusCurrentInput()
 			default:
-				var tiCmd tea.Cmd
-				m.endpointInput, tiCmd = m.endpointInput.Update(msg)
-				return false, nil, tiCmd
+				return false, nil, m.updateInputMsg(msg)
 			}
 
 		case hostStepProjectsRoot:
@@ -1676,11 +1672,11 @@ func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.Regi
 					return hostRegisteredMsg{result: res, err: err}
 				}
 			default:
-				var tiCmd tea.Cmd
-				m.rootInput, tiCmd = m.rootInput.Update(msg)
-				return false, nil, tiCmd
+				return false, nil, m.updateInputMsg(msg)
 			}
 		}
+	default:
+		return false, nil, m.updateInputMsg(msg)
 	}
 	return false, nil, nil
 }
