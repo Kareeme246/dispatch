@@ -64,7 +64,7 @@ func TestParkedRunsStayOnAgentsWithResumeAndCleanup(t *testing.T) {
 	selectAgentByID(t, m, "run-parked")
 
 	view := viewText(m)
-	for _, want := range []string{"‖", "Rex terminal closed · worktree kept", "R resume · x clean up"} {
+	for _, want := range []string{"‖", "Rex terminal closed · worktree kept", "u resume · x clean up"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q for a parked run:\n%s", want, view)
 		}

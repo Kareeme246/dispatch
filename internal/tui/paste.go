@@ -46,8 +46,18 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.settingsModal != nil {
 		closed, changed, launchOnboarding, cmd := m.settingsModal.update(msg)
-		if changed || closed {
-			m.reloadAfterSettings(changed)
+		var extraCmds []tea.Cmd
+		if cmd != nil {
+			extraCmds = append(extraCmds, cmd)
+		}
+		if proj := m.settingsModal.takeUpdatedProject(); proj != nil {
+			if rcmd := m.applyProjectSourcesUpdate(*proj); rcmd != nil {
+				extraCmds = append(extraCmds, rcmd)
+			}
+		} else if changed || closed {
+			if rcmd := m.reloadAfterSettings(changed); rcmd != nil {
+				extraCmds = append(extraCmds, rcmd)
+			}
 		}
 		if closed {
 			m.settingsModal = nil
@@ -55,10 +65,10 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if launchOnboarding {
 			m.onboardingModal = newOnboardingModal(m.cfg, m.toolMgr, m.harnessReg)
 		}
-		return m, cmd
-	}
-	if m.sourcesModal != nil {
-		return m.updateSourcesModal(msg)
+		if len(extraCmds) == 0 {
+			return m, nil
+		}
+		return m, tea.Batch(extraCmds...)
 	}
 	if m.addHostModal != nil {
 		closed, res, cmd := m.addHostModal.update(msg)
@@ -72,4 +82,28 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+func (m *Model) jumpMainTab(target mainTab) tea.Cmd {
+	if m.inOverview() {
+		if target == tabAgents {
+			m.activePane = paneMain
+			m.clampAgentCursor()
+		}
+		return nil
+	}
+	m.activePane = paneMain
+	return m.selectMainTab(target)
+}
+
+func (m *Model) openAddHost() tea.Cmd {
+	m.addHostModal = newRegisterHostModal(m.hostsMgr)
+	existing := make([]string, 0, len(m.hosts)+len(m.cfg.Hosts))
+	for _, h := range m.hosts {
+		existing = append(existing, h.Alias)
+	}
+	for _, h := range m.cfg.Hosts {
+		existing = append(existing, h.Alias)
+	}
+	return m.addHostModal.discoverCmd(existing)
 }

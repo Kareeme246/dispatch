@@ -8,7 +8,6 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/issues"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
@@ -43,28 +42,28 @@ type projectScopeValidatedMsg struct {
 	err    error
 }
 
-type projectSourcesModal struct {
-	project      model.Project
-	providers    []issues.Provider
-	tabIdx       int
-	cursor       int
-	offset       int
-	remoteScopes map[string][]issues.ScopeOption
-	loading      map[string]bool
-	loadErr      map[string]string
-	editing      bool
-	validating   bool
-	input        textinput.Model
-	statusMsg    string
-	errText      string
+type projectSettingsState struct {
+	project        model.Project
+	providers      []issues.Provider
+	providerCursor int
+	picking        bool
+	choiceCursor   int
+	choiceOffset   int
+	remoteScopes   map[string][]issues.ScopeOption
+	loading        map[string]bool
+	loadErr        map[string]string
+	editing        bool
+	validating     bool
+	input          textinput.Model
+	updatedProject *model.Project
 }
 
-func newProjectSourcesModal(proj model.Project, providers []issues.Provider) *projectSourcesModal {
+func newProjectSettingsState(proj model.Project, providers []issues.Provider) *projectSettingsState {
 	in := textinput.New()
 	in.CharLimit = 128
 	in.SetWidth(54)
 
-	m := &projectSourcesModal{
+	return &projectSettingsState{
 		project:      proj.Normalized(),
 		providers:    append([]issues.Provider(nil), providers...),
 		remoteScopes: make(map[string][]issues.ScopeOption),
@@ -72,26 +71,32 @@ func newProjectSourcesModal(proj model.Project, providers []issues.Provider) *pr
 		loadErr:      make(map[string]string),
 		input:        in,
 	}
-	m.syncCursorToActive()
-	return m
 }
 
-func (m *projectSourcesModal) initCmd() tea.Cmd {
+func (p *projectSettingsState) inSubView() bool {
+	return p != nil && (p.picking || p.editing)
+}
+
+func (p *projectSettingsState) initCmd() tea.Cmd {
+	if p == nil {
+		return nil
+	}
 	var cmds []tea.Cmd
-	for _, p := range m.providers {
-		if !p.Available() {
+	for _, prov := range p.providers {
+		if !prov.Available() {
 			continue
 		}
-		if _, ok := issues.Unwrap(p).(issues.ScopeLister); !ok {
+		if _, ok := issues.Unwrap(prov).(issues.ScopeLister); !ok {
 			continue
 		}
-		name := p.Name()
-		prov := p
-		m.loading[name] = true
+		name := prov.Name()
+		pr := prov
+		p.loading[name] = true
+		p.loadErr[name] = ""
 		cmds = append(cmds, func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
-			scopes, err := issues.ListProviderScopes(ctx, prov)
+			scopes, err := issues.ListProviderScopes(ctx, pr)
 			return projectScopesLoadedMsg{source: name, scopes: scopes, err: err}
 		})
 	}
@@ -101,27 +106,62 @@ func (m *projectSourcesModal) initCmd() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func (m *projectSourcesModal) activeProvider() issues.Provider {
-	if len(m.providers) == 0 || m.tabIdx < 0 || m.tabIdx >= len(m.providers) {
+func (p *projectSettingsState) refreshProviders(providers []issues.Provider) tea.Cmd {
+	if p == nil {
 		return nil
 	}
-	return m.providers[m.tabIdx]
+	p.providers = append([]issues.Provider(nil), providers...)
+	if p.providerCursor >= len(p.providers) {
+		p.providerCursor = maxInt(0, len(p.providers)-1)
+	}
+	return p.initCmd()
 }
 
-func (m *projectSourcesModal) choicesForActive() []projectSourceChoice {
-	prov := m.activeProvider()
+func (p *projectSettingsState) selectedProvider() issues.Provider {
+	if p == nil || len(p.providers) == 0 || p.providerCursor < 0 || p.providerCursor >= len(p.providers) {
+		return nil
+	}
+	return p.providers[p.providerCursor]
+}
+
+func (p *projectSettingsState) providerSummary(prov issues.Provider) (text string, enabled bool) {
+	name := prov.Name()
+	scope, hasExplicit := p.project.SourceScope(name)
+	if name == model.SourceGitHub {
+		if hasExplicit {
+			if strings.EqualFold(scope, "off") || strings.EqualFold(scope, "none") {
+				return "disabled", false
+			}
+			return scope, true
+		}
+		if strings.TrimSpace(p.project.Owner) != "" && strings.TrimSpace(p.project.Repo) != "" {
+			return fmt.Sprintf("default (%s/%s)", p.project.Owner, p.project.Repo), true
+		}
+		return "not configured", false
+	}
+	if hasExplicit && scope != "" {
+		return scope, true
+	}
+	if hasExplicit {
+		return "enabled", true
+	}
+	return "not configured", false
+}
+
+func (p *projectSettingsState) choicesForSelected() []projectSourceChoice {
+	prov := p.selectedProvider()
 	if prov == nil {
 		return nil
 	}
 	name := prov.Name()
-	currentScope, hasExplicit := m.project.SourceScope(name)
+	currentScope, hasExplicit := p.project.SourceScope(name)
 	choices := make([]projectSourceChoice, 0, 8)
 
 	if name == model.SourceGitHub {
-		hasRemote := strings.TrimSpace(m.project.Owner) != "" && strings.TrimSpace(m.project.Repo) != ""
+		hasRemote := strings.TrimSpace(p.project.Owner) != "" && strings.TrimSpace(p.project.Repo) != ""
 		isDisabled := hasExplicit && (strings.EqualFold(currentScope, "off") || strings.EqualFold(currentScope, "none"))
 		if hasRemote {
-			slug := m.project.Owner + "/" + m.project.Repo
+			slug := p.project.Owner + "/" + p.project.Repo
 			choices = append(choices, projectSourceChoice{
 				kind:   sourceChoiceDefault,
 				label:  fmt.Sprintf("default (%s from git remote)", slug),
@@ -150,7 +190,7 @@ func (m *projectSourcesModal) choicesForActive() []projectSourceChoice {
 		return choices
 	}
 
-	remote := m.remoteScopes[name]
+	remote := p.remoteScopes[name]
 	matchedRemote := false
 	for _, opt := range remote {
 		if hasExplicit && strings.EqualFold(currentScope, opt.Scope) {
@@ -188,417 +228,389 @@ func (m *projectSourcesModal) choicesForActive() []projectSourceChoice {
 	return choices
 }
 
-func (m *projectSourcesModal) syncCursorToActive() {
-	choices := m.choicesForActive()
-	m.cursor = 0
+func (p *projectSettingsState) syncChoiceCursor() {
+	choices := p.choicesForSelected()
+	p.choiceCursor = 0
 	for i, c := range choices {
 		if c.active {
-			m.cursor = i
+			p.choiceCursor = i
 			break
 		}
 	}
-	m.offset = adjustOffset(m.cursor, 0, projectSourcesMaxRows, len(choices))
+	p.choiceOffset = adjustOffset(p.choiceCursor, 0, projectSourcesMaxRows, len(choices))
 }
 
-func (m *projectSourcesModal) openCustomInput() tea.Cmd {
-	prov := m.activeProvider()
+func (p *projectSettingsState) openCustomInput() tea.Cmd {
+	prov := p.selectedProvider()
 	if prov == nil {
 		return nil
 	}
 	name := prov.Name()
-	currentScope, hasExplicit := m.project.SourceScope(name)
-	m.editing = true
-	m.errText = ""
-	m.statusMsg = ""
+	currentScope, hasExplicit := p.project.SourceScope(name)
+	p.editing = true
 	switch name {
 	case model.SourceGitHub:
-		m.input.Placeholder = "owner/repo"
+		p.input.Placeholder = "owner/repo"
 		switch {
 		case hasExplicit && !strings.EqualFold(currentScope, "off") && !strings.EqualFold(currentScope, "none"):
-			m.input.SetValue(currentScope)
-		case m.project.Owner != "" && m.project.Repo != "":
-			m.input.SetValue(m.project.Owner + "/" + m.project.Repo)
+			p.input.SetValue(currentScope)
+		case p.project.Owner != "" && p.project.Repo != "":
+			p.input.SetValue(p.project.Owner + "/" + p.project.Repo)
 		default:
-			m.input.SetValue("")
+			p.input.SetValue("")
 		}
 	case model.SourceLinear:
-		m.input.Placeholder = "TEAM, TEAM/Project, or project:Name"
-		m.input.SetValue(currentScope)
+		p.input.Placeholder = "TEAM, TEAM/Project, or project:Name"
+		p.input.SetValue(currentScope)
 	default:
-		m.input.Placeholder = "scope value"
-		m.input.SetValue(currentScope)
+		p.input.Placeholder = "scope value"
+		p.input.SetValue(currentScope)
 	}
-	m.input.Focus()
+	p.input.Focus()
 	return textinput.Blink
 }
 
-func (m *projectSourcesModal) switchTab(next int) {
-	if len(m.providers) == 0 {
-		return
+func (m *harnessSettingsModal) handleProjectAsyncMsg(msg tea.Msg) (handled bool, changed bool, cmd tea.Cmd) {
+	p := m.project
+	if p == nil {
+		return false, false, nil
 	}
-	next = (next%len(m.providers) + len(m.providers)) % len(m.providers)
-	if next == m.tabIdx {
-		return
-	}
-	m.tabIdx = next
-	m.statusMsg = ""
-	m.errText = ""
-	m.syncCursorToActive()
-}
-
-func (m *projectSourcesModal) update(msg tea.Msg) (closed bool, updated *model.Project, cmd tea.Cmd) {
 	switch msg := msg.(type) {
 	case projectScopesLoadedMsg:
-		m.loading[msg.source] = false
+		p.loading[msg.source] = false
 		if msg.err != nil {
-			m.loadErr[msg.source] = msg.err.Error()
-			return false, nil, nil
+			p.loadErr[msg.source] = msg.err.Error()
+			return true, false, nil
 		}
-		m.loadErr[msg.source] = ""
-		m.remoteScopes[msg.source] = msg.scopes
-		if prov := m.activeProvider(); prov != nil && prov.Name() == msg.source {
-			m.syncCursorToActive()
+		p.loadErr[msg.source] = ""
+		p.remoteScopes[msg.source] = msg.scopes
+		if prov := p.selectedProvider(); p.picking && prov != nil && prov.Name() == msg.source {
+			p.syncChoiceCursor()
 		}
-		return false, nil, nil
+		return true, false, nil
 
 	case projectScopeValidatedMsg:
-		m.validating = false
+		p.validating = false
 		if msg.err != nil {
 			m.errText = msg.err.Error()
-			return false, nil, nil
+			return true, false, nil
 		}
-		m.editing = false
-		m.input.Blur()
-		m.project = m.project.WithSource(msg.source, msg.scope)
+		p.editing = false
+		p.picking = false
+		p.input.Blur()
+		p.project = p.project.WithSource(msg.source, msg.scope)
+		cp := p.project
+		p.updatedProject = &cp
 		m.statusMsg = fmt.Sprintf("saved %s=%s", msg.source, msg.scope)
-		m.syncCursorToActive()
-		cp := m.project
-		return false, &cp, nil
+		m.errText = ""
+		return true, true, nil
 	}
+	return false, false, nil
+}
 
-	if m.editing {
+func (m *harnessSettingsModal) updateProjectSubView(msg tea.Msg) (bool, bool, bool, tea.Cmd) {
+	p := m.project
+	if p.editing {
 		keyMsg, ok := msg.(tea.KeyMsg)
 		if !ok {
-			if !m.validating {
+			if !p.validating {
 				var tiCmd tea.Cmd
-				m.input, tiCmd = m.input.Update(msg)
-				return false, nil, tiCmd
+				p.input, tiCmd = p.input.Update(msg)
+				return false, false, false, tiCmd
 			}
-			return false, nil, nil
+			return false, false, false, nil
 		}
-		if m.validating {
-			return false, nil, nil
+		if p.validating {
+			return false, false, false, nil
 		}
 		m.errText = ""
 		switch keyMsg.String() {
 		case "esc":
-			m.editing = false
-			m.input.Blur()
-			return false, nil, nil
+			p.editing = false
+			p.input.Blur()
+			return false, false, false, nil
 		case "enter":
-			return m.submitCustomScope()
+			return m.submitProjectCustomScope()
 		}
 		var tiCmd tea.Cmd
-		m.input, tiCmd = m.input.Update(keyMsg)
-		return false, nil, tiCmd
+		p.input, tiCmd = p.input.Update(keyMsg)
+		return false, false, false, tiCmd
 	}
 
 	keyMsg, ok := msg.(tea.KeyMsg)
 	if !ok {
-		return false, nil, nil
+		return false, false, false, nil
 	}
-
 	m.errText = ""
 	switch keyMsg.String() {
 	case "esc":
-		return true, nil, nil
-	case "tab", "right", "l", "e", "]":
-		m.switchTab(m.tabIdx + 1)
-		return false, nil, nil
-	case "shift+tab", "left", "h", "q", "[":
-		m.switchTab(m.tabIdx - 1)
-		return false, nil, nil
+		p.picking = false
+		return false, false, false, nil
 	case "/":
-		return false, nil, m.openCustomInput()
+		m.statusMsg = ""
+		return false, false, false, p.openCustomInput()
 	}
 
-	if k := keyMsg.String(); len(k) == 1 && k[0] >= '1' && k[0] <= '9' {
-		idx := int(k[0] - '1')
-		if idx < len(m.providers) {
-			m.switchTab(idx)
-			return false, nil, nil
-		}
-	}
-
-	choices := m.choicesForActive()
+	choices := p.choicesForSelected()
 	if len(choices) == 0 {
-		return false, nil, nil
+		return false, false, false, nil
 	}
-
 	switch keyMsg.String() {
 	case "j", "down":
-		if m.cursor < len(choices)-1 {
-			m.cursor++
-			m.offset = adjustOffset(m.cursor, m.offset, projectSourcesMaxRows, len(choices))
+		if p.choiceCursor < len(choices)-1 {
+			p.choiceCursor++
+			p.choiceOffset = adjustOffset(p.choiceCursor, p.choiceOffset, projectSourcesMaxRows, len(choices))
 		}
 	case "k", "up":
-		if m.cursor > 0 {
-			m.cursor--
-			m.offset = adjustOffset(m.cursor, m.offset, projectSourcesMaxRows, len(choices))
+		if p.choiceCursor > 0 {
+			p.choiceCursor--
+			p.choiceOffset = adjustOffset(p.choiceCursor, p.choiceOffset, projectSourcesMaxRows, len(choices))
 		}
 	case "g":
-		m.cursor = 0
-		m.offset = adjustOffset(m.cursor, m.offset, projectSourcesMaxRows, len(choices))
+		p.choiceCursor = 0
+		p.choiceOffset = adjustOffset(p.choiceCursor, p.choiceOffset, projectSourcesMaxRows, len(choices))
 	case "G":
-		m.cursor = len(choices) - 1
-		m.offset = adjustOffset(m.cursor, m.offset, projectSourcesMaxRows, len(choices))
+		p.choiceCursor = len(choices) - 1
+		p.choiceOffset = adjustOffset(p.choiceCursor, p.choiceOffset, projectSourcesMaxRows, len(choices))
 	case "enter", "space", " ":
-		return m.applyChoice(choices[m.cursor])
+		return m.applyProjectChoice(choices[p.choiceCursor])
 	}
-	return false, nil, nil
+	return false, false, false, nil
 }
 
-func (m *projectSourcesModal) applyChoice(choice projectSourceChoice) (bool, *model.Project, tea.Cmd) {
-	prov := m.activeProvider()
+func (m *harnessSettingsModal) updateProjectTab(keyMsg tea.KeyMsg) (bool, bool, bool, tea.Cmd) {
+	p := m.project
+	if p == nil || len(p.providers) == 0 {
+		return false, false, false, nil
+	}
+	switch keyMsg.String() {
+	case "j", "down":
+		if p.providerCursor < len(p.providers)-1 {
+			p.providerCursor++
+		}
+	case "k", "up":
+		if p.providerCursor > 0 {
+			p.providerCursor--
+		}
+	case "g":
+		p.providerCursor = 0
+	case "G":
+		p.providerCursor = len(p.providers) - 1
+	case "enter", "space", " ":
+		p.picking = true
+		p.syncChoiceCursor()
+		m.statusMsg = ""
+		m.errText = ""
+	}
+	return false, false, false, nil
+}
+
+func (m *harnessSettingsModal) applyProjectChoice(choice projectSourceChoice) (bool, bool, bool, tea.Cmd) {
+	p := m.project
+	prov := p.selectedProvider()
 	if prov == nil {
-		return false, nil, nil
+		return false, false, false, nil
 	}
 	name := prov.Name()
 	switch choice.kind {
 	case sourceChoiceCustom:
-		return false, nil, m.openCustomInput()
+		m.statusMsg = ""
+		return false, false, false, p.openCustomInput()
 	case sourceChoiceDefault:
-		m.project = m.project.WithoutSource(name)
+		p.project = p.project.WithoutSource(name)
 		m.statusMsg = fmt.Sprintf("%s set to git remote default", name)
 	case sourceChoiceDisable:
 		if name == model.SourceGitHub {
-			m.project = m.project.WithSource(name, "off")
+			p.project = p.project.WithSource(name, "off")
 		} else {
-			m.project = m.project.WithoutSource(name)
+			p.project = p.project.WithoutSource(name)
 		}
-		m.statusMsg = fmt.Sprintf("disabled %s for %s", name, m.project.Name)
+		m.statusMsg = fmt.Sprintf("disabled %s for %s", name, p.project.Name)
 	case sourceChoiceScope:
-		m.project = m.project.WithSource(name, choice.scope)
+		p.project = p.project.WithSource(name, choice.scope)
 		m.statusMsg = fmt.Sprintf("saved %s=%s", name, choice.scope)
 	}
-	m.syncCursorToActive()
-	cp := m.project
-	return false, &cp, nil
+	p.picking = false
+	cp := p.project
+	p.updatedProject = &cp
+	return false, true, false, nil
 }
 
-func (m *projectSourcesModal) submitCustomScope() (bool, *model.Project, tea.Cmd) {
-	prov := m.activeProvider()
+func (m *harnessSettingsModal) submitProjectCustomScope() (bool, bool, bool, tea.Cmd) {
+	p := m.project
+	prov := p.selectedProvider()
 	if prov == nil {
-		return false, nil, nil
+		return false, false, false, nil
 	}
-	raw := strings.TrimSpace(m.input.Value())
+	raw := strings.TrimSpace(p.input.Value())
 	if raw == "" {
 		m.errText = "Scope cannot be empty (press Esc to cancel)"
-		return false, nil, nil
+		return false, false, false, nil
 	}
 	if !issues.ValidScope(raw) {
 		m.errText = "Invalid scope: use up to 128 printable characters"
-		return false, nil, nil
+		return false, false, false, nil
 	}
 	name := prov.Name()
 	if name == model.SourceGitHub || prov.Available() {
-		m.validating = true
-		p := prov
-		return false, nil, func() tea.Msg {
+		p.validating = true
+		pr := prov
+		return false, false, false, func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
-			canonical, err := p.ValidateScope(ctx, raw)
+			canonical, err := pr.ValidateScope(ctx, raw)
 			return projectScopeValidatedMsg{source: name, scope: canonical, err: err}
 		}
 	}
-	m.editing = false
-	m.input.Blur()
-	m.project = m.project.WithSource(name, raw)
+	p.editing = false
+	p.picking = false
+	p.input.Blur()
+	p.project = p.project.WithSource(name, raw)
+	cp := p.project
+	p.updatedProject = &cp
 	m.statusMsg = fmt.Sprintf("saved %s=%s (unchecked)", name, raw)
-	m.syncCursorToActive()
-	cp := m.project
-	return false, &cp, nil
+	return false, true, false, nil
 }
 
-func (m *projectSourcesModal) renderTabBar(st styles) string {
-	parts := make([]string, 0, len(m.providers))
-	for i, p := range m.providers {
-		lbl := " " + strings.ToLower(p.Name()) + " "
-		if i == m.tabIdx {
-			parts = append(parts, st.settingsTabAct.Render(lbl))
+func (m *harnessSettingsModal) takeUpdatedProject() *model.Project {
+	if m == nil || m.project == nil || m.project.updatedProject == nil {
+		return nil
+	}
+	out := m.project.updatedProject
+	m.project.updatedProject = nil
+	return out
+}
+
+func (m *harnessSettingsModal) renderProjectTab(st styles, innerWidth int) ([]string, string, string) {
+	p := m.project
+	if p == nil {
+		return []string{st.rowMuted.Render("   select a project to configure its issue sources")}, "tab section", ""
+	}
+	body := []string{
+		st.settingsSection.Render(truncateText(" project · "+p.project.Name, innerWidth)),
+		st.modalSubtitle.Render(truncateText(" configure issue sources for this repository", innerWidth)),
+		"",
+	}
+	if len(p.providers) == 0 {
+		body = append(body, st.rowMuted.Render("   no issue sources registered"))
+		return body, "tab section", ""
+	}
+	for i, prov := range p.providers {
+		summary, enabled := p.providerSummary(prov)
+		markPlain := "○"
+		markStyled := st.checkDisabled.Render("○")
+		if enabled {
+			markPlain = "✓"
+			markStyled = st.checkEnabled.Render("✓")
+		}
+		name := fmt.Sprintf("%-10s", prov.Name())
+		if i == p.providerCursor {
+			text := truncateText(name+" "+summary, maxInt(8, innerWidth-6)) + " " + markPlain
+			body = append(body, renderSettingsChoiceRow(st, innerWidth, text, true))
 		} else {
-			parts = append(parts, st.settingsTabInact.Render(lbl))
+			sumBudget := maxInt(8, innerWidth-18)
+			body = append(body, "   "+st.rowNormal.Render(name)+" "+st.rowMuted.Render(truncateText(summary, sumBudget))+" "+markStyled)
 		}
 	}
-	return strings.Join(parts, " ")
+	return body, "↑↓ select  tab section", " ↵ configure "
 }
 
-func (m *projectSourcesModal) view(st styles, maxWidth int, spinnerFrame string) string {
-	boxWidth := settingsModalWidth
-	if maxWidth > 0 && maxWidth-4 < boxWidth {
-		boxWidth = maxWidth - 4
-	}
-	if boxWidth < 44 {
-		boxWidth = 44
-	}
-	innerWidth := boxWidth - 2
-	m.input.SetWidth(maxInt(20, innerWidth-6))
-
-	prov := m.activeProvider()
-	if m.editing {
-		return m.viewCustomForm(st, boxWidth, innerWidth, prov, spinnerFrame)
-	}
-
-	var body []string
-	if prov == nil {
-		body = []string{st.rowMuted.Render("   no issue sources registered")}
-	} else {
-		name := prov.Name()
-		subtitle := fmt.Sprintf(" choose a %s scope for %s", name, m.project.Name)
-		switch name {
-		case model.SourceGitHub:
-			subtitle = fmt.Sprintf(" choose the github repository for %s", m.project.Name)
-		case model.SourceLinear:
-			subtitle = fmt.Sprintf(" choose a linear project or team for %s", m.project.Name)
-		}
-		body = append(body,
-			st.settingsSection.Render(" "+name+" scope"),
-			st.modalSubtitle.Render(truncateText(subtitle, innerWidth)),
-			"",
-		)
-		if name == model.SourceLinear && !prov.Available() {
-			body = append(body, st.rowMuted.Render(truncateText(" set a linear api key in settings (s → connectors) to browse projects", innerWidth)), "")
-		} else if m.loading[name] {
-			body = append(body, " "+renderStatusIcon(model.RunWorking, spinnerFrame)+" "+st.modalSubtitle.Render("loading "+name+" scopes..."), "")
-		} else if loadErr := m.loadErr[name]; loadErr != "" {
-			body = append(body, " "+st.modalErr.Render(truncateText("could not load scopes: "+loadErr, maxInt(10, innerWidth-2))), "")
-		}
-
-		choices := m.choicesForActive()
-		end := minInt(len(choices), m.offset+projectSourcesMaxRows)
-		for i := m.offset; i < end; i++ {
-			c := choices[i]
-			if i == m.cursor {
-				text := c.label
-				if c.active {
-					text += " ✓"
-				}
-				body = append(body, renderSettingsChoiceRow(st, innerWidth, text, true))
-			} else {
-				line := "   " + st.rowNormal.Render(truncateText(c.label, maxInt(10, innerWidth-6)))
-				if c.active {
-					line += " " + st.checkEnabled.Render("✓")
-				}
-				body = append(body, line)
-			}
-		}
-	}
-
-	var statusLines []string
-	if m.statusMsg != "" {
-		statusLines = append(statusLines, " "+st.stepDone.Render(truncateText(m.statusMsg, maxInt(10, innerWidth-2))))
-	}
-	if m.errText != "" {
-		statusLines = append(statusLines, " "+st.modalErr.Render(truncateText(m.errText, maxInt(10, innerWidth-2))))
-	}
-	return m.renderShell(st, boxWidth, innerWidth, body, statusLines, "↑↓ select  tab source  / custom", " ↵ apply ", " esc close ")
-}
-
-func (m *projectSourcesModal) viewCustomForm(st styles, boxWidth, innerWidth int, prov issues.Provider, spinnerFrame string) string {
+func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidth int, spinnerFrame string) string {
+	p := m.project
+	prov := p.selectedProvider()
 	name := ""
 	if prov != nil {
 		name = prov.Name()
 	}
-	subtitle := fmt.Sprintf(" enter a custom %s scope for %s", name, m.project.Name)
-	label := " scope"
+	p.input.SetWidth(maxInt(20, innerWidth-6))
+
+	if p.editing {
+		subtitle := fmt.Sprintf(" enter a custom %s scope for %s", name, p.project.Name)
+		label := " scope"
+		switch name {
+		case model.SourceGitHub:
+			subtitle = " enter owner/repo (or off to disable github issues)"
+			label = " repository (owner/repo)"
+		case model.SourceLinear:
+			subtitle = " enter a team key (ENG), team/project (ENG/dispatch), or project:Name"
+			label = " linear team or project"
+		}
+		body := []string{
+			st.settingsSection.Render(truncateText(" "+p.project.Name+" · custom "+name+" scope", innerWidth)),
+			st.modalSubtitle.Render(truncateText(subtitle, innerWidth)),
+			"",
+			st.settingsSection.Render(" ▸" + label),
+			"   " + p.input.View(),
+		}
+		statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
+		if p.validating {
+			statusLines = append([]string{" " + renderStatusIcon(model.RunWorking, spinnerFrame) + " " + st.modalSubtitle.Render("validating scope...")}, statusLines...)
+		}
+		return m.renderSettingsShell(st, boxWidth, innerWidth, body, statusLines, "paste or type  enter save", " ↵ save ", " esc back ")
+	}
+
+	subtitle := fmt.Sprintf(" choose a %s scope for %s", name, p.project.Name)
 	switch name {
 	case model.SourceGitHub:
-		subtitle = " enter owner/repo (or off to disable github issues)"
-		label = " repository (owner/repo)"
+		subtitle = fmt.Sprintf(" choose the github repository for %s", p.project.Name)
 	case model.SourceLinear:
-		subtitle = " enter a team key (ENG), team/project (ENG/dispatch), or project:Name"
-		label = " linear team or project"
+		subtitle = fmt.Sprintf(" choose a linear project or team for %s", p.project.Name)
 	}
 	body := []string{
-		st.settingsSection.Render(" custom " + name + " scope"),
+		st.settingsSection.Render(truncateText(" "+p.project.Name+" · "+name+" scope", innerWidth)),
 		st.modalSubtitle.Render(truncateText(subtitle, innerWidth)),
 		"",
-		st.settingsSection.Render(" ▸" + label),
-		"   " + m.input.View(),
 	}
-	var statusLines []string
-	if m.validating {
-		statusLines = append(statusLines, " "+renderStatusIcon(model.RunWorking, spinnerFrame)+" "+st.modalSubtitle.Render("validating scope..."))
+	if name == model.SourceLinear && prov != nil && !prov.Available() {
+		body = append(body, st.rowMuted.Render(truncateText(" set a linear api key in the connectors tab to browse projects", innerWidth)), "")
+	} else if p.loading[name] {
+		body = append(body, " "+renderStatusIcon(model.RunWorking, spinnerFrame)+" "+st.modalSubtitle.Render("loading "+name+" scopes..."), "")
+	} else if loadErr := p.loadErr[name]; loadErr != "" {
+		body = append(body, " "+st.modalErr.Render(truncateText("could not load scopes: "+loadErr, maxInt(10, innerWidth-2))), "")
 	}
-	if m.errText != "" {
-		statusLines = append(statusLines, " "+st.modalErr.Render(truncateText(m.errText, maxInt(10, innerWidth-2))))
+
+	choices := p.choicesForSelected()
+	end := minInt(len(choices), p.choiceOffset+projectSourcesMaxRows)
+	for i := p.choiceOffset; i < end; i++ {
+		c := choices[i]
+		if i == p.choiceCursor {
+			text := c.label
+			if c.active {
+				text += " ✓"
+			}
+			body = append(body, renderSettingsChoiceRow(st, innerWidth, text, true))
+		} else {
+			line := "   " + st.rowNormal.Render(truncateText(c.label, maxInt(10, innerWidth-6)))
+			if c.active {
+				line += " " + st.checkEnabled.Render("✓")
+			}
+			body = append(body, line)
+		}
 	}
-	return m.renderShell(st, boxWidth, innerWidth, body, statusLines, "paste or type  enter save", " ↵ save ", " esc back ")
+	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
+	return m.renderSettingsShell(st, boxWidth, innerWidth, body, statusLines, "↑↓ select  / custom", " ↵ apply ", " esc back ")
 }
 
-func (m *projectSourcesModal) renderShell(
-	st styles,
-	boxWidth int,
-	innerWidth int,
-	body []string,
-	statusLines []string,
-	hint string,
-	primaryLabel string,
-	cancelLabel string,
-) string {
-	lines := make([]string, 0, settingsMinBodyLines+8)
-	lines = append(lines,
-		st.settingsTitle.Render(truncateText(" project sources · "+m.project.Name, innerWidth)),
-		m.renderTabBar(st),
-		st.settingsRule.Render(strings.Repeat("─", innerWidth)),
-		"",
-	)
-
-	content := make([]string, 0, maxInt(settingsMinBodyLines, len(body)+len(statusLines)))
-	content = append(content, body...)
-	minBody := settingsMinBodyLines - len(statusLines)
-	for len(content) < minBody {
-		content = append(content, "")
-	}
-	content = append(content, statusLines...)
-	lines = append(lines, content...)
-
-	lines = append(lines,
-		st.modalHint.Render(truncateText(" "+hint, innerWidth)),
-		renderSettingsButtonRow(st, innerWidth, primaryLabel, cancelLabel),
-	)
-	return st.settingsBox.Width(boxWidth).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
-}
-
-func (m *Model) openProjectSources() tea.Cmd {
-	var target model.Project
-	var found bool
+func (m *Model) targetProjectForSettings() *model.Project {
 	switch {
 	case m.projectInfo != nil:
-		target, found = m.projectInfo.project, true
+		cp := m.projectInfo.project
+		return &cp
 	case m.activePane == paneProjects && m.projectCursor >= 1 && m.projectCursor <= len(m.projects):
-		target, found = m.projects[m.projectCursor-1], true
+		cp := m.projects[m.projectCursor-1]
+		return &cp
 	default:
-		target, found = m.selectedProject()
-	}
-	if !found {
-		m.setToast("Select a project to configure its issue sources", true)
+		if p, ok := m.selectedProject(); ok {
+			return &p
+		}
 		return nil
 	}
-	m.sourcesModal = newProjectSourcesModal(target, m.issueProviders)
-	return m.sourcesModal.initCmd()
 }
 
-func (m *Model) updateSourcesModal(msg tea.Msg) (tea.Model, tea.Cmd) {
-	closed, updated, cmd := m.sourcesModal.update(msg)
-	if closed {
-		m.sourcesModal = nil
-	}
-	if updated != nil {
-		reloadCmd := m.applyProjectSourcesUpdate(*updated)
-		return m, tea.Batch(cmd, reloadCmd)
-	}
-	return m, cmd
+func (m *Model) openSettings() tea.Cmd {
+	target := m.targetProjectForSettings()
+	m.settingsModal = newSettingsModalWithConnectors(m.harnessReg, m.toolMgr, m.cfg, m.runner, m.issueReg, target, m.issueProviders)
+	return m.settingsModal.initCmd()
 }
 
 func (m *Model) applyProjectSourcesUpdate(updated model.Project) tea.Cmd {
@@ -618,7 +630,7 @@ func (m *Model) applyProjectSourcesUpdate(updated model.Project) tea.Cmd {
 	if m.projectInfo != nil && m.projectInfo.project.Name == updated.Name {
 		m.projectInfo.project = updated
 	}
-	prefix := updated.Name + "\x00"
+	prefix := updated.Name + "|"
 	for k := range m.issuesCache {
 		if strings.HasPrefix(k, prefix) {
 			delete(m.issuesCache, k)

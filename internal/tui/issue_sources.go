@@ -99,7 +99,7 @@ func (m *Model) noIssueSourcesNote() string {
 		}
 	}
 	if hasProj && !configured {
-		return "No issue source for " + proj.Name + ". Press S to configure sources, or run: dispatch project set " + proj.Name + " --source linear=TEAM"
+		return "No issue source for " + proj.Name + ". Press , for Settings (project tab), or run: dispatch project set " + proj.Name + " --source linear=TEAM"
 	}
 	if len(notes) == 0 {
 		return "No issue sources are available."

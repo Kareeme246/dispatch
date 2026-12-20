@@ -449,7 +449,8 @@ const settingsMaxRows = 12
 type settingsTab int
 
 const (
-	settingsTabHarnesses settingsTab = iota
+	settingsTabProject settingsTab = iota
+	settingsTabHarnesses
 	settingsTabTools
 	settingsTabConnectors
 )
@@ -969,6 +970,7 @@ type harnessSettingsModal struct {
 	reg                          *harness.Registry
 	toolMgr                      *tools.Manager
 	connectors                   *connectorSettingsState
+	project                      *projectSettingsState
 	tab                          settingsTab
 	items                        []harness.HarnessInfo
 	cursor                       int
@@ -1062,8 +1064,16 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 		return false, false, false, nil
 	}
 
+	if handled, changed, cmd := m.handleProjectAsyncMsg(msg); handled {
+		return false, changed, false, cmd
+	}
+
 	if m.connectors.editing() {
 		return m.updateConnectorsForm(msg)
+	}
+
+	if m.project.inSubView() {
+		return m.updateProjectSubView(msg)
 	}
 
 	keyMsg, ok := msg.(tea.KeyMsg)
@@ -1148,11 +1158,15 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 
 	m.errText = ""
 	switch keyMsg.String() {
-	case "esc", "s":
+	case "esc", ",":
 		return true, false, false, nil
 	}
 	if m.switchSettingsTab(keyMsg.String()) {
 		return false, false, false, nil
+	}
+
+	if m.tab == settingsTabProject {
+		return m.updateProjectTab(keyMsg)
 	}
 
 	if m.tab == settingsTabConnectors {
@@ -1338,41 +1352,6 @@ func (m *harnessSettingsModal) submitNewProfile() (closed bool, changed bool, cm
 	m.reload(name)
 	m.statusMsg = fmt.Sprintf("Added profile %s (adapter: %s)", name, adapter)
 	return false, true, nil
-}
-
-func parseEnvOverrides(raw string) (map[string]string, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil, nil
-	}
-	parts := strings.Fields(raw)
-	out := make(map[string]string, len(parts))
-	for _, p := range parts {
-		k, v, ok := strings.Cut(p, "=")
-		k = strings.TrimSpace(k)
-		v = strings.TrimSpace(v)
-		if !ok || k == "" || v == "" {
-			return nil, fmt.Errorf("env override must be KEY=VALUE (got %q)", p)
-		}
-		out[k] = v
-	}
-	return out, nil
-}
-
-func formatEnvSummary(env map[string]string) string {
-	if len(env) == 0 {
-		return ""
-	}
-	keys := make([]string, 0, len(env))
-	for k := range env {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		parts = append(parts, fmt.Sprintf("%s=%s", k, shortenHome(env[k])))
-	}
-	return strings.Join(parts, " ")
 }
 
 type hostModalStep int
@@ -2134,7 +2113,7 @@ func (m *projectInfoView) render(st styles, km keyMap, innerWidth int, height in
 		}
 	}
 
-	return layoutDetailPane(st, km, innerWidth, height, headerLines, body, &m.scroll, []string{km.hint(ctxDetail, actProjectSources, "sources")})
+	return layoutDetailPane(st, km, innerWidth, height, headerLines, body, &m.scroll, []string{km.hint(ctxDetail, actSettings, "settings")})
 }
 
 func layoutDetailPane(st styles, km keyMap, width int, height int, header []string, body []string, scroll *int, hints []string) []string {

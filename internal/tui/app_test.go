@@ -367,14 +367,16 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 		t.Fatalf("expected initial mainTabIdx 0 (Agents), got %d", m.currentTab())
 	}
 
-	for _, key := range []string{"l", "right", "tab", "shift+tab", "e", "q"} {
-		sendKey(m, key)
-		if m.activePane != paneProjects || m.currentTab() != tabAgents {
-			t.Fatalf("expected %s to do nothing in the Projects sidebar, got pane=%v tab=%d", key, m.activePane, m.currentTab())
-		}
-	}
 	if strings.Contains(viewRaw(m), m.styles.tabActive.Render(m.agentsTabLabel())) {
 		t.Fatalf("expected no workspace tab selected while the sidebar is focused")
+	}
+	pumpCmd(m, sendKey(m, "l"))
+	if m.activePane != paneMain {
+		t.Fatalf("expected l on a project to focus the workspace, got %v", m.activePane)
+	}
+	sendKey(m, "h")
+	if m.activePane != paneProjects || m.projectCursor != 1 {
+		t.Fatalf("expected h to return to Projects sidebar, got pane=%v cursor=%d", m.activePane, m.projectCursor)
 	}
 	pumpCmd(m, sendKey(m, "enter"))
 	if m.activePane != paneMain {
@@ -382,12 +384,6 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 	}
 	if !strings.Contains(viewRaw(m), m.styles.tabActive.Render(m.agentsTabLabel())) {
 		t.Fatalf("expected the Agents tab selected once inside the workspace")
-	}
-	for _, key := range []string{"h", "left", "tab"} {
-		sendKey(m, key)
-		if m.activePane != paneMain {
-			t.Fatalf("expected %s not to leave the workspace, got %v", key, m.activePane)
-		}
 	}
 	sendKey(m, "esc")
 	if m.activePane != paneProjects || m.projectCursor != 1 {
@@ -404,9 +400,9 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 		t.Fatalf("expected agentCursor 0 after k, got %d", m.agentCursor)
 	}
 
-	ghCmd := sendKey(m, "e")
+	ghCmd := sendKey(m, "tab")
 	if m.currentTab() != tabIssues {
-		t.Fatalf("expected Issues tab (1) after e from Agents, got %d", m.currentTab())
+		t.Fatalf("expected Issues tab (1) after tab from Agents, got %d", m.currentTab())
 	}
 	pumpCmd(m, ghCmd)
 	sendKey(m, "G")
@@ -418,39 +414,34 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 		t.Fatalf("expected issueCursor 0 after g, got %d", m.issueCursor)
 	}
 
-	cmd := sendKey(m, "e")
+	cmd := sendKey(m, "tab")
 	if m.currentTab() != tabHistory {
-		t.Fatalf("expected e from Issues to move to History, got %d", m.currentTab())
+		t.Fatalf("expected tab from Issues to move to History, got %d", m.currentTab())
 	}
 	if cmd != nil {
 		if _, isQuit := cmd().(tea.QuitMsg); isQuit {
-			t.Fatalf("e should not quit")
+			t.Fatalf("tab should not quit")
 		}
 	}
-	sendKey(m, "e")
+	sendKey(m, "tab")
 	if m.currentTab() != tabAgents {
-		t.Fatalf("expected e from History to wrap to Agents, got %d", m.currentTab())
+		t.Fatalf("expected tab from History to wrap to Agents, got %d", m.currentTab())
 	}
-
-	sendKey(m, "q")
+	sendKey(m, "shift+tab")
 	if m.currentTab() != tabHistory {
-		t.Fatalf("expected q from Agents to wrap to History, got %d", m.currentTab())
+		t.Fatalf("expected shift+tab from Agents to wrap to History, got %d", m.currentTab())
 	}
-	cmd = sendKey(m, "q")
-	if m.quitting {
-		t.Fatalf("lowercase q must NOT quit TUI")
-	}
-	if m.currentTab() != tabIssues {
-		t.Fatalf("expected Issues tab (1) after q, got %d", m.currentTab())
+	cmd = sendKey(m, "shift+tab")
+	if m.quitting || m.currentTab() != tabIssues {
+		t.Fatalf("expected Issues tab (1) after shift+tab without quitting, got tab=%d quitting=%v", m.currentTab(), m.quitting)
 	}
 	pumpCmd(m, cmd)
 	if len(m.issues) != 3 {
 		t.Fatalf("expected 3 issues loaded after switching back to Issues, got %d", len(m.issues))
 	}
-
-	sendKey(m, "q")
+	sendKey(m, "1")
 	if m.currentTab() != tabAgents {
-		t.Fatalf("expected Agents tab (0) after q from Issues, got %d", m.currentTab())
+		t.Fatalf("expected Agents tab (0) after 1 from Issues, got %d", m.currentTab())
 	}
 
 	sendKey(m, "f")
@@ -469,15 +460,15 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 		t.Fatalf("expected FocusRun called for run-1, got %v", daemon.focusedIDs)
 	}
 
-	quitCmd := sendKey(m, "Q")
+	quitCmd := sendKey(m, "q")
 	if !m.quitting {
-		t.Fatalf("uppercase Q should set quitting")
+		t.Fatalf("q should set quitting")
 	}
 	if quitCmd == nil {
-		t.Fatalf("uppercase Q should return tea.Quit")
+		t.Fatalf("q should return tea.Quit")
 	}
 	if _, ok := quitCmd().(tea.QuitMsg); !ok {
-		t.Fatalf("expected tea.QuitMsg from uppercase Q")
+		t.Fatalf("expected tea.QuitMsg from q")
 	}
 }
 
@@ -813,9 +804,11 @@ func TestAddProjectAndRegisterHostModals(t *testing.T) {
 		t.Fatalf("unexpected project metadata: %+v", saved)
 	}
 
-	pumpCmd(m, sendKey(m, "H"))
+	m.activePane = paneProjects
+	m.projectCursor = m.sidebarAddHostIdx()
+	pumpCmd(m, sendKey(m, "enter"))
 	if m.addHostModal == nil {
-		t.Fatalf("expected Add Host open after H")
+		t.Fatalf("expected Add Host open after Enter on + Add Host")
 	}
 	if m.addHostModal.step != hostStepPick || m.addHostModal.discovering {
 		t.Fatalf("expected Add Host to start on the finished machine picker, got step=%v discovering=%v", m.addHostModal.step, m.addHostModal.discovering)
@@ -1072,10 +1065,11 @@ func TestHarnessSettingsModalToggleAndPersist(t *testing.T) {
 	m.harnessReg.SetHomeDir(homeDir)
 	m.harnesses = m.harnessReg.DetectLocal(context.Background())
 
-	sendKey(m, "s")
+	sendKey(m, ",")
 	if m.settingsModal == nil {
-		t.Fatalf("expected harness settings modal open after s")
+		t.Fatalf("expected harness settings modal open after ,")
 	}
+	sendKey(m, "2")
 
 	settingsView := viewRaw(m)
 	if !strings.Contains(settingsView, "✓") || !strings.Contains(settingsView, "34;197;94") {
@@ -1123,7 +1117,8 @@ func TestHarnessSettingsModalToggleAndPersist(t *testing.T) {
 	sendKey(m, "esc")
 	sendKey(m, "esc")
 
-	sendKey(m, "s")
+	sendKey(m, ",")
+	sendKey(m, "2")
 	for i, item := range m.settingsModal.items {
 		if item.Name == "claude-alt" {
 			m.settingsModal.cursor = i
@@ -1241,7 +1236,7 @@ func TestResumeAndProxyShortcuts(t *testing.T) {
 		t.Fatalf("expected rex -S mac-studio forward open blk-99 command, got %v", runner.commands)
 	}
 
-	resumeCmd := sendKey(m, "R")
+	resumeCmd := sendKey(m, "u")
 	pumpCmd(m, resumeCmd)
 	if len(daemon.resumedIDs) != 1 || daemon.resumedIDs[0] != "run-interrupted" {
 		t.Fatalf("expected ResumeRun called for run-interrupted, got %v", daemon.resumedIDs)
@@ -1251,7 +1246,7 @@ func TestResumeAndProxyShortcuts(t *testing.T) {
 	}
 
 	selectAgentByID(t, m, "run-no-wt")
-	sendKey(m, "R")
+	sendKey(m, "u")
 	if len(daemon.resumedIDs) != 1 {
 		t.Fatalf("expected ResumeRun NOT called when run has no preserved worktree, got %v", daemon.resumedIDs)
 	}
@@ -1462,29 +1457,33 @@ func TestSettingsModalToolsAndUpdatesTab(t *testing.T) {
 		}
 	}
 
-	sendKey(m, "s")
+	sendKey(m, ",")
 	if m.settingsModal == nil {
-		t.Fatalf("expected settingsModal open after s")
+		t.Fatalf("expected settingsModal open after ,")
 	}
+	if m.settingsModal.tab != settingsTabProject {
+		t.Fatalf("expected settingsModal to open on project tab when project selected, got %v", m.settingsModal.tab)
+	}
+	sendKey(m, "tab")
 	if m.settingsModal.tab != settingsTabHarnesses {
-		t.Fatalf("expected settingsModal to open on Tab 1 (Harnesses), got %v", m.settingsModal.tab)
+		t.Fatalf("expected tab to switch to Harnesses, got %v", m.settingsModal.tab)
 	}
 	tab1View := viewRaw(m)
-	if !strings.Contains(tab1View, "harnesses") || !strings.Contains(tab1View, "tools") || !strings.Contains(tab1View, "connectors") {
+	if !strings.Contains(tab1View, "project") || !strings.Contains(tab1View, "harnesses") || !strings.Contains(tab1View, "tools") || !strings.Contains(tab1View, "connectors") {
 		t.Fatalf("expected all tab headers in Settings modal view:\n%s", tab1View)
 	}
 
-	sendKey(m, "e")
+	sendKey(m, "right")
 	if m.settingsModal.tab != settingsTabTools {
-		t.Fatalf("expected e to switch to Tab 2 (Tools & Updates), got %v", m.settingsModal.tab)
+		t.Fatalf("expected right to switch to Tools, got %v", m.settingsModal.tab)
 	}
-	sendKey(m, "q")
+	sendKey(m, "left")
 	if m.settingsModal.tab != settingsTabHarnesses {
-		t.Fatalf("expected q to switch back to Tab 1, got %v", m.settingsModal.tab)
+		t.Fatalf("expected left to switch back to Harnesses, got %v", m.settingsModal.tab)
 	}
 	sendKey(m, "tab")
 	if m.settingsModal.tab != settingsTabTools {
-		t.Fatalf("expected Tab to switch to Tab 2, got %v", m.settingsModal.tab)
+		t.Fatalf("expected Tab to switch to Tools, got %v", m.settingsModal.tab)
 	}
 
 	tab2View := viewRaw(m)
@@ -1678,12 +1677,12 @@ func TestStaleWhileRevalidateIssuesCache(t *testing.T) {
 		t.Fatalf("expected cursor on #43, got idx=%d", m.issueCursor)
 	}
 
-	sendKey(m, "e")
+	sendKey(m, "tab")
 	if m.currentTab() != tabHistory {
 		t.Fatalf("expected History tab active, got %d", m.currentTab())
 	}
 
-	backCmd := sendKey(m, "q")
+	backCmd := sendKey(m, "shift+tab")
 	if m.currentTab() != tabIssues {
 		t.Fatalf("expected Issues tab (1) active, got %d", m.currentTab())
 	}
@@ -1856,7 +1855,7 @@ func TestRunDetailInspectorModal(t *testing.T) {
 		"ERROR",
 		"worktree setup failed",
 		"checked out cleanly",
-		"R resume",
+		"u resume",
 	} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q in runDetailView view:\n%s", want, view)
@@ -1876,9 +1875,9 @@ func TestRunDetailInspectorModal(t *testing.T) {
 
 	sendKey(m, "j")
 	sendKey(m, "k")
-	resumeCmd := sendKey(m, "R")
+	resumeCmd := sendKey(m, "u")
 	if m.runDetail != nil {
-		t.Fatalf("expected R inside runDetailView to close modal and dispatch resume")
+		t.Fatalf("expected u inside runDetailView to close modal and dispatch resume")
 	}
 	pumpCmd(m, resumeCmd)
 	if len(daemon.resumedIDs) != 1 || daemon.resumedIDs[0] != "run-fail" {
@@ -2195,10 +2194,10 @@ func TestWorkspaceTabsMutuallyExclusive(t *testing.T) {
 		t.Fatalf("Agents tab must NEVER render Issues list simultaneously:\n%s", agentsView)
 	}
 
-	ghCmd := sendKey(m, "e")
+	ghCmd := sendKey(m, "tab")
 	pumpCmd(m, ghCmd)
 	if m.currentTab() != tabIssues {
-		t.Fatalf("expected Issues tab (1) after e, got %d", m.currentTab())
+		t.Fatalf("expected Issues tab (1) after tab, got %d", m.currentTab())
 	}
 	issuesView := viewText(m)
 	if !strings.Contains(issuesView, "gh#42") || !strings.Contains(issuesView, "Implement TUI dashboard") {
@@ -2208,21 +2207,21 @@ func TestWorkspaceTabsMutuallyExclusive(t *testing.T) {
 		t.Fatalf("Issues tab must not render Agents rows or per-source tabs:\n%s", issuesView)
 	}
 
-	sendKey(m, "e")
+	sendKey(m, "tab")
 	if m.currentTab() != tabHistory {
-		t.Fatalf("expected e from Issues to move to History, got %d", m.currentTab())
+		t.Fatalf("expected tab from Issues to move to History, got %d", m.currentTab())
 	}
 	historyView := viewText(m)
 	if strings.Contains(historyView, "Editing app.go") || strings.Contains(historyView, "Implement TUI dashboard") {
 		t.Fatalf("History tab must not render live agents or issues:\n%s", historyView)
 	}
-	sendKey(m, "e")
+	sendKey(m, "tab")
 	if m.currentTab() != tabAgents {
-		t.Fatalf("expected e from History to wrap back to Agents, got %d", m.currentTab())
+		t.Fatalf("expected tab from History to wrap back to Agents, got %d", m.currentTab())
 	}
-	sendKey(m, "q")
+	sendKey(m, "shift+tab")
 	if m.currentTab() != tabHistory {
-		t.Fatalf("expected q from Agents to wrap to History, got %d", m.currentTab())
+		t.Fatalf("expected shift+tab from Agents to wrap to History, got %d", m.currentTab())
 	}
 }
 
@@ -2411,12 +2410,12 @@ func TestFocusViewsRenderInWorkspaceTabWithoutMouseCapture(t *testing.T) {
 	}
 
 	sendKey(m, "enter")
-	sendKey(m, "e")
+	sendKey(m, "tab")
 	if m.hasFocusView() {
 		t.Fatalf("expected tab navigation to leave the focus view")
 	}
 	if m.currentTab() != tabHistory {
-		t.Fatalf("expected e to move to the next tab after leaving the focus view, got %d", m.currentTab())
+		t.Fatalf("expected tab to move to the next tab after leaving the focus view, got %d", m.currentTab())
 	}
 
 	m.activePane = paneProjects
@@ -2456,7 +2455,7 @@ func TestIssuesTabMergesEverySourceWithBadges(t *testing.T) {
 	m.issueProviders = append(m.issueProviders, tracker)
 	m.activePane = paneMain
 	m.mainTab = tabAgents
-	pumpCmd(m, sendKey(m, "e"))
+	pumpCmd(m, sendKey(m, "tab"))
 
 	if len(m.issues) != 4 {
 		t.Fatalf("expected issues from both sources merged into one list, got %d", len(m.issues))
@@ -2604,7 +2603,7 @@ func TestIssueDescriptionAndCommentsRenderAsMarkdown(t *testing.T) {
 		},
 	}
 	m.activePane = paneMain
-	pumpCmd(m, sendKey(m, "e"))
+	pumpCmd(m, sendKey(m, "tab"))
 	m.issueCursor = 0
 
 	preview := xansi.Strip(viewText(m))
@@ -2687,13 +2686,13 @@ func TestOverviewListsEveryAgentWhenNoProjectIsSelected(t *testing.T) {
 	if m.activePane != paneMain {
 		t.Fatalf("expected l to move from Projects into the agent list")
 	}
-	sendKey(m, "e")
+	sendKey(m, "tab")
 	if !m.isHistoryTab() || !m.inOverview() {
-		t.Fatalf("expected e in the overview to show History without leaving the overview")
+		t.Fatalf("expected tab in the overview to show History without leaving the overview")
 	}
-	sendKey(m, "e")
+	sendKey(m, "tab")
 	if !m.isAgentsTab() {
-		t.Fatalf("expected e on the overview History tab to wrap back to Agents")
+		t.Fatalf("expected tab on the overview History tab to wrap back to Agents")
 	}
 	sendKey(m, "d")
 	if !strings.Contains(m.toastText, "Select a project") {

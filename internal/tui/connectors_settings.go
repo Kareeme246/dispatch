@@ -42,7 +42,7 @@ type connectorSettingsState struct {
 	changed          bool
 }
 
-func newSettingsModalWithConnectors(reg *harness.Registry, toolMgr *tools.Manager, cfg *config.Config, runner execx.Runner, issueReg *issues.Registry) *harnessSettingsModal {
+func newSettingsModalWithConnectors(reg *harness.Registry, toolMgr *tools.Manager, cfg *config.Config, runner execx.Runner, issueReg *issues.Registry, target *model.Project, providers []issues.Provider) *harnessSettingsModal {
 	m := newHarnessSettingsModal(reg, toolMgr)
 	in := textinput.New()
 	in.CharLimit = 256
@@ -53,7 +53,28 @@ func newSettingsModalWithConnectors(reg *harness.Registry, toolMgr *tools.Manage
 		input:  in,
 	}
 	m.connectors.reload(issueReg)
+	if target != nil {
+		if len(providers) == 0 && issueReg != nil {
+			providers = issueReg.All()
+		}
+		m.project = newProjectSettingsState(*target, providers)
+		m.tab = settingsTabProject
+	}
 	return m
+}
+
+func (m *harnessSettingsModal) initCmd() tea.Cmd {
+	if m.project != nil {
+		return m.project.initCmd()
+	}
+	return nil
+}
+
+func (m *harnessSettingsModal) visibleTabs() []settingsTab {
+	if m.project != nil {
+		return []settingsTab{settingsTabProject, settingsTabHarnesses, settingsTabTools, settingsTabConnectors}
+	}
+	return []settingsTab{settingsTabHarnesses, settingsTabTools, settingsTabConnectors}
 }
 
 func (c *connectorSettingsState) editing() bool {
@@ -101,18 +122,26 @@ func (c *connectorSettingsState) selected() (connectorSettingsItem, bool) {
 }
 
 func (m *harnessSettingsModal) switchSettingsTab(key string) bool {
+	tabs := m.visibleTabs()
+	cur := 0
+	for i, t := range tabs {
+		if t == m.tab {
+			cur = i
+			break
+		}
+	}
 	var next settingsTab
 	switch key {
-	case "e", "]", "tab", "right", "l":
-		next = (m.tab + 1) % 3
-	case "q", "[", "shift+tab", "left", "h":
-		next = (m.tab + 2) % 3
-	case "1":
-		next = settingsTabHarnesses
-	case "2":
-		next = settingsTabTools
-	case "3":
-		next = settingsTabConnectors
+	case "tab", "right", "l", "]":
+		next = tabs[(cur+1)%len(tabs)]
+	case "shift+tab", "left", "h", "[":
+		next = tabs[(cur+len(tabs)-1)%len(tabs)]
+	case "1", "2", "3", "4":
+		idx := int(key[0] - '1')
+		if idx >= len(tabs) {
+			return false
+		}
+		next = tabs[idx]
 	default:
 		return false
 	}
@@ -292,12 +321,16 @@ func (m *harnessSettingsModal) updateConnectorsTab(keyMsg tea.KeyMsg) (bool, boo
 	return false, false, false, nil
 }
 
-func (m *Model) reloadAfterSettings(changed bool) {
+func (m *Model) reloadAfterSettings(changed bool) tea.Cmd {
 	if m.harnessReg != nil {
 		m.harnesses = m.harnessReg.DetectLocal(context.Background())
 	}
 	if changed && m.cfg != nil {
 		m.issueReg = issues.NewDefaultRegistry(m.runner, m.cfg)
 		m.issueProviders = m.issueReg.All()
+		if m.settingsModal != nil && m.settingsModal.project != nil {
+			return m.settingsModal.project.refreshProviders(m.issueProviders)
+		}
 	}
+	return nil
 }

@@ -25,10 +25,12 @@ const (
 	actHelp            keyAction = "help"
 	actRefresh         keyAction = "refresh"
 	actSettings        keyAction = "settings"
-	actProjectSources  keyAction = "project_sources"
 	actAddHost         keyAction = "add_host"
 	actPrevTab         keyAction = "prev_tab"
 	actNextTab         keyAction = "next_tab"
+	actTabAgents       keyAction = "tab_agents"
+	actTabIssues       keyAction = "tab_issues"
+	actTabHistory      keyAction = "tab_history"
 	actMoveDown        keyAction = "move_down"
 	actMoveUp          keyAction = "move_up"
 	actTop             keyAction = "top"
@@ -58,10 +60,13 @@ type keyBindingDoc struct {
 
 var keyBindingDocs = map[keyContext][]keyBindingDoc{
 	ctxMain: {
-		{actBack, "Back up to Projects; from Projects, show every project's agents"},
-		{actFocusList, "With no project selected, move from Projects into the agent list"},
+		{actBack, "Back to Projects sidebar; from sidebar, show all projects' agents"},
+		{actFocusList, "Move focus into the main pane"},
 		{actPrevTab, "Previous tab (Agents, Issues, History)"},
 		{actNextTab, "Next tab (Agents, Issues, History)"},
+		{actTabAgents, "Jump to Agents tab"},
+		{actTabIssues, "Jump to Issues tab"},
+		{actTabHistory, "Jump to History tab"},
 		{actMoveDown, "Move down"},
 		{actMoveUp, "Move up"},
 		{actTop, "Jump to the top"},
@@ -75,8 +80,7 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actCancelOrCleanup, "Cancel a live run, or clean up a parked or past run's worktree"},
 		{actToggleFilter, "Show agents for this project or all projects"},
 		{actRefresh, "Refresh issues, hosts and daemon state"},
-		{actSettings, "Settings"},
-		{actProjectSources, "Configure issue sources (GitHub, Linear, connectors) for the selected project"},
+		{actSettings, "Settings (current project sources, harnesses, tools, connectors)"},
 		{actAddHost, "Add a host"},
 		{actHelp, "Show key bindings"},
 		{actQuit, "Quit"},
@@ -93,16 +97,17 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actResume, "Run view: resume"},
 		{actCancelOrCleanup, "Run view: cancel or clean up"},
 		{actDispatch, "Issue view: dispatch this issue"},
-		{actProjectSources, "Project info: configure issue sources"},
+		{actSettings, "Open settings"},
 	},
 }
 
 var defaultKeyBindings = map[keyContext]map[string]keyAction{
 	ctxMain: {
-		"esc": actBack,
-		"l":   actFocusList, "right": actFocusList, "tab": actFocusList,
-		"q": actPrevTab, "[": actPrevTab,
-		"e": actNextTab, "]": actNextTab,
+		"esc": actBack, "h": actBack, "left": actBack,
+		"l": actFocusList, "right": actFocusList,
+		"shift+tab": actPrevTab, "[": actPrevTab,
+		"tab": actNextTab, "]": actNextTab,
+		"1": actTabAgents, "2": actTabIssues, "3": actTabHistory,
 		"j": actMoveDown, "down": actMoveDown,
 		"k": actMoveUp, "up": actMoveUp,
 		"g":     actTop,
@@ -111,16 +116,14 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"i":     actInfo,
 		"d":     actDispatch,
 		"b":     actJumpToBlock,
-		"R":     actResume,
+		"u":     actResume,
 		"p":     actProxy,
 		"x":     actCancelOrCleanup,
 		"f":     actToggleFilter,
 		"r":     actRefresh,
-		"s":     actSettings,
-		"S":     actProjectSources,
-		"H":     actAddHost,
+		",":     actSettings,
 		"?":     actHelp,
-		"Q":     actQuit,
+		"q":     actQuit,
 	},
 	ctxDetail: {
 		"esc": actBack, "q": actBack, "enter": actBack,
@@ -131,10 +134,10 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"g": actScrollTop,
 		"G": actScrollBottom,
 		"b": actJumpToBlock, "f": actJumpToBlock,
-		"R": actResume,
+		"u": actResume,
 		"x": actCancelOrCleanup,
 		"d": actDispatch,
-		"S": actProjectSources,
+		",": actSettings,
 	},
 }
 
@@ -226,7 +229,7 @@ func (k keyMap) keysFor(ctx keyContext, action keyAction) []string {
 
 func keyRank(key string) int {
 	switch {
-	case key == "esc":
+	case key == "esc" || key == "tab":
 		return 0
 	case len(key) == 1 && (key[0] >= 'a' && key[0] <= 'z' || key[0] >= 'A' && key[0] <= 'Z' || key[0] >= '0' && key[0] <= '9'):
 		return 1

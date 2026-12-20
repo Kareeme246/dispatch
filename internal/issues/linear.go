@@ -451,9 +451,9 @@ func (l *LinearProvider) ListScopes(ctx context.Context) ([]ScopeOption, error) 
 		label := "project: " + name
 		if len(keys) == 1 {
 			scope = keys[0] + "/" + name
-			label = fmt.Sprintf("project: %s (%s)", name, keys[0])
+			label = fmt.Sprintf("project: %s · team %s", name, keys[0])
 		} else if len(keys) > 1 {
-			label = fmt.Sprintf("project: %s (%s)", name, strings.Join(keys, ", "))
+			label = fmt.Sprintf("project: %s · teams %s", name, strings.Join(keys, ", "))
 		}
 		out = append(out, ScopeOption{
 			Scope: scope,
