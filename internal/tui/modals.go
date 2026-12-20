@@ -1177,6 +1177,31 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 		case "G":
 			m.toolCursor = len(m.tools)
 			return false, false, false, nil
+		case "enter":
+			if m.toolCursor == 0 {
+				m.busy = true
+				m.busyText = "Updating dispatch..."
+				m.statusMsg = ""
+				return false, false, false, selfUpdateCmd("settings", m.toolMgr)
+			}
+			idx := m.toolCursor - 1
+			if idx < 0 || idx >= len(m.tools) {
+				return false, false, false, nil
+			}
+			t := m.tools[idx]
+			if !t.Installed {
+				if !t.CanInstall {
+					return false, false, false, nil
+				}
+				m.busy = true
+				m.busyText = fmt.Sprintf("Installing %s...", t.Name)
+				m.statusMsg = ""
+				return false, false, false, installToolCmd("settings", m.toolMgr, t.Name)
+			}
+			m.busy = true
+			m.busyText = fmt.Sprintf("Updating %s...", t.Name)
+			m.statusMsg = ""
+			return false, false, false, updateToolCmd("settings", m.toolMgr, t.Name)
 		case "i":
 			if m.toolCursor == 0 {
 				m.statusMsg = "dispatch is already installed - press u to self-update"
@@ -1348,128 +1373,6 @@ func formatEnvSummary(env map[string]string) string {
 		parts = append(parts, fmt.Sprintf("%s=%s", k, shortenHome(env[k])))
 	}
 	return strings.Join(parts, " ")
-}
-
-func (m *harnessSettingsModal) view(st styles, maxWidth int, spinnerFrame string) string {
-	boxWidth := 78
-	if maxWidth > 0 && maxWidth-6 < boxWidth {
-		boxWidth = maxWidth - 6
-	}
-	if boxWidth < 42 {
-		boxWidth = 42
-	}
-	innerWidth := boxWidth - 6
-	m.nameInput.SetWidth(innerWidth - 4)
-	m.envInput.SetWidth(innerWidth - 4)
-
-	if m.adding {
-		adapterParts := make([]string, 0, len(baseAdapterChoices))
-		for i, a := range baseAdapterChoices {
-			if i == m.adapterIdx {
-				adapterParts = append(adapterParts, st.tabActive.Render(a))
-			} else {
-				adapterParts = append(adapterParts, st.tabInactive.Render(a))
-			}
-		}
-		nameLbl := "Profile Name:"
-		adapterLbl := "Base Adapter (Left/Right or 1-5):"
-		envLbl := "Env Override (optional, e.g. CLAUDE_CONFIG_DIR=~/.claude-work):"
-		if m.formField == 0 {
-			nameLbl = st.stepCurrent.Render("▸ " + nameLbl)
-		} else {
-			nameLbl = st.modalSubtitle.Render("  " + nameLbl)
-		}
-		if m.formField == 1 {
-			adapterLbl = st.stepCurrent.Render("▸ " + adapterLbl)
-		} else {
-			adapterLbl = st.modalSubtitle.Render("  " + adapterLbl)
-		}
-		if m.formField == 2 {
-			envLbl = st.stepCurrent.Render("▸ " + envLbl)
-		} else {
-			envLbl = st.modalSubtitle.Render("  " + envLbl)
-		}
-
-		lines := []string{
-			st.modalTitle.Render("Add Harness Profile"),
-			"",
-			nameLbl,
-			m.nameInput.View(),
-			"",
-			adapterLbl,
-			strings.Join(adapterParts, " "),
-			"",
-			envLbl,
-			m.envInput.View(),
-		}
-		if m.errText != "" {
-			lines = append(lines, "", st.modalErr.Render(truncateText(m.errText, innerWidth)))
-		}
-		lines = append(lines, "", st.modalHint.Render("Tab/Shift+Tab switch field · Enter next/save · Esc back"))
-		return st.modalBox.Width(boxWidth).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
-	}
-
-	if m.connectors.editing() {
-		return m.viewConnectorsForm(st, boxWidth, innerWidth)
-	}
-
-	tabBar := m.renderSettingsTabBar(st)
-
-	lines := []string{
-		st.modalTitle.Render("Settings") + "  " + tabBar,
-	}
-
-	var hint string
-	switch m.tab {
-	case settingsTabConnectors:
-		var clines []string
-		clines, hint = m.renderConnectorsTab(st, innerWidth)
-		lines = append(lines, clines...)
-	case settingsTabTools:
-		lines = append(lines,
-			st.modalSubtitle.Render("Manage Dispatch updates and companion CLI tools:"),
-			st.rowMuted.Render(strings.Repeat("─", innerWidth)),
-		)
-		dispatchIcon := st.checkEnabled.Render("✓")
-		if m.toolCursor == 0 {
-			rowPlain := "dispatch (self) - Dispatch CLI & TUI (press u to self-update)"
-			lines = append(lines, dispatchIcon+" "+st.rowSelected.Width(maxInt(1, innerWidth-2)).Render("▸ "+truncateText(rowPlain, maxInt(10, innerWidth-4))))
-		} else {
-			descBudget := maxInt(8, innerWidth-24)
-			lines = append(lines, dispatchIcon+" "+st.rowNormal.Render("  dispatch")+" "+st.badgeAuto.Render("(self)")+" "+st.rowMuted.Render(truncateText("- Dispatch CLI & TUI (press u to self-update)", descBudget)))
-		}
-		for i, t := range m.tools {
-			lines = append(lines, renderToolStatusRow(st, t, innerWidth, m.toolCursor == i+1))
-		}
-		hint = "i install · u update · I install missing · U update all · o onboarding · q/e/Tab tab · Esc close"
-	default:
-		lines = append(lines,
-			st.modalSubtitle.Render("Enabled harnesses appear in the Dispatch Wizard (saved to ~/.dispatch/config.yaml):"),
-			st.rowMuted.Render(strings.Repeat("─", innerWidth)),
-		)
-		if len(m.items) == 0 {
-			lines = append(lines, st.rowMuted.Render("No harnesses configured."))
-		} else {
-			end := minInt(len(m.items), m.offset+settingsMaxRows)
-			for i := m.offset; i < end; i++ {
-				lines = append(lines, renderHarnessRow(st, m.items[i], innerWidth, i == m.cursor))
-			}
-		}
-		hint = "Space/Enter toggle · n add profile · q/e/Tab switch tab · j/k move · Esc close"
-	}
-
-	if m.busy && m.busyText != "" {
-		busyLine := renderStatusIcon(model.RunWorking, spinnerFrame) + " " + st.modalSubtitle.Render(truncateText(m.busyText, innerWidth-2))
-		lines = append(lines, "", busyLine)
-	}
-	if m.statusMsg != "" {
-		lines = append(lines, "", st.stepDone.Render(truncateText(m.statusMsg, innerWidth)))
-	}
-	if m.errText != "" {
-		lines = append(lines, "", st.modalErr.Render(truncateText(m.errText, innerWidth)))
-	}
-	lines = append(lines, "", st.modalHint.Render(hint))
-	return st.modalBox.Width(boxWidth).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
 }
 
 type hostModalStep int

@@ -7,7 +7,6 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/execx"
 	"github.com/Kareeme246/dispatch/internal/harness"
@@ -104,9 +103,9 @@ func (c *connectorSettingsState) selected() (connectorSettingsItem, bool) {
 func (m *harnessSettingsModal) switchSettingsTab(key string) bool {
 	var next settingsTab
 	switch key {
-	case "e", "]", "tab":
+	case "e", "]", "tab", "right", "l":
 		next = (m.tab + 1) % 3
-	case "q", "[", "shift+tab":
+	case "q", "[", "shift+tab", "left", "h":
 		next = (m.tab + 2) % 3
 	case "1":
 		next = settingsTabHarnesses
@@ -131,26 +130,6 @@ func (m *harnessSettingsModal) switchSettingsTab(key string) bool {
 	m.statusMsg = ""
 	m.errText = ""
 	return true
-}
-
-func (m *harnessSettingsModal) renderSettingsTabBar(st styles) string {
-	tabs := []struct {
-		tab   settingsTab
-		label string
-	}{
-		{settingsTabHarnesses, "[1 Harnesses]"},
-		{settingsTabTools, "[2 Tools & Updates]"},
-		{settingsTabConnectors, "[3 Connectors]"},
-	}
-	parts := make([]string, 0, len(tabs))
-	for _, t := range tabs {
-		if m.tab == t.tab {
-			parts = append(parts, st.tabActive.Render(t.label))
-		} else {
-			parts = append(parts, st.tabInactive.Render(t.label))
-		}
-	}
-	return strings.Join(parts, " ")
 }
 
 func (m *harnessSettingsModal) updateConnectorsForm(msg tea.Msg) (bool, bool, bool, tea.Cmd) {
@@ -234,7 +213,7 @@ func (m *harnessSettingsModal) updateConnectorsTab(keyMsg tea.KeyMsg) (bool, boo
 	}
 
 	switch keyMsg.String() {
-	case "a":
+	case "a", "enter":
 		c.editMode = connectorEditLinearAPIKey
 		c.input.EchoMode = textinput.EchoPassword
 		c.input.EchoCharacter = '•'
@@ -311,80 +290,6 @@ func (m *harnessSettingsModal) updateConnectorsTab(keyMsg tea.KeyMsg) (bool, boo
 		return false, true, false, nil
 	}
 	return false, false, false, nil
-}
-
-func (m *harnessSettingsModal) viewConnectorsForm(st styles, boxWidth, innerWidth int) string {
-	c := m.connectors
-	c.input.SetWidth(maxInt(20, innerWidth-4))
-	var title, subtitle, label string
-	switch c.editMode {
-	case connectorEditLinearAPIKey:
-		title = "Set Linear Personal API Key"
-		subtitle = "Linear -> Settings -> Account -> Security & Access -> Personal API keys (Read scope)"
-		label = "API Key (saved to ~/.dispatch/config.yaml at mode 0600):"
-	case connectorEditLinearOAuthClientID:
-		title = "Set Linear OAuth Client ID"
-		redirect := config.DefaultLinearOAuthRedirect
-		if c.cfg != nil {
-			redirect = c.cfg.LinearOAuthRedirectURI()
-		}
-		subtitle = fmt.Sprintf("Create a Public (PKCE) OAuth app with callback URL %s", redirect)
-		label = "Client ID (saved to linear.oauth_client_id):"
-	}
-	lines := []string{
-		st.modalTitle.Render(title),
-		st.modalSubtitle.Render(truncateText(subtitle, innerWidth)),
-		"",
-		st.stepCurrent.Render("▸ " + label),
-		c.input.View(),
-	}
-	if m.errText != "" {
-		lines = append(lines, "", st.modalErr.Render(truncateText(m.errText, innerWidth)))
-	}
-	lines = append(lines, "", st.modalHint.Render("Enter save · Esc back"))
-	return st.modalBox.Width(boxWidth).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
-}
-
-func (m *harnessSettingsModal) renderConnectorsTab(st styles, innerWidth int) ([]string, string) {
-	c := m.connectors
-	lines := []string{
-		st.modalSubtitle.Render("Issue source connectors & authentication:"),
-		st.rowMuted.Render(strings.Repeat("─", innerWidth)),
-	}
-	if c == nil || len(c.items) == 0 {
-		lines = append(lines, st.rowMuted.Render("No issue source connectors registered."))
-		return lines, "q/e/Tab switch tab · Esc close"
-	}
-	for i, item := range c.items {
-		icon := st.checkEnabled.Render("✓")
-		if !item.available {
-			icon = st.checkDisabled.Render("○")
-		}
-		if i == c.cursor {
-			rowPlain := fmt.Sprintf("%s (%s) - %s", item.displayName, item.kind, item.note)
-			lines = append(lines, icon+" "+st.rowSelected.Width(maxInt(1, innerWidth-2)).Render("▸ "+truncateText(rowPlain, maxInt(10, innerWidth-4))))
-		} else {
-			budget := maxInt(8, innerWidth-len(item.displayName)-len(item.kind)-10)
-			lines = append(lines, icon+" "+st.rowNormal.Render("  "+item.displayName)+" "+st.badgeAuto.Render("("+item.kind+")")+" "+st.rowMuted.Render(truncateText("- "+item.note, budget)))
-		}
-	}
-
-	hint := "j/k move · q/e/Tab switch tab · Esc close"
-	if sel, ok := c.selected(); ok && sel.name == model.SourceLinear {
-		oauth := issues.NewLinearOAuthClient(c.cfg)
-		clientStatus := "not configured"
-		if oauth.Configured() {
-			clientStatus = fmt.Sprintf("configured (%s)", oauth.ClientIDOrigin)
-		}
-		lines = append(lines,
-			"",
-			st.rowMuted.Render(strings.Repeat("─", innerWidth)),
-			st.stepCurrent.Render("Linear Auth"),
-			st.rowMuted.Render(truncateText("OAuth Client ID: "+clientStatus+" · Callback: "+oauth.RedirectURI, innerWidth)),
-		)
-		hint = "a set API key · c set OAuth client ID · o OAuth login · x clear auth · q/e/Tab tab · Esc close"
-	}
-	return lines, hint
 }
 
 func (m *Model) reloadAfterSettings(changed bool) {

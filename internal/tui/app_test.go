@@ -1470,8 +1470,8 @@ func TestSettingsModalToolsAndUpdatesTab(t *testing.T) {
 		t.Fatalf("expected settingsModal to open on Tab 1 (Harnesses), got %v", m.settingsModal.tab)
 	}
 	tab1View := viewRaw(m)
-	if !strings.Contains(tab1View, "[1 Harnesses]") || !strings.Contains(tab1View, "[2 Tools & Updates]") {
-		t.Fatalf("expected both tab headers in Settings modal view:\n%s", tab1View)
+	if !strings.Contains(tab1View, "harnesses") || !strings.Contains(tab1View, "tools") || !strings.Contains(tab1View, "connectors") {
+		t.Fatalf("expected all tab headers in Settings modal view:\n%s", tab1View)
 	}
 
 	sendKey(m, "e")

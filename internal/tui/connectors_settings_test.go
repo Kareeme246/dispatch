@@ -25,8 +25,8 @@ func TestSettingsConnectorsTabLinearAPIKeyAndOAuthBoilerplate(t *testing.T) {
 		t.Fatalf("expected settingsTabConnectors after 3, got %v", m.settingsModal.tab)
 	}
 	view := viewText(m)
-	if !strings.Contains(view, "[3 Connectors]") || !strings.Contains(view, "Linear") {
-		t.Fatalf("expected Connectors tab with Linear row:\n%s", view)
+	if !strings.Contains(view, "connectors") || !strings.Contains(view, "Linear") {
+		t.Fatalf("expected connectors tab with Linear row:\n%s", view)
 	}
 
 	linearIdx := -1
