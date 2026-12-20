@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Kareeme246/dispatch/internal/config"
@@ -65,8 +66,11 @@ const linearTeamQuery = `query DispatchTeam($key: String!) {
 }`
 
 type LinearProvider struct {
+	mu        sync.Mutex
 	apiKey    string
 	keyOrigin string
+	tokenPath string
+	oauth     *LinearOAuthClient
 	endpoint  string
 	client    *http.Client
 	now       func() time.Time
@@ -85,6 +89,8 @@ func NewLinearProvider(cfg *config.Config) *LinearProvider {
 	}
 	if cfg != nil {
 		p.apiKey, p.keyOrigin = cfg.LinearAPIKey()
+		p.tokenPath = cfg.LinearOAuthTokenPath()
+		p.oauth = NewLinearOAuthClient(cfg)
 		if raw := strings.TrimSpace(cfg.Linear.APIURL); raw != "" {
 			p.endpoint = raw
 		}
@@ -113,7 +119,15 @@ func (l *LinearProvider) Name() string {
 }
 
 func (l *LinearProvider) Available() bool {
-	return l.apiKey != ""
+	if l.apiKey != "" {
+		return true
+	}
+	tok, err := LoadLinearOAuthToken(l.tokenPath)
+	if err != nil {
+		return false
+	}
+	now := l.now()
+	return tok.Valid(now) || (tok.CanRefresh() && l.oauth.Configured())
 }
 
 func (l *LinearProvider) DisplayName() string {
@@ -134,8 +148,14 @@ func (l *LinearProvider) ValidateScope(ctx context.Context, scope string) (strin
 }
 
 func (l *LinearProvider) StatusNote() string {
-	if l.Available() {
+	if l.apiKey != "" {
 		return "Linear issues via the Linear API (key from " + l.keyOrigin + ")"
+	}
+	if tok, err := LoadLinearOAuthToken(l.tokenPath); err == nil {
+		now := l.now()
+		if tok.Valid(now) || (tok.CanRefresh() && l.oauth.Configured()) {
+			return "Linear issues via Linear OAuth"
+		}
 	}
 	return "set " + config.LinearAPIKeyEnv + " or linear.api_key in config.yaml"
 }
@@ -313,9 +333,38 @@ func notFound(err error, ident string) error {
 	return err
 }
 
+func (l *LinearProvider) authHeader(ctx context.Context) (string, error) {
+	if l.apiKey != "" {
+		return l.apiKey, nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	tok, err := LoadLinearOAuthToken(l.tokenPath)
+	if err != nil {
+		return "", ErrLinearNoKey
+	}
+	now := l.now()
+	if tok.NeedsRefresh(now) {
+		if tok.CanRefresh() && l.oauth.Configured() {
+			refreshed, rerr := l.oauth.Refresh(ctx, tok.RefreshToken)
+			if rerr != nil {
+				if !tok.Valid(now) {
+					return "", fmt.Errorf("refresh linear oauth token: %w", rerr)
+				}
+			} else {
+				tok = refreshed
+			}
+		} else if !tok.Valid(now) {
+			return "", errors.New("linear oauth token expired: sign in again or set " + config.LinearAPIKeyEnv)
+		}
+	}
+	return "Bearer " + strings.TrimSpace(tok.AccessToken), nil
+}
+
 func (l *LinearProvider) query(ctx context.Context, query string, vars map[string]any, out any) error {
-	if !l.Available() {
-		return ErrLinearNoKey
+	auth, err := l.authHeader(ctx)
+	if err != nil {
+		return err
 	}
 	if err := checkLinearEndpoint(l.endpoint); err != nil {
 		return err
@@ -329,7 +378,7 @@ func (l *LinearProvider) query(ctx context.Context, query string, vars map[strin
 		return fmt.Errorf("build linear request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", l.apiKey)
+	req.Header.Set("Authorization", auth)
 	resp, err := l.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("linear api: %w", err)

@@ -161,7 +161,7 @@ func (a *app) newConnectorCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(a.newConnectorLsCmd(), a.newConnectorAddCmd(), a.newConnectorRemoveCmd())
+	cmd.AddCommand(a.newConnectorLsCmd(), a.newConnectorAddCmd(), a.newConnectorRemoveCmd(), a.newConnectorAuthCmd())
 	return cmd
 }
 

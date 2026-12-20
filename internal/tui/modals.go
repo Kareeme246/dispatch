@@ -451,6 +451,7 @@ type settingsTab int
 const (
 	settingsTabHarnesses settingsTab = iota
 	settingsTabTools
+	settingsTabConnectors
 )
 
 type onboardingStep int
@@ -965,23 +966,22 @@ func (m *onboardingModal) view(st styles, maxWidth int, spinnerFrame string) str
 }
 
 type harnessSettingsModal struct {
-	reg        *harness.Registry
-	toolMgr    *tools.Manager
-	tab        settingsTab
-	items      []harness.HarnessInfo
-	cursor     int
-	offset     int
-	tools      []tools.ToolStatus
-	toolCursor int
-	adding     bool
-	formField  int
-	nameInput  textinput.Model
-	adapterIdx int
-	envInput   textinput.Model
-	busy       bool
-	busyText   string
-	errText    string
-	statusMsg  string
+	reg                          *harness.Registry
+	toolMgr                      *tools.Manager
+	connectors                   *connectorSettingsState
+	tab                          settingsTab
+	items                        []harness.HarnessInfo
+	cursor                       int
+	offset                       int
+	tools                        []tools.ToolStatus
+	toolCursor                   int
+	adding                       bool
+	formField                    int
+	nameInput                    textinput.Model
+	adapterIdx                   int
+	envInput                     textinput.Model
+	busy                         bool
+	busyText, errText, statusMsg string
 }
 
 func newHarnessSettingsModal(reg *harness.Registry, toolMgr *tools.Manager) *harnessSettingsModal {
@@ -1060,6 +1060,10 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 		m.reloadTools()
 		m.statusMsg, m.errText = formatToolActionResult(doneMsg)
 		return false, false, false, nil
+	}
+
+	if m.connectors.editing() {
+		return m.updateConnectorsForm(msg)
 	}
 
 	keyMsg, ok := msg.(tea.KeyMsg)
@@ -1146,33 +1150,13 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 	switch keyMsg.String() {
 	case "esc", "s":
 		return true, false, false, nil
-	case "q", "[", "e", "]", "tab", "shift+tab":
-		if m.tab == settingsTabHarnesses {
-			m.tab = settingsTabTools
-			m.reloadTools()
-		} else {
-			m.tab = settingsTabHarnesses
-			m.reload("")
-		}
-		m.statusMsg = ""
-		m.errText = ""
+	}
+	if m.switchSettingsTab(keyMsg.String()) {
 		return false, false, false, nil
-	case "1":
-		if m.tab != settingsTabHarnesses {
-			m.tab = settingsTabHarnesses
-			m.reload("")
-			m.statusMsg = ""
-			m.errText = ""
-		}
-		return false, false, false, nil
-	case "2":
-		if m.tab != settingsTabTools {
-			m.tab = settingsTabTools
-			m.reloadTools()
-			m.statusMsg = ""
-			m.errText = ""
-		}
-		return false, false, false, nil
+	}
+
+	if m.tab == settingsTabConnectors {
+		return m.updateConnectorsTab(keyMsg)
 	}
 
 	if m.tab == settingsTabTools {
@@ -1425,21 +1409,23 @@ func (m *harnessSettingsModal) view(st styles, maxWidth int, spinnerFrame string
 		return st.modalBox.Width(boxWidth).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
 	}
 
-	tab1 := st.tabInactive.Render("[1 Harnesses]")
-	tab2 := st.tabInactive.Render("[2 Tools & Updates]")
-	if m.tab == settingsTabHarnesses {
-		tab1 = st.tabActive.Render("[1 Harnesses]")
-	} else {
-		tab2 = st.tabActive.Render("[2 Tools & Updates]")
+	if m.connectors.editing() {
+		return m.viewConnectorsForm(st, boxWidth, innerWidth)
 	}
-	tabBar := tab1 + " " + tab2
+
+	tabBar := m.renderSettingsTabBar(st)
 
 	lines := []string{
 		st.modalTitle.Render("Settings") + "  " + tabBar,
 	}
 
 	var hint string
-	if m.tab == settingsTabTools {
+	switch m.tab {
+	case settingsTabConnectors:
+		var clines []string
+		clines, hint = m.renderConnectorsTab(st, innerWidth)
+		lines = append(lines, clines...)
+	case settingsTabTools:
 		lines = append(lines,
 			st.modalSubtitle.Render("Manage Dispatch updates and companion CLI tools:"),
 			st.rowMuted.Render(strings.Repeat("─", innerWidth)),
@@ -1456,7 +1442,7 @@ func (m *harnessSettingsModal) view(st styles, maxWidth int, spinnerFrame string
 			lines = append(lines, renderToolStatusRow(st, t, innerWidth, m.toolCursor == i+1))
 		}
 		hint = "i install · u update · I install missing · U update all · o onboarding · q/e/Tab tab · Esc close"
-	} else {
+	default:
 		lines = append(lines,
 			st.modalSubtitle.Render("Enabled harnesses appear in the Dispatch Wizard (saved to ~/.dispatch/config.yaml):"),
 			st.rowMuted.Render(strings.Repeat("─", innerWidth)),

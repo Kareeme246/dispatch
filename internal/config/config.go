@@ -75,11 +75,17 @@ type HooksConfig struct {
 	Delivery        []HookConfig `yaml:"delivery,omitempty" json:"delivery,omitempty"`
 }
 
-const LinearAPIKeyEnv = "LINEAR_API_KEY"
+const (
+	LinearAPIKeyEnv            = "LINEAR_API_KEY"
+	LinearOAuthClientIDEnv     = "LINEAR_OAUTH_CLIENT_ID"
+	DefaultLinearOAuthRedirect = "http://127.0.0.1:42819/callback"
+)
 
 type LinearConfig struct {
-	APIKey string `yaml:"api_key,omitempty" json:"-"`
-	APIURL string `yaml:"api_url,omitempty" json:"api_url,omitempty"`
+	APIKey           string `yaml:"api_key,omitempty" json:"-"`
+	APIURL           string `yaml:"api_url,omitempty" json:"api_url,omitempty"`
+	OAuthClientID    string `yaml:"oauth_client_id,omitempty" json:"oauth_client_id,omitempty"`
+	OAuthRedirectURI string `yaml:"oauth_redirect_uri,omitempty" json:"oauth_redirect_uri,omitempty"`
 }
 
 type ConnectorConfig struct {
@@ -224,6 +230,10 @@ func (c *Config) RunsDir() string {
 	return filepath.Join(c.BaseDir, "runs")
 }
 
+func (c *Config) LinearOAuthTokenPath() string {
+	return filepath.Join(c.BaseDir, "linear-oauth.json")
+}
+
 func (c *Config) EnsureDirs() error {
 	if err := os.MkdirAll(c.BaseDir, 0o755); err != nil {
 		return err
@@ -342,6 +352,12 @@ func mergeConfig(dst, src *Config) {
 	if src.Linear.APIURL != "" {
 		dst.Linear.APIURL = src.Linear.APIURL
 	}
+	if src.Linear.OAuthClientID != "" {
+		dst.Linear.OAuthClientID = src.Linear.OAuthClientID
+	}
+	if src.Linear.OAuthRedirectURI != "" {
+		dst.Linear.OAuthRedirectURI = src.Linear.OAuthRedirectURI
+	}
 	if len(src.Connectors) > 0 {
 		dst.Connectors = make(map[string]ConnectorConfig, len(src.Connectors))
 		for name, c := range src.Connectors {
@@ -358,6 +374,23 @@ func (c *Config) LinearAPIKey() (key string, origin string) {
 		return fromFile, "linear.api_key"
 	}
 	return "", ""
+}
+
+func (c *Config) LinearOAuthClientID() (id string, origin string) {
+	if env := strings.TrimSpace(os.Getenv(LinearOAuthClientIDEnv)); env != "" {
+		return env, LinearOAuthClientIDEnv
+	}
+	if fromFile := strings.TrimSpace(c.Linear.OAuthClientID); fromFile != "" {
+		return fromFile, "linear.oauth_client_id"
+	}
+	return "", ""
+}
+
+func (c *Config) LinearOAuthRedirectURI() string {
+	if raw := strings.TrimSpace(c.Linear.OAuthRedirectURI); raw != "" {
+		return raw
+	}
+	return DefaultLinearOAuthRedirect
 }
 
 func mergeHooks(defaults, overrides []HookConfig) []HookConfig {

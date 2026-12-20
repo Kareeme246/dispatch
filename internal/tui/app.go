@@ -745,14 +745,11 @@ func (m *Model) updateModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.settingsModal != nil {
 		closed, changed, launchOnboarding, cmd := m.settingsModal.update(msg)
-		if changed && m.harnessReg != nil {
-			m.harnesses = m.harnessReg.DetectLocal(context.Background())
+		if changed || closed {
+			m.reloadAfterSettings(changed)
 		}
 		if closed {
 			m.settingsModal = nil
-			if m.harnessReg != nil {
-				m.harnesses = m.harnessReg.DetectLocal(context.Background())
-			}
 		}
 		if launchOnboarding {
 			m.onboardingModal = newOnboardingModal(m.cfg, m.toolMgr, m.harnessReg)
@@ -872,7 +869,7 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		return m, m.cycleMainTab(1)
 
 	case actSettings:
-		m.settingsModal = newHarnessSettingsModal(m.harnessReg, m.toolMgr)
+		m.settingsModal = newSettingsModalWithConnectors(m.harnessReg, m.toolMgr, m.cfg, m.runner, m.issueReg)
 		return m, nil
 
 	case actAddHost:
