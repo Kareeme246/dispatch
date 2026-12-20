@@ -65,6 +65,66 @@ const linearTeamQuery = `query DispatchTeam($key: String!) {
   }
 }`
 
+const linearProjectsQuery = `query DispatchProjects($first: Int) {
+  projects(first: $first) {
+    nodes {
+      id
+      name
+      slugId
+      state
+      teams(first: 10) {
+        nodes { key name }
+      }
+    }
+  }
+}`
+
+const linearWorkspaceScopesQuery = `query DispatchWorkspaceScopes($first: Int) {
+  teams(first: $first) {
+    nodes { key name }
+  }
+  projects(first: $first) {
+    nodes {
+      id
+      name
+      slugId
+      state
+      teams(first: 10) {
+        nodes { key name }
+      }
+    }
+  }
+}`
+
+type linearTeamNode struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+type linearProjectNode struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	SlugID string `json:"slugId"`
+	State  string `json:"state"`
+	Teams  struct {
+		Nodes []linearTeamNode `json:"nodes"`
+	} `json:"teams"`
+}
+
+func parseLinearScope(scope string) (teamKey string, projectName string) {
+	s := strings.TrimSpace(scope)
+	if s == "" {
+		return "", ""
+	}
+	if len(s) >= len("project:") && strings.EqualFold(s[:len("project:")], "project:") {
+		return "", strings.TrimSpace(s[len("project:"):])
+	}
+	if t, p, ok := strings.Cut(s, "/"); ok {
+		return strings.TrimSpace(t), strings.TrimSpace(p)
+	}
+	return s, ""
+}
+
 type LinearProvider struct {
 	mu        sync.Mutex
 	apiKey    string
@@ -135,8 +195,9 @@ func (l *LinearProvider) DisplayName() string {
 }
 
 func (l *LinearProvider) Enabled(project model.Project) bool {
-	team, _ := project.SourceScope(model.SourceLinear)
-	return team != ""
+	scope, _ := project.SourceScope(model.SourceLinear)
+	team, proj := parseLinearScope(scope)
+	return team != "" || proj != ""
 }
 
 func (l *LinearProvider) MatchesID(id string) bool {
@@ -144,7 +205,44 @@ func (l *LinearProvider) MatchesID(id string) bool {
 }
 
 func (l *LinearProvider) ValidateScope(ctx context.Context, scope string) (string, error) {
-	return l.LookupTeam(ctx, scope)
+	s := strings.TrimSpace(scope)
+	if s == "" {
+		return "", errors.New("linear scope is required (use TEAM, TEAM/Project, or project:Name)")
+	}
+	if len(s) >= len("project:") && strings.EqualFold(s[:len("project:")], "project:") {
+		projRef := strings.TrimSpace(s[len("project:"):])
+		proj, err := l.lookupProject(ctx, projRef, "")
+		if err != nil {
+			return "", err
+		}
+		return "project:" + proj.Name, nil
+	}
+	if teamRef, projRef, ok := strings.Cut(s, "/"); ok {
+		teamKey, err := l.LookupTeam(ctx, teamRef)
+		if err != nil {
+			return "", err
+		}
+		proj, err := l.lookupProject(ctx, projRef, teamKey)
+		if err != nil {
+			return "", err
+		}
+		return teamKey + "/" + proj.Name, nil
+	}
+	teamKey, teamErr := l.LookupTeam(ctx, s)
+	if teamErr == nil {
+		return teamKey, nil
+	}
+	if !strings.Contains(teamErr.Error(), "no Linear team") {
+		return "", teamErr
+	}
+	proj, projErr := l.lookupProject(ctx, s, "")
+	if projErr == nil {
+		if len(proj.Teams.Nodes) == 1 && strings.TrimSpace(proj.Teams.Nodes[0].Key) != "" {
+			return strings.TrimSpace(proj.Teams.Nodes[0].Key) + "/" + proj.Name, nil
+		}
+		return "project:" + proj.Name, nil
+	}
+	return "", fmt.Errorf("no Linear team or project matching %q (use TEAM, TEAM/Project, or project:Name)", s)
 }
 
 func (l *LinearProvider) StatusNote() string {
@@ -161,11 +259,18 @@ func (l *LinearProvider) StatusNote() string {
 }
 
 func (l *LinearProvider) List(ctx context.Context, project model.Project, state string, limit int) ([]model.Issue, error) {
-	team, _ := project.SourceScope(model.SourceLinear)
-	if team == "" {
-		return nil, fmt.Errorf("project %q has no Linear team", project.Name)
+	scope, _ := project.SourceScope(model.SourceLinear)
+	team, projName := parseLinearScope(scope)
+	if team == "" && projName == "" {
+		return nil, fmt.Errorf("project %q has no Linear team or project scope", project.Name)
 	}
-	filter := map[string]any{"team": map[string]any{"key": map[string]any{"eqIgnoreCase": team}}}
+	filter := map[string]any{}
+	if team != "" {
+		filter["team"] = map[string]any{"key": map[string]any{"eqIgnoreCase": team}}
+	}
+	if projName != "" {
+		filter["project"] = map[string]any{"name": map[string]any{"eqIgnoreCase": projName}}
+	}
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "", "open":
 		filter["state"] = map[string]any{"type": map[string]any{"nin": linearClosedTypes}}
@@ -265,6 +370,113 @@ func (l *LinearProvider) LookupTeam(ctx context.Context, key string) (string, er
 		return "", fmt.Errorf("no Linear team with key %q", key)
 	}
 	return data.Teams.Nodes[0].Key, nil
+}
+
+func (l *LinearProvider) lookupProject(ctx context.Context, nameOrSlug string, teamKey string) (linearProjectNode, error) {
+	ref := strings.TrimSpace(nameOrSlug)
+	if ref == "" {
+		return linearProjectNode{}, errors.New("linear project name is required")
+	}
+	var data struct {
+		Projects struct {
+			Nodes []linearProjectNode `json:"nodes"`
+		} `json:"projects"`
+	}
+	if err := l.query(ctx, linearProjectsQuery, map[string]any{"first": 100}, &data); err != nil {
+		return linearProjectNode{}, err
+	}
+	for _, p := range data.Projects.Nodes {
+		if !strings.EqualFold(strings.TrimSpace(p.Name), ref) && !strings.EqualFold(strings.TrimSpace(p.SlugID), ref) {
+			continue
+		}
+		if teamKey != "" && len(p.Teams.Nodes) > 0 && !linearProjectHasTeam(p, teamKey) {
+			continue
+		}
+		p.Name = strings.TrimSpace(p.Name)
+		return p, nil
+	}
+	if teamKey != "" {
+		return linearProjectNode{}, fmt.Errorf("no Linear project %q in team %s", ref, teamKey)
+	}
+	return linearProjectNode{}, fmt.Errorf("no Linear project matching %q", ref)
+}
+
+func linearProjectHasTeam(p linearProjectNode, teamKey string) bool {
+	for _, t := range p.Teams.Nodes {
+		if strings.EqualFold(strings.TrimSpace(t.Key), teamKey) {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *LinearProvider) ListScopes(ctx context.Context) ([]ScopeOption, error) {
+	var data struct {
+		Teams struct {
+			Nodes []linearTeamNode `json:"nodes"`
+		} `json:"teams"`
+		Projects struct {
+			Nodes []linearProjectNode `json:"nodes"`
+		} `json:"projects"`
+	}
+	if err := l.query(ctx, linearWorkspaceScopesQuery, map[string]any{"first": 100}, &data); err != nil {
+		return nil, err
+	}
+
+	projects := append([]linearProjectNode(nil), data.Projects.Nodes...)
+	sort.Slice(projects, func(i, j int) bool {
+		return strings.ToLower(projects[i].Name) < strings.ToLower(projects[j].Name)
+	})
+	teams := append([]linearTeamNode(nil), data.Teams.Nodes...)
+	sort.Slice(teams, func(i, j int) bool {
+		return strings.ToLower(teams[i].Key) < strings.ToLower(teams[j].Key)
+	})
+
+	out := make([]ScopeOption, 0, len(projects)+len(teams))
+	for _, p := range projects {
+		name := strings.TrimSpace(p.Name)
+		if name == "" {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(p.State), "canceled") {
+			continue
+		}
+		keys := make([]string, 0, len(p.Teams.Nodes))
+		for _, t := range p.Teams.Nodes {
+			if k := strings.TrimSpace(t.Key); k != "" {
+				keys = append(keys, k)
+			}
+		}
+		scope := "project:" + name
+		label := "project: " + name
+		if len(keys) == 1 {
+			scope = keys[0] + "/" + name
+			label = fmt.Sprintf("project: %s (%s)", name, keys[0])
+		} else if len(keys) > 1 {
+			label = fmt.Sprintf("project: %s (%s)", name, strings.Join(keys, ", "))
+		}
+		out = append(out, ScopeOption{
+			Scope: scope,
+			Label: label,
+			Kind:  "project",
+		})
+	}
+	for _, t := range teams {
+		key := strings.TrimSpace(t.Key)
+		if key == "" {
+			continue
+		}
+		label := "team: " + key
+		if name := strings.TrimSpace(t.Name); name != "" && !strings.EqualFold(name, key) {
+			label = fmt.Sprintf("team: %s — %s", key, name)
+		}
+		out = append(out, ScopeOption{
+			Scope: key,
+			Label: label,
+			Kind:  "team",
+		})
+	}
+	return out, nil
 }
 
 type linearGraphQLError struct {

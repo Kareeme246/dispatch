@@ -17,3 +17,59 @@ func (m *registerHostModal) updateInputMsg(msg tea.Msg) tea.Cmd {
 	}
 	return tiCmd
 }
+
+func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.wizard != nil {
+		done, cancelled, req, cmd := m.wizard.update(msg)
+		if cancelled {
+			m.wizard = nil
+			return m, nil
+		}
+		if done {
+			m.wizard = nil
+			return m, tea.Batch(cmd, m.startRunCmd(req))
+		}
+		return m, cmd
+	}
+	if m.addProjModal != nil {
+		closed, added, cmd := m.addProjModal.update(msg)
+		if closed {
+			m.addProjModal = nil
+		}
+		if added != nil {
+			m.snapshotCurrentIssuesSelection()
+			m.loadProjectsFromStore()
+			m.selectProjectByName(added.Name)
+			return m, tea.Batch(cmd, m.refreshIssuesForCurrentProjectCmd())
+		}
+		return m, cmd
+	}
+	if m.settingsModal != nil {
+		closed, changed, launchOnboarding, cmd := m.settingsModal.update(msg)
+		if changed || closed {
+			m.reloadAfterSettings(changed)
+		}
+		if closed {
+			m.settingsModal = nil
+		}
+		if launchOnboarding {
+			m.onboardingModal = newOnboardingModal(m.cfg, m.toolMgr, m.harnessReg)
+		}
+		return m, cmd
+	}
+	if m.sourcesModal != nil {
+		return m.updateSourcesModal(msg)
+	}
+	if m.addHostModal != nil {
+		closed, res, cmd := m.addHostModal.update(msg)
+		if closed {
+			m.addHostModal = nil
+		}
+		if res != nil {
+			m.hosts = appendHostConfigIfMissing(m.hosts, res.Host)
+			return m, tea.Batch(cmd, m.fetchSnapshotCmd())
+		}
+		return m, cmd
+	}
+	return m, nil
+}

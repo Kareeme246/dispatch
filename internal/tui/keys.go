@@ -25,6 +25,7 @@ const (
 	actHelp            keyAction = "help"
 	actRefresh         keyAction = "refresh"
 	actSettings        keyAction = "settings"
+	actProjectSources  keyAction = "project_sources"
 	actAddHost         keyAction = "add_host"
 	actPrevTab         keyAction = "prev_tab"
 	actNextTab         keyAction = "next_tab"
@@ -75,6 +76,7 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actToggleFilter, "Show agents for this project or all projects"},
 		{actRefresh, "Refresh issues, hosts and daemon state"},
 		{actSettings, "Settings"},
+		{actProjectSources, "Configure issue sources (GitHub, Linear, connectors) for the selected project"},
 		{actAddHost, "Add a host"},
 		{actHelp, "Show key bindings"},
 		{actQuit, "Quit"},
@@ -91,6 +93,7 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actResume, "Run view: resume"},
 		{actCancelOrCleanup, "Run view: cancel or clean up"},
 		{actDispatch, "Issue view: dispatch this issue"},
+		{actProjectSources, "Project info: configure issue sources"},
 	},
 }
 
@@ -114,6 +117,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"f":     actToggleFilter,
 		"r":     actRefresh,
 		"s":     actSettings,
+		"S":     actProjectSources,
 		"H":     actAddHost,
 		"?":     actHelp,
 		"Q":     actQuit,
@@ -130,6 +134,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"R": actResume,
 		"x": actCancelOrCleanup,
 		"d": actDispatch,
+		"S": actProjectSources,
 	},
 }
 
