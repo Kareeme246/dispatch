@@ -106,6 +106,7 @@ func (c ConnectorConfig) TimeoutDuration() time.Duration {
 
 type Config struct {
 	BaseDir             string                     `yaml:"-" json:"base_dir"`
+	Theme               string                     `yaml:"theme,omitempty" json:"theme,omitempty"`
 	OnboardingCompleted bool                       `yaml:"onboarding_completed,omitempty" json:"onboarding_completed,omitempty"`
 	Scheduler           SchedulerConfig            `yaml:"scheduler" json:"scheduler"`
 	Hosts               []HostConfig               `yaml:"hosts,omitempty" json:"hosts,omitempty"`
@@ -124,6 +125,13 @@ func DefaultBaseDir() string {
 		return ".dispatch"
 	}
 	return filepath.Join(home, ".dispatch")
+}
+
+func (c *Config) ThemesDir() string {
+	if c == nil || strings.TrimSpace(c.BaseDir) == "" {
+		return filepath.Join(DefaultBaseDir(), "themes")
+	}
+	return filepath.Join(c.BaseDir, "themes")
 }
 
 func DefaultConfig(baseDir string) *Config {

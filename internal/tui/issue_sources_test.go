@@ -171,10 +171,10 @@ func TestIssueDetailHeaderUsesProviderDisplayName(t *testing.T) {
 	m.activePane = paneMain
 	m.mainTab = tabAgents
 	pumpCmd(m, sendKey(m, "tab"))
-	pumpCmd(m, sendKey(m, "enter"))
+	pumpCmd(m, sendKey(m, "I"))
 
 	if m.issueDetail == nil {
-		t.Fatal("expected Enter on issue to open issueDetailView")
+		t.Fatal("expected Shift+I on issue to open issueDetailView")
 	}
 	view := viewText(m)
 	if !strings.Contains(view, "PROJ-12 · Jira Cloud") {

@@ -19,7 +19,7 @@ const (
 	tabHistory
 )
 
-const historyTabLabel = "[History]"
+const historyTabLabel = "history"
 
 func (m *Model) mainTabs() []mainTab {
 	if m.inOverview() {
@@ -87,15 +87,15 @@ func (m *Model) tabLabel(tab mainTab) string {
 }
 
 func (m *Model) renderTabs(focused bool) string {
-	parts := make([]string, 0, 3)
-	for _, tab := range m.mainTabs() {
-		if focused && tab == m.currentTab() {
-			parts = append(parts, m.styles.tabActive.Render(m.tabLabel(tab)))
-		} else {
-			parts = append(parts, m.styles.tabInactive.Render(m.tabLabel(tab)))
-		}
+	tabs := m.mainTabs()
+	items := make([]tabItem, 0, len(tabs))
+	for _, tab := range tabs {
+		items = append(items, tabItem{
+			label:  m.tabLabel(tab),
+			active: tab == m.currentTab(),
+		})
 	}
-	return strings.Join(parts, " ")
+	return renderPaneTabBar(m.styles, items, focused)
 }
 
 func (m *Model) activeAgentCount() int {
@@ -110,9 +110,9 @@ func (m *Model) activeAgentCount() int {
 
 func (m *Model) agentsTabLabel() string {
 	if c := m.activeAgentCount(); c > 0 {
-		return fmt.Sprintf("[Agents (%d)]", c)
+		return fmt.Sprintf("agents %d", c)
 	}
-	return "[Agents]"
+	return "agents"
 }
 
 func (m *Model) runInScope(r model.Run) bool {
@@ -165,7 +165,7 @@ func (m *Model) emptyRunsText() string {
 	case m.inOverview():
 		return "No agents running. Select a project to browse its issues and dispatch one."
 	default:
-		return "No agents running. Switch to the Issues tab and press d to dispatch."
+		return "No agents running. Switch to the issues tab and press Enter to dispatch."
 	}
 }
 

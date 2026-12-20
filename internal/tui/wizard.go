@@ -60,8 +60,10 @@ type dispatchWizard struct {
 	editingSubagentNote bool
 	noteInput           textinput.Model
 
-	req   model.DispatchRequest
-	issue model.Issue
+	req         model.DispatchRequest
+	issue       model.Issue
+	issueDetail *model.IssueDetail
+	issueScroll int
 }
 
 func newDispatchWizard(
@@ -72,15 +74,8 @@ func newDispatchWizard(
 	hosts []model.HostMetrics,
 	harnessReg *harness.Registry,
 ) *dispatchWizard {
-	noteIn := textinput.New()
-	noteIn.Placeholder = "Optional note (Enter to skip/continue)"
-	noteIn.CharLimit = 300
-	noteIn.SetWidth(36)
-
-	customIn := textinput.New()
-	customIn.Placeholder = "Enter model ID..."
-	customIn.CharLimit = 128
-	customIn.SetWidth(36)
+	noteIn := newFormInput("optional note (enter to skip/continue)", 300, 36)
+	customIn := newFormInput("enter model id...", 128, 36)
 
 	w := &dispatchWizard{
 		cfg:              cfg,
@@ -136,25 +131,25 @@ func (w *dispatchWizard) currentStep() wizardStep {
 func (w *dispatchWizard) stepTitle(step wizardStep) string {
 	switch step {
 	case stepTask:
-		return "Task"
+		return "task"
 	case stepDesignHook:
-		return "Design/Plan"
+		return "design/plan"
 	case stepHarness:
-		return "Harness"
+		return "harness"
 	case stepModel:
-		return "Model"
+		return "model"
 	case stepEffort:
-		return "Effort"
+		return "effort"
 	case stepSubagents:
-		return "Sub-agents"
+		return "sub-agents"
 	case stepTargetHost:
-		return "Host"
+		return "host"
 	case stepPriority:
-		return "Priority"
+		return "priority"
 	case stepDelivery:
-		return "Delivery"
+		return "delivery"
 	default:
-		return "Dispatch"
+		return "dispatch"
 	}
 }
 
@@ -176,6 +171,9 @@ func (w *dispatchWizard) chosenValue(step wizardStep) string {
 	case stepSubagents:
 		if w.req.Subagents == "" {
 			return string(model.SubagentsNone)
+		}
+		if strings.TrimSpace(w.req.SubagentsNote) != "" {
+			return string(w.req.Subagents) + " · " + w.req.SubagentsNote
 		}
 		return string(w.req.Subagents)
 	case stepTargetHost:
@@ -479,6 +477,13 @@ func (w *dispatchWizard) handleModelsLoaded(msg wizardModelsLoadedMsg) {
 	}
 }
 
+func (w *dispatchWizard) resolvedURL() string {
+	if w.issueDetail != nil && strings.TrimSpace(w.issueDetail.URL) != "" {
+		return strings.TrimSpace(w.issueDetail.URL)
+	}
+	return strings.TrimSpace(w.issue.URL)
+}
+
 func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req model.DispatchRequest, cmd tea.Cmd) {
 	if loaded, ok := msg.(wizardModelsLoadedMsg); ok {
 		w.handleModelsLoaded(loaded)
@@ -546,8 +551,17 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 
 	step := w.currentStep()
 	opts := w.optionsForStep(step)
+	if handleListNavKey(keyMsg.String(), &w.cursor, len(opts)) {
+		return false, false, model.DispatchRequest{}, nil
+	}
+
 	switch keyMsg.String() {
 	case "esc":
+		if w.stepIdx > 0 {
+			w.stepIdx--
+			w.syncCursorForCurrentStep()
+			return false, false, model.DispatchRequest{}, nil
+		}
 		return false, true, model.DispatchRequest{}, nil
 	case "h", "left", "backspace":
 		if w.stepIdx > 0 {
@@ -555,22 +569,15 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 			w.syncCursorForCurrentStep()
 		}
 		return false, false, model.DispatchRequest{}, nil
-	case "j", "down":
-		if w.cursor < len(opts)-1 {
-			w.cursor++
-		}
+	case "J", "pgdown", "ctrl+d":
+		w.issueScroll += 4
 		return false, false, model.DispatchRequest{}, nil
-	case "k", "up":
-		if w.cursor > 0 {
-			w.cursor--
-		}
+	case "K", "pgup", "ctrl+u":
+		w.issueScroll = maxInt(0, w.issueScroll-4)
 		return false, false, model.DispatchRequest{}, nil
-	case "g":
-		w.cursor = 0
-		return false, false, model.DispatchRequest{}, nil
-	case "G":
-		if len(opts) > 0 {
-			w.cursor = len(opts) - 1
+	case "o":
+		if u := w.resolvedURL(); u != "" {
+			return false, false, model.DispatchRequest{}, openExternalURLCmd(u)
 		}
 		return false, false, model.DispatchRequest{}, nil
 	case "enter", "l", "right":
@@ -736,289 +743,124 @@ func (w *dispatchWizard) previewRequest() model.DispatchRequest {
 	return req
 }
 
-func (w *dispatchWizard) view(st styles, width int, height int, spinnerFrame string) string {
-	if width < 60 {
-		width = 120
-	}
-	if height < 14 {
-		height = 36
-	}
-	padX := 2
-	innerW := maxInt(44, width-padX*2)
-
-	badge := formatIssueBadge(w.issue.Source, w.issue.ID)
-	projSuffix := ""
-	if w.req.Project != "" {
-		projSuffix = "  (" + w.req.Project + ")"
-	}
-	headerPlain := fmt.Sprintf("Dispatch %s · %s", badge, w.issue.Title)
-	titleBudget := maxInt(16, innerW-len([]rune(projSuffix)))
-	headerLine := st.modalTitle.Render(truncateText(headerPlain, titleBudget)) + st.modalSubtitle.Render(projSuffix)
-
-	summaryLines := w.renderTopChainSummary(st, innerW)
-	topDivider := st.dividerMuted.Render(strings.Repeat("─", innerW))
-
-	cliStr := formatDispatchCLI(w.previewRequest())
-	cliWrapped := wrapText("CLI: "+cliStr, innerW)
-	if len(cliWrapped) > 2 {
-		cliWrapped = cliWrapped[:2]
-		cliWrapped[1] = truncateText(cliWrapped[1], innerW)
-	}
-	cliLines := make([]string, 0, len(cliWrapped))
-	for i, cl := range cliWrapped {
-		if i == 0 && strings.HasPrefix(cl, "CLI: ") {
-			cliLines = append(cliLines, st.detailLabel.Render("CLI: ")+st.toastCLI.Render(strings.TrimPrefix(cl, "CLI: ")))
-		} else {
-			cliLines = append(cliLines, st.toastCLI.Render(cl))
-		}
-	}
-
-	var hintText string
+func (w *dispatchWizard) footerHint() string {
 	switch {
 	case w.editingCustomModel:
-		hintText = "Type model ID · Enter confirm · Esc back to model list"
+		return "type model id · Enter confirm · Esc back"
 	case w.editingSubagentNote:
-		hintText = "Type optional sub-agent note · Enter skip/continue · Esc back to tier list"
+		return "type optional note · Enter skip/continue · Esc back"
 	case w.stepIdx == 0:
-		hintText = "j/k move · Enter/1-9/l confirm · Esc cancel"
+		return "↑↓ move · Enter/1-9 confirm · J/K scroll issue · o open link · Esc cancel"
 	default:
-		hintText = "j/k move · Enter/1-9/l confirm · h/Bksp back · Esc cancel"
+		return "↑↓ move · Enter/1-9 confirm · Esc/Bksp prev step · J/K scroll issue · o open link"
 	}
-	hintLine := st.modalHint.Render(truncateText(hintText, innerW))
-	bottomDivider := st.dividerMuted.Render(strings.Repeat("─", innerW))
-
-	topHeight := 1 + len(summaryLines) + 1
-	bottomHeight := 1 + len(cliLines) + 1
-	bodyH := maxInt(6, height-topHeight-bottomHeight-1)
-
-	chainBlock := w.renderHorizontalChain(st, innerW, bodyH, spinnerFrame)
-
-	allSections := make([]string, 0, topHeight+bottomHeight+4)
-	allSections = append(allSections, indentLine(headerLine, padX))
-	for _, sl := range summaryLines {
-		allSections = append(allSections, indentLine(sl, padX))
-	}
-	allSections = append(allSections, indentLine(topDivider, padX), "")
-	for _, cl := range strings.Split(chainBlock, "\n") {
-		allSections = append(allSections, indentLine(cl, padX))
-	}
-	allSections = append(allSections, indentLine(bottomDivider, padX))
-	for _, cl := range cliLines {
-		allSections = append(allSections, indentLine(cl, padX))
-	}
-	allSections = append(allSections, indentLine(hintLine, padX))
-
-	return strings.Join(allSections, "\n")
 }
 
-func (w *dispatchWizard) renderTopChainSummary(st styles, maxWidth int) []string {
-	type chip struct {
-		plain  string
-		styled string
-		done   bool
+func (w *dispatchWizard) renderMainWorkspace(st styles, mainWidth int, mainHeight int, spinnerFrame string) []string {
+	if mainWidth < 36 {
+		mainWidth = 36
 	}
-	chips := make([]chip, 0, len(w.steps))
-	for i, step := range w.steps {
-		title := w.stepTitle(step)
-		switch {
-		case i < w.stepIdx:
-			val := w.chosenValue(step)
-			p := fmt.Sprintf("[✓ %s: %s]", title, val)
-			chips = append(chips, chip{plain: p, styled: st.stepDone.Render(p), done: true})
-		case i == w.stepIdx:
-			p := fmt.Sprintf("[▸ %s]", title)
-			chips = append(chips, chip{plain: p, styled: st.stepCurrent.Render(p), done: false})
-		default:
-			p := fmt.Sprintf("[%s]", title)
-			chips = append(chips, chip{plain: p, styled: st.stepPending.Render(p), done: false})
-		}
+	if mainHeight < 10 {
+		mainHeight = 10
 	}
 
-	var lines []string
-	curStyled := ""
-	curLen := 0
-	for i, c := range chips {
-		sepPlain := ""
-		sepStyled := ""
-		if curLen > 0 {
-			sepPlain = " → "
-			if i > 0 && chips[i-1].done {
-				sepStyled = st.chainArrowDone.Render(" → ")
-			} else {
-				sepStyled = st.chainArrowMuted.Render(" → ")
-			}
+	showContext := mainWidth >= 72
+	if !showContext {
+		return w.renderVerticalAccordion(st, mainWidth, mainHeight, spinnerFrame)
+	}
+
+	const sepW = 3
+	contextW := (mainWidth - sepW) * 40 / 100
+	if contextW < 28 {
+		contextW = 28
+	}
+	wizardW := mainWidth - sepW - contextW
+	if wizardW < 34 {
+		wizardW = 34
+		contextW = maxInt(20, mainWidth-sepW-wizardW)
+	}
+
+	leftLines := w.renderVerticalAccordion(st, wizardW, mainHeight, spinnerFrame)
+	issueLines := buildIssueContextLines(st, w.issue, w.issueDetail, contextW)
+	rightLines, nextScroll := renderScrolledColumn(issueLines, w.issueScroll, mainHeight, st)
+	w.issueScroll = nextScroll
+
+	sep := " " + st.dividerMuted.Render("│") + " "
+	leftStyle := lipgloss.NewStyle().Width(wizardW).MaxWidth(wizardW).MaxHeight(1)
+	rightStyle := lipgloss.NewStyle().Width(contextW).MaxWidth(contextW).MaxHeight(1)
+
+	out := make([]string, mainHeight)
+	for i := 0; i < mainHeight; i++ {
+		l := ""
+		if i < len(leftLines) {
+			l = leftLines[i]
 		}
-		cLen := len([]rune(c.plain))
-		if curLen > 0 && curLen+len([]rune(sepPlain))+cLen > maxWidth {
-			lines = append(lines, curStyled)
-			curStyled = c.styled
-			curLen = cLen
-			continue
+		r := ""
+		if i < len(rightLines) {
+			r = rightLines[i]
 		}
-		curStyled += sepStyled + c.styled
-		curLen += len([]rune(sepPlain)) + cLen
+		out[i] = leftStyle.Render(l) + sep + rightStyle.Render(r)
 	}
-	if curStyled != "" {
-		lines = append(lines, curStyled)
-	}
-	if len(lines) == 0 {
-		return []string{""}
-	}
-	return lines
+	return out
 }
 
-func (w *dispatchWizard) computeVisibleColumns(availW int) (startCol int, endCol int, widths map[int]int) {
-	n := len(w.steps)
-	if n == 0 {
-		return 0, -1, nil
-	}
-	const arrowW = 3
-	doneMinW := 18
-	nextMinW := 15
-	activeMinW := minInt(44, maxInt(28, availW/2))
-	if availW < activeMinW {
-		activeMinW = availW
+func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height int, spinnerFrame string) []string {
+	badge := formatIssueBadge(w.issue.Source, w.issue.ID)
+	headerPlain := fmt.Sprintf("dispatch · %s", badge)
+	if w.req.Project != "" {
+		headerPlain += " · " + w.req.Project
 	}
 
-	startCol = w.stepIdx
-	endCol = w.stepIdx
-	used := activeMinW
-
-	if endCol+1 < n && used+arrowW+nextMinW <= availW {
-		endCol++
-		used += arrowW + nextMinW
-	}
-	for startCol > 0 && used+arrowW+doneMinW <= availW {
-		startCol--
-		used += arrowW + doneMinW
-	}
-	for endCol+1 < n && used+arrowW+nextMinW <= availW {
-		endCol++
-		used += arrowW + nextMinW
+	header := []string{
+		st.paneTitleAct.Render(truncateText(headerPlain, width)),
+		st.dividerActive.Render(strings.Repeat("─", width)),
 	}
 
-	widths = make(map[int]int, endCol-startCol+1)
-	for i := startCol; i <= endCol; i++ {
-		switch {
-		case i == w.stepIdx:
-			widths[i] = activeMinW
-		case i < w.stepIdx:
-			widths[i] = doneMinW
-		default:
-			widths[i] = nextMinW
+	cliStr := formatDispatchCLI(w.previewRequest())
+	cliWrapped := wrapText("cli: "+cliStr, width)
+	if len(cliWrapped) > 3 {
+		cliWrapped = cliWrapped[:3]
+		cliWrapped[2] = truncateText(cliWrapped[2], width)
+	}
+	footer := make([]string, 0, len(cliWrapped)+1)
+	footer = append(footer, st.dividerMuted.Render(strings.Repeat("─", width)))
+	for i, cl := range cliWrapped {
+		if i == 0 && strings.HasPrefix(cl, "cli: ") {
+			footer = append(footer, st.detailLabel.Render("cli: ")+st.toastCLI.Render(strings.TrimPrefix(cl, "cli: ")))
+		} else {
+			footer = append(footer, st.toastCLI.Render(cl))
 		}
 	}
 
-	extra := availW - used
-	if extra > 0 {
-		activeBoost := minInt(extra, maxInt(0, 56-widths[w.stepIdx]))
-		widths[w.stepIdx] += activeBoost
-		extra -= activeBoost
-	}
-	if extra > 0 {
-		for i := startCol; i <= endCol && extra > 0; i++ {
-			if i == w.stepIdx {
-				continue
-			}
-			capW := 24
-			if i > w.stepIdx {
-				capW = 20
-			}
-			add := minInt(extra, maxInt(0, capW-widths[i]))
-			widths[i] += add
-			extra -= add
-		}
-	}
-	return startCol, endCol, widths
-}
+	bodyH := maxInt(4, height-len(header)-len(footer))
+	body := make([]string, 0, bodyH+8)
 
-func (w *dispatchWizard) renderHorizontalChain(st styles, availW int, bodyH int, spinnerFrame string) string {
-	startCol, endCol, colWidths := w.computeVisibleColumns(availW)
-	if endCol < startCol {
-		return ""
-	}
-
-	blocks := make([]string, 0, (endCol-startCol+1)*2)
-
-	for i := startCol; i <= endCol; i++ {
-		colW := colWidths[i]
+	for i := 0; i < w.stepIdx && i < len(w.steps); i++ {
 		step := w.steps[i]
-
-		var colBlock string
-		switch {
-		case i < w.stepIdx:
-			colBlock = w.renderCompletedColumn(st, step, colW, bodyH)
-		case i == w.stepIdx:
-			colBlock = w.renderActiveColumn(st, step, colW, bodyH, spinnerFrame)
-		default:
-			colBlock = w.renderUpcomingColumn(st, step, colW, bodyH)
-		}
-		blocks = append(blocks, colBlock)
-
-		if i < endCol {
-			arrowStyle := st.chainArrowMuted
-			if i < w.stepIdx {
-				arrowStyle = st.chainArrowDone
-			}
-			arrowLines := make([]string, bodyH)
-			arrowLines[0] = arrowStyle.Render(" → ")
-			for r := 1; r < bodyH; r++ {
-				arrowLines[r] = "   "
-			}
-			blocks = append(blocks, strings.Join(arrowLines, "\n"))
-		}
+		lbl := fmt.Sprintf("%-11s", w.stepTitle(step))
+		val := truncateText(w.chosenValue(step), maxInt(8, width-16))
+		body = append(body, " "+st.stepDone.Render("✓")+"  "+st.rowMuted.Render(lbl)+" "+st.detailValue.Render(val))
 	}
 
-	return lipgloss.JoinHorizontal(lipgloss.Top, blocks...)
-}
-
-func (w *dispatchWizard) renderCompletedColumn(st styles, step wizardStep, colW int, bodyH int) string {
-	lines := make([]string, 0, bodyH)
-	title := truncateText("✓ "+w.stepTitle(step), colW)
-	lines = append(lines, st.stepDone.Bold(true).Render(padRightPlain(title, colW)))
-	lines = append(lines, st.dividerMuted.Render(strings.Repeat("─", colW)))
-
-	val := w.chosenValue(step)
-	for idx, wl := range wrapText(val, maxInt(4, colW-2)) {
-		prefix := "✓ "
-		if idx > 0 {
-			prefix = "  "
-		}
-		lines = append(lines, st.stepDone.Render(padRightPlain(prefix+wl, colW)))
-	}
-	if step == stepSubagents && strings.TrimSpace(w.req.SubagentsNote) != "" {
-		lines = append(lines, "")
-		for _, nl := range wrapText(w.req.SubagentsNote, colW) {
-			lines = append(lines, st.rowMuted.Render(padRightPlain(nl, colW)))
-		}
-	}
-
-	for len(lines) < bodyH {
-		lines = append(lines, strings.Repeat(" ", colW))
-	}
-	return lipgloss.NewStyle().Width(colW).Render(strings.Join(lines[:bodyH], "\n"))
-}
-
-func (w *dispatchWizard) renderActiveColumn(st styles, step wizardStep, colW int, bodyH int, spinnerFrame string) string {
-	lines := make([]string, 0, bodyH)
-	headerText := "▸ " + w.stepTitle(step)
-	if step == stepModel && w.loadingModel {
+	curStep := w.currentStep()
+	curTitle := " ▾  " + w.stepTitle(curStep)
+	if curStep == stepModel && w.loadingModel {
 		frame := strings.TrimSpace(spinnerFrame)
 		if frame == "" {
 			frame = "⠋"
 		}
-		headerText += "  " + frame + " discovering"
+		curTitle += "  " + frame + " discovering"
 	}
-	lines = append(lines, st.stepCurrent.Render(truncateText(headerText, colW)))
-	lines = append(lines, st.dividerActive.Render(strings.Repeat("─", colW)))
+	body = append(body, st.stepCurrent.Render(truncateText(curTitle, width)))
 
-	opts := w.optionsForStep(step)
+	upcomingCount := maxInt(0, len(w.steps)-w.stepIdx-1)
+	opts := w.optionsForStep(curStep)
 	inlineReserve := 0
-	if (step == stepModel && w.editingCustomModel) || (step == stepSubagents && w.editingSubagentNote) {
-		inlineReserve = 5
+	if (curStep == stepModel && w.editingCustomModel) || (curStep == stepSubagents && w.editingSubagentNote) {
+		inlineReserve = 4
 	}
-	listBudget := maxInt(1, bodyH-2-inlineReserve)
-	offset := adjustOffset(w.cursor, 0, listBudget, len(opts))
+	listBudget := maxInt(2, bodyH-len(body)-upcomingCount-inlineReserve)
+	offset := clampScrollWindow(w.cursor, 0, len(opts), listBudget)
 	end := minInt(len(opts), offset+listBudget)
 
 	for i := offset; i < end; i++ {
@@ -1028,88 +870,63 @@ func (w *dispatchWizard) renderActiveColumn(st styles, step wizardStep, colW int
 			num = fmt.Sprintf("%d", i+1)
 		}
 		line := fmt.Sprintf("[%s] %s", num, opt.Label)
-		if opt.Description != "" && step != stepTargetHost {
-			candidate := line + "  - " + opt.Description
-			if len([]rune(candidate)) <= colW-2 {
+		if opt.Description != "" && curStep != stepTargetHost {
+			candidate := line + " · " + opt.Description
+			if len([]rune(candidate)) <= width-6 {
 				line = candidate
-			} else if colW >= 34 {
-				line = truncateText(candidate, colW-2)
+			} else if width >= 40 {
+				line = truncateText(candidate, width-6)
 			}
 		}
-		line = truncateText(line, maxInt(4, colW-2))
-
 		if i == w.cursor {
-			lines = append(lines, st.rowSelected.Width(colW).Render("▸ "+line))
+			body = append(body, "   "+st.rowSelected.Width(maxInt(10, width-3)).MaxHeight(1).Render(truncateText("▸ "+line, maxInt(10, width-3))))
 		} else {
-			lines = append(lines, st.rowNormal.Render(padRightPlain("  "+line, colW)))
+			body = append(body, "   "+st.rowNormal.MaxHeight(1).Render(truncateText("  "+line, maxInt(10, width-3))))
 		}
 	}
 
-	if step == stepModel && w.editingCustomModel {
-		w.customModelInput.SetWidth(maxInt(12, colW-4))
-		lines = append(lines,
+	if curStep == stepModel && w.editingCustomModel {
+		body = append(body,
 			"",
-			st.stepCurrent.Render(truncateText("Custom model ID:", colW)),
-			w.customModelInput.View(),
+			"   "+st.stepCurrent.Render("custom model id"),
+			"   "+renderPaneFormField(st, &w.customModelInput, maxInt(16, width-4), true),
 		)
 		if w.customModelErr != "" {
-			lines = append(lines, st.modalErr.Render(truncateText(w.customModelErr, colW)))
-		} else {
-			lines = append(lines, st.modalHint.Render(truncateText("Enter confirm · Esc back", colW)))
+			body = append(body, "   "+st.errorLine.Render(truncateText(w.customModelErr, maxInt(10, width-3))))
 		}
 	}
 
-	if step == stepSubagents && w.editingSubagentNote {
-		w.noteInput.SetWidth(maxInt(12, colW-4))
-		lines = append(lines,
+	if curStep == stepSubagents && w.editingSubagentNote {
+		body = append(body,
 			"",
-			st.stepCurrent.Render(truncateText("Sub-agent note (optional):", colW)),
-			w.noteInput.View(),
-			st.modalHint.Render(truncateText("Enter skip/continue · Esc back", colW)),
+			"   "+st.stepCurrent.Render("sub-agent note (optional)"),
+			"   "+renderPaneFormField(st, &w.noteInput, maxInt(16, width-4), true),
 		)
 	}
 
-	for len(lines) < bodyH {
-		lines = append(lines, strings.Repeat(" ", colW))
-	}
-	return lipgloss.NewStyle().Width(colW).Render(strings.Join(lines[:bodyH], "\n"))
-}
-
-func (w *dispatchWizard) renderUpcomingColumn(st styles, step wizardStep, colW int, bodyH int) string {
-	lines := make([]string, 0, bodyH)
-	title := truncateText(w.stepTitle(step), colW)
-	lines = append(lines, st.stepPending.Render(padRightPlain(title, colW)))
-	lines = append(lines, st.dividerMuted.Render(strings.Repeat("─", colW)))
-
-	opts := w.optionsForStep(step)
-	limit := minInt(len(opts), maxInt(0, bodyH-2))
-	if limit > 5 {
-		limit = 5
-	}
-	for i := 0; i < limit; i++ {
-		lbl := truncateText("· "+opts[i].Label, colW)
-		lines = append(lines, st.stepPending.Render(padRightPlain(lbl, colW)))
+	for i := w.stepIdx + 1; i < len(w.steps); i++ {
+		body = append(body, " "+st.stepPending.Render("·  "+w.stepTitle(w.steps[i])))
 	}
 
-	for len(lines) < bodyH {
-		lines = append(lines, strings.Repeat(" ", colW))
+	if len(body) > bodyH {
+		body = body[:bodyH]
 	}
-	return lipgloss.NewStyle().Width(colW).Render(strings.Join(lines[:bodyH], "\n"))
-}
+	for len(body) < bodyH {
+		body = append(body, "")
+	}
 
-func indentLine(line string, spaces int) string {
-	if spaces <= 0 {
-		return line
+	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
+	lines := make([]string, 0, height)
+	for _, h := range header {
+		lines = append(lines, clamp.Render(h))
 	}
-	return strings.Repeat(" ", spaces) + line
-}
-
-func padRightPlain(s string, width int) string {
-	runes := []rune(s)
-	if len(runes) >= width {
-		return string(runes[:width])
+	for _, b := range body {
+		lines = append(lines, clamp.Render(b))
 	}
-	return s + strings.Repeat(" ", width-len(runes))
+	for _, f := range footer {
+		lines = append(lines, clamp.Render(f))
+	}
+	return lines[:minInt(len(lines), height)]
 }
 
 func formatDispatchCLI(req model.DispatchRequest) string {

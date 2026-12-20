@@ -7,53 +7,53 @@ import (
 
 	"charm.land/glamour/v2"
 	"charm.land/glamour/v2/ansi"
-	glamourstyles "charm.land/glamour/v2/styles"
 	xansi "github.com/charmbracelet/x/ansi"
 )
 
 type markdownKey struct {
+	theme string
 	width int
 	src   string
 }
 
+type markdownRendererKey struct {
+	theme string
+	width int
+}
+
 type markdownCache struct {
 	mu        sync.Mutex
-	renderers map[int]*glamour.TermRenderer
+	renderers map[markdownRendererKey]*glamour.TermRenderer
 	lines     map[markdownKey][]string
 }
 
 const markdownCacheLimit = 256
 
 var mdCache = &markdownCache{
-	renderers: map[int]*glamour.TermRenderer{},
+	renderers: map[markdownRendererKey]*glamour.TermRenderer{},
 	lines:     map[markdownKey][]string{},
 }
 
 var trailingPad = regexp.MustCompile(`(?:[ \t]|\x1b\[[0-9;]*m)+$`)
 
-func markdownStyle() ansi.StyleConfig {
-	cfg := glamourstyles.DarkStyleConfig
-	zero := uint(0)
-	cfg.Document.Margin = &zero
-	cfg.Document.BlockPrefix = ""
-	cfg.Document.BlockSuffix = ""
-	return cfg
+func renderMarkdown(src string, width int) []string {
+	return renderMarkdownWith(defaultStyles(), src, width)
 }
 
-func renderMarkdown(src string, width int) []string {
+func renderMarkdownWith(st styles, src string, width int) []string {
 	src = strings.TrimSpace(strings.ReplaceAll(src, "\r\n", "\n"))
 	if src == "" {
 		return nil
 	}
 	width = maxInt(10, width)
-	key := markdownKey{width: width, src: src}
+	key := markdownKey{theme: st.theme.Name, width: width, src: src}
 
 	mdCache.mu.Lock()
 	defer mdCache.mu.Unlock()
 	if lines, ok := mdCache.lines[key]; ok {
 		return lines
 	}
-	lines := renderMarkdownLocked(src, width)
+	lines := renderMarkdownLocked(st, src, width)
 	if len(mdCache.lines) >= markdownCacheLimit {
 		mdCache.lines = map[markdownKey][]string{}
 	}
@@ -61,12 +61,13 @@ func renderMarkdown(src string, width int) []string {
 	return lines
 }
 
-func renderMarkdownLocked(src string, width int) []string {
-	r, ok := mdCache.renderers[width]
+func renderMarkdownLocked(st styles, src string, width int) []string {
+	rkey := markdownRendererKey{theme: st.theme.Name, width: width}
+	r, ok := mdCache.renderers[rkey]
 	if !ok {
 		var err error
 		r, err = glamour.NewTermRenderer(
-			glamour.WithStyles(markdownStyle()),
+			glamour.WithStyles(st.markdownStyleConfig()),
 			glamour.WithWordWrap(width),
 			glamour.WithPreservedNewLines(),
 			glamour.WithImageProtocol(ansi.ImageProtocolNone),
@@ -74,7 +75,7 @@ func renderMarkdownLocked(src string, width int) []string {
 		if err != nil {
 			return wrapText(src, width)
 		}
-		mdCache.renderers[width] = r
+		mdCache.renderers[rkey] = r
 	}
 	out, err := r.Render(src)
 	if err != nil {

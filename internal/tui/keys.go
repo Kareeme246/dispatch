@@ -36,6 +36,8 @@ const (
 	actTop             keyAction = "top"
 	actBottom          keyAction = "bottom"
 	actOpen            keyAction = "open"
+	actExploreIssue    keyAction = "explore_issue"
+	actOpenBrowser     keyAction = "open_browser"
 	actInfo            keyAction = "info"
 	actDispatch        keyAction = "dispatch"
 	actJumpToBlock     keyAction = "jump_to_block"
@@ -71,7 +73,9 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actMoveUp, "Move up"},
 		{actTop, "Jump to the top"},
 		{actBottom, "Jump to the bottom"},
-		{actOpen, "Open the selection (enter a project, add project/host, jump to agent, show issue)"},
+		{actOpen, "Open selection (enter project, add project/host, jump to agent, dispatch issue)"},
+		{actExploreIssue, "Issues tab: explore the selected issue in the full main workspace"},
+		{actOpenBrowser, "Issues tab: open the original GitHub or Linear issue in your browser"},
 		{actInfo, "Show details of the selection"},
 		{actDispatch, "Dispatch the selected issue"},
 		{actJumpToBlock, "Jump to the agent's Rex block"},
@@ -97,6 +101,7 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actResume, "Run view: resume"},
 		{actCancelOrCleanup, "Run view: cancel or clean up"},
 		{actDispatch, "Issue view: dispatch this issue"},
+		{actOpenBrowser, "Issue view: open original GitHub or Linear URL in browser"},
 		{actSettings, "Open settings"},
 	},
 }
@@ -113,6 +118,8 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"g":     actTop,
 		"G":     actBottom,
 		"enter": actOpen,
+		"I":     actExploreIssue,
+		"o":     actOpenBrowser,
 		"i":     actInfo,
 		"d":     actDispatch,
 		"b":     actJumpToBlock,
@@ -122,11 +129,12 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"f":     actToggleFilter,
 		"r":     actRefresh,
 		",":     actSettings,
+		"n":     actAddHost,
 		"?":     actHelp,
 		"q":     actQuit,
 	},
 	ctxDetail: {
-		"esc": actBack, "q": actBack, "enter": actBack,
+		"esc": actBack, "q": actBack,
 		"j": actScrollDown, "down": actScrollDown,
 		"k": actScrollUp, "up": actScrollUp,
 		"pgdown": actPageDown, "ctrl+d": actPageDown,
@@ -137,6 +145,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"u": actResume,
 		"x": actCancelOrCleanup,
 		"d": actDispatch,
+		"o": actOpenBrowser,
 		",": actSettings,
 	},
 }
@@ -262,6 +271,8 @@ func displayKey(key string) string {
 		return "Shift+Tab"
 	case "space":
 		return "Space"
+	case "I":
+		return "Shift+I"
 	}
 	return key
 }

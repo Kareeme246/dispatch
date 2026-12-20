@@ -76,10 +76,7 @@ func newAddProjectModal(runner execx.Runner, st *store.Store) *addProjectModal {
 }
 
 func newAddProjectModalAt(runner execx.Runner, st *store.Store, startDir string) *addProjectModal {
-	ti := textinput.New()
-	ti.Placeholder = "~/projects/my-repo"
-	ti.CharLimit = 256
-	ti.SetWidth(56)
+	ti := newFormInput("~/projects/my-repo", 256, 56)
 
 	dir := strings.TrimSpace(startDir)
 	if dir == "" {
@@ -157,7 +154,7 @@ func (m *addProjectModal) loadDir(dir string, focusName string) {
 	if isGitDir(cleaned) {
 		entries = append(entries, explorerEntry{
 			kind:  entryAddCurrent,
-			name:  "[+ Add current directory]",
+			name:  "+ add current directory",
 			path:  cleaned,
 			isGit: true,
 		})
@@ -212,7 +209,7 @@ func (m *addProjectModal) loadDir(dir string, focusName string) {
 			}
 		}
 	}
-	m.offset = adjustOffset(m.cursor, m.offset, explorerMaxRows, len(m.entries))
+	m.offset = clampScrollWindow(m.cursor, m.offset, len(m.entries), explorerMaxRows)
 }
 
 func (m *addProjectModal) submitPathCmd(rawPath string) tea.Cmd {
@@ -266,9 +263,7 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 		}
 		if m.manualMode {
 			switch msg.String() {
-			case "esc":
-				return true, nil, nil
-			case "tab":
+			case "esc", "tab":
 				m.manualMode = false
 				m.input.Blur()
 				m.errText = ""
@@ -283,6 +278,10 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 		}
 
 		m.errText = ""
+		if handleListNavKey(msg.String(), &m.cursor, len(m.entries)) {
+			m.offset = clampScrollWindow(m.cursor, m.offset, len(m.entries), explorerMaxRows)
+			return false, nil, nil
+		}
 		switch msg.String() {
 		case "esc":
 			return true, nil, nil
@@ -290,28 +289,6 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 			m.manualMode = true
 			m.input.Focus()
 			return false, nil, textinput.Blink
-		case "j", "down":
-			if m.cursor < len(m.entries)-1 {
-				m.cursor++
-				m.offset = adjustOffset(m.cursor, m.offset, explorerMaxRows, len(m.entries))
-			}
-			return false, nil, nil
-		case "k", "up":
-			if m.cursor > 0 {
-				m.cursor--
-				m.offset = adjustOffset(m.cursor, m.offset, explorerMaxRows, len(m.entries))
-			}
-			return false, nil, nil
-		case "g":
-			m.cursor = 0
-			m.offset = adjustOffset(m.cursor, m.offset, explorerMaxRows, len(m.entries))
-			return false, nil, nil
-		case "G":
-			if len(m.entries) > 0 {
-				m.cursor = len(m.entries) - 1
-				m.offset = adjustOffset(m.cursor, m.offset, explorerMaxRows, len(m.entries))
-			}
-			return false, nil, nil
 		case "backspace", "h", "left":
 			parent := filepath.Dir(m.currentDir)
 			if parent != m.currentDir {
@@ -333,13 +310,13 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 				}
 			}
 			return false, nil, nil
-		case "space":
+		case "a":
 			if m.cursor >= 0 && m.cursor < len(m.entries) {
 				entry := m.entries[m.cursor]
 				if entry.kind == entryAddCurrent || (entry.kind == entryDir && entry.isGit) {
 					return false, nil, m.submitPathCmd(entry.path)
 				}
-				m.errText = "Not a git repository - select a [git] folder or press Enter to browse"
+				m.errText = "Not a git repository - highlight a [git] folder or press Enter to browse"
 			}
 			return false, nil, nil
 		}
@@ -354,42 +331,44 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 }
 
 func (m *addProjectModal) view(st styles, maxWidth int) string {
-	boxWidth := 74
-	if maxWidth > 0 && maxWidth-6 < boxWidth {
-		boxWidth = maxWidth - 6
+	boxWidth, innerWidth := resolveOverlayWidths(overlayWidthStandard, maxWidth)
+
+	var statusLines []string
+	if m.busy {
+		statusLines = append(statusLines, st.overlaySubtitle.Render(" inspecting git repository..."))
 	}
-	if boxWidth < 40 {
-		boxWidth = 40
+	if m.errText != "" {
+		statusLines = append(statusLines, st.overlayErr.Render(" "+truncateText(m.errText, maxInt(10, innerWidth-2))))
 	}
-	innerWidth := boxWidth - 6
-	m.input.SetWidth(innerWidth - 4)
 
 	if m.manualMode {
-		lines := []string{
-			st.modalTitle.Render("Add Project - Manual Path"),
-			st.modalSubtitle.Render("Enter the local path to a Git repository (~ is expanded):"),
+		body := []string{
+			st.overlaySection.Render(" manual repository path"),
+			st.overlaySubtitle.Render(truncateText(" enter the local path to a git repository (~ is expanded)", innerWidth)),
 			"",
-			m.input.View(),
+			st.overlaySection.Render(" ▸ path"),
+			renderOverlayFormField(st, &m.input, innerWidth, true),
 		}
-		if m.busy {
-			lines = append(lines, "", st.modalSubtitle.Render("Inspecting git repository..."))
-		}
-		if m.errText != "" {
-			lines = append(lines, "", st.modalErr.Render(truncateText(m.errText, innerWidth)))
-		}
-		lines = append(lines, "", st.modalHint.Render("Enter add project · Tab back to explorer · Esc close"))
-		return st.modalBox.Width(boxWidth).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
+		return renderOverlayFrame(st, overlaySpec{
+			title:        "add project",
+			tabs:         []tabItem{{label: "explorer", active: false}, {label: "manual path", active: true}},
+			body:         body,
+			statusLines:  statusLines,
+			hint:         "paste or type  enter add  tab/esc back",
+			primaryLabel: " ↵ add project ",
+			cancelLabel:  " esc back ",
+			minBodyLines: 9,
+			boxWidth:     boxWidth,
+		})
 	}
 
 	pathDisplay := shortenHome(m.currentDir)
-	lines := []string{
-		st.modalTitle.Render("Add Project - Directory Explorer"),
-		st.sectionLabel.Render(truncateText(pathDisplay, innerWidth)),
-		st.rowMuted.Render(strings.Repeat("─", innerWidth)),
+	body := []string{
+		st.overlaySection.Render(" " + truncateText(pathDisplay, maxInt(10, innerWidth-2))),
+		"",
 	}
-
 	if len(m.entries) == 0 {
-		lines = append(lines, st.rowMuted.Render("(empty directory)"))
+		body = append(body, st.overlayMuted.Render("   (empty directory)"))
 	} else {
 		end := minInt(len(m.entries), m.offset+explorerMaxRows)
 		for i := m.offset; i < end; i++ {
@@ -397,49 +376,57 @@ func (m *addProjectModal) view(st styles, maxWidth int) string {
 			selected := i == m.cursor
 			switch e.kind {
 			case entryAddCurrent:
-				label := truncateText(e.name, innerWidth-2)
-				if selected {
-					lines = append(lines, st.rowAddSelected.Width(innerWidth).Render("▸ "+label))
-				} else {
-					lines = append(lines, st.rowAdd.Render("  "+label))
-				}
+				body = append(body, renderOverlayCheckRow(st, innerWidth, checkEnabledState, e.name, 0, "", "", selected))
 			case entryParent:
-				label := truncateText(e.name, innerWidth-2)
 				if selected {
-					lines = append(lines, st.rowSelected.Width(innerWidth).Render("▸ "+label))
+					body = append(body, renderOverlayChoiceRow(st, innerWidth, e.name, true))
 				} else {
-					lines = append(lines, st.rowMuted.Render("  "+label))
+					body = append(body, overlayPadLine(st, st.overlayMuted.Render(truncateText("   "+e.name, innerWidth)), innerWidth))
 				}
 			case entryDir:
 				if e.isGit {
-					badgePlain := " [git]"
-					nameBudget := maxInt(8, innerWidth-2-len(badgePlain))
-					namePart := truncateText(e.name+"/", nameBudget)
-					if selected {
-						lines = append(lines, st.rowSelected.Width(innerWidth-len(badgePlain)).Render("▸ "+namePart)+st.badgeGit.Render(badgePlain))
-					} else {
-						lines = append(lines, st.rowNormal.Render("  "+namePart)+st.badgeGit.Render(badgePlain))
-					}
+					nameBudget := maxInt(8, innerWidth-16)
+					body = append(body, renderOverlayCheckRow(
+						st,
+						innerWidth,
+						checkEnabledState,
+						truncateText(e.name+"/", nameBudget),
+						0,
+						"[git]",
+						st.overlayDone.Render("[git]"),
+						selected,
+					))
 				} else {
-					label := truncateText(e.name+"/", innerWidth-2)
-					if selected {
-						lines = append(lines, st.rowSelected.Width(innerWidth).Render("▸ "+label))
-					} else {
-						lines = append(lines, st.rowNormal.Render("  "+label))
-					}
+					body = append(body, renderOverlayCheckRow(
+						st,
+						innerWidth,
+						checkNone,
+						truncateText(e.name+"/", maxInt(8, innerWidth-8)),
+						0,
+						"",
+						"",
+						selected,
+					))
 				}
 			}
 		}
 	}
 
-	if m.busy {
-		lines = append(lines, "", st.modalSubtitle.Render("Inspecting git repository..."))
+	primary := " ↵ open "
+	if m.cursor >= 0 && m.cursor < len(m.entries) && m.entries[m.cursor].kind == entryAddCurrent {
+		primary = " ↵ add project "
 	}
-	if m.errText != "" {
-		lines = append(lines, "", st.modalErr.Render(truncateText(m.errText, innerWidth)))
-	}
-	lines = append(lines, "", st.modalHint.Render("j/k move · Enter/l open · Space add [git] · h/Bksp up · t type path · Esc close"))
-	return st.modalBox.Width(boxWidth).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
+	return renderOverlayFrame(st, overlaySpec{
+		title:        "add project",
+		tabs:         []tabItem{{label: "explorer", active: true}, {label: "manual path", active: false}},
+		body:         body,
+		statusLines:  statusLines,
+		hint:         "↑↓ move  enter/l open  a add [git]  h/bksp up  t manual path",
+		primaryLabel: primary,
+		cancelLabel:  " esc close ",
+		minBodyLines: explorerMaxRows + 2,
+		boxWidth:     boxWidth,
+	})
 }
 
 var baseAdapterChoices = []string{"claude", "agy", "codex", "pi", "opencode"}
@@ -590,73 +577,6 @@ func formatToolActionResult(msg toolActionDoneMsg) (string, string) {
 	return "", fmt.Sprintf("%d failed: %s", len(failParts), strings.Join(failParts, "; "))
 }
 
-func renderToolStatusRow(st styles, tool tools.ToolStatus, innerWidth int, selected bool) string {
-	icon := st.badgeWarn.Render("○")
-	if tool.Installed {
-		icon = st.checkEnabled.Render("✓")
-	}
-	reqPlain := "(optional)"
-	if tool.Required {
-		reqPlain = "(required)"
-	}
-	desc := tool.Description
-	if !tool.Installed && !tool.CanInstall && tool.ManualURL != "" {
-		desc = "manual install: " + tool.ManualURL
-	}
-	if selected {
-		rowPlain := fmt.Sprintf("%s %s - %s", tool.Name, reqPlain, desc)
-		return icon + " " + st.rowSelected.Width(maxInt(1, innerWidth-2)).Render("▸ "+truncateText(rowPlain, maxInt(10, innerWidth-4)))
-	}
-	reqStyled := st.rowMuted.Render(reqPlain)
-	if tool.Required && !tool.Installed {
-		reqStyled = st.badgeWarn.Render(reqPlain)
-	}
-	namePart := st.rowNormal.Render("  " + tool.Name)
-	descBudget := maxInt(8, innerWidth-4-len(tool.Name)-1-len(reqPlain)-3)
-	return icon + " " + namePart + " " + reqStyled + " " + st.rowMuted.Render(truncateText("- "+desc, descBudget))
-}
-
-func renderHarnessRow(st styles, item harness.HarnessInfo, innerWidth int, selected bool) string {
-	check := st.checkDisabled.Render("○")
-	if item.Enabled {
-		check = st.checkEnabled.Render("✓")
-	}
-	var badges []string
-	if item.AutoDetected {
-		badges = append(badges, "(auto)")
-	}
-	if !item.Installed {
-		badges = append(badges, "(not installed)")
-	}
-	if envStr := formatEnvSummary(item.Env); envStr != "" {
-		badges = append(badges, envStr)
-	}
-	meta := ""
-	if len(badges) > 0 {
-		meta = "  " + strings.Join(badges, " ")
-	}
-	rowPlain := truncateText(item.Name+meta, maxInt(10, innerWidth-4))
-	if selected {
-		return check + " " + st.rowSelected.Width(maxInt(1, innerWidth-2)).Render("▸ "+rowPlain)
-	}
-	namePart := st.rowNormal.Render("  " + item.Name)
-	extraParts := make([]string, 0, 3)
-	if item.AutoDetected {
-		extraParts = append(extraParts, st.badgeAuto.Render("(auto)"))
-	}
-	if !item.Installed {
-		extraParts = append(extraParts, st.badgeWarn.Render("(not installed)"))
-	}
-	if envStr := formatEnvSummary(item.Env); envStr != "" {
-		budget := maxInt(10, innerWidth-len(item.Name)-26)
-		extraParts = append(extraParts, st.rowMuted.Render(truncateText(envStr, budget)))
-	}
-	if len(extraParts) > 0 {
-		return check + " " + namePart + " " + strings.Join(extraParts, " ")
-	}
-	return check + " " + namePart
-}
-
 type onboardingModal struct {
 	cfg           *config.Config
 	toolMgr       *tools.Manager
@@ -716,7 +636,7 @@ func (m *onboardingModal) reloadHarnesses(focusName string) {
 	if m.harnessCursor >= len(m.harnesses) {
 		m.harnessCursor = maxInt(0, len(m.harnesses)-1)
 	}
-	m.harnessOffset = adjustOffset(m.harnessCursor, m.harnessOffset, settingsMaxRows, len(m.harnesses))
+	m.harnessOffset = clampScrollWindow(m.harnessCursor, m.harnessOffset, len(m.harnesses), settingsMaxRows)
 }
 
 func (m *onboardingModal) markCompleted() {
@@ -742,28 +662,13 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 		m.errText = ""
 		switch m.step {
 		case onboardStepTools:
+			if handleListNavKey(msg.String(), &m.toolCursor, len(m.tools)) {
+				return onboardNone, false, nil
+			}
 			switch msg.String() {
 			case "esc":
 				m.markCompleted()
 				return onboardFinished, false, nil
-			case "j", "down":
-				if m.toolCursor < len(m.tools)-1 {
-					m.toolCursor++
-				}
-				return onboardNone, false, nil
-			case "k", "up":
-				if m.toolCursor > 0 {
-					m.toolCursor--
-				}
-				return onboardNone, false, nil
-			case "g":
-				m.toolCursor = 0
-				return onboardNone, false, nil
-			case "G":
-				if len(m.tools) > 0 {
-					m.toolCursor = len(m.tools) - 1
-				}
-				return onboardNone, false, nil
 			case "i":
 				if m.toolCursor < 0 || m.toolCursor >= len(m.tools) {
 					return onboardNone, false, nil
@@ -806,6 +711,10 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 			return onboardNone, false, nil
 
 		case onboardStepHarnesses:
+			if handleListNavKey(msg.String(), &m.harnessCursor, len(m.harnesses)) {
+				m.harnessOffset = clampScrollWindow(m.harnessCursor, m.harnessOffset, len(m.harnesses), settingsMaxRows)
+				return onboardNone, false, nil
+			}
 			switch msg.String() {
 			case "esc":
 				m.markCompleted()
@@ -816,29 +725,7 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 				m.errText = ""
 				m.reloadTools()
 				return onboardNone, false, nil
-			case "j", "down":
-				if m.harnessCursor < len(m.harnesses)-1 {
-					m.harnessCursor++
-					m.harnessOffset = adjustOffset(m.harnessCursor, m.harnessOffset, settingsMaxRows, len(m.harnesses))
-				}
-				return onboardNone, false, nil
-			case "k", "up":
-				if m.harnessCursor > 0 {
-					m.harnessCursor--
-					m.harnessOffset = adjustOffset(m.harnessCursor, m.harnessOffset, settingsMaxRows, len(m.harnesses))
-				}
-				return onboardNone, false, nil
-			case "g":
-				m.harnessCursor = 0
-				m.harnessOffset = adjustOffset(m.harnessCursor, m.harnessOffset, settingsMaxRows, len(m.harnesses))
-				return onboardNone, false, nil
-			case "G":
-				if len(m.harnesses) > 0 {
-					m.harnessCursor = len(m.harnesses) - 1
-					m.harnessOffset = adjustOffset(m.harnessCursor, m.harnessOffset, settingsMaxRows, len(m.harnesses))
-				}
-				return onboardNone, false, nil
-			case "space":
+			case "enter":
 				if m.harnessReg == nil || m.harnessCursor < 0 || m.harnessCursor >= len(m.harnesses) {
 					return onboardNone, false, nil
 				}
@@ -855,7 +742,7 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 				}
 				m.statusMsg = fmt.Sprintf("%s %s (saved)", item.Name, state)
 				return onboardNone, true, nil
-			case "enter", "l", "right", "tab":
+			case "l", "right", "tab":
 				m.step = onboardStepProject
 				m.statusMsg = ""
 				m.errText = ""
@@ -885,85 +772,92 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 }
 
 func (m *onboardingModal) view(st styles, maxWidth int, spinnerFrame string) string {
-	boxWidth := 88
-	if maxWidth > 0 && maxWidth-6 < boxWidth {
-		boxWidth = maxWidth - 6
-	}
-	if boxWidth < 46 {
-		boxWidth = 46
-	}
-	innerWidth := boxWidth - 6
+	boxWidth, innerWidth := resolveOverlayWidths(overlayWidthWide, maxWidth)
 
-	stepLabels := []string{
-		"1/3 Companion Tools",
-		"2/3 Harnesses & Accounts",
-		"3/3 Add Your First Project",
-	}
-	crumbParts := make([]string, 0, len(stepLabels))
-	for i, lbl := range stepLabels {
-		switch {
-		case i < int(m.step):
-			crumbParts = append(crumbParts, st.stepDone.Render("✓ "+lbl))
-		case i == int(m.step):
-			crumbParts = append(crumbParts, st.stepCurrent.Render("▸ "+lbl))
-		default:
-			crumbParts = append(crumbParts, st.stepPending.Render(lbl))
+	stepNames := []string{"tools", "harnesses", "first project"}
+	tabs := make([]tabItem, 0, len(stepNames))
+	for i, name := range stepNames {
+		lbl := fmt.Sprintf("%d %s", i+1, name)
+		if i < int(m.step) {
+			lbl = "✓ " + name
 		}
+		tabs = append(tabs, tabItem{label: lbl, active: i == int(m.step)})
 	}
 
-	lines := []string{
-		st.modalTitle.Render("Welcome to Dispatch - Setup Wizard"),
-		strings.Join(crumbParts, st.rowMuted.Render(" → ")),
-		st.rowMuted.Render(strings.Repeat("─", innerWidth)),
-	}
-
+	var body []string
 	var hint string
+	var primary string
+	cancel := " esc finish "
+
 	switch m.step {
 	case onboardStepTools:
-		lines = append(lines, st.modalSubtitle.Render("Verify companion tools on PATH (install or update inline):"), "")
+		body = append(body,
+			st.overlaySection.Render(" companion tools"),
+			st.overlaySubtitle.Render(truncateText(" verify companion cli tools on PATH (install or update inline)", innerWidth)),
+			"",
+		)
 		if len(m.tools) == 0 {
-			lines = append(lines, st.rowMuted.Render("No companion tools configured."))
+			body = append(body, st.overlayMuted.Render("   no companion tools configured"))
 		} else {
 			for i, t := range m.tools {
-				lines = append(lines, renderToolStatusRow(st, t, innerWidth, i == m.toolCursor))
+				body = append(body, renderToolCheckRow(st, t, innerWidth, i == m.toolCursor))
 			}
 		}
-		hint = "j/k move · i install · u update · I install missing · U update all · Enter/l/Tab next · Esc finish"
+		hint = "↑↓ move  i install  u update  I/U all  tab/enter next"
+		primary = " ↵ next "
 
 	case onboardStepHarnesses:
-		lines = append(lines, st.modalSubtitle.Render("Toggle detected harnesses & $HOME account profiles (saved to ~/.dispatch/config.yaml):"), "")
+		body = append(body,
+			st.overlaySection.Render(" harnesses & accounts"),
+			st.overlaySubtitle.Render(truncateText(" toggle detected harnesses and profiles (saved to ~/.dispatch/config.yaml)", innerWidth)),
+			"",
+		)
 		if len(m.harnesses) == 0 {
-			lines = append(lines, st.rowMuted.Render("No harnesses detected."))
+			body = append(body, st.overlayMuted.Render("   no harnesses detected"))
 		} else {
 			end := minInt(len(m.harnesses), m.harnessOffset+settingsMaxRows)
 			for i := m.harnessOffset; i < end; i++ {
-				lines = append(lines, renderHarnessRow(st, m.harnesses[i], innerWidth, i == m.harnessCursor))
+				body = append(body, renderHarnessCheckRow(st, m.harnesses[i], innerWidth, i == m.harnessCursor))
 			}
 		}
-		hint = "Space toggle · j/k move · Enter/Tab next · Backspace back · Esc finish"
+		hint = "↑↓ move  enter toggle  tab/→ next  shift+tab/← back"
+		primary = " ↵ toggle "
 
 	case onboardStepProject:
-		lines = append(lines,
-			st.modalSubtitle.Render("Add a local Git repository to start browsing issues and dispatching agents:"),
+		body = append(body,
+			st.overlaySection.Render(" add your first project"),
+			st.overlaySubtitle.Render(truncateText(" add a local git repository to browse issues and dispatch agents", innerWidth)),
 			"",
-			st.rowAddSelected.Width(innerWidth).Render("▸ [Enter] Add Your First Project - open Directory Explorer"),
-			st.rowMuted.Render("  [s / Esc] Skip for now - go straight to the Dispatch dashboard"),
+			renderOverlayChoiceRow(st, innerWidth, "open directory explorer to add a project", true),
+			overlayPadLine(st, st.overlayMuted.Render("   press s or esc to skip and go straight to the dashboard"), innerWidth),
 		)
-		hint = "Enter open Directory Explorer · s/Esc finish · Backspace back"
+		hint = "enter open explorer  shift+tab/← back  s skip"
+		primary = " ↵ add project "
+		cancel = " esc skip "
 	}
 
+	var statusLines []string
 	if m.busy && m.busyText != "" {
-		busyLine := renderStatusIcon(model.RunWorking, spinnerFrame) + " " + st.modalSubtitle.Render(truncateText(m.busyText, innerWidth-2))
-		lines = append(lines, "", busyLine)
+		statusLines = append(statusLines, st.overlayLine.Render(" ")+renderStatusIconWith(st, model.RunWorking, spinnerFrame)+st.overlayLine.Render(" ")+st.overlaySubtitle.Render(truncateText(m.busyText, maxInt(10, innerWidth-4))))
 	}
 	if m.statusMsg != "" {
-		lines = append(lines, "", st.stepDone.Render(truncateText(m.statusMsg, innerWidth)))
+		statusLines = append(statusLines, st.overlayDone.Render(" "+truncateText(m.statusMsg, maxInt(10, innerWidth-2))))
 	}
 	if m.errText != "" {
-		lines = append(lines, "", st.modalErr.Render(truncateText(m.errText, innerWidth)))
+		statusLines = append(statusLines, st.overlayErr.Render(" "+truncateText(m.errText, maxInt(10, innerWidth-2))))
 	}
-	lines = append(lines, "", st.modalHint.Render(hint))
-	return st.modalBox.Width(boxWidth).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
+
+	return renderOverlayFrame(st, overlaySpec{
+		title:        "dispatch setup",
+		tabs:         tabs,
+		body:         body,
+		statusLines:  statusLines,
+		hint:         hint,
+		primaryLabel: primary,
+		cancelLabel:  cancel,
+		minBodyLines: settingsMinBodyLines,
+		boxWidth:     boxWidth,
+	})
 }
 
 type harnessSettingsModal struct {
@@ -987,15 +881,8 @@ type harnessSettingsModal struct {
 }
 
 func newHarnessSettingsModal(reg *harness.Registry, toolMgr *tools.Manager) *harnessSettingsModal {
-	nameIn := textinput.New()
-	nameIn.Placeholder = "e.g. claude-work"
-	nameIn.CharLimit = 64
-	nameIn.SetWidth(48)
-
-	envIn := textinput.New()
-	envIn.Placeholder = "e.g. CLAUDE_CONFIG_DIR=~/.claude-work"
-	envIn.CharLimit = 256
-	envIn.SetWidth(48)
+	nameIn := newFormInput("e.g. claude-work", 64, 48)
+	envIn := newFormInput("e.g. CLAUDE_CONFIG_DIR=~/.claude-work", 256, 48)
 
 	m := &harnessSettingsModal{
 		reg:       reg,
@@ -1026,7 +913,7 @@ func (m *harnessSettingsModal) reload(focusName string) {
 	if m.cursor >= len(m.items) {
 		m.cursor = maxInt(0, len(m.items)-1)
 	}
-	m.offset = adjustOffset(m.cursor, m.offset, settingsMaxRows, len(m.items))
+	m.offset = clampScrollWindow(m.cursor, m.offset, len(m.items), settingsMaxRows)
 }
 
 func (m *harnessSettingsModal) reloadTools() {
@@ -1132,7 +1019,7 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 			case "left", "h":
 				m.adapterIdx = (m.adapterIdx + len(baseAdapterChoices) - 1) % len(baseAdapterChoices)
 				return false, false, false, nil
-			case "right", "l", " ":
+			case "right", "l":
 				m.adapterIdx = (m.adapterIdx + 1) % len(baseAdapterChoices)
 				return false, false, false, nil
 			case "1", "2", "3", "4", "5":
@@ -1174,23 +1061,10 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 	}
 
 	if m.tab == settingsTabTools {
+		if handleListNavKey(keyMsg.String(), &m.toolCursor, len(m.tools)+1) {
+			return false, false, false, nil
+		}
 		switch keyMsg.String() {
-		case "j", "down":
-			if m.toolCursor < len(m.tools) {
-				m.toolCursor++
-			}
-			return false, false, false, nil
-		case "k", "up":
-			if m.toolCursor > 0 {
-				m.toolCursor--
-			}
-			return false, false, false, nil
-		case "g":
-			m.toolCursor = 0
-			return false, false, false, nil
-		case "G":
-			m.toolCursor = len(m.tools)
-			return false, false, false, nil
 		case "enter":
 			if m.toolCursor == 0 {
 				m.busy = true
@@ -1266,30 +1140,12 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 		return false, false, false, nil
 	}
 
+	if handleListNavKey(keyMsg.String(), &m.cursor, len(m.items)) {
+		m.offset = clampScrollWindow(m.cursor, m.offset, len(m.items), settingsMaxRows)
+		return false, false, false, nil
+	}
 	switch keyMsg.String() {
-	case "j", "down":
-		if m.cursor < len(m.items)-1 {
-			m.cursor++
-			m.offset = adjustOffset(m.cursor, m.offset, settingsMaxRows, len(m.items))
-		}
-		return false, false, false, nil
-	case "k", "up":
-		if m.cursor > 0 {
-			m.cursor--
-			m.offset = adjustOffset(m.cursor, m.offset, settingsMaxRows, len(m.items))
-		}
-		return false, false, false, nil
-	case "g":
-		m.cursor = 0
-		m.offset = adjustOffset(m.cursor, m.offset, settingsMaxRows, len(m.items))
-		return false, false, false, nil
-	case "G":
-		if len(m.items) > 0 {
-			m.cursor = len(m.items) - 1
-			m.offset = adjustOffset(m.cursor, m.offset, settingsMaxRows, len(m.items))
-		}
-		return false, false, false, nil
-	case "space", "enter":
+	case "enter":
 		if m.reg == nil || m.cursor < 0 || m.cursor >= len(m.items) {
 			return false, false, false, nil
 		}
@@ -1383,20 +1239,9 @@ type registerHostModal struct {
 }
 
 func newRegisterHostModal(mgr *hosts.Manager) *registerHostModal {
-	aliasIn := textinput.New()
-	aliasIn.Placeholder = "e.g. mac-studio"
-	aliasIn.CharLimit = 64
-	aliasIn.SetWidth(54)
-
-	endpointIn := textinput.New()
-	endpointIn.Placeholder = "e.g. ssh://user@host or https://host-rex.ts.net"
-	endpointIn.CharLimit = 160
-	endpointIn.SetWidth(54)
-
-	rootIn := textinput.New()
-	rootIn.Placeholder = "Optional projects root (e.g. ~/projects) - Enter to skip"
-	rootIn.CharLimit = 256
-	rootIn.SetWidth(54)
+	aliasIn := newFormInput("e.g. mac-studio", 64, 54)
+	endpointIn := newFormInput("e.g. ssh://user@host or https://host-rex.ts.net", 160, 54)
+	rootIn := newFormInput("optional projects root (e.g. ~/projects) - enter to skip", 256, 54)
 
 	return &registerHostModal{
 		mgr:           mgr,
@@ -1444,13 +1289,12 @@ func (m *registerHostModal) pickRows() int {
 }
 
 func (m *registerHostModal) updatePick(msg tea.KeyMsg) (closed bool, cmd tea.Cmd) {
+	if handleListNavKey(msg.String(), &m.pickCursor, m.pickRows()) {
+		return false, nil
+	}
 	switch msg.String() {
 	case "esc":
 		return true, nil
-	case "j", "down":
-		m.pickCursor = minInt(m.pickCursor+1, m.pickRows()-1)
-	case "k", "up":
-		m.pickCursor = maxInt(m.pickCursor-1, 0)
 	case "enter":
 		if m.pickCursor < len(m.candidates) {
 			c := m.candidates[m.pickCursor]
@@ -1564,130 +1408,149 @@ func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.Regi
 }
 
 func (m *registerHostModal) viewPick(st styles, innerWidth int, spinnerFrame string) ([]string, string) {
-	body := []string{st.modalSubtitle.Render("Choose a machine, or enter its address yourself:"), ""}
+	body := []string{
+		st.overlaySection.Render(" discovered machines"),
+		st.overlaySubtitle.Render(truncateText(" choose a machine, or enter its address manually", innerWidth)),
+		"",
+	}
 	for i, c := range m.candidates {
-		name := fmt.Sprintf("%-14s", truncateText(c.Alias, 14))
-		meta := c.Source + " · " + c.Detail + " · " + c.Endpoint
-		line := name + " " + truncateText(meta, maxInt(8, innerWidth-19))
-		if i == m.pickCursor {
-			body = append(body, st.rowSelected.Width(innerWidth).Render("▸ "+line))
-		} else {
-			body = append(body, "  "+st.rowNormal.Render(name)+" "+st.rowMuted.Render(truncateText(meta, maxInt(8, innerWidth-19))))
-		}
+		meta := truncateText(c.Source+" · "+c.Detail+" · "+c.Endpoint, maxInt(8, innerWidth-24))
+		body = append(body, renderOverlayCheckRow(
+			st,
+			innerWidth,
+			checkNone,
+			truncateText(c.Alias, 14),
+			14,
+			meta,
+			st.overlayMuted.Render(meta),
+			i == m.pickCursor,
+		))
 	}
 	if m.discovering {
-		body = append(body, "  "+st.rowMuted.Render(spinnerFrame+" Looking for machines on Rex and Tailscale..."))
+		body = append(body, st.overlayLine.Render("   ")+renderStatusIconWith(st, model.RunWorking, spinnerFrame)+st.overlayLine.Render(" ")+st.overlayMuted.Render("looking for machines on rex and tailscale..."))
 	} else if len(m.candidates) == 0 {
-		body = append(body, "  "+st.rowMuted.Render("No new machines found on Rex or Tailscale."))
+		body = append(body, st.overlayMuted.Render("   no new machines found on rex or tailscale"))
 	}
-	manual := "Enter an address manually"
-	if m.pickCursor == len(m.candidates) {
-		body = append(body, st.rowAddSelected.Width(innerWidth).Render("▸ "+manual))
-	} else {
-		body = append(body, "  "+st.rowAdd.Render(manual))
-	}
-	return body, "Enter choose · j/k move · Esc cancel"
+	body = append(body, renderOverlayChoiceRow(st, innerWidth, "+ enter an address manually", m.pickCursor == len(m.candidates)))
+	return body, "↑↓ move  enter choose"
 }
 
 func (m *registerHostModal) view(st styles, maxWidth int, spinnerFrame string) string {
-	boxWidth := 72
-	if maxWidth > 0 && maxWidth-6 < boxWidth {
-		boxWidth = maxWidth - 6
-	}
-	if boxWidth < 40 {
-		boxWidth = 40
-	}
-	innerWidth := boxWidth - 6
-	m.aliasInput.SetWidth(innerWidth - 4)
-	m.endpointInput.SetWidth(innerWidth - 4)
-	m.rootInput.SetWidth(innerWidth - 4)
+	boxWidth, innerWidth := resolveOverlayWidths(overlayWidthStandard, maxWidth)
 
-	titles := map[hostModalStep]string{
-		hostStepPick:         "Add Host",
-		hostStepAlias:        "Add Host - Name",
-		hostStepEndpoint:     "Add Host - Address",
-		hostStepProjectsRoot: "Add Host - Confirm",
+	stepNames := []string{"pick", "name", "address", "confirm"}
+	tabs := make([]tabItem, 0, len(stepNames))
+	for i, name := range stepNames {
+		lbl := name
+		if i < int(m.step) {
+			lbl = "✓ " + name
+		}
+		tabs = append(tabs, tabItem{label: lbl, active: i == int(m.step)})
 	}
-	header := st.modalTitle.Render(titles[m.step])
 
 	var body []string
 	var hint string
+	primary := " ↵ continue "
+	cancel := " esc back "
 
 	switch m.step {
 	case hostStepPick:
 		body, hint = m.viewPick(st, innerWidth, spinnerFrame)
+		primary = " ↵ choose "
+		cancel = " esc close "
+
 	case hostStepAlias:
 		body = append(body,
-			st.modalSubtitle.Render("Name for this machine (used everywhere in dispatch and Rex):"),
+			st.overlaySection.Render(" host alias"),
+			st.overlaySubtitle.Render(truncateText(" name for this machine (used everywhere in dispatch and rex)", innerWidth)),
 			"",
-			m.aliasInput.View(),
+			st.overlaySection.Render(" ▸ alias"),
+			renderOverlayFormField(st, &m.aliasInput, innerWidth, true),
 		)
-		hint = "Enter continue · Esc cancel"
+		hint = "type alias  enter continue"
 
 	case hostStepEndpoint:
 		body = append(body,
-			st.stepDone.Render(truncateText("Name: "+strings.TrimSpace(m.aliasInput.Value()), innerWidth)),
-			st.modalSubtitle.Render("Address (ssh://user@host, or a Rex endpoint like https://host-rex.ts.net):"),
+			st.overlayDone.Render(" ✓ "+truncateText(strings.TrimSpace(m.aliasInput.Value()), innerWidth-4)),
+			st.overlaySubtitle.Render(truncateText(" address (ssh://user@host or https://host-rex.ts.net)", innerWidth)),
 			"",
-			m.endpointInput.View(),
+			st.overlaySection.Render(" ▸ address"),
+			renderOverlayFormField(st, &m.endpointInput, innerWidth, true),
 		)
-		hint = "Enter continue · Esc back"
+		hint = "paste or type address  enter continue"
 
 	case hostStepProjectsRoot:
-		setupBadge := st.checkDisabled.Render("○") + " Run rex server install (Tab to toggle)"
+		toggleState := checkDisabledState
 		if m.setupRex {
-			setupBadge = st.checkEnabled.Render("✓") + " Run rex server install (Tab to toggle)"
+			toggleState = checkEnabledState
 		}
 		body = append(body,
-			st.stepDone.Render(truncateText(fmt.Sprintf("Name: %s · Address: %s",
+			st.overlayDone.Render(" ✓ "+truncateText(fmt.Sprintf("%s · %s",
 				strings.TrimSpace(m.aliasInput.Value()),
 				strings.TrimSpace(m.endpointInput.Value()),
-			), innerWidth)),
-			st.modalSubtitle.Render("Optional projects root on remote host (Enter to skip & register):"),
+			), innerWidth-4)),
+			st.overlaySubtitle.Render(truncateText(" optional projects root on remote host (enter to skip & register)", innerWidth)),
 			"",
-			m.rootInput.View(),
+			st.overlaySection.Render(" ▸ projects root (optional)"),
+			renderOverlayFormField(st, &m.rootInput, innerWidth, true),
 			"",
-			setupBadge,
+			renderOverlayCheckRow(st, innerWidth, toggleState, "run rex server install", 0, "(tab to toggle)", st.overlayMuted.Render("(tab to toggle)"), false),
 		)
-		if m.busy {
-			body = append(body, "", st.modalSubtitle.Render(spinnerFrame+" Adding host..."))
-		}
-		hint = "Enter add host · Tab toggle Rex install · Esc back"
+		hint = "tab toggle rex install  enter add host"
+		primary = " ↵ add host "
 	}
 
+	var statusLines []string
+	if m.busy {
+		statusLines = append(statusLines, st.overlayLine.Render(" ")+renderStatusIconWith(st, model.RunWorking, spinnerFrame)+st.overlayLine.Render(" ")+st.overlaySubtitle.Render("adding host..."))
+	}
 	if m.errText != "" {
-		body = append(body, "", st.modalErr.Render(truncateText(m.errText, innerWidth)))
+		statusLines = append(statusLines, st.overlayErr.Render(" "+truncateText(m.errText, maxInt(10, innerWidth-2))))
 	}
 
-	sections := []string{header, "", strings.Join(body, "\n"), "", st.modalHint.Render(hint)}
-	return st.modalBox.Width(boxWidth).Render(lipgloss.JoinVertical(lipgloss.Left, sections...))
+	return renderOverlayFrame(st, overlaySpec{
+		title:        "add host",
+		tabs:         tabs,
+		body:         body,
+		statusLines:  statusLines,
+		hint:         hint,
+		primaryLabel: primary,
+		cancelLabel:  cancel,
+		minBodyLines: 10,
+		boxWidth:     boxWidth,
+	})
+}
+
+func appendDetailField(body *[]string, st styles, width int, label string, val string, showEmpty bool) {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		if !showEmpty {
+			return
+		}
+		val = "(none)"
+	}
+	prefix := fmt.Sprintf("%-*s", detailLabelWidth, label)
+	valBudget := maxInt(10, width-detailLabelWidth-1)
+	wrapped := wrapText(val, valBudget)
+	for i, line := range wrapped {
+		if i == 0 {
+			*body = append(*body, st.detailLabel.Render(prefix)+" "+st.detailValue.Render(line))
+		} else {
+			*body = append(*body, strings.Repeat(" ", detailLabelWidth+1)+st.detailValue.Render(line))
+		}
+	}
 }
 
 type runDetailView struct {
-	hosts      []model.HostMetrics
-	run        model.Run
-	events     []model.RunEvent
-	extraErr   string
-	scroll     int
-	showEvents bool
+	hosts    []model.HostMetrics
+	run      model.Run
+	extraErr string
+	scroll   int
 }
 
-func newRunDetailView(run model.Run, st *store.Store, extraErr string) *runDetailView {
-	var events []model.RunEvent
-	if strings.TrimSpace(run.RunDir) != "" {
-		if st != nil {
-			if evs, err := st.ReadEvents(run.RunDir); err == nil {
-				events = evs
-			}
-		} else {
-			if evs, err := (&store.Store{}).ReadEvents(run.RunDir); err == nil {
-				events = evs
-			}
-		}
-	}
+func newRunDetailView(run model.Run, _ *store.Store, extraErr string) *runDetailView {
 	return &runDetailView{
 		run:      run,
-		events:   events,
 		extraErr: strings.TrimSpace(extraErr),
 	}
 }
@@ -1700,40 +1563,22 @@ func (m *runDetailView) canFocus() bool {
 	return strings.TrimSpace(m.run.RexSessionID) != "" && m.run.Status.IsActive()
 }
 
-func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int, spinnerFrame string) []string {
-
+func (m *runDetailView) render(st styles, _ keyMap, innerWidth int, height int, spinnerFrame string) []string {
 	titleText := formatIssueBadge(m.run.Source, m.run.IssueID)
 	if m.run.Project != "" {
 		titleText += " · " + m.run.Project
 	}
-	statusBadge := renderStatusIcon(m.run.Status, spinnerFrame) + " " + statusStyle(m.run.Status).Bold(true).Render(string(m.run.Status))
-	headerLine := st.modalTitle.Render(truncateText(titleText, maxInt(16, innerWidth-16))) + "   " + statusBadge
+	statusBadge := renderStatusIconWith(st, m.run.Status, spinnerFrame) + " " + st.statusStyle(m.run.Status).Bold(true).Render(string(m.run.Status))
+	headerLine := st.paneTitleAct.Render(truncateText(titleText, maxInt(16, innerWidth-16))) + "   " + statusBadge
 
 	headerLines := []string{headerLine}
 	if strings.TrimSpace(m.run.IssueTitle) != "" {
-		headerLines = append(headerLines, st.modalSubtitle.Render(truncateText(m.run.IssueTitle, innerWidth)))
+		headerLines = append(headerLines, st.previewMeta.Render(truncateText(m.run.IssueTitle, innerWidth)))
 	}
 	headerLines = append(headerLines, st.dividerMuted.Render(strings.Repeat("─", innerWidth)))
 
-	body := make([]string, 0, 32)
-	addField := func(label string, val string) {
-		val = strings.TrimSpace(val)
-		if val == "" {
-			return
-		}
-		prefix := fmt.Sprintf("%-11s", label+":")
-		valBudget := maxInt(10, innerWidth-len(prefix)-1)
-		wrapped := wrapText(val, valBudget)
-		for i, line := range wrapped {
-			if i == 0 {
-				body = append(body, st.detailLabel.Render(prefix)+" "+st.detailValue.Render(line))
-			} else {
-				body = append(body, strings.Repeat(" ", len(prefix)+1)+st.detailValue.Render(line))
-			}
-		}
-	}
-
-	addField("Run ID", m.run.ID)
+	body := make([]string, 0, 24)
+	appendDetailField(&body, st, innerWidth, "Run ID", m.run.ID, false)
 
 	taskStr := string(m.run.Task)
 	if m.run.DesignHook != "" {
@@ -1742,7 +1587,7 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 	if m.run.DeliveryMethod != "" {
 		taskStr += " · delivery:" + m.run.DeliveryMethod
 	}
-	addField("Task", taskStr)
+	appendDetailField(&body, st, innerWidth, "Task", taskStr, false)
 
 	modelName := strings.TrimSpace(m.run.Model)
 	if modelName == "" {
@@ -1752,7 +1597,7 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 	if m.run.Effort != "" {
 		harnessParts = append(harnessParts, "effort:"+m.run.Effort)
 	}
-	addField("Harness", strings.Join(harnessParts, " / "))
+	appendDetailField(&body, st, innerWidth, "Harness", strings.Join(harnessParts, " / "), false)
 
 	hostParts := make([]string, 0, 2)
 	if m.run.RequestedHost != "" {
@@ -1762,18 +1607,16 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 		hostParts = append(hostParts, "assigned:"+model.HostDisplayName(m.run.AssignedHost, m.hosts))
 	}
 	if len(hostParts) > 0 {
-		addField("Host", strings.Join(hostParts, " · "))
+		appendDetailField(&body, st, innerWidth, "Host", strings.Join(hostParts, " · "), false)
 	}
 
-	if m.run.Branch != "" {
-		addField("Branch", m.run.Branch)
-	}
-	addField("PR", prSummary(m.run))
+	appendDetailField(&body, st, innerWidth, "Branch", m.run.Branch, false)
+	appendDetailField(&body, st, innerWidth, "PR", prSummary(m.run), false)
 	if m.run.WorktreePath != "" {
-		addField("Worktree", shortenHome(m.run.WorktreePath))
+		appendDetailField(&body, st, innerWidth, "Worktree", shortenHome(m.run.WorktreePath), false)
 	}
 	if strings.TrimSpace(m.run.RunDir) != "" {
-		addField("Debug Log", shortenHome(debuglog.RunLogPath(m.run.RunDir)))
+		appendDetailField(&body, st, innerWidth, "Debug Log", shortenHome(debuglog.RunLogPath(m.run.RunDir)), false)
 	}
 
 	rexParts := make([]string, 0, 3)
@@ -1787,14 +1630,14 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 		rexParts = append(rexParts, "host:"+m.run.RexHost)
 	}
 	if len(rexParts) > 0 {
-		addField("Rex", strings.Join(rexParts, " · "))
+		appendDetailField(&body, st, innerWidth, "Rex", strings.Join(rexParts, " · "), false)
 	} else {
-		addField("Rex", "(no active Rex session)")
+		appendDetailField(&body, st, innerWidth, "Rex", "(no active Rex session)", false)
 	}
 
 	hasErrSection := m.extraErr != "" || strings.TrimSpace(m.run.ErrorMsg) != "" || ((m.run.Status == model.RunFailed || m.run.Status == model.RunCancelled) && strings.TrimSpace(m.run.StatusMsg) != "")
 	if hasErrSection {
-		body = append(body, "", st.modalErr.Render("ERROR"))
+		body = append(body, "", st.errorLine.Bold(true).Render("ERROR"))
 		if m.extraErr != "" {
 			for _, line := range wrapText("Focus failed: "+m.extraErr, innerWidth) {
 				body = append(body, st.errorLine.Render(line))
@@ -1811,74 +1654,10 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 			}
 		}
 	} else if statusMsg := strings.TrimSpace(m.run.StatusMsg); statusMsg != "" {
-		addField("Status", statusMsg)
+		appendDetailField(&body, st, innerWidth, "Status", statusMsg, false)
 	}
 
-	if m.showEvents {
-		body = append(body, m.renderEvents(st, innerWidth)...)
-	}
-
-	hints := make([]string, 0, 3)
-	if m.canFocus() {
-		hints = append(hints, km.hint(ctxDetail, actJumpToBlock, "jump to block"))
-	}
-	if m.canResume() {
-		hints = append(hints, km.hint(ctxDetail, actResume, "resume"))
-	}
-	hints = append(hints, cancelOrCleanupHint(km, m.run))
-	return layoutDetailPane(st, km, innerWidth, height, headerLines, body, &m.scroll, hints)
-}
-
-func (m *runDetailView) renderEvents(st styles, innerWidth int) []string {
-	body := []string{"", st.dividerMuted.Render(strings.Repeat("─", innerWidth)), st.sectionLabel.Render("EVENTS (events.jsonl)")}
-	if len(m.events) == 0 {
-		body = append(body, st.rowMuted.Render("No events recorded."))
-	} else {
-		startIdx := 0
-		if len(m.events) > 50 {
-			startIdx = len(m.events) - 50
-		}
-		for _, ev := range m.events[startIdx:] {
-			ts := "--:--:--"
-			if !ev.Timestamp.IsZero() {
-				ts = ev.Timestamp.Local().Format("15:04:05")
-			}
-			prefixParts := []string{ts}
-			styledPrefix := st.rowMuted.Render(ts)
-			if ev.Type != "" {
-				prefixParts = append(prefixParts, ev.Type)
-				styledPrefix += "  " + st.badgeAuto.Render(ev.Type)
-			}
-			if ev.Status != "" {
-				prefixParts = append(prefixParts, string(ev.Status))
-				styledPrefix += "  " + statusStyle(ev.Status).Render(string(ev.Status))
-			}
-			prefixLen := len([]rune(strings.Join(prefixParts, "  ")))
-			msgText := strings.TrimSpace(ev.Message)
-			if msgText == "" {
-				body = append(body, styledPrefix)
-				continue
-			}
-			msgBudget := innerWidth - prefixLen - 2
-			if msgBudget < 16 {
-				body = append(body, styledPrefix)
-				for _, line := range wrapText(msgText, maxInt(10, innerWidth-4)) {
-					body = append(body, "    "+st.detailValue.Render(line))
-				}
-				continue
-			}
-			wrapped := wrapText(msgText, msgBudget)
-			for i, line := range wrapped {
-				if i == 0 {
-					body = append(body, styledPrefix+"  "+st.detailValue.Render(line))
-				} else {
-					body = append(body, strings.Repeat(" ", prefixLen+2)+st.detailValue.Render(line))
-				}
-			}
-		}
-	}
-
-	return body
+	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
 }
 
 type issueDetailView struct {
@@ -1902,8 +1681,14 @@ func newIssueDetailView(project, source, sourceName, cacheKey string, issue mode
 	}
 }
 
-func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height int, spinnerFrame string) []string {
+func (m *issueDetailView) resolvedURL() string {
+	if m.detail != nil && strings.TrimSpace(m.detail.URL) != "" {
+		return strings.TrimSpace(m.detail.URL)
+	}
+	return strings.TrimSpace(m.issue.URL)
+}
 
+func (m *issueDetailView) render(st styles, _ keyMap, innerWidth int, height int, spinnerFrame string) []string {
 	issue := m.issue
 	title := issue.Title
 	state := issue.State
@@ -1938,7 +1723,7 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 	if m.project != "" {
 		headerTitle += " · " + m.project
 	}
-	headerLine := st.modalTitle.Render(truncateText(headerTitle, maxInt(16, innerWidth-14)))
+	headerLine := st.paneTitleAct.Render(truncateText(headerTitle, maxInt(16, innerWidth-14)))
 	if state != "" {
 		stateStyle := st.badgeAuto
 		if strings.EqualFold(state, "open") {
@@ -1953,45 +1738,36 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 	for _, tl := range wrapText(title, innerWidth) {
 		headerLines = append(headerLines, st.previewTitle.Render(tl))
 	}
+	if strings.TrimSpace(url) != "" {
+		linkLabel := "↗ " + truncateText(shortDisplayURL(url), maxInt(12, innerWidth-2))
+		headerLines = append(headerLines, renderHyperlink(st, url, linkLabel))
+	}
 	headerLines = append(headerLines, st.dividerMuted.Render(strings.Repeat("─", innerWidth)))
 
 	body := make([]string, 0, 40)
-	addField := func(label string, val string) {
-		val = strings.TrimSpace(val)
-		if val == "" {
-			return
-		}
-		prefix := fmt.Sprintf("%-10s", label+":")
-		valBudget := maxInt(10, innerWidth-len(prefix)-1)
-		wrapped := wrapText(val, valBudget)
-		for i, line := range wrapped {
-			if i == 0 {
-				body = append(body, st.detailLabel.Render(prefix)+" "+st.detailValue.Render(line))
-			} else {
-				body = append(body, strings.Repeat(" ", len(prefix)+1)+st.detailValue.Render(line))
-			}
-		}
-	}
-
 	if author != "" {
-		addField("Author", "@"+strings.TrimPrefix(author, "@"))
+		appendDetailField(&body, st, innerWidth, "Author", "@"+strings.TrimPrefix(author, "@"), false)
 	}
-	addField("Created", created)
+	appendDetailField(&body, st, innerWidth, "Created", created, false)
 	if len(labels) > 0 {
-		addField("Labels", strings.Join(labels, ", "))
+		appendDetailField(&body, st, innerWidth, "Labels", strings.Join(labels, ", "), false)
 	}
-	addField("URL", url)
+	if strings.TrimSpace(url) != "" {
+		prefix := st.detailLabel.Render(fmt.Sprintf("%-*s", detailLabelWidth, "Link"))
+		valBudget := maxInt(10, innerWidth-detailLabelWidth-1)
+		body = append(body, prefix+" "+renderHyperlink(st, url, truncateText(url, valBudget)))
+	}
 
 	if m.errText != "" {
-		body = append(body, "", st.modalErr.Render(truncateText("Detail fetch failed: "+m.errText, innerWidth)))
+		body = append(body, "", st.errorLine.Render(truncateText("Detail fetch failed: "+m.errText, innerWidth)))
 	}
 
-	body = append(body, "", st.dividerMuted.Render(strings.Repeat("─", innerWidth)), st.sectionLabel.Render("DESCRIPTION"))
+	body = append(body, "", st.dividerMuted.Render(strings.Repeat("─", innerWidth)), st.sectionLabel.Render("description"))
 	switch {
 	case m.detail == nil && m.loading:
-		body = append(body, renderStatusIcon(model.RunWorking, spinnerFrame)+" "+st.rowMuted.Render("Loading full issue details..."))
+		body = append(body, renderStatusIconWith(st, model.RunWorking, spinnerFrame)+" "+st.rowMuted.Render("Loading full issue details..."))
 	case m.detail != nil && strings.TrimSpace(m.detail.Body) != "":
-		body = append(body, renderMarkdown(m.detail.Body, innerWidth)...)
+		body = append(body, renderMarkdownWith(st, m.detail.Body, innerWidth)...)
 	case m.detail != nil:
 		body = append(body, st.rowMuted.Render("(No description)"))
 	default:
@@ -1999,7 +1775,7 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 	}
 
 	if m.detail != nil {
-		body = append(body, "", st.dividerMuted.Render(strings.Repeat("─", innerWidth)), st.sectionLabel.Render(fmt.Sprintf("COMMENTS (%d)", len(m.detail.Comments))))
+		body = append(body, "", st.dividerMuted.Render(strings.Repeat("─", innerWidth)), st.sectionLabel.Render(fmt.Sprintf("comments (%d)", len(m.detail.Comments))))
 		if len(m.detail.Comments) == 0 {
 			body = append(body, st.rowMuted.Render("No comments."))
 		} else {
@@ -2022,7 +1798,7 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 				if cBody == "" {
 					body = append(body, "  "+st.rowMuted.Render("(empty comment)"))
 				} else {
-					for _, line := range renderMarkdown(cBody, maxInt(10, innerWidth-2)) {
+					for _, line := range renderMarkdownWith(st, cBody, maxInt(10, innerWidth-2)) {
 						body = append(body, "  "+line)
 					}
 				}
@@ -2030,7 +1806,7 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 		}
 	}
 
-	return layoutDetailPane(st, km, innerWidth, height, headerLines, body, &m.scroll, []string{km.hint(ctxDetail, actDispatch, "dispatch")})
+	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
 }
 
 type projectInfoView struct {
@@ -2064,42 +1840,24 @@ func newProjectInfoView(proj model.Project, runs []model.Run) *projectInfoView {
 	}
 }
 
-func (m *projectInfoView) render(st styles, km keyMap, innerWidth int, height int) []string {
-
+func (m *projectInfoView) render(st styles, _ keyMap, innerWidth int, height int) []string {
 	headerLines := []string{
-		st.modalTitle.Render(truncateText("Project Info · "+m.project.Name, innerWidth)),
+		st.paneTitleAct.Render(truncateText("project · "+m.project.Name, innerWidth)),
 		st.dividerMuted.Render(strings.Repeat("─", innerWidth)),
 	}
 
 	body := make([]string, 0, 20)
-	addField := func(label string, val string) {
-		val = strings.TrimSpace(val)
-		if val == "" {
-			val = "(none)"
-		}
-		prefix := fmt.Sprintf("%-13s", label+":")
-		valBudget := maxInt(10, innerWidth-len(prefix)-1)
-		wrapped := wrapText(val, valBudget)
-		for i, line := range wrapped {
-			if i == 0 {
-				body = append(body, st.detailLabel.Render(prefix)+" "+st.detailValue.Render(line))
-			} else {
-				body = append(body, strings.Repeat(" ", len(prefix)+1)+st.detailValue.Render(line))
-			}
-		}
-	}
-
-	addField("Name", m.project.Name)
-	addField("Local Path", shortenHome(m.project.LocalPath))
-	addField("Repo Slug", m.project.RepoSlug())
-	addField("Git Host", m.project.GitHost)
-	addField("Remote URL", m.project.RemoteURL)
+	appendDetailField(&body, st, innerWidth, "Name", m.project.Name, true)
+	appendDetailField(&body, st, innerWidth, "Local Path", shortenHome(m.project.LocalPath), true)
+	appendDetailField(&body, st, innerWidth, "Repo Slug", m.project.RepoSlug(), true)
+	appendDetailField(&body, st, innerWidth, "Git Host", m.project.GitHost, true)
+	appendDetailField(&body, st, innerWidth, "Remote URL", m.project.RemoteURL, true)
 	if sources := projectSourcesLabel(m.project); sources != "" {
-		addField("Sources", sources)
+		appendDetailField(&body, st, innerWidth, "Sources", sources, false)
 	}
-	addField("Runs", fmt.Sprintf("%d active · %d queued · %d total", m.activeRuns, m.queuedRuns, m.totalRuns))
+	appendDetailField(&body, st, innerWidth, "Runs", fmt.Sprintf("%d active · %d queued · %d total", m.activeRuns, m.queuedRuns, m.totalRuns), true)
 
-	body = append(body, "", st.dividerMuted.Render(strings.Repeat("─", innerWidth)), st.sectionLabel.Render("REMOTE HOST PATHS"))
+	body = append(body, "", st.dividerMuted.Render(strings.Repeat("─", innerWidth)), st.sectionLabel.Render("remote host paths"))
 	if len(m.project.HostPaths) == 0 {
 		body = append(body, st.rowMuted.Render("No remote host paths configured."))
 	} else {
@@ -2109,27 +1867,18 @@ func (m *projectInfoView) render(st styles, km keyMap, innerWidth int, height in
 		}
 		sort.Strings(aliases)
 		for _, alias := range aliases {
-			addField(alias, m.project.HostPaths[alias])
+			appendDetailField(&body, st, innerWidth, alias, m.project.HostPaths[alias], true)
 		}
 	}
 
-	return layoutDetailPane(st, km, innerWidth, height, headerLines, body, &m.scroll, []string{km.hint(ctxDetail, actSettings, "settings")})
+	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
 }
 
-func layoutDetailPane(st styles, km keyMap, width int, height int, header []string, body []string, scroll *int, hints []string) []string {
-	bodyRows := maxInt(1, height-len(header)-2)
+func layoutDetailPane(st styles, width int, height int, header []string, body []string, scroll *int) []string {
+	bodyRows := maxInt(1, height-len(header))
 	maxScroll := maxInt(0, len(body)-bodyRows)
 	*scroll = maxInt(0, minInt(*scroll, maxScroll))
 	end := minInt(len(body), *scroll+bodyRows)
-
-	allHints := append([]string{}, hints...)
-	if maxScroll > 0 {
-		down, up := km.keysFor(ctxDetail, actScrollDown), km.keysFor(ctxDetail, actScrollUp)
-		if len(down) > 0 && len(up) > 0 {
-			allHints = append(allHints, fmt.Sprintf("%s/%s scroll (%d-%d/%d)", down[0], up[0], *scroll+1, end, len(body)))
-		}
-	}
-	allHints = append(allHints, km.hint(ctxDetail, actBack, "back"))
 
 	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
 	lines := make([]string, 0, height)
@@ -2139,17 +1888,19 @@ func layoutDetailPane(st styles, km keyMap, width int, height int, header []stri
 	for _, l := range body[*scroll:end] {
 		lines = append(lines, clamp.Render(l))
 	}
-	for len(lines) < height-1 {
+	for len(lines) < height {
 		lines = append(lines, "")
 	}
-	lines = append(lines[:height-1], clamp.Render(st.modalHint.Render(truncateText(joinHints(allHints...), width))))
-	return lines
+	if maxScroll > 0 && height > len(header) {
+		lines[height-1] = clamp.Render(st.syncTag.Render(fmt.Sprintf("↕ lines %d-%d of %d", *scroll+1, end, len(body))))
+	}
+	return lines[:height]
 }
 
 func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string {
 	keyCol := 18
 	section := func(title string, ctx keyContext, width int) []string {
-		rows := []string{st.sectionLabel.Render(title)}
+		rows := []string{st.overlaySection.Render(" " + title)}
 		for _, doc := range keyBindingDocs[ctx] {
 			keys := km.keysFor(ctx, doc.action)
 			if len(keys) == 0 {
@@ -2160,44 +1911,79 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string
 				shown[i] = displayKey(k)
 			}
 			label := truncateText(strings.Join(shown, " / "), keyCol-1)
-			rows = append(rows, st.badgeAuto.Render(fmt.Sprintf("%-*s", keyCol, label))+st.rowNormal.Render(truncateText(doc.about, maxInt(10, width-keyCol))))
+			rows = append(rows,
+				st.overlayLine.Render(" ")+
+					st.overlayAuto.Render(fmt.Sprintf("%-*s", keyCol, label))+
+					st.overlayLine.Render(truncateText(doc.about, maxInt(10, width-keyCol-2))),
+			)
 		}
 		return rows
 	}
-	notes := []string{
-		"Add projects and hosts from the sidebar.",
-		"Override keys in ~/.dispatch/keys.toml:",
-		"[keys.main] or [keys.detail], key = action;",
-		"\"no_op\" unbinds a key.",
+
+	modalRows := []string{
+		st.overlaySection.Render(" modals & dispatch"),
+		st.overlayLine.Render(" ") + st.overlayAuto.Render(fmt.Sprintf("%-*s", keyCol, "Enter")) + st.overlayLine.Render("Confirm, toggle, or dispatch issue"),
+		st.overlayLine.Render(" ") + st.overlayAuto.Render(fmt.Sprintf("%-*s", keyCol, "Esc")) + st.overlayLine.Render("Step back one level or close overlay"),
+		st.overlayLine.Render(" ") + st.overlayAuto.Render(fmt.Sprintf("%-*s", keyCol, "Tab / Shift+Tab")) + st.overlayLine.Render("Switch section tabs"),
+		st.overlayLine.Render(" ") + st.overlayAuto.Render(fmt.Sprintf("%-*s", keyCol, "J / K (dispatch)")) + st.overlayLine.Render("Scroll issue context pane"),
+		st.overlayLine.Render(" ") + st.overlayAuto.Render(fmt.Sprintf("%-*s", keyCol, "o (issues/dispatch)")) + st.overlayLine.Render("Open original GitHub or Linear URL"),
 	}
 
-	colWidth := 58
-	twoCol := maxWidth >= 2*colWidth+12
-	var body string
-	if twoCol {
-		left := section("Lists", ctxMain, colWidth)
-		right := section("Detail views", ctxDetail, colWidth)
-		right = append(right, "")
-		for _, n := range notes {
-			right = append(right, st.rowMuted.Render(n))
-		}
-		body = lipgloss.JoinHorizontal(lipgloss.Top,
-			lipgloss.NewStyle().Width(colWidth).Render(strings.Join(left, "\n")),
-			"    ",
-			lipgloss.NewStyle().Width(colWidth).Render(strings.Join(right, "\n")),
-		)
-	} else {
-		colWidth = maxInt(30, maxWidth-12)
-		rows := append(section("Lists", ctxMain, colWidth), "")
-		rows = append(rows, section("Detail views", ctxDetail, colWidth)...)
-		rows = append(rows, "", st.rowMuted.Render(strings.Join(notes, " ")))
-		if maxHeight > 8 && len(rows) > maxHeight-8 {
-			rows = append(rows[:maxHeight-9], st.rowMuted.Render("... widen the window to see every binding"))
-		}
-		body = strings.Join(rows, "\n")
+	notes := []string{
+		st.overlayMuted.Render(" override keys in ~/.dispatch/keys.toml ([keys.main] or [keys.detail])"),
+		st.overlayMuted.Render(" set key = \"no_op\" to unbind; space is never used as an action"),
 	}
-	content := lipgloss.JoinVertical(lipgloss.Left, st.modalTitle.Render("Key bindings"), "", body, "", st.modalHint.Render("Esc or Enter to close"))
-	return st.modalBox.Render(content)
+
+	boxWidth := overlayWidthWide
+	if maxWidth >= 120 {
+		boxWidth = 114
+	}
+	boxWidth, innerWidth := resolveOverlayWidths(boxWidth, maxWidth)
+
+	var body []string
+	if innerWidth >= 96 {
+		colWidth := (innerWidth - 3) / 2
+		left := section("lists & workspace", ctxMain, colWidth)
+		right := section("detail views", ctxDetail, colWidth)
+		right = append(right, "")
+		right = append(right, modalRows...)
+		right = append(right, "")
+		right = append(right, notes...)
+		rowsCount := maxInt(len(left), len(right))
+		for i := 0; i < rowsCount; i++ {
+			l := ""
+			if i < len(left) {
+				l = left[i]
+			}
+			r := ""
+			if i < len(right) {
+				r = right[i]
+			}
+			body = append(body, overlayPadLine(st, l, colWidth)+st.overlayLine.Render(" │ ")+overlayPadLine(st, r, innerWidth-colWidth-3))
+		}
+	} else {
+		body = append(body, section("lists & workspace", ctxMain, innerWidth)...)
+		body = append(body, "")
+		body = append(body, section("detail views", ctxDetail, innerWidth)...)
+		body = append(body, "")
+		body = append(body, modalRows...)
+		body = append(body, "")
+		body = append(body, notes...)
+	}
+
+	maxBody := maxHeight - 8
+	if maxBody > 6 && len(body) > maxBody {
+		body = append(body[:maxBody-1], st.overlayMuted.Render(" ... widen or heighten terminal to see all bindings"))
+	}
+
+	return renderOverlayFrame(st, overlaySpec{
+		title:        "key bindings",
+		body:         body,
+		hint:         "esc or ? to close",
+		cancelLabel:  " esc close ",
+		minBodyLines: 10,
+		boxWidth:     boxWidth,
+	})
 }
 
 func expandTilde(p string) string {
