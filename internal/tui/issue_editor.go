@@ -98,7 +98,7 @@ func (m *Model) openIssueEditor() tea.Cmd {
 
 func (m *Model) creatableIssueSources(proj model.Project) []issues.Provider {
 	out := make([]issues.Provider, 0, len(m.issueProviders))
-	for _, p := range m.issueProviders {
+	for _, p := range issues.InternalLast(m.issueProviders) {
 		if !p.Available() || !p.Enabled(proj) {
 			continue
 		}
@@ -142,6 +142,8 @@ func newIssueEditorModal(proj model.Project, sources []issues.Provider, preferre
 			m.schemas[p.Name()] = issues.DefaultGitHubCreateSchema()
 		case model.SourceLinear:
 			m.schemas[p.Name()] = issues.DefaultLinearCreateSchema()
+		case model.SourceDispatch:
+			m.schemas[p.Name()] = issues.DispatchCreateSchema()
 		}
 	}
 

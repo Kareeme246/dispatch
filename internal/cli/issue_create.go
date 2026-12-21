@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,7 @@ func (a *app) newIssueCreateCmd() *cobra.Command {
 			`dispatch issue create --project app --title "Fix login timeout"`,
 			`dispatch issue create --project app --source linear --title "Add search" --priority high --label feature`,
 			`dispatch issue create --project app --source github --title "Crash on empty input" --body-file issue.md --label bug`,
+			`dispatch issue create --project app --source dispatch --title "Bump lipgloss"`,
 			`dispatch issue create --project app --source linear --schema`,
 		}, "\n"),
 		Args: exactArgs(0, "dispatch issue create accepts no positional arguments",
@@ -92,7 +94,7 @@ func (a *app) newIssueCreateCmd() *cobra.Command {
 				)
 			}
 			if bodyFile != "" {
-				raw, rerr := readBodyFileBounded(bodyFile)
+				raw, rerr := readBodyFile(cmd.InOrStdin(), bodyFile)
 				if rerr != nil {
 					return usageError(rerr.Error(), "Pass a readable UTF-8 file path to --body-file")
 				}
@@ -133,10 +135,10 @@ func (a *app) newIssueCreateCmd() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&projectName, "project", "", "Registered project name (defaults to project matching current directory)")
-	cmd.Flags().StringVar(&sourceName, "source", "", "Issue source such as github, linear, or an external connector")
+	cmd.Flags().StringVar(&sourceName, "source", "", "Issue source such as github, linear, dispatch (kept by dispatch itself), or an external connector")
 	cmd.Flags().StringVar(&title, "title", "", "Issue title (required unless --schema is set)")
 	cmd.Flags().StringVar(&body, "body", "", "Issue description in markdown")
-	cmd.Flags().StringVar(&bodyFile, "body-file", "", "Read issue description from a UTF-8 file")
+	cmd.Flags().StringVar(&bodyFile, "body-file", "", "Read issue description from a UTF-8 file, or - for stdin")
 	cmd.Flags().StringArrayVar(&labels, "label", nil, "Label to attach (repeatable)")
 	cmd.Flags().StringVar(&priority, "priority", "", "Issue priority (e.g. urgent, high, medium, low, none)")
 	cmd.Flags().StringArrayVar(&assignees, "assignee", nil, "Assignee login, name, or email (repeatable)")
@@ -233,7 +235,7 @@ func (a *app) resolveCreateProvider(ctx context.Context, proj model.Project, raw
 		return prov, nil
 	}
 
-	enabled := a.issues.ForProject(proj)
+	enabled := issues.ConfigurableOnly(a.issues.ForProject(proj))
 	creatable := make([]issues.Provider, 0, len(enabled))
 	for _, p := range enabled {
 		if issues.ProviderSupportsCreate(ctx, p) {
@@ -242,12 +244,19 @@ func (a *app) resolveCreateProvider(ctx context.Context, proj model.Project, raw
 	}
 	switch len(creatable) {
 	case 0:
+		dispatchHint := fmt.Sprintf(`Run 'dispatch issue create --project %s --source dispatch --title "<title>"' to keep the issue in dispatch`, proj.Name)
 		if len(enabled) > 0 {
 			return nil, runtimeError(fmt.Errorf("project %q has no issue source that supports creating issues", proj.Name),
 				"Run 'dispatch connector ls' to check connector capabilities",
+				dispatchHint,
 			)
 		}
-		return nil, runtimeError(fmt.Errorf("project %q has no ready issue source", proj.Name), append(a.skippedSources(proj),
+		skipped := a.skippedSources(proj)
+		if internal, ok := a.issues.Get(model.SourceDispatch); ok && len(skipped) == 0 && internal.Available() {
+			return internal, nil
+		}
+		return nil, runtimeError(fmt.Errorf("project %q has no ready issue source", proj.Name), append(skipped,
+			dispatchHint,
 			"Run 'dispatch connector ls' to check issue sources",
 			fmt.Sprintf("Run 'dispatch project set %s --source linear=<TEAM>' to enable Linear", proj.Name),
 		)...)
@@ -282,20 +291,22 @@ func parseCreateFieldFlags(rawFields []string) (map[string]string, error) {
 	return out, nil
 }
 
-func readBodyFileBounded(path string) (string, error) {
-	info, err := os.Stat(path)
+func readBodyFile(stdin io.Reader, path string) (string, error) {
+	src := stdin
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return "", fmt.Errorf("read --body-file %q: %w", path, err)
+		}
+		defer func() { _ = f.Close() }()
+		src = f
+	}
+	data, err := io.ReadAll(io.LimitReader(src, maxCLIBodyFileBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("read --body-file %q: %w", path, err)
 	}
-	if info.IsDir() {
-		return "", fmt.Errorf("--body-file %q is a directory", path)
-	}
-	if info.Size() > maxCLIBodyFileBytes {
+	if len(data) > maxCLIBodyFileBytes {
 		return "", fmt.Errorf("--body-file %q exceeds maximum size of %d bytes", path, maxCLIBodyFileBytes)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("read --body-file %q: %w", path, err)
 	}
 	return string(data), nil
 }

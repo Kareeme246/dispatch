@@ -29,7 +29,7 @@ Dispatch reads and creates issues across GitHub, Linear, and any tracker you con
 ```sh
 export LINEAR_API_KEY=lin_api_...                 # or linear.api_key in ~/.dispatch/config.yaml
 dispatch project set my-repo --source linear=ENG  # use Linear team ENG for this project
-dispatch issue ls --project my-repo               # GitHub and Linear issues together
+dispatch issue ls --project my-repo               # GitHub, Linear and dispatch issues together
 dispatch issue create --project my-repo --source linear --title "Add search" --priority high
 dispatch issue create --project my-repo --source linear --schema
 dispatch run start --project my-repo --issue ENG-42
@@ -39,7 +39,15 @@ dispatch run start --project my-repo --issue linear:ENG-42,github:12
 
 In the TUI, press `Space` on the **Issues** tab to toggle multiple issues into a selection (`Esc` clears the selection), then press `d` or `Enter` to dispatch all selected issues together to a single agent run. Press `Shift+N` on the **Issues** tab to open the internal issue editor with source tabs, markdown description editing, dynamic source-specific fields (GitHub labels/assignees/milestone/type, Linear priority/labels/assignee, or custom connector schema fields), `Ctrl+S` to create, and `Ctrl+D` to create and dispatch immediately.
 
-GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. Dispatch infers the source from the issue ID (`42` or `ENG-42`); pass `--source` to choose. `dispatch connector ls` shows which sources are ready.
+No issue yet? Describe the work and dispatch creates one for you:
+
+```sh
+dispatch run start --project my-repo --title "Bump lipgloss" --body "Fix sidebar widths"
+```
+
+In the TUI, press `c` in a project and the dispatch wizard asks for a title and description first. To file one without starting an agent, pick the **Dispatch** tab in the issue editor (`Shift+N`) or run `dispatch issue create --source dispatch`. These issues belong to dispatch itself: they show as `(dispatch) D-1` alongside GitHub and Linear issues, can be selected together with them (`--issue D-1,github:12`), go through the same run lifecycle, and close when their PR merges (or with `x` on the Issues tab, or `dispatch issue close D-1 --project my-repo`).
+
+GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. Dispatch infers the source from the issue ID (`42`, `ENG-42` or `D-1`); pass `--source` to choose. `dispatch connector ls` shows which sources are ready.
 
 To add another tracker, write a small executable that speaks the [connector protocol](docs/connectors.md) and register it with `dispatch connector add`. Connectors run without a shell, with a minimal environment, a timeout and capped output, and everything they return is validated and stripped of terminal escape sequences. The [security model](docs/connectors.md#security-model) has the details.
 

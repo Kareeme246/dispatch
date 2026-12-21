@@ -89,7 +89,7 @@ func (m *Model) noIssueSourcesNote() string {
 	proj, hasProj := m.selectedProject()
 	notes := make([]string, 0, len(m.issueProviders))
 	configured := false
-	for _, p := range m.issueProviders {
+	for _, p := range issues.ConfigurableOnly(m.issueProviders) {
 		if hasProj && !p.Enabled(proj) {
 			continue
 		}

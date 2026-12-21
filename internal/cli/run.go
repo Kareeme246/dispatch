@@ -35,9 +35,7 @@ func (a *app) newRunCmd() *cobra.Command {
 
 	var (
 		startProject        string
-		startIssues         []string
-		startSource         string
-		startTitle          string
+		startIssue          startIssueFlags
 		startTask           string
 		startDesignHook     string
 		startHarness        string
@@ -56,12 +54,13 @@ func (a *app) newRunCmd() *cobra.Command {
 	)
 	startCmd := &cobra.Command{
 		Use:   "start",
-		Short: "Queue and dispatch a coding agent run for an issue",
+		Short: "Queue and dispatch a coding agent run for an issue, or for a new dispatch issue",
 		Example: strings.Join([]string{
 			"dispatch run start --project app --issue 42 --task design --design-hook native-plan --harness claude",
 			"dispatch run start --project app --issue 42 --task implement --delivery adversarial --subagents 2-5 --harness claude",
 			"dispatch run start --project app --issue OFF-19 --issue OFF-20 --harness claude",
 			"dispatch run start --project app --issue linear:OFF-19,github:42 --harness claude",
+			"dispatch run start --project app --title \"Bump lipgloss\" --body \"Fix sidebar widths\" --harness claude",
 		}, "\n"),
 		Args: exactArgs(0, "dispatch run start accepts flags only, no positional arguments",
 			"Run 'dispatch run start --project <name> --issue <id> --harness claude'",
@@ -82,7 +81,7 @@ func (a *app) newRunCmd() *cobra.Command {
 					"Run 'dispatch run start --project <name> --issue <id> --harness claude'",
 				)
 			}
-			source, issueID, resolvedIssues, err := a.prepareStartIssues(projectName, startIssues, startSource, startTitle)
+			target, err := a.prepareStartTarget(cmd, projectName, startIssue)
 			if err != nil {
 				return err
 			}
@@ -94,8 +93,8 @@ func (a *app) newRunCmd() *cobra.Command {
 			if !model.ValidTaskType(task) {
 				return usageError(
 					fmt.Sprintf("invalid --task %q (valid: design, implement, design+implement)", startTask),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --task design --harness claude'", projectName, issueID),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --task implement --harness claude'", projectName, issueID),
+					fmt.Sprintf("Run 'dispatch run start --project %s %s --task design --harness claude'", projectName, target.flags),
+					fmt.Sprintf("Run 'dispatch run start --project %s %s --task implement --harness claude'", projectName, target.flags),
 				)
 			}
 
@@ -106,7 +105,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			if !model.ValidPriority(priority) {
 				return usageError(
 					fmt.Sprintf("invalid --priority %q (valid: critical, high, normal, low)", startPriority),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --priority high --harness claude'", projectName, issueID),
+					fmt.Sprintf("Run 'dispatch run start --project %s %s --priority high --harness claude'", projectName, target.flags),
 				)
 			}
 
@@ -117,7 +116,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			if !model.ValidSubagentTier(subagents) {
 				return usageError(
 					fmt.Sprintf("invalid --subagents %q (valid: 0, 2-5, 5-10, 10+)", startSubagents),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --subagents 2-5 --harness claude'", projectName, issueID),
+					fmt.Sprintf("Run 'dispatch run start --project %s %s --subagents 2-5 --harness claude'", projectName, target.flags),
 				)
 			}
 
@@ -131,7 +130,7 @@ func (a *app) newRunCmd() *cobra.Command {
 				return usageError(
 					fmt.Sprintf("invalid --harness %q (valid: %s)", harnessName, strings.Join(validHarnesses, ", ")),
 					"Run 'dispatch harness ls' to inspect available harnesses",
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --harness %s'", projectName, issueID, a.defaultHarnessName(ctx)),
+					fmt.Sprintf("Run 'dispatch run start --project %s %s --harness %s'", projectName, target.flags, a.defaultHarnessName(ctx)),
 				)
 			}
 
@@ -139,7 +138,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			if effort != "" && len(hc.Efforts) > 0 && !containsString(hc.Efforts, effort) {
 				return usageError(
 					fmt.Sprintf("invalid --effort %q for harness %q (valid: %s)", effort, harnessName, strings.Join(hc.Efforts, ", ")),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --harness %s --effort %s'", projectName, issueID, harnessName, hc.Efforts[0]),
+					fmt.Sprintf("Run 'dispatch run start --project %s %s --harness %s --effort %s'", projectName, target.flags, harnessName, hc.Efforts[0]),
 				)
 			}
 
@@ -149,7 +148,7 @@ func (a *app) newRunCmd() *cobra.Command {
 					validHooks := a.designHookNames()
 					return usageError(
 						fmt.Sprintf("invalid --design-hook %q (valid: %s)", designHook, strings.Join(validHooks, ", ")),
-						fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --task design --design-hook %s --harness %s'", projectName, issueID, a.cfg.Hooks.DefaultDesign, harnessName),
+						fmt.Sprintf("Run 'dispatch run start --project %s %s --task design --design-hook %s --harness %s'", projectName, target.flags, a.cfg.Hooks.DefaultDesign, harnessName),
 					)
 				}
 			}
@@ -162,7 +161,7 @@ func (a *app) newRunCmd() *cobra.Command {
 					validHooks := a.deliveryHookNames()
 					return usageError(
 						fmt.Sprintf("invalid --delivery %q (valid: %s)", delivery, strings.Join(validHooks, ", ")),
-						fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --delivery %s --harness %s'", projectName, issueID, a.cfg.Hooks.DefaultDelivery, harnessName),
+						fmt.Sprintf("Run 'dispatch run start --project %s %s --delivery %s --harness %s'", projectName, target.flags, a.cfg.Hooks.DefaultDelivery, harnessName),
 					)
 				}
 			}
@@ -179,10 +178,11 @@ func (a *app) newRunCmd() *cobra.Command {
 
 			req := model.DispatchRequest{
 				Project:          projectName,
-				Source:           source,
-				IssueID:          issueID,
-				IssueTitle:       strings.TrimSpace(startTitle),
-				Issues:           resolvedIssues,
+				Source:           target.source,
+				IssueID:          target.issueID,
+				IssueTitle:       target.title,
+				Issues:           target.issues,
+				NewIssue:         target.draft,
 				Task:             task,
 				DesignHook:       designHook,
 				Harness:          harnessName,
@@ -212,7 +212,7 @@ func (a *app) newRunCmd() *cobra.Command {
 				if err := a.ensureDaemon(ctx); err != nil {
 					return runtimeError(err,
 						"Run 'dispatch daemon start' to start the background scheduler",
-						fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --harness %s --no-daemon' to queue directly in SQLite", projectName, issueID, harnessName),
+						fmt.Sprintf("Run 'dispatch run start --project %s %s --harness %s --no-daemon' to queue directly in SQLite", projectName, target.flags, harnessName),
 					)
 				}
 				run, err = a.client.StartRun(ctx, req)
@@ -233,9 +233,7 @@ func (a *app) newRunCmd() *cobra.Command {
 		},
 	}
 	startCmd.Flags().StringVar(&startProject, "project", "", "Registered project name (required)")
-	startCmd.Flags().StringArrayVar(&startIssues, "issue", nil, "Issue ID or number (repeatable, comma-separated, or source:id; required)")
-	startCmd.Flags().StringVar(&startSource, "source", "", "Issue source such as github or linear (default: inferred from the ID)")
-	startCmd.Flags().StringVar(&startTitle, "title", "", "Optional override for issue title")
+	startIssue.register(startCmd)
 	startCmd.Flags().StringVar(&startTask, "task", string(model.TaskImplement), "Task type (design|implement|design+implement, default=implement)")
 	startCmd.Flags().StringVar(&startDesignHook, "design-hook", "", "Design workflow hook (lavish-axi|native-plan)")
 	startCmd.Flags().StringVar(&startHarness, "harness", "", "Agent harness or profile name (e.g. claude, claude-work, codex, default=claude)")

@@ -157,6 +157,7 @@ func (d *Daemon) wrapUpDelivered(ctx context.Context, run model.Run, state deliv
 	d.closeReviewBlock(ctx, &run)
 
 	run = applyPR(run, state)
+	d.closeDispatchIssues(run, state)
 	if kept := d.returnWorktreeIfSafe(ctx, &run, state.PRHeadOID); kept != "" {
 		msg += "; worktree kept (" + kept + ")"
 	}
@@ -379,6 +380,7 @@ func (d *Daemon) retireParkedRun(ctx context.Context, run *model.Run) {
 	run.FinishedAt = &now
 	if state, err := d.checkDelivery(ctx, *run); err == nil && state.Delivered() {
 		*run = applyPR(*run, state)
+		d.closeDispatchIssues(*run, state)
 		run.Status = model.RunFinished
 		run.StatusMsg = "delivered: " + state.Summary()
 		return

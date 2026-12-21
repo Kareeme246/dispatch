@@ -215,9 +215,36 @@ func (p Project) RepoSlug() string {
 }
 
 const (
-	SourceGitHub = "github"
-	SourceLinear = "linear"
+	SourceGitHub   = "github"
+	SourceLinear   = "linear"
+	SourceDispatch = "dispatch"
 )
+
+const (
+	IssueStateOpen   = "open"
+	IssueStateClosed = "closed"
+)
+
+type IssueDraft struct {
+	Title string `json:"title"`
+	Body  string `json:"body,omitempty"`
+}
+
+type InternalIssue struct {
+	Project   string     `json:"project"`
+	ID        string     `json:"id"`
+	Title     string     `json:"title"`
+	Body      string     `json:"body,omitempty"`
+	State     string     `json:"state"`
+	Author    string     `json:"author,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	ClosedAt  *time.Time `json:"closed_at,omitempty"`
+}
+
+func (i InternalIssue) Closed() bool {
+	return i.State == IssueStateClosed
+}
 
 var issueIDPattern = regexp.MustCompile(`^#?[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
@@ -321,6 +348,7 @@ type DispatchRequest struct {
 	IssueID          string       `json:"issue_id"`
 	IssueTitle       string       `json:"issue_title,omitempty"`
 	Issues           []RunIssue   `json:"issues,omitempty"`
+	NewIssue         *IssueDraft  `json:"new_issue,omitempty"`
 	Task             TaskType     `json:"task"`
 	DesignHook       string       `json:"design_hook,omitempty"`
 	Harness          string       `json:"harness"`

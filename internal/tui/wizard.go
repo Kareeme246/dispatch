@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -16,7 +17,8 @@ import (
 type wizardStep int
 
 const (
-	stepTask wizardStep = iota
+	stepIssue wizardStep = iota
+	stepTask
 	stepDesignHook
 	stepHarness
 	stepModel
@@ -66,6 +68,12 @@ type dispatchWizard struct {
 	issueDetail  *model.IssueDetail
 	issueDetails map[string]*model.IssueDetail
 	issueScroll  int
+
+	newIssue   bool
+	titleInput textinput.Model
+	bodyInput  textarea.Model
+	bodyFocus  bool
+	issueErr   string
 }
 
 func newDispatchWizard(
@@ -169,13 +177,15 @@ func stepsForTask(task model.TaskType) []wizardStep {
 
 func (w *dispatchWizard) currentStep() wizardStep {
 	if w.stepIdx < 0 || w.stepIdx >= len(w.steps) {
-		return stepTask
+		return w.steps[0]
 	}
 	return w.steps[w.stepIdx]
 }
 
 func (w *dispatchWizard) stepTitle(step wizardStep) string {
 	switch step {
+	case stepIssue:
+		return "issue"
 	case stepTask:
 		return "task"
 	case stepDesignHook:
@@ -201,6 +211,8 @@ func (w *dispatchWizard) stepTitle(step wizardStep) string {
 
 func (w *dispatchWizard) chosenValue(step wizardStep) string {
 	switch step {
+	case stepIssue:
+		return w.issueDraft().Title
 	case stepTask:
 		return string(w.req.Task)
 	case stepDesignHook:
@@ -427,6 +439,15 @@ func (w *dispatchWizard) syncCursorForCurrentStep() {
 	w.noteInput.Blur()
 
 	step := w.currentStep()
+	if step == stepIssue {
+		w.cursor = 0
+		w.focusIssueField(w.bodyFocus)
+		return
+	}
+	if w.newIssue {
+		w.titleInput.Blur()
+		w.bodyInput.Blur()
+	}
 	opts := w.optionsForStep(step)
 	if len(opts) == 0 {
 		w.cursor = 0
@@ -534,6 +555,9 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 	if loaded, ok := msg.(wizardModelsLoadedMsg); ok {
 		w.handleModelsLoaded(loaded)
 		return false, false, model.DispatchRequest{}, nil
+	}
+	if w.currentStep() == stepIssue {
+		return w.updateIssueStep(msg)
 	}
 
 	keyMsg, ok := msg.(tea.KeyMsg)
@@ -648,7 +672,7 @@ func (w *dispatchWizard) selectOption(opt wizardOption) (done bool, cancelled bo
 	switch step {
 	case stepTask:
 		w.req.Task = model.TaskType(opt.Value)
-		w.steps = stepsForTask(w.req.Task)
+		w.steps = w.stepsForTask(w.req.Task)
 		if w.req.Task == model.TaskImplement {
 			w.req.DesignHook = ""
 		}
@@ -726,6 +750,10 @@ func (w *dispatchWizard) previewRequest() model.DispatchRequest {
 		IssueTitle: w.req.IssueTitle,
 		Issues:     w.req.Issues,
 	}
+	if w.newIssue {
+		draft := w.issueDraft()
+		req.NewIssue = &draft
+	}
 
 	for i := 0; i < w.stepIdx && i < len(w.steps); i++ {
 		switch w.steps[i] {
@@ -759,6 +787,7 @@ func (w *dispatchWizard) previewRequest() model.DispatchRequest {
 	}
 
 	switch curStep {
+	case stepIssue:
 	case stepTask:
 		req.Task = model.TaskType(curOpt.Value)
 	case stepDesignHook:
@@ -792,15 +821,26 @@ func (w *dispatchWizard) previewRequest() model.DispatchRequest {
 
 func (w *dispatchWizard) footerHint() string {
 	switch {
+	case w.currentStep() == stepIssue && w.bodyFocus:
+		return "Enter continue · Shift+Enter/Ctrl+J newline · Tab title · Esc cancel"
+	case w.currentStep() == stepIssue:
+		return "type a title · Enter/Tab description · Esc cancel"
 	case w.editingCustomModel:
 		return "type model id · Enter confirm · Esc back"
 	case w.editingSubagentNote:
 		return "type optional note · Enter skip/continue · Esc back"
-	case w.stepIdx == 0:
-		return "j/k move · Enter/e/1-9 confirm · J/K scroll issue · o open link · Esc cancel"
-	default:
-		return "j/k move · Enter/e/1-9 confirm · q/Esc prev step · J/K scroll issue · o open link"
 	}
+	hint := "j/k move · Enter/e/1-9 confirm · q/Esc prev step · J/K scroll issue"
+	if w.stepIdx == 0 {
+		hint = "j/k move · Enter/e/1-9 confirm · J/K scroll issue"
+	}
+	if w.resolvedURL() != "" {
+		hint += " · o open link"
+	}
+	if w.stepIdx == 0 {
+		hint += " · Esc cancel"
+	}
+	return hint
 }
 
 func (w *dispatchWizard) renderMainWorkspace(st styles, mainWidth int, mainHeight int, spinnerFrame string) []string {
@@ -828,12 +868,7 @@ func (w *dispatchWizard) renderMainWorkspace(st styles, mainWidth int, mainHeigh
 	}
 
 	leftLines := w.renderVerticalAccordion(st, wizardW, mainHeight, spinnerFrame)
-	var issueLines []string
-	if len(w.issues) > 1 {
-		issueLines = buildMultiIssueContextLines(st, w.issues, w.issueDetails, w.req.Project, contextW)
-	} else {
-		issueLines = buildIssueContextLines(st, w.issue, w.issueDetail, contextW)
-	}
+	issueLines := w.contextLines(st, contextW)
 	rightLines, nextScroll := renderScrolledColumn(issueLines, w.issueScroll, mainHeight, st)
 	w.issueScroll = nextScroll
 
@@ -902,6 +937,9 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 	body = append(body, st.stepCurrent.Render(truncateText(curTitle, width)))
 
 	upcomingCount := maxInt(0, len(w.steps)-w.stepIdx-1)
+	if curStep == stepIssue {
+		body = append(body, w.renderIssueStep(st, width, maxInt(6, bodyH-len(body)-upcomingCount))...)
+	}
 	opts := w.optionsForStep(curStep)
 	inlineReserve := 0
 	if (curStep == stepModel && w.editingCustomModel) || (curStep == stepSubagents && w.editingSubagentNote) {
@@ -1019,6 +1057,10 @@ func formatDispatchCLI(req model.DispatchRequest) string {
 func cliQuote(s string) string {
 	if s == "" {
 		return `""`
+	}
+	if strings.ContainsAny(s, "\n\t") {
+		r := strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\n", `\n`, "\t", `\t`)
+		return "$'" + r.Replace(s) + "'"
 	}
 	if !strings.ContainsAny(s, " \t\n\"'\\") {
 		return s

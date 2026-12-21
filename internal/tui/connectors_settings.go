@@ -54,7 +54,7 @@ func newSettingsModalWithConnectors(reg *harness.Registry, toolMgr *tools.Manage
 	m.connectors.reload(issueReg)
 	if target != nil {
 		if len(providers) == 0 && issueReg != nil {
-			providers = issueReg.All()
+			providers = issueReg.Connectors()
 		}
 		m.project = newProjectSettingsState(*target, providers)
 		m.tab = settingsTabProject
@@ -85,14 +85,14 @@ func (c *connectorSettingsState) reload(issueReg *issues.Registry) {
 		return
 	}
 	if issueReg == nil && c.cfg != nil {
-		issueReg = issues.NewDefaultRegistry(c.runner, c.cfg)
+		issueReg = issues.NewDefaultRegistry(c.runner, c.cfg, nil)
 	}
 	if issueReg == nil {
 		c.items = nil
 		c.cursor = 0
 		return
 	}
-	all := issueReg.All()
+	all := issueReg.Connectors()
 	items := make([]connectorSettingsItem, 0, len(all))
 	for _, p := range all {
 		kind := "builtin"
@@ -304,7 +304,7 @@ func (m *Model) reloadAfterSettings(changed bool) tea.Cmd {
 		m.harnesses = m.harnessReg.DetectLocal(context.Background())
 	}
 	if changed && m.cfg != nil {
-		m.issueReg = issues.NewDefaultRegistry(m.runner, m.cfg)
+		m.issueReg = issues.NewDefaultRegistry(m.runner, m.cfg, m.store)
 		m.issueProviders = m.issueReg.All()
 		if m.settingsModal != nil && m.settingsModal.project != nil {
 			return m.settingsModal.project.refreshProviders(m.issueProviders)

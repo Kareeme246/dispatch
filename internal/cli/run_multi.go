@@ -1,13 +1,11 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/axi"
 	"github.com/Kareeme246/dispatch/internal/model"
-	"github.com/Kareeme246/dispatch/internal/store"
 )
 
 type cliIssueSpec struct {
@@ -48,43 +46,13 @@ func parseStartIssueSpecs(rawFlags []string, defaultSource string) ([]cliIssueSp
 	return specs, nil
 }
 
-func (a *app) prepareStartIssues(projectName string, rawFlags []string, defaultSource string, titleOverride string) (string, string, []model.RunIssue, error) {
-	if len(rawFlags) == 0 {
-		return "", "", nil, usageError("missing required flag --issue",
-			fmt.Sprintf("Run 'dispatch issue ls --project %s' to browse open issues", projectName),
-			fmt.Sprintf("Run 'dispatch run start --project %s --issue <id> --harness claude'", projectName),
-		)
-	}
-	proj, err := a.store.GetProject(projectName)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return "", "", nil, runtimeError(fmt.Errorf("project %q not found", projectName),
-				"Run 'dispatch project ls' to view registered projects",
-				"Run 'dispatch project add /path/to/repo' to register a project",
-			)
-		}
-		return "", "", nil, runtimeError(err, "Run 'dispatch project ls' to view registered projects")
-	}
-	resolved, err := a.resolveStartIssues(proj, rawFlags, defaultSource)
-	if err != nil {
-		return "", "", nil, err
-	}
-	if title := strings.TrimSpace(titleOverride); title != "" {
-		resolved[0].Title = title
-	}
-	return resolved[0].Source, resolved[0].ID, resolved, nil
-}
-
 func (a *app) resolveStartIssues(proj model.Project, rawFlags []string, defaultSource string) ([]model.RunIssue, error) {
 	specs, err := parseStartIssueSpecs(rawFlags, defaultSource)
 	if err != nil {
 		return nil, err
 	}
 	if len(specs) == 0 {
-		return nil, usageError("missing required flag --issue",
-			fmt.Sprintf("Run 'dispatch issue ls --project %s' to browse open issues", proj.Name),
-			fmt.Sprintf("Run 'dispatch run start --project %s --issue <id> --harness claude'", proj.Name),
-		)
+		return nil, missingIssueError(proj.Name)
 	}
 	resolved := make([]model.RunIssue, 0, len(specs))
 	for _, spec := range specs {

@@ -183,7 +183,7 @@ func (a *app) initRuntime() error {
 	resClient := resources.NewClient(a.runner)
 	rexClient := rex.NewClient(a.runner)
 	harnessReg := harness.NewRegistry(cfg, a.runner)
-	issueReg := issues.NewDefaultRegistry(a.runner, cfg)
+	issueReg := issues.NewDefaultRegistry(a.runner, cfg, st)
 	hostsMgr := hosts.NewManager(cfg, a.runner, rexClient, resClient, harnessReg)
 
 	a.cfg = cfg
