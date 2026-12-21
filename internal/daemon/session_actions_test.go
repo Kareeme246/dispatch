@@ -386,9 +386,16 @@ func writeStub(t *testing.T, dir, name, body string) {
 
 func runFinishScript(t *testing.T, prList, prView string, args ...string) (string, int, string) {
 	t.Helper()
+	jqPath, err := exec.LookPath("jq")
+	if err != nil {
+		t.Skip("jq is required to evaluate the gh --jq expressions used by finish.sh")
+	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(jqPath, filepath.Join(bin, "jq")); err != nil {
 		t.Fatal(err)
 	}
 	script := filepath.Join(dir, "finish.sh")
@@ -404,9 +411,21 @@ func runFinishScript(t *testing.T, prList, prView string, args ...string) (strin
 esac
 `)
 	writeStub(t, bin, "gh", `case "$1 $2" in
-  "pr list") printf '%s\n' "$PR_LIST" ;;
-  "pr view") printf '%s\n' "$PR_VIEW" ;;
+  "pr list") payload="$PR_LIST" ;;
+  "pr view") payload="$PR_VIEW" ;;
 esac
+if [ "$payload" = FAIL ]; then
+  echo "gh: HTTP 502" >&2
+  exit 1
+fi
+expr=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--jq" ]; then
+    expr="$2"
+  fi
+  shift
+done
+printf '%s' "$payload" | jq -r "$expr"
 `)
 	writeStub(t, bin, "rex", `echo "$@" >> "`+rexLog+`"
 `)
@@ -429,40 +448,66 @@ esac
 	return string(out), code, rexLog
 }
 
+const (
+	finishOpenPRList   = `[{"number":3,"state":"CLOSED","headRefOid":"old"},{"number":7,"state":"OPEN","headRefOid":"abc123"}]`
+	finishMergedPRList = `[{"number":7,"state":"OPEN","headRefOid":"abc123"},{"number":9,"state":"MERGED","headRefOid":"def456"}]`
+)
+
 func TestFinishScriptFallbackChecksCIAndMergeState(t *testing.T) {
-	start := time.Now()
-	out, code, _ := runFinishScript(t, "7 OPEN abc123", "OPEN UNSTABLE 2 1 0", "--wait", "--timeout=15m", "--interval=1s")
-	if code == 0 || !strings.Contains(out, "failing CI checks") {
-		t.Fatalf("expected failing CI to fail fast, code=%d out=%s", code, out)
+	cases := []struct {
+		name     string
+		view     string
+		args     []string
+		wantCode bool
+		want     []string
+	}{
+		{"failing check fails fast", `{"state":"OPEN","mergeStateStatus":"UNSTABLE","statusCheckRollup":[{"name":"unit","status":"COMPLETED","conclusion":"FAILURE"},{"name":"lint","status":"COMPLETED","conclusion":"SUCCESS"}]}`, []string{"--wait", "--timeout=15m", "--interval=1s"}, false, []string{"failing CI checks"}},
+		{"status context error fails fast", `{"state":"OPEN","mergeStateStatus":"UNSTABLE","statusCheckRollup":[{"context":"sec","state":"ERROR"}]}`, []string{"--wait", "--timeout", "15m"}, false, []string{"failing CI checks"}},
+		{"merge conflict fails fast", `{"state":"OPEN","mergeStateStatus":"DIRTY","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}`, []string{"--wait", "--timeout", "15m"}, false, []string{"merge conflicts"}},
+		{"pending checks wait until timeout", `{"state":"OPEN","mergeStateStatus":"BLOCKED","statusCheckRollup":[{"name":"ci","status":"QUEUED"}]}`, []string{"--wait", "--timeout=1s", "--interval", "1s"}, false, []string{"timed out waiting", "CI checks still running"}},
+		{"no checks yet wait until timeout", `{"state":"OPEN","mergeStateStatus":"BLOCKED","statusCheckRollup":[]}`, []string{"--wait", "--timeout=1s", "--interval=1s"}, false, []string{"timed out waiting", "no checks reported yet"}},
+		{"green unmerged fails without wait", `{"state":"OPEN","mergeStateStatus":"CLEAN","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"skip","status":"COMPLETED","conclusion":"SKIPPED"}]}`, nil, false, []string{"waiting for it to merge"}},
+		{"merged after list said open", `{"state":"MERGED","mergeStateStatus":"UNKNOWN","statusCheckRollup":[]}`, nil, true, []string{"verified merged PR #7"}},
+		{"closed fails", `{"state":"CLOSED","mergeStateStatus":"UNKNOWN","statusCheckRollup":[]}`, nil, false, []string{"closed without merging"}},
 	}
-	if time.Since(start) > 5*time.Second {
-		t.Fatalf("expected failing CI to fail without waiting for the timeout")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			out, code, _ := runFinishScript(t, finishOpenPRList, tc.view, tc.args...)
+			if (code == 0) != tc.wantCode {
+				t.Fatalf("exit code %d, want success=%v: %s", code, tc.wantCode, out)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(out, w) {
+					t.Fatalf("expected %q in output: %s", w, out)
+				}
+			}
+			if time.Since(start) > 10*time.Second {
+				t.Fatalf("expected finish.sh to decide without waiting for the 15m timeout")
+			}
+		})
 	}
 
-	out, code, _ = runFinishScript(t, "7 OPEN abc123", "OPEN DIRTY 1 0 0", "--wait", "--timeout", "15m")
-	if code == 0 || !strings.Contains(out, "merge conflicts") {
-		t.Fatalf("expected merge conflicts to fail fast, code=%d out=%s", code, out)
-	}
-
-	out, code, _ = runFinishScript(t, "7 OPEN abc123", "OPEN BLOCKED 0 0 0", "--wait", "--timeout=1s", "--interval", "1s")
-	if code == 0 || !strings.Contains(out, "timed out waiting") || !strings.Contains(out, "no checks reported yet") {
-		t.Fatalf("expected open PR without checks to wait until timeout, code=%d out=%s", code, out)
-	}
-
-	out, code, _ = runFinishScript(t, "7 OPEN abc123", "OPEN CLEAN 1 0 0")
-	if code == 0 || !strings.Contains(out, "waiting for it to merge") {
-		t.Fatalf("expected unmerged PR without --wait to fail, code=%d out=%s", code, out)
-	}
-
-	out, code, _ = runFinishScript(t, "", "", "--timeout=abc")
+	out, code, _ := runFinishScript(t, "", "", "--timeout=abc")
 	if code == 0 || !strings.Contains(out, "invalid duration") {
 		t.Fatalf("expected invalid duration to be rejected, code=%d out=%s", code, out)
 	}
 }
 
+func TestFinishScriptFallbackRetriesFailedPRLookup(t *testing.T) {
+	out, code, _ := runFinishScript(t, "FAIL", "", "--wait", "--timeout=1s", "--interval=1s")
+	if code == 0 || !strings.Contains(out, "timed out waiting: could not check delivery") || strings.Contains(out, "no merged PR found") {
+		t.Fatalf("expected failed gh lookup to be retried until timeout, code=%d out=%s", code, out)
+	}
+	out, code, _ = runFinishScript(t, "[]", "")
+	if code == 0 || !strings.Contains(out, "no merged PR found") {
+		t.Fatalf("expected an empty PR list to report no merged PR, code=%d out=%s", code, out)
+	}
+}
+
 func TestFinishScriptFallbackClosesBlockWhenMerged(t *testing.T) {
-	out, code, rexLog := runFinishScript(t, "7 MERGED abc123", "", "--wait", "--timeout=15m", "--interval=1s")
-	if code != 0 || !strings.Contains(out, "verified merged PR #7") {
+	out, code, rexLog := runFinishScript(t, finishMergedPRList, "", "--wait", "--timeout=15m", "--interval=1s")
+	if code != 0 || !strings.Contains(out, "verified merged PR #9") {
 		t.Fatalf("expected merged PR to finish, code=%d out=%s", code, out)
 	}
 	deadline := time.Now().Add(3 * time.Second)
@@ -473,4 +518,42 @@ func TestFinishScriptFallbackClosesBlockWhenMerged(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("expected finish.sh to close REX_BLOCK after verifying the merge")
+}
+
+func TestCancelledProvisionKeepsWorktreeWhenReturnFails(t *testing.T) {
+	world := &lifecycleWorld{blockAlive: true, program: "working"}
+	_, st, _, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+		if name == "treehouse" && len(args) > 0 && args[0] == "return" {
+			return nil, []byte("ssh: connection reset"), errors.New("exit 255")
+		}
+		return world.run(dir, name, args)
+	})
+	run := newLifecycleRun(t, st, "run-lease-after-cancel", model.RunCancelled)
+	run.WorktreePath = ""
+	run.RexBlockID = ""
+	run.StatusMsg = "cancelled while provisioning"
+	run, _ = st.UpdateRun(run)
+
+	d.abortCancelledProvision(context.Background(), run, "", "/tmp/repo", "/tmp/wt-leased", "", "")
+
+	got, _ := st.GetRun(run.ID)
+	if got.Status != model.RunCancelled || got.WorktreePath != "/tmp/wt-leased" || !strings.Contains(got.StatusMsg, "worktree kept") {
+		t.Fatalf("expected leased worktree recorded as kept on the cancelled run, got status=%s wt=%q msg=%q", got.Status, got.WorktreePath, got.StatusMsg)
+	}
+}
+
+func TestRemoteFinishScriptOmittedWhenSyncFails(t *testing.T) {
+	_, st, _, d := setupTestEnv(t, func(_, name string, _ []string) ([]byte, []byte, error) {
+		if name == "ssh" {
+			return nil, []byte("ssh: connect to host worker1: Connection refused"), errors.New("exit 255")
+		}
+		return nil, nil, nil
+	})
+	run := newLifecycleRun(t, st, "run-remote-finish", model.RunWorking)
+	if got := d.prepareFinishScript(context.Background(), run, "dev@worker1", "~/.dispatch/runs/dispatch/"+run.ID); got != "" {
+		t.Fatalf("expected no finish script path when the remote sync fails, got %q", got)
+	}
+	if got := d.prepareFinishScript(context.Background(), run, "", ""); got != filepath.Join(run.RunDir, "finish.sh") {
+		t.Fatalf("expected local finish script path for local runs, got %q", got)
+	}
 }

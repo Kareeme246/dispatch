@@ -107,10 +107,13 @@ func (a *app) newRunCloseCmd() *cobra.Command {
 				if reason == "" {
 					reason = "unverified worktree changes"
 				}
+				hints := []string{fmt.Sprintf("Run 'dispatch run close %s --force' to close and discard the worktree", res.Run.ID)}
+				if res.Run.Status.IsActive() && res.Run.Status != model.RunProvisioning {
+					hints = append(hints, fmt.Sprintf("Run 'dispatch run suspend %s' to stop the agent while keeping its worktree", res.Run.ID))
+				}
 				return runtimeError(
 					fmt.Errorf("refusing to close run %s without --force: %s", res.Run.ID, worktree.DescribeKeepReason(reason)),
-					fmt.Sprintf("Run 'dispatch run close %s --force' to close and discard the worktree", res.Run.ID),
-					fmt.Sprintf("Run 'dispatch run suspend %s' to stop the agent while keeping its worktree", res.Run.ID),
+					hints...,
 				)
 			}
 			doc := runDetailDoc(res.Run,
@@ -317,7 +320,7 @@ func (a *app) finishStandalone(ctx context.Context, params ipc.FinishRunParams, 
 func (a *app) standaloneFinishAttempt(ctx context.Context, checker *delivery.Checker, repo, branch string, params ipc.FinishRunParams) (ipc.FinishRunResult, error) {
 	state, err := checker.FindPR(ctx, repo, branch)
 	if err != nil {
-		return ipc.FinishRunResult{}, err
+		return ipc.FinishRunResult{Waiting: true, Reason: fmt.Sprintf("could not check delivery: %v", err)}, nil
 	}
 	res := ipc.FinishRunResult{PRNumber: state.PRNumber, PRURL: state.PRURL, PRState: state.PRState}
 	switch state.PRState {

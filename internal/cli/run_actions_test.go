@@ -325,3 +325,27 @@ func TestRunFinishCLIStandaloneWaitsForGreenPRToMerge(t *testing.T) {
 		t.Fatalf("expected --wait to keep polling a green PR until it merges (%d): out=%s err=%s", code, out, errOut)
 	}
 }
+
+func TestRunFinishCLIStandaloneRetriesFailedPRLookup(t *testing.T) {
+	baseDir := t.TempDir()
+	lookups := 0
+	runner := newFakeRunner()
+	runner.handlers = func(_, name string, args []string) ([]byte, []byte, error) {
+		if name == "gh" && args[1] == "list" {
+			lookups++
+			if lookups == 1 {
+				return nil, []byte("HTTP 502: Bad Gateway"), errors.New("exit 1")
+			}
+			return []byte(`[{"number":94,"url":"u","state":"MERGED","headRefOid":"abc"}]`), nil, nil
+		}
+		return nil, nil, nil
+	}
+	t.Setenv("DISPATCH_RUN_ID", "remote-unknown-id")
+	t.Setenv("DISPATCH_BRANCH", "dispatch/94-abc")
+	t.Setenv("REX_BLOCK", "")
+
+	code, out, errOut := runCLI(t, baseDir, runner, nil, "run", "finish", "--wait", "--interval", "5ms", "--timeout", "2s")
+	if code != 0 || !strings.Contains(out, "PR #94 merged") || lookups != 2 {
+		t.Fatalf("expected a failed PR lookup to be retried under --wait (%d, lookups=%d): out=%s err=%s", code, lookups, out, errOut)
+	}
+}

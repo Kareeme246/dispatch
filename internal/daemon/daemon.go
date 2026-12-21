@@ -1865,7 +1865,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	if isRemoteRexHost(rexHost) {
 		envArtifactDir = "~/.dispatch/runs/" + sanitizeSlug(run.Project) + "/" + run.ID + "/artifacts"
 	}
-	dispatchEnv := d.buildResumeDispatchEnv(run, envArtifactDir)
+	dispatchEnv := d.buildResumeDispatchEnv(ctx, run, envArtifactDir)
 
 	cmdStart := time.Now()
 	cmd, err := d.harnesses.BuildResumeCommand(run.Harness, run.Model, run.Effort, dispatchEnv)

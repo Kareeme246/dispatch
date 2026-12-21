@@ -161,7 +161,7 @@ func (m *Model) suspendRun(run model.Run) tea.Cmd {
 	api := m.daemon
 	runID := run.ID
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		updated, err := api.SuspendRun(ctx, runID)
 		return runActionMsg{action: "Suspended", run: updated, err: err}
@@ -188,7 +188,7 @@ func (m *Model) closeRun(run model.Run, force bool) tea.Cmd {
 	api := m.daemon
 	runID := run.ID
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		res, err := api.CloseRun(ctx, runID, force)
 		return runCloseMsg{

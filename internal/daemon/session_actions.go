@@ -277,14 +277,26 @@ func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, ssh
 	}
 	d.pollMu.Lock()
 	fresh, err := d.store.GetRun(run.ID)
-	if err == nil && ((returned && !blockOpen && fresh.WorktreePath != "") || blockOpen) {
+	if err == nil {
+		changed := blockOpen
 		if blockOpen {
 			fresh.RexHost, fresh.RexBlockID = rexHost, blockID
-		} else {
-			fresh.WorktreePath = ""
 		}
-		if saved, uerr := d.store.UpdateRun(fresh); uerr == nil {
-			fresh = saved
+		switch {
+		case wtPath != "" && (blockOpen || !returned):
+			fresh.WorktreePath = wtPath
+			if !strings.Contains(fresh.StatusMsg, "worktree kept") {
+				fresh.StatusMsg += "; worktree kept (could not return it)"
+			}
+			changed = true
+		case !blockOpen && fresh.WorktreePath != "":
+			fresh.WorktreePath = ""
+			changed = true
+		}
+		if changed {
+			if saved, uerr := d.store.UpdateRun(fresh); uerr == nil {
+				fresh = saved
+			}
 		}
 	}
 	d.pollMu.Unlock()
@@ -780,12 +792,23 @@ func (d *Daemon) prepareFinishScript(ctx context.Context, run model.Run, sshTarg
 	if err := os.WriteFile(localPath, scriptBytes, 0o755); err != nil {
 		return ""
 	}
-	if sshTarget != "" && remoteRunDir != "" {
-		if synced, err := d.worktree.SyncFileToRemote(ctx, sshTarget, remoteRunDir, "finish.sh", scriptBytes); err == nil {
-			return synced
-		}
+	if sshTarget == "" || remoteRunDir == "" {
+		return localPath
 	}
-	return localPath
+	synced, err := d.worktree.SyncFileToRemote(ctx, sshTarget, remoteRunDir, "finish.sh", scriptBytes)
+	if err != nil {
+		d.logger.LogRun(run.RunDir, debuglog.Entry{
+			Level:     "warn",
+			Component: "provision",
+			RunID:     run.ID,
+			Host:      run.AssignedHost,
+			Action:    "finish_script.sync",
+			Error:     err.Error(),
+			Details:   map[string]any{"ssh_target": sshTarget, "remote_run_dir": remoteRunDir},
+		})
+		return ""
+	}
+	return synced
 }
 
 func (d *Daemon) buildRunDispatchEnv(run model.Run, project model.Project, artifactDir, branch, finishScript string) map[string]string {
@@ -807,18 +830,14 @@ func (d *Daemon) buildRunDispatchEnv(run model.Run, project model.Project, artif
 	return env
 }
 
-func (d *Daemon) buildResumeDispatchEnv(run model.Run, artifactDir string) map[string]string {
+func (d *Daemon) buildResumeDispatchEnv(ctx context.Context, run model.Run, artifactDir string) map[string]string {
 	project, _ := d.store.GetProject(run.Project)
-	finishScript := ""
-	if strings.TrimSpace(run.RunDir) != "" {
-		candidate := filepath.Join(run.RunDir, "finish.sh")
-		if _, err := os.Stat(candidate); err == nil {
-			finishScript = candidate
-		}
-		if isRemoteRexHost(run.RexHost) {
-			finishScript = "~/.dispatch/runs/" + sanitizeSlug(run.Project) + "/" + run.ID + "/finish.sh"
-		}
+	sshTarget, _ := d.hosts.ResolveTarget(d.runHost(run))
+	remoteRunDir := ""
+	if sshTarget != "" {
+		remoteRunDir = "~/.dispatch/runs/" + sanitizeSlug(run.Project) + "/" + run.ID
 	}
+	finishScript := d.prepareFinishScript(ctx, run, sshTarget, remoteRunDir)
 	return d.buildRunDispatchEnv(run, project, artifactDir, run.Branch, finishScript)
 }
 
@@ -902,13 +921,22 @@ head_delivered() {
 
 DEADLINE=$(( $(date +%s) + TIMEOUT ))
 while :; do
-  PR="$(gh pr list "$@" --head "$BRANCH" --state all --limit 10 --json number,state,headRefOid --jq "$PR_QUERY" 2>/dev/null || true)"
+  if PR="$(gh pr list "$@" --head "$BRANCH" --state all --limit 10 --json number,state,headRefOid --jq "$PR_QUERY" 2>/dev/null)"; then
+    LOOKUP=ok
+  else
+    LOOKUP=failed
+    PR=""
+  fi
   NUM="$(printf '%s' "$PR" | cut -d' ' -f1)"
   STATE="$(printf '%s' "$PR" | cut -d' ' -f2)"
   OID="$(printf '%s' "$PR" | cut -d' ' -f3)"
   REASON=""
+  if [ "$LOOKUP" = failed ]; then
+    STATE=LOOKUP_FAILED
+    REASON="could not check delivery (gh pr list failed for branch $BRANCH)"
+  fi
   case "$STATE" in
-    MERGED) ;;
+    MERGED|LOOKUP_FAILED) ;;
     OPEN)
       CHECKS="$(gh pr view "$NUM" "$@" --json state,mergeStateStatus,statusCheckRollup --jq "$CHECKS_QUERY" 2>/dev/null || true)"
       if [ -z "$CHECKS" ]; then
