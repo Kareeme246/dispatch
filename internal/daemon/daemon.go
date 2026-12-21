@@ -973,52 +973,18 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	wtPath := strings.TrimSpace(run.WorktreePath)
 	runBranch := strings.TrimSpace(run.Branch)
 	if wtPath == "" {
-		wtStart := time.Now()
-		lease, err := d.worktree.Acquire(ctx, run.AssignedHost, sshTarget, repoPath, branch, "dispatch:"+run.ID)
+		lease, err := d.acquireRunWorktree(ctx, run, project, sshTarget, repoPath, branch)
 		if err != nil {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "error",
-				Component:  "worktree",
-				RunID:      run.ID,
-				Host:       run.AssignedHost,
-				Action:     "worktree.acquire",
-				DurationMS: time.Since(wtStart).Milliseconds(),
-				Error:      err.Error(),
-				Details: map[string]any{
-					"repo_path":  repoPath,
-					"host":       run.AssignedHost,
-					"ssh_target": sshTarget,
-					"branch":     branch,
-				},
-			})
-			return failRun(fmt.Errorf("acquire worktree: %w", err), false, sshTarget, repoPath, "")
+			return failRun(err, false, sshTarget, repoPath, "")
 		}
 
 		wtPath = lease.Path
-		runBranch = branch
-		if lease.Branch != "" {
-			runBranch = lease.Branch
-		}
+		runBranch = lease.Branch
 		run.WorktreePath = wtPath
 		run.Branch = runBranch
 		if updated, uerr := d.store.UpdateRun(run); uerr == nil {
 			run = updated
 		}
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:      "info",
-			Component:  "worktree",
-			RunID:      run.ID,
-			Host:       run.AssignedHost,
-			Action:     "worktree.acquire",
-			DurationMS: time.Since(wtStart).Milliseconds(),
-			Details: map[string]any{
-				"repo_path":     repoPath,
-				"host":          run.AssignedHost,
-				"ssh_target":    sshTarget,
-				"branch":        runBranch,
-				"worktree_path": wtPath,
-			},
-		})
 	} else {
 		if runBranch == "" {
 			runBranch = branch

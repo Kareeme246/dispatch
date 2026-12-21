@@ -316,3 +316,53 @@ func TestResolveRepoPath(t *testing.T) {
 		t.Fatalf("collapsed home fallback: got %q, want ~/projects/dispatch", got)
 	}
 }
+
+func TestEnsureRemoteRepoClonesWhenMissing(t *testing.T) {
+	r := &fakeRunner{stdout: []byte("dispatch:cloned\n")}
+	m := NewManager(r)
+	cloned, err := m.EnsureRemoteRepo(context.Background(), "pro16", "pro16.local", "~/Code/Projects/dispatch", "git@github.com:o/dispatch.git")
+	if err != nil {
+		t.Fatalf("EnsureRemoteRepo: %v", err)
+	}
+	if !cloned {
+		t.Fatalf("expected cloned=true")
+	}
+	if len(r.calls) != 1 || r.calls[0].name != "ssh" {
+		t.Fatalf("expected one ssh call, got %+v", r.calls)
+	}
+	remoteCmd := r.calls[0].args[len(r.calls[0].args)-1]
+	for _, want := range []string{"test -e ~/", "git clone --quiet --", "git@github.com:o/dispatch.git", "Code/Projects/dispatch"} {
+		if !strings.Contains(remoteCmd, want) {
+			t.Fatalf("remote command missing %q: %s", want, remoteCmd)
+		}
+	}
+}
+
+func TestEnsureRemoteRepoExistingRepoIsNoop(t *testing.T) {
+	r := &fakeRunner{}
+	m := NewManager(r)
+	cloned, err := m.EnsureRemoteRepo(context.Background(), "pro16", "pro16.local", "~/Code/Projects/dispatch", "git@github.com:o/dispatch.git")
+	if err != nil || cloned {
+		t.Fatalf("expected no clone and no error, got cloned=%v err=%v", cloned, err)
+	}
+}
+
+func TestEnsureRemoteRepoLocalHostSkips(t *testing.T) {
+	r := &fakeRunner{}
+	m := NewManager(r)
+	if _, err := m.EnsureRemoteRepo(context.Background(), "local", "", "/tmp/x", "git@github.com:o/x.git"); err != nil {
+		t.Fatalf("EnsureRemoteRepo local: %v", err)
+	}
+	if len(r.calls) != 0 {
+		t.Fatalf("expected no commands for local host, got %+v", r.calls)
+	}
+}
+
+func TestEnsureRemoteRepoCloneFailureSurfaces(t *testing.T) {
+	r := &fakeRunner{err: errors.New("exit status 128"), stderr: []byte("Permission denied (publickey).")}
+	m := NewManager(r)
+	_, err := m.EnsureRemoteRepo(context.Background(), "pro16", "pro16.local", "~/Code/Projects/dispatch", "git@github.com:o/dispatch.git")
+	if err == nil || !strings.Contains(err.Error(), "remote git clone") || !strings.Contains(err.Error(), "publickey") {
+		t.Fatalf("expected clone error with stderr, got %v", err)
+	}
+}
