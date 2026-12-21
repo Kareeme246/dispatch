@@ -433,6 +433,24 @@ func (m *Manager) ResolveTarget(alias string) (sshTarget string, rexHost string)
 	return alias, shortAlias(alias)
 }
 
+func (m *Manager) ResolveSSHTarget(ctx context.Context, alias string) (sshTarget string, rexHost string) {
+	if m.findHostConfig(alias) == nil && m.resClient != nil {
+		if snap, err := m.resClient.Snapshot(ctx); err == nil && snap != nil {
+			needle := strings.ToLower(strings.TrimSpace(alias))
+			for _, h := range snap.Hosts {
+				host := strings.TrimSpace(h.Host)
+				if host == "" {
+					continue
+				}
+				if strings.ToLower(host) == needle || strings.ToLower(shortAlias(host)) == needle || strings.ToLower(strings.TrimSpace(h.Alias)) == needle {
+					return host, shortAlias(host)
+				}
+			}
+		}
+	}
+	return m.ResolveTarget(alias)
+}
+
 func (m *Manager) findHostConfig(alias string) *config.HostConfig {
 	needle := strings.ToLower(strings.TrimSpace(alias))
 	for i := range m.cfg.Hosts {
