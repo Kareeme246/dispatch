@@ -123,6 +123,42 @@ func (m *Manager) Acquire(ctx context.Context, host string, sshTarget string, re
 	}
 }
 
+func (m *Manager) EnsureRemoteRepo(ctx context.Context, host string, sshTarget string, repoPath string, remoteURL string) (bool, error) {
+	if isLocalHost(host) {
+		return false, nil
+	}
+	repoPath = strings.TrimSpace(repoPath)
+	if repoPath == "" {
+		return false, fmt.Errorf("repo path is required for remote host %q", host)
+	}
+	target := resolveSSHTarget(host, sshTarget)
+	if target == "" {
+		return false, fmt.Errorf("missing ssh target for remote host %q", host)
+	}
+
+	repo := shellQuotePath(repoPath)
+	remoteURL = strings.TrimSpace(remoteURL)
+	if remoteURL == "" {
+		innerCmd := fmt.Sprintf("test -e %s/.git || { echo %s >&2; exit 1; }", repo, shellQuote("repo not found at "+repoPath+" and project has no remote url to clone from"))
+		_, stderr, err := m.runRemote(ctx, target, innerCmd)
+		if err != nil {
+			return false, wrapCmdError("remote repo check", err, stderr)
+		}
+		return false, nil
+	}
+
+	const clonedMarker = "dispatch:cloned"
+	innerCmd := fmt.Sprintf(
+		"if test -e %s/.git; then :; else mkdir -p \"$(dirname %s)\" && git clone --quiet -- %s %s && echo %s; fi",
+		repo, repo, shellQuote(remoteURL), repo, clonedMarker,
+	)
+	stdout, stderr, err := m.runRemote(ctx, target, innerCmd)
+	if err != nil {
+		return false, wrapCmdError("remote git clone", err, stderr)
+	}
+	return strings.Contains(string(stdout), clonedMarker), nil
+}
+
 func (m *Manager) checkoutBranch(ctx context.Context, local bool, target string, worktreePath string, branch string) error {
 	if local {
 		_, stderr, err := m.runner.Run(ctx, "", "git", "-C", worktreePath, "checkout", "-B", branch)
