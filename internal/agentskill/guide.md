@@ -90,10 +90,10 @@ questions for the user.
 | `working` | The agent is working. |
 | `blocked` | The agent waits for an answer, a permission or a review. |
 | `idle` | The agent finished a turn and waits for the user. |
-| `parked` | The agent stopped before delivering (its terminal closed or it exited). Its worktree is kept and it can be resumed. |
+| `parked` | The agent stopped before delivering (someone suspended it, its terminal closed or it exited). Its worktree is kept and it can be resumed. |
 | `finished` | Delivered: its PR merged, its issue closed, or the agent reported it finished. |
 | `failed` | It could not run, and nothing is left to resume. |
-| `cancelled` | Someone cancelled it or discarded its work. |
+| `cancelled` | Someone cancelled it, closed it before delivery or discarded its work. |
 
 Dispatch checks delivery on its own. When a run's PR merges (or its issue
 closes with no PR open) and the agent isn't working, dispatch closes the
@@ -131,9 +131,11 @@ dispatch run proxy RUN_ID               # open a remote run's Lavish board or de
 dispatch queue ls                       # queued runs; dispatch queue reprioritize RUN_ID --priority high
 ```
 
-Ask before cancelling, cleaning up or resuming a run you didn't start: these
-act on someone else's work. Use `run focus` only when the user wants to see
-the agent.
+Ask before suspending, closing, finishing, cancelling, cleaning up or resuming
+a run you didn't start: these act on someone else's work. `--force` on
+`run close` or `run finish` discards uncommitted and unpushed work, so use it
+only when the user agrees to lose that work. Use `run focus` only when the user
+wants to see the agent.
 
 ## Where things live
 
