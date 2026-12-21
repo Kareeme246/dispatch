@@ -1849,24 +1849,20 @@ func TestRunDetailInspectorModal(t *testing.T) {
 	}
 
 	view := viewText(m)
-	for _, want := range []string{
-		"gh#509 · alpha",
-		"run-fail",
-		"feature/gh-509",
-		"/tmp/wt-509",
-		"debug.jsonl",
-		"ERROR",
-		"worktree setup failed",
-		"checked out cleanly",
-		"u resume",
-	} {
+	for _, want := range []string{"gh#509", "alpha", "feature/gh-509", "ERROR", "worktree setup failed", "checked out cleanly", "u resume", "v debug"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q in runDetailView view:\n%s", want, view)
 		}
 	}
-	if strings.Contains(view, "EVENTS (events.jsonl)") {
-		t.Fatalf("expected no dead events section:\n%s", view)
+	if strings.Contains(view, "run-fail") || strings.Contains(view, "/tmp/wt-509") || strings.Contains(view, "debug.jsonl") || strings.Contains(view, "EVENTS (events.jsonl)") {
+		t.Fatalf("expected debug fields hidden by default in runDetailView:\n%s", view)
 	}
+	sendKey(m, "v")
+	debugView := viewText(m)
+	if !strings.Contains(debugView, "run-fail") || !strings.Contains(debugView, "/tmp/wt-509") || !strings.Contains(debugView, "debug.jsonl") {
+		t.Fatalf("expected debug fields visible after pressing v in runDetailView:\n%s", debugView)
+	}
+	sendKey(m, "v")
 
 	sendKey(m, "j")
 	sendKey(m, "k")
@@ -2341,8 +2337,12 @@ func TestInfoShortcutOnProjectAgentAndIssue(t *testing.T) {
 		t.Fatalf("expected i on highlighted agent to open runDetailView")
 	}
 	runView := viewText(m)
-	if !strings.Contains(runView, "debug.jsonl") || strings.Contains(runView, "EVENTS (events.jsonl)") {
-		t.Fatalf("expected debug.jsonl shown and the events section hidden in runDetailView:\n%s", runView)
+	if strings.Contains(runView, "debug.jsonl") || strings.Contains(runView, "EVENTS (events.jsonl)") {
+		t.Fatalf("expected debug.jsonl hidden by default and no events section in runDetailView:\n%s", runView)
+	}
+	sendKey(m, "v")
+	if !strings.Contains(viewText(m), "debug.jsonl") {
+		t.Fatalf("expected debug.jsonl visible after pressing v in runDetailView:\n%s", viewText(m))
 	}
 	sendKey(m, "esc")
 	if m.runDetail != nil {

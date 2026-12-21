@@ -112,6 +112,7 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string
 		{ctx: ctxDetail, actions: []keyAction{actSuspend}, about: "Run: suspend (keep worktree)"},
 		{ctx: ctxDetail, actions: []keyAction{actResume}, about: "Run: resume"},
 		{ctx: ctxDetail, actions: []keyAction{actClose}, about: "Run: close & clean up worktree"},
+		{ctx: ctxDetail, actions: []keyAction{actToggleDebug}, about: "Run: toggle debug details"},
 		{ctx: ctxDetail, actions: []keyAction{actDispatch}, about: "Issue: dispatch"},
 		{ctx: ctxDetail, actions: []keyAction{actOpenBrowser}, about: "Issue: open URL in browser"},
 		{ctx: ctxDetail, actions: []keyAction{actSettings}, about: "Open settings"},

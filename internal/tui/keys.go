@@ -43,6 +43,7 @@ const (
 	actProxy        keyAction = "proxy"
 	actClose        keyAction = "close"
 	actToggleFilter keyAction = "toggle_filter"
+	actToggleDebug  keyAction = "toggle_debug"
 	actBack         keyAction = "back"
 	actFocusList    keyAction = "focus_list"
 	actScrollDown   keyAction = "scroll_down"
@@ -97,6 +98,7 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actSuspend, "Run view: suspend and keep worktree"},
 		{actResume, "Run view: resume"},
 		{actClose, "Run view: close or clean up worktree"},
+		{actToggleDebug, "Run view: toggle debug details"},
 		{actDispatch, "Issue view: dispatch this issue"},
 		{actOpenBrowser, "Issue view: open original GitHub or Linear URL in browser"},
 		{actSettings, "Open settings"},
@@ -142,6 +144,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"s": actSuspend,
 		"u": actResume,
 		"x": actClose,
+		"v": actToggleDebug,
 		"d": actDispatch,
 		"o": actOpenBrowser,
 		",": actSettings,

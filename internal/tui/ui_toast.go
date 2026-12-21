@@ -65,8 +65,16 @@ func (m *Model) detailFooterHints() string {
 		if m.runDetail.canResume() {
 			h = append(h, m.keys.hint(ctxDetail, actResume, "resume"))
 		}
+		if m.runDetail.canOpenPR() {
+			h = append(h, m.keys.hint(ctxDetail, actOpenBrowser, "open PR"))
+		}
+		debugLabel := "debug"
+		if m.runDetail.showDebug {
+			debugLabel = "hide debug"
+		}
 		h = append(h,
 			closeActionHint(m.keys, m.runDetail.run),
+			m.keys.hint(ctxDetail, actToggleDebug, debugLabel),
 			m.keys.hint(ctxDetail, actBack, "back"),
 			m.keys.hint(ctxMain, actHelp, "keys"),
 		)

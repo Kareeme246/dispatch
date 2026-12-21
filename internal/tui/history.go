@@ -239,13 +239,6 @@ func (m *Model) selectedRun() (model.Run, bool) {
 	return runs[m.agentCursor], true
 }
 
-func prSummary(run model.Run) string {
-	if run.PRNumber == 0 {
-		return ""
-	}
-	return strings.TrimSpace(fmt.Sprintf("#%d %s · %s", run.PRNumber, run.PRState, run.PRURL))
-}
-
 func closeActionHint(km keyMap, run model.Run) string {
 	switch {
 	case run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) != "":
