@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-
-	"github.com/Kareeme246/dispatch/internal/model"
 )
 
 type PRChecks struct {
@@ -18,7 +16,6 @@ type PRChecks struct {
 	Pending          int
 	Failed           int
 	FailedNames      []string
-	PendingNames     []string
 }
 
 func (p PRChecks) Summary() string {
@@ -26,7 +23,7 @@ func (p PRChecks) Summary() string {
 		if p.MergeStateStatus != "" {
 			return "no checks (" + strings.ToLower(p.MergeStateStatus) + ")"
 		}
-		return "no checks reported"
+		return "no checks reported yet"
 	}
 	parts := make([]string, 0, 3)
 	if p.Passed > 0 {
@@ -41,12 +38,22 @@ func (p PRChecks) Summary() string {
 	return strings.Join(parts, ", ")
 }
 
-func (p PRChecks) IsMergeBlocked() bool {
-	switch strings.ToUpper(strings.TrimSpace(p.MergeStateStatus)) {
-	case "BLOCKED", "DIRTY", "BEHIND", "DRAFT":
-		return true
+func EvaluateOpenPR(prNumber int, checks PRChecks) (merged bool, waiting bool, reason string) {
+	switch {
+	case checks.State == PRMerged:
+		return true, false, fmt.Sprintf("PR #%d merged", prNumber)
+	case checks.State == PRClosed:
+		return false, false, fmt.Sprintf("PR #%d was closed without merging", prNumber)
+	case checks.Failed > 0:
+		return false, false, fmt.Sprintf("PR #%d has failing CI checks: %s", prNumber, strings.Join(checks.FailedNames, ", "))
+	case checks.MergeStateStatus == "DIRTY":
+		return false, false, fmt.Sprintf("PR #%d has merge conflicts", prNumber)
+	case checks.Pending > 0:
+		return false, true, fmt.Sprintf("PR #%d is open; CI checks still running (%s)", prNumber, checks.Summary())
+	case checks.Total == 0:
+		return false, true, fmt.Sprintf("PR #%d is open; no checks reported yet", prNumber)
 	default:
-		return false
+		return false, true, fmt.Sprintf("PR #%d checks passed; waiting for it to merge (%s)", prNumber, strings.ToLower(checks.MergeStateStatus))
 	}
 }
 
@@ -64,12 +71,11 @@ type rollupElement struct {
 	State      string `json:"state"`
 }
 
-func (c *Checker) InspectPRChecks(ctx context.Context, project model.Project, prNumber int) (PRChecks, error) {
-	repo := repoArg(project)
-	if repo == "" || prNumber <= 0 {
+func (c *Checker) InspectPRChecks(ctx context.Context, repo string, prNumber int) (PRChecks, error) {
+	if prNumber <= 0 {
 		return PRChecks{}, ErrUnsupported
 	}
-	out, err := c.gh(ctx, "pr", "view", strconv.Itoa(prNumber), "-R", repo, "--json", "state,mergeStateStatus,statusCheckRollup")
+	out, err := c.gh(ctx, withRepo([]string{"pr", "view", strconv.Itoa(prNumber)}, repo, "--json", "state,mergeStateStatus,statusCheckRollup")...)
 	if err != nil {
 		return PRChecks{}, err
 	}
@@ -106,7 +112,6 @@ func classifyPRChecks(rec prChecksRecord) PRChecks {
 			res.FailedNames = append(res.FailedNames, name)
 		default:
 			res.Pending++
-			res.PendingNames = append(res.PendingNames, name)
 		}
 	}
 	return res

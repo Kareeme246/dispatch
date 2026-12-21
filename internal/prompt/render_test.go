@@ -301,17 +301,22 @@ func TestRenderCompletionAndAutoCloseSection(t *testing.T) {
 		}
 	}
 
-	humanRun := model.Run{
-		ID:             "run-human",
-		Project:        "dispatch",
-		Source:         "github",
-		IssueID:        "15",
-		Task:           model.TaskImplement,
-		Branch:         "dispatch/15-efgh",
-		DeliveryMethod: "human-review",
-	}
-	humanOut := RenderSystemContract(cfg, humanRun)
-	if !strings.Contains(humanOut, "## Completion & Auto-Close") || !strings.Contains(humanOut, "do not call `dispatch run finish`") {
-		t.Errorf("expected human-review completion guidance, got:\n%s", humanOut)
+	for _, method := range []string{"human-review", "no-mistakes", "my-custom-hook"} {
+		humanRun := model.Run{
+			ID:             "run-human",
+			Project:        "dispatch",
+			Source:         "github",
+			IssueID:        "15",
+			Task:           model.TaskImplement,
+			Branch:         "dispatch/15-efgh",
+			DeliveryMethod: method,
+		}
+		humanOut := RenderSystemContract(cfg, humanRun)
+		if !strings.Contains(humanOut, "## Completion & Auto-Close") || !strings.Contains(humanOut, "do not call `dispatch run finish`") {
+			t.Errorf("method %s: expected leave-open completion guidance, got:\n%s", method, humanOut)
+		}
+		if strings.Contains(humanOut, "After opening and merging your pull request") {
+			t.Errorf("method %s: must not be told to merge its own PR:\n%s", method, humanOut)
+		}
 	}
 }

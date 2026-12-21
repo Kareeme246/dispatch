@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/worktree"
 )
 
 type runCloseMsg struct {
@@ -72,7 +73,8 @@ func (c *closeConfirmModal) view(st styles, maxWidth int) string {
 		subtitle = c.run.Project + " · " + issueLabel + " · " + c.run.ID
 	}
 
-	title, warning, consequence, action := "worktree has unsaved work", "Worktree has "+c.reason+".", "Closing will discard this worktree and move the run to History.", "Close & discard worktree"
+	description := worktree.DescribeKeepReason(c.reason)
+	title, warning, consequence, action := "worktree has unsaved work", strings.ToUpper(description[:1])+description[1:]+".", "Closing will discard this worktree and move the run to History.", "Close & discard worktree"
 	if c.run.Status == model.RunProvisioning {
 		title, warning, consequence, action = "run is still provisioning", "Run is still provisioning.", "Closing will cancel provisioning and move the run to History.", "Cancel provisioning & close"
 	}
@@ -201,6 +203,10 @@ func (m *Model) closeRun(run model.Run, force bool) tea.Cmd {
 func (m *Model) handleRunCloseMsg(msg runCloseMsg) (tea.Model, tea.Cmd) {
 	if msg.err != nil {
 		m.setToast(fmt.Sprintf("Close failed: %v", msg.err), true)
+		return m, nil
+	}
+	if msg.needsForce && m.hasOpenModal() {
+		m.setToast(fmt.Sprintf("Run %s needs confirmation to close; press x again once this dialog is closed", msg.run.ID), true)
 		return m, nil
 	}
 	if msg.needsForce {

@@ -254,7 +254,7 @@ func renderDeliverySection(b *strings.Builder, cfg *config.Config, run model.Run
 
 func renderCompletionSection(b *strings.Builder, cfg *config.Config, run model.Run) {
 	method := strings.ToLower(strings.TrimSpace(firstNonEmpty(run.DeliveryMethod, cfg.Hooks.DefaultDelivery)))
-	if method == "human-review" {
+	if method != "direct-pr" && method != "adversarial" {
 		b.WriteString("Leave the pull request open for human review and do not call `dispatch run finish` or `$DISPATCH_FINISH_SCRIPT`. Dispatch will close this session automatically once a human merges the PR.\n")
 		return
 	}

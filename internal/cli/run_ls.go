@@ -179,10 +179,15 @@ func runNextSteps(r model.Run) []string {
 			fmt.Sprintf("Run 'dispatch run focus %s' to jump to the agent's terminal", r.ID),
 			fmt.Sprintf("Run 'dispatch run close %s' to close and clean up the run", r.ID),
 		}
-	case model.RunQueued, model.RunProvisioning, model.RunWorking:
+	case model.RunWorking:
 		return []string{
 			fmt.Sprintf("Run 'dispatch run wait %s' to block until it needs attention or ends", r.ID),
 			fmt.Sprintf("Run 'dispatch run suspend %s' to pause it and keep its worktree", r.ID),
+		}
+	case model.RunQueued, model.RunProvisioning:
+		return []string{
+			fmt.Sprintf("Run 'dispatch run wait %s' to block until it needs attention or ends", r.ID),
+			fmt.Sprintf("Run 'dispatch run close %s' to cancel it before its agent starts", r.ID),
 		}
 	}
 	hints := []string{fmt.Sprintf("Run 'dispatch run inspect %s' to view run details and events", r.ID)}

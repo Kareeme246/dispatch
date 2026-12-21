@@ -267,3 +267,35 @@ func TestProvisioningRunForceClosesThroughConfirmModal(t *testing.T) {
 		t.Fatalf("expected unforced then forced close of run-1, got %+v", calls)
 	}
 }
+
+func TestDelayedCloseConfirmationDoesNotHijackOpenModal(t *testing.T) {
+	m, daemon, _, _ := newTestHarnessModel(t)
+	m.activePane = paneMain
+	m.mainTab = tabAgents
+	m.agentCursor = 0
+	daemon.sessionState().needsForce = true
+	daemon.sessionState().keepReason = "uncommitted changes"
+
+	closeCmd := m.closeSelectedRun()
+	if closeCmd == nil {
+		t.Fatalf("expected close to start")
+	}
+	m.openSettings()
+	if m.settingsModal == nil {
+		t.Fatalf("expected settings modal open")
+	}
+	m.Update(closeCmd())
+	if m.closeConfirm != nil {
+		t.Fatalf("expected delayed confirmation not to open behind the settings modal")
+	}
+	if !strings.Contains(m.toastText, "press x again") {
+		t.Fatalf("expected toast asking to retry close, got %q", m.toastText)
+	}
+	sendKey(m, "enter")
+	sendKey(m, "x")
+	for _, c := range daemon.closedCalls() {
+		if c.force {
+			t.Fatalf("expected no forced close while another modal is open, got %+v", daemon.closedCalls())
+		}
+	}
+}

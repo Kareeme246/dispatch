@@ -2,11 +2,9 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +14,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/store"
+	"github.com/Kareeme246/dispatch/internal/worktree"
 	"github.com/spf13/cobra"
 )
 
@@ -109,7 +108,7 @@ func (a *app) newRunCloseCmd() *cobra.Command {
 					reason = "unverified worktree changes"
 				}
 				return runtimeError(
-					fmt.Errorf("refusing to close run %s without --force: worktree has %s", res.Run.ID, reason),
+					fmt.Errorf("refusing to close run %s without --force: %s", res.Run.ID, worktree.DescribeKeepReason(reason)),
 					fmt.Sprintf("Run 'dispatch run close %s --force' to close and discard the worktree", res.Run.ID),
 					fmt.Sprintf("Run 'dispatch run suspend %s' to stop the agent while keeping its worktree", res.Run.ID),
 				)
@@ -261,13 +260,6 @@ func (a *app) executeFinish(ctx context.Context, params ipc.FinishRunParams, wai
 	}
 }
 
-type standalonePR struct {
-	Number     int    `json:"number"`
-	URL        string `json:"url"`
-	State      string `json:"state"`
-	HeadRefOid string `json:"headRefOid"`
-}
-
 func (a *app) finishStandalone(ctx context.Context, params ipc.FinishRunParams, wait bool, deadline time.Time, interval time.Duration) (ipc.FinishRunResult, error) {
 	if params.Force {
 		a.closeCallerBlockAsync(ctx, params.CallerBlock)
@@ -303,74 +295,12 @@ func (a *app) finishStandalone(ctx context.Context, params ipc.FinishRunParams, 
 		}, nil
 	}
 	repo := strings.TrimSpace(os.Getenv("DISPATCH_REPO"))
+	checker := delivery.NewChecker(a.runner)
 
 	for {
-		pr, err := a.standaloneFindPR(ctx, repo, branch)
-		if err != nil {
-			return ipc.FinishRunResult{}, err
-		}
-		state := strings.ToLower(strings.TrimSpace(pr.State))
-		if state == delivery.PRMerged {
-			if oid := strings.TrimSpace(pr.HeadRefOid); oid != "" && !a.isHeadAncestorOf(ctx, oid) {
-				return ipc.FinishRunResult{
-					Closed:   false,
-					Reason:   fmt.Sprintf("worktree has unpushed commits not in merged PR #%d (%s)", pr.Number, oid),
-					PRNumber: pr.Number,
-					PRURL:    pr.URL,
-					PRState:  state,
-				}, nil
-			}
-			a.closeCallerBlockAsync(ctx, params.CallerBlock)
-			msg := params.Message
-			if msg == "" {
-				msg = fmt.Sprintf("delivered: PR #%d merged", pr.Number)
-			}
-			return ipc.FinishRunResult{
-				Closed:   true,
-				Reason:   msg,
-				PRNumber: pr.Number,
-				PRURL:    pr.URL,
-				PRState:  state,
-			}, nil
-		}
-
-		res := ipc.FinishRunResult{
-			Closed:   false,
-			PRNumber: pr.Number,
-			PRURL:    pr.URL,
-			PRState:  state,
-		}
-		switch state {
-		case delivery.PROpen:
-			checks, cerr := a.standaloneInspectPRChecks(ctx, repo, pr.Number)
-			if cerr != nil {
-				res.Waiting = true
-				res.Reason = fmt.Sprintf("PR #%d is open (could not inspect CI checks: %v)", pr.Number, cerr)
-			} else {
-				res.ChecksInfo = checks.Summary()
-				if checks.State == delivery.PRMerged {
-					continue
-				}
-				switch {
-				case checks.Failed > 0:
-					res.Reason = fmt.Sprintf("PR #%d has failing CI checks: %s", pr.Number, strings.Join(checks.FailedNames, ", "))
-				case checks.Pending > 0:
-					res.Waiting = true
-					res.Reason = fmt.Sprintf("PR #%d is open; CI checks still running (%s)", pr.Number, checks.Summary())
-				case checks.IsMergeBlocked():
-					res.Reason = fmt.Sprintf("PR #%d merge is blocked (%s)", pr.Number, strings.ToLower(checks.MergeStateStatus))
-				default:
-					res.Reason = fmt.Sprintf("PR #%d checks passed, but PR is not merged yet", pr.Number)
-				}
-			}
-		case delivery.PRClosed:
-			res.Reason = fmt.Sprintf("PR #%d was closed without merging", pr.Number)
-		default:
-			res.Reason = fmt.Sprintf("no merged PR found for branch %s", branch)
-		}
-
-		if !res.Waiting || !wait {
-			return res, nil
+		res, err := a.standaloneFinishAttempt(ctx, checker, repo, branch, params)
+		if err != nil || res.Closed || !res.Waiting || !wait {
+			return res, err
 		}
 		if time.Now().After(deadline) {
 			res.Reason = fmt.Sprintf("timed out waiting: %s", res.Reason)
@@ -384,56 +314,56 @@ func (a *app) finishStandalone(ctx context.Context, params ipc.FinishRunParams, 
 	}
 }
 
-func (a *app) standaloneFindPR(ctx context.Context, repo, branch string) (standalonePR, error) {
-	args := []string{"pr", "list"}
-	if repo != "" {
-		args = append(args, "-R", repo)
-	}
-	args = append(args, "--head", branch, "--state", "all", "--limit", "10", "--json", "number,url,state,headRefOid")
-	out, stderr, err := a.runner.Run(ctx, "", "gh", args...)
+func (a *app) standaloneFinishAttempt(ctx context.Context, checker *delivery.Checker, repo, branch string, params ipc.FinishRunParams) (ipc.FinishRunResult, error) {
+	state, err := checker.FindPR(ctx, repo, branch)
 	if err != nil {
-		if msg := strings.TrimSpace(string(stderr)); msg != "" {
-			return standalonePR{}, fmt.Errorf("gh pr list: %s: %w", msg, err)
+		return ipc.FinishRunResult{}, err
+	}
+	res := ipc.FinishRunResult{PRNumber: state.PRNumber, PRURL: state.PRURL, PRState: state.PRState}
+	switch state.PRState {
+	case delivery.PRMerged:
+	case delivery.PROpen:
+		checks, cerr := checker.InspectPRChecks(ctx, repo, state.PRNumber)
+		if cerr != nil {
+			res.Waiting = true
+			res.Reason = fmt.Sprintf("PR #%d is open (could not inspect CI checks: %v)", state.PRNumber, cerr)
+			return res, nil
 		}
-		return standalonePR{}, fmt.Errorf("gh pr list: %w", err)
-	}
-	var prs []standalonePR
-	if err := json.Unmarshal(out, &prs); err != nil {
-		return standalonePR{}, fmt.Errorf("parse gh pr list: %w", err)
-	}
-	rank := map[string]int{delivery.PRMerged: 3, delivery.PROpen: 2, delivery.PRClosed: 1}
-	var best standalonePR
-	bestRank := 0
-	for _, pr := range prs {
-		r := rank[strings.ToLower(strings.TrimSpace(pr.State))]
-		if r < bestRank || (r == bestRank && pr.Number < best.Number) {
-			continue
+		res.ChecksInfo = checks.Summary()
+		merged, waiting, reason := delivery.EvaluateOpenPR(state.PRNumber, checks)
+		if !merged {
+			res.Waiting, res.Reason = waiting, reason
+			return res, nil
 		}
-		best = pr
-		bestRank = r
+		res.PRState = delivery.PRMerged
+	case delivery.PRClosed:
+		res.Reason = fmt.Sprintf("PR #%d was closed without merging", state.PRNumber)
+		return res, nil
+	default:
+		res.Reason = fmt.Sprintf("no merged PR found for branch %s", branch)
+		return res, nil
 	}
-	return best, nil
+	if !a.headDelivered(ctx, state.PRHeadOID) {
+		res.Reason = fmt.Sprintf("worktree has unpushed commits not in merged PR #%d; push them before finishing", state.PRNumber)
+		return res, nil
+	}
+	a.closeCallerBlockAsync(ctx, params.CallerBlock)
+	res.Closed = true
+	res.Reason = params.Message
+	if res.Reason == "" {
+		res.Reason = fmt.Sprintf("delivered: PR #%d merged", state.PRNumber)
+	}
+	return res, nil
 }
 
-func (a *app) standaloneInspectPRChecks(ctx context.Context, repo string, prNumber int) (delivery.PRChecks, error) {
-	args := []string{"pr", "view", strconv.Itoa(prNumber)}
-	if repo != "" {
-		args = append(args, "-R", repo)
-	}
-	args = append(args, "--json", "state,mergeStateStatus,statusCheckRollup")
-	out, stderr, err := a.runner.Run(ctx, "", "gh", args...)
-	if err != nil {
-		if msg := strings.TrimSpace(string(stderr)); msg != "" {
-			return delivery.PRChecks{}, fmt.Errorf("gh pr view: %s: %w", msg, err)
+func (a *app) headDelivered(ctx context.Context, oid string) bool {
+	if oid = strings.TrimSpace(oid); oid != "" {
+		if _, _, err := a.runner.Run(ctx, "", "git", "merge-base", "--is-ancestor", "HEAD", oid); err == nil {
+			return true
 		}
-		return delivery.PRChecks{}, fmt.Errorf("gh pr view: %w", err)
 	}
-	return delivery.ParsePRChecks(out)
-}
-
-func (a *app) isHeadAncestorOf(ctx context.Context, oid string) bool {
-	_, _, err := a.runner.Run(ctx, "", "git", "merge-base", "--is-ancestor", "HEAD", oid)
-	return err == nil
+	out, _, err := a.runner.Run(ctx, "", "git", "rev-list", "--count", "HEAD", "--not", "--remotes")
+	return err == nil && strings.TrimSpace(string(out)) == "0"
 }
 
 func (a *app) closeCallerBlockAsync(ctx context.Context, callerBlock string) {

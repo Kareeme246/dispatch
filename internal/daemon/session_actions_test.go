@@ -2,6 +2,10 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -85,8 +89,8 @@ func TestCloseRunSafetyGuardAndForce(t *testing.T) {
 	if forced.NeedsForce || forced.Run.Status != model.RunCancelled || forced.Run.StatusMsg != "closed by user" {
 		t.Fatalf("expected forced close to cancel run, got %+v", forced)
 	}
-	if forced.Run.WorktreePath != "" || forced.Run.RexBlockID != "" || !blockClosed(runner) || !treehouseReturned(runner, "/tmp/wt-231") {
-		t.Fatalf("expected forced close to close block and return worktree, got %+v", forced.Run)
+	if forced.Run.WorktreePath != "" || forced.Run.RexBlockID != "" || !blockClosed(runner) || !treehouseForceReturned(runner, "/tmp/wt-231") {
+		t.Fatalf("expected forced close to close block and return worktree with --force, got %+v", forced.Run)
 	}
 }
 
@@ -107,6 +111,9 @@ func TestCloseRunDeliveredMarksFinished(t *testing.T) {
 	}
 	if res.Run.WorktreePath != "" || !blockClosed(runner) || !treehouseReturned(runner, "/tmp/wt-231") {
 		t.Fatalf("expected block closed and worktree returned, got %+v", res.Run)
+	}
+	if treehouseForceReturned(runner, "/tmp/wt-231") {
+		t.Fatalf("expected clean close to return the worktree without --force")
 	}
 }
 
@@ -161,14 +168,14 @@ func TestFinishRunChecksGateAndSelfClose(t *testing.T) {
 	if !res.Closed || res.Run.Status != model.RunFinished || res.Run.StatusMsg != "delivered: PR #232 merged" {
 		t.Fatalf("expected self-close FinishRun to mark finished, got %+v", res)
 	}
-	if res.Run.RexBlockID != "" || res.Run.RexWindowID != "" {
-		t.Fatalf("expected self-close FinishRun to record the block as gone immediately, got block=%q window=%q", res.Run.RexBlockID, res.Run.RexWindowID)
+	if res.Run.RexBlockID != "blk-231" {
+		t.Fatalf("expected self-close FinishRun to keep the block recorded until it is closed, got block=%q", res.Run.RexBlockID)
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		got, _ := st.GetRun(run.ID)
-		if got.WorktreePath == "" && blockClosed(runner) {
+		if got.WorktreePath == "" && got.RexBlockID == "" && blockClosed(runner) {
 			return
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -235,6 +242,9 @@ func TestProvisioningRunRefusesSuspendAndNeedsForceToClose(t *testing.T) {
 	if !blockClosed(runner) {
 		t.Fatalf("expected forced close to close any recorded block")
 	}
+	if forced.Run.WorktreePath != "" || !treehouseForceReturned(runner, "/tmp/wt-231") {
+		t.Fatalf("expected forced close without a live provisioner to force-return the worktree, got wt=%q", forced.Run.WorktreePath)
+	}
 }
 
 func TestProvisionAndStartStopsWhenClosedMidProvision(t *testing.T) {
@@ -269,7 +279,198 @@ func TestProvisionAndStartStopsWhenClosedMidProvision(t *testing.T) {
 	if got.Status != model.RunCancelled || got.StatusMsg != "cancelled while provisioning" {
 		t.Fatalf("expected cancelled run to stay cancelled, got status=%s msg=%q", got.Status, got.StatusMsg)
 	}
-	if got.WorktreePath != "" || !treehouseReturned(runner, "/tmp/wt-231") {
+	if got.WorktreePath != "" || !(treehouseReturned(runner, "/tmp/wt-231") || treehouseForceReturned(runner, "/tmp/wt-231")) {
 		t.Fatalf("expected provisioning to return the worktree of the cancelled run, got wt=%q", got.WorktreePath)
 	}
+}
+
+func treehouseForceReturned(r *fakeRunner, path string) bool {
+	return r.hasCall(func(c runnerCall) bool {
+		return c.Name == "treehouse" && len(c.Args) >= 3 && c.Args[0] == "return" && c.Args[1] == "--force" && c.Args[2] == path
+	})
+}
+
+func TestSuspendAndCloseKeepRunWhenBlockCannotBeClosed(t *testing.T) {
+	world := &lifecycleWorld{prs: openPR, issueState: "OPEN", worktree: cleanWorktree, blockAlive: true, program: "working"}
+	_, st, runner, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+		if name == "rex" && len(args) >= 2 && args[0] == "block" && args[1] == "close" {
+			return nil, []byte("dial tcp: i/o timeout"), errors.New("exit 1")
+		}
+		return world.run(dir, name, args)
+	})
+	run := newLifecycleRun(t, st, "run-close-fails", model.RunWorking)
+
+	if _, err := d.SuspendRun(context.Background(), run.ID); err == nil {
+		t.Fatalf("expected SuspendRun to fail when the agent terminal cannot be closed")
+	}
+	if _, err := d.CloseRun(context.Background(), run.ID, true); err == nil {
+		t.Fatalf("expected CloseRun to fail when the agent terminal cannot be closed")
+	}
+	got, _ := st.GetRun(run.ID)
+	if got.Status != model.RunWorking || got.RexBlockID != "blk-231" || got.WorktreePath != "/tmp/wt-231" {
+		t.Fatalf("expected run untouched after failed block close, got status=%s block=%q wt=%q", got.Status, got.RexBlockID, got.WorktreePath)
+	}
+	if treehouseReturned(runner, "/tmp/wt-231") || treehouseForceReturned(runner, "/tmp/wt-231") {
+		t.Fatalf("expected worktree kept while the agent terminal may still be alive")
+	}
+}
+
+func TestSchedulerSkipsQueuedRunClosedWhileAnotherProvisions(t *testing.T) {
+	var (
+		d        *Daemon
+		closeID  string
+		closeErr error
+		closed   bool
+		windows  int
+	)
+	_, st, _, dd := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
+		switch name {
+		case "resource-monitor-axi":
+			return []byte(`{"local":{"host":"workstation.local","alias":"local","verdict":"free","cpuPct":10,"memPct":20}}`), nil, nil
+		case "treehouse":
+			if len(args) > 0 && args[0] == "get" {
+				if !closed {
+					closed = true
+					_, closeErr = d.CloseRun(context.Background(), closeID, false)
+				}
+				return []byte(`{"path":"/tmp/wt-sched","branch":"dispatch/1-beef"}`), nil, nil
+			}
+		case "rex":
+			if len(args) > 0 && args[0] == "hosts" {
+				return []byte(`{"hosts":[]}`), nil, nil
+			}
+			if len(args) > 0 && args[0] == "ls" {
+				return []byte(`{"sessions":[{"session_id":"sess-1","label":"dispatch-dispatch"}]}`), nil, nil
+			}
+			if len(args) >= 2 && args[0] == "window" && args[1] == "new" {
+				windows++
+				return []byte(`{"window_id":"win-1","block_id":"blk-1"}`), nil, nil
+			}
+		}
+		return nil, nil, nil
+	})
+	d = dd
+	ctx := context.Background()
+	first, err := d.DispatchRun(ctx, model.DispatchRequest{Project: "dispatch", IssueID: "1", Harness: "claude", Priority: model.PriorityHigh})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := d.DispatchRun(ctx, model.DispatchRequest{Project: "dispatch", IssueID: "2", Harness: "claude", Priority: model.PriorityLow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeID = second.ID
+
+	if err := d.TickScheduler(ctx); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	if !closed || closeErr != nil {
+		t.Fatalf("expected second run to be closed while the first provisioned, closed=%v err=%v", closed, closeErr)
+	}
+	gotFirst, _ := st.GetRun(first.ID)
+	gotSecond, _ := st.GetRun(second.ID)
+	if gotFirst.Status != model.RunWorking {
+		t.Fatalf("expected first run started, got %s", gotFirst.Status)
+	}
+	if gotSecond.Status != model.RunCancelled || gotSecond.StatusMsg != "closed by user" || windows != 1 {
+		t.Fatalf("expected closed queued run to stay cancelled without an agent, got status=%s msg=%q windows=%d", gotSecond.Status, gotSecond.StatusMsg, windows)
+	}
+}
+
+func writeStub(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runFinishScript(t *testing.T, prList, prView string, args ...string) (string, int, string) {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "finish.sh")
+	if err := os.WriteFile(script, []byte(finishScriptContent()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rexLog := filepath.Join(dir, "rex.log")
+	writeStub(t, bin, "git", `case "$1" in
+  status) exit 0 ;;
+  merge-base) exit 0 ;;
+  rev-list) echo 0 ;;
+  rev-parse) echo dispatch/7-beef ;;
+esac
+`)
+	writeStub(t, bin, "gh", `case "$1 $2" in
+  "pr list") printf '%s\n' "$PR_LIST" ;;
+  "pr view") printf '%s\n' "$PR_VIEW" ;;
+esac
+`)
+	writeStub(t, bin, "rex", `echo "$@" >> "`+rexLog+`"
+`)
+	cmd := exec.Command("/bin/sh", append([]string{script}, args...)...)
+	cmd.Env = []string{
+		"PATH=" + bin + ":/usr/bin:/bin",
+		"PR_LIST=" + prList,
+		"PR_VIEW=" + prView,
+		"REX_BLOCK=blk-finish",
+		"DISPATCH_REPO=acme/app",
+	}
+	out, err := cmd.CombinedOutput()
+	code := 0
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		code = exitErr.ExitCode()
+	} else if err != nil {
+		t.Fatalf("run finish.sh: %v", err)
+	}
+	return string(out), code, rexLog
+}
+
+func TestFinishScriptFallbackChecksCIAndMergeState(t *testing.T) {
+	start := time.Now()
+	out, code, _ := runFinishScript(t, "7 OPEN abc123", "OPEN UNSTABLE 2 1 0", "--wait", "--timeout=15m", "--interval=1s")
+	if code == 0 || !strings.Contains(out, "failing CI checks") {
+		t.Fatalf("expected failing CI to fail fast, code=%d out=%s", code, out)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("expected failing CI to fail without waiting for the timeout")
+	}
+
+	out, code, _ = runFinishScript(t, "7 OPEN abc123", "OPEN DIRTY 1 0 0", "--wait", "--timeout", "15m")
+	if code == 0 || !strings.Contains(out, "merge conflicts") {
+		t.Fatalf("expected merge conflicts to fail fast, code=%d out=%s", code, out)
+	}
+
+	out, code, _ = runFinishScript(t, "7 OPEN abc123", "OPEN BLOCKED 0 0 0", "--wait", "--timeout=1s", "--interval", "1s")
+	if code == 0 || !strings.Contains(out, "timed out waiting") || !strings.Contains(out, "no checks reported yet") {
+		t.Fatalf("expected open PR without checks to wait until timeout, code=%d out=%s", code, out)
+	}
+
+	out, code, _ = runFinishScript(t, "7 OPEN abc123", "OPEN CLEAN 1 0 0")
+	if code == 0 || !strings.Contains(out, "waiting for it to merge") {
+		t.Fatalf("expected unmerged PR without --wait to fail, code=%d out=%s", code, out)
+	}
+
+	out, code, _ = runFinishScript(t, "", "", "--timeout=abc")
+	if code == 0 || !strings.Contains(out, "invalid duration") {
+		t.Fatalf("expected invalid duration to be rejected, code=%d out=%s", code, out)
+	}
+}
+
+func TestFinishScriptFallbackClosesBlockWhenMerged(t *testing.T) {
+	out, code, rexLog := runFinishScript(t, "7 MERGED abc123", "", "--wait", "--timeout=15m", "--interval=1s")
+	if code != 0 || !strings.Contains(out, "verified merged PR #7") {
+		t.Fatalf("expected merged PR to finish, code=%d out=%s", code, out)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, _ := os.ReadFile(rexLog); strings.Contains(string(data), "block close blk-finish") {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("expected finish.sh to close REX_BLOCK after verifying the merge")
 }

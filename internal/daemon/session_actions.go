@@ -88,24 +88,10 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 		return run, errStillProvisioning(run)
 	}
 
-	closedBlock := false
 	blockID := strings.TrimSpace(run.RexBlockID)
-	if blockID != "" {
-		closeStart := time.Now()
-		if closeErr := d.rex.CloseBlock(ctx, run.RexHost, blockID); closeErr != nil {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "warn",
-				Component:  "rex",
-				RunID:      run.ID,
-				Host:       run.AssignedHost,
-				Action:     "rex.close_block",
-				DurationMS: time.Since(closeStart).Milliseconds(),
-				Error:      closeErr.Error(),
-				Details:    map[string]any{"rex_host": run.RexHost, "block_id": blockID},
-			})
-		} else {
-			closedBlock = true
-		}
+	if err := d.closeRunBlock(ctx, run); err != nil {
+		d.pollMu.Unlock()
+		return run, err
 	}
 
 	delete(d.unreachableCount, run.ID)
@@ -139,7 +125,7 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 		Host:      run.AssignedHost,
 		Action:    "run.suspended",
 		Details: map[string]any{
-			"closed_block":  closedBlock,
+			"closed_block":  blockID != "",
 			"block_id":      blockID,
 			"worktree_path": run.WorktreePath,
 		},
@@ -147,6 +133,29 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 	d.broadcastEvent("run.updated", &run)
 	d.TriggerTick()
 	return run, nil
+}
+
+func (d *Daemon) closeRunBlock(ctx context.Context, run model.Run) error {
+	blockID := strings.TrimSpace(run.RexBlockID)
+	if blockID == "" {
+		return nil
+	}
+	closeStart := time.Now()
+	closeErr := d.rex.CloseBlock(ctx, run.RexHost, blockID)
+	if closeErr == nil {
+		return nil
+	}
+	d.logger.LogRun(run.RunDir, debuglog.Entry{
+		Level:      "warn",
+		Component:  "rex",
+		RunID:      run.ID,
+		Host:       run.AssignedHost,
+		Action:     "rex.close_block",
+		DurationMS: time.Since(closeStart).Milliseconds(),
+		Error:      closeErr.Error(),
+		Details:    map[string]any{"rex_host": run.RexHost, "block_id": blockID},
+	})
+	return fmt.Errorf("close agent terminal %s for run %s: %w", blockID, run.ID, closeErr)
 }
 
 func errStillProvisioning(run model.Run) error {
@@ -168,8 +177,16 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 		d.pollMu.Unlock()
 		return ipc.CloseRunResult{Run: run, NeedsForce: true, KeepReason: provisioningKeepReason}, nil
 	}
-	if blockID := strings.TrimSpace(run.RexBlockID); blockID != "" {
-		_ = d.rex.CloseBlock(ctx, run.RexHost, blockID)
+	if err := d.closeRunBlock(ctx, run); err != nil {
+		d.pollMu.Unlock()
+		return ipc.CloseRunResult{Run: run}, err
+	}
+	if wt := strings.TrimSpace(run.WorktreePath); wt != "" && !d.provisioning[run.ID] {
+		if err := d.returnWorktreeDirect(ctx, run, wt, true); err != nil {
+			d.pollMu.Unlock()
+			return ipc.CloseRunResult{Run: run}, err
+		}
+		run.WorktreePath = ""
 	}
 	delete(d.unreachableCount, run.ID)
 	now := time.Now().UTC()
@@ -198,10 +215,28 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 	return ipc.CloseRunResult{Run: run}, nil
 }
 
+func (d *Daemon) trackProvisioning(id string) func() {
+	d.pollMu.Lock()
+	if d.provisioning == nil {
+		d.provisioning = make(map[string]bool)
+	}
+	d.provisioning[id] = true
+	d.pollMu.Unlock()
+	return func() {
+		d.pollMu.Lock()
+		delete(d.provisioning, id)
+		d.pollMu.Unlock()
+	}
+}
+
 func (d *Daemon) saveProvisioning(run *model.Run) bool {
+	return d.saveIfStatus(run, model.RunProvisioning)
+}
+
+func (d *Daemon) saveIfStatus(run *model.Run, want model.RunStatus) bool {
 	d.pollMu.Lock()
 	defer d.pollMu.Unlock()
-	if fresh, err := d.store.GetRun(run.ID); err == nil && fresh.Status != model.RunProvisioning {
+	if fresh, err := d.store.GetRun(run.ID); err == nil && fresh.Status != want {
 		return false
 	}
 	if updated, err := d.store.UpdateRun(*run); err == nil {
@@ -210,20 +245,44 @@ func (d *Daemon) saveProvisioning(run *model.Run) bool {
 	return true
 }
 
+func (d *Daemon) saveResumed(ctx context.Context, run model.Run, loaded time.Time) (model.Run, error) {
+	d.pollMu.Lock()
+	fresh, err := d.store.GetRun(run.ID)
+	if err == nil && fresh.Status.IsTerminal() && !fresh.UpdatedAt.Equal(loaded) {
+		d.pollMu.Unlock()
+		_ = d.closeRunBlock(ctx, run)
+		return fresh, fmt.Errorf("run %s was %s while resuming", run.ID, fresh.Status)
+	}
+	delete(d.unreachableCount, run.ID)
+	updated, uerr := d.store.UpdateRun(run)
+	d.pollMu.Unlock()
+	if uerr != nil {
+		return run, uerr
+	}
+	return updated, nil
+}
+
 func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, sshTarget, repoPath, wtPath, rexHost, blockID string) bool {
+	blockOpen := false
 	if blockID = strings.TrimSpace(blockID); blockID != "" {
-		_ = d.rex.CloseBlock(ctx, rexHost, blockID)
+		blockRun := run
+		blockRun.RexHost, blockRun.RexBlockID = rexHost, blockID
+		blockOpen = d.closeRunBlock(ctx, blockRun) != nil
 	}
 	returned := true
-	if wtPath = strings.TrimSpace(wtPath); wtPath != "" {
-		if err := d.worktree.Return(ctx, run.AssignedHost, sshTarget, repoPath, wtPath); err != nil && !isWorktreeAlreadyReturnedErr(err) {
+	if wtPath = strings.TrimSpace(wtPath); wtPath != "" && !blockOpen {
+		if err := d.worktree.ReturnForce(ctx, run.AssignedHost, sshTarget, repoPath, wtPath); err != nil && !isWorktreeAlreadyReturnedErr(err) {
 			returned = false
 		}
 	}
 	d.pollMu.Lock()
 	fresh, err := d.store.GetRun(run.ID)
-	if err == nil && returned && fresh.WorktreePath != "" {
-		fresh.WorktreePath = ""
+	if err == nil && ((returned && !blockOpen && fresh.WorktreePath != "") || blockOpen) {
+		if blockOpen {
+			fresh.RexHost, fresh.RexBlockID = rexHost, blockID
+		} else {
+			fresh.WorktreePath = ""
+		}
 		if saved, uerr := d.store.UpdateRun(fresh); uerr == nil {
 			fresh = saved
 		}
@@ -235,7 +294,7 @@ func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, ssh
 		RunID:     run.ID,
 		Host:      run.AssignedHost,
 		Action:    "provision.cancelled",
-		Details:   map[string]any{"worktree_path": wtPath, "worktree_returned": returned, "block_id": blockID},
+		Details:   map[string]any{"worktree_path": wtPath, "worktree_returned": returned && !blockOpen, "block_id": blockID, "block_left_open": blockOpen},
 	})
 	if err == nil {
 		d.broadcastEvent("run.updated", &fresh)
@@ -291,29 +350,15 @@ func (d *Daemon) CloseRun(ctx context.Context, id string, force bool) (ipc.Close
 	}
 	wasTerminal := run.Status.IsTerminal()
 	wasActive := run.Status.IsActive()
-	blockID := strings.TrimSpace(run.RexBlockID)
-	closedBlock := false
-	if blockID != "" {
-		closeStart := time.Now()
-		if closeErr := d.rex.CloseBlock(ctx, run.RexHost, blockID); closeErr != nil {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "warn",
-				Component:  "rex",
-				RunID:      run.ID,
-				Host:       run.AssignedHost,
-				Action:     "rex.close_block",
-				DurationMS: time.Since(closeStart).Milliseconds(),
-				Error:      closeErr.Error(),
-				Details:    map[string]any{"rex_host": run.RexHost, "block_id": blockID},
-			})
-		} else {
-			closedBlock = true
-		}
+	closedBlock := strings.TrimSpace(run.RexBlockID) != ""
+	if err := d.closeRunBlock(ctx, run); err != nil {
+		d.pollMu.Unlock()
+		return ipc.CloseRunResult{Run: run}, err
 	}
 
 	returnedPath := strings.TrimSpace(run.WorktreePath)
 	if returnedPath != "" {
-		if rerr := d.returnWorktreeDirect(ctx, run, returnedPath); rerr != nil {
+		if rerr := d.returnWorktreeDirect(ctx, run, returnedPath, force); rerr != nil {
 			d.pollMu.Unlock()
 			return ipc.CloseRunResult{Run: run}, rerr
 		}
@@ -403,18 +448,8 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 	if err != nil {
 		return ipc.FinishRunResult{}, err
 	}
-	if run.Status == model.RunFinished {
-		return ipc.FinishRunResult{
-			Run:      run,
-			Closed:   true,
-			Reason:   "already finished",
-			PRNumber: run.PRNumber,
-			PRURL:    run.PRURL,
-			PRState:  run.PRState,
-		}, nil
-	}
 	if run.Status.IsTerminal() {
-		return ipc.FinishRunResult{Run: run}, fmt.Errorf("run %s is already %s", run.ID, run.Status)
+		return terminalFinishResult(run)
 	}
 
 	var state delivery.State
@@ -425,7 +460,7 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 				return ipc.FinishRunResult{
 					Run:    run,
 					Closed: false,
-					Reason: fmt.Sprintf("worktree has %s; commit or push before finishing", reason),
+					Reason: finishWorktreeReason(reason),
 				}, nil
 			}
 		}
@@ -467,7 +502,7 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 				return ipc.FinishRunResult{
 					Run:      run,
 					Closed:   false,
-					Reason:   fmt.Sprintf("worktree has %s; commit or push before finishing", reason),
+					Reason:   finishWorktreeReason(reason),
 					PRNumber: state.PRNumber,
 					PRURL:    state.PRURL,
 					PRState:  state.PRState,
@@ -492,6 +527,10 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 	if fresh, gerr := d.store.GetRun(run.ID); gerr == nil {
 		run = fresh
 	}
+	if run.Status.IsTerminal() {
+		d.pollMu.Unlock()
+		return terminalFinishResult(run)
+	}
 	blockID := strings.TrimSpace(run.RexBlockID)
 	rexHost := run.RexHost
 	selfClose := callerBlock != "" && callerBlock == blockID && !params.SkipBlockClose
@@ -504,21 +543,16 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 	run.FinishedAt = &now
 	delete(d.unreachableCount, run.ID)
 
-	run.RexBlockID = ""
-	run.RexWindowID = ""
 	if !selfClose {
-		if blockID != "" && !params.SkipBlockClose {
-			_ = d.rex.CloseBlock(ctx, rexHost, blockID)
-		}
-		if strings.TrimSpace(run.WorktreePath) != "" {
-			if params.Force {
-				if rerr := d.returnWorktreeDirect(ctx, run, run.WorktreePath); rerr == nil {
-					run.WorktreePath = ""
-				}
-			} else if kept := d.returnWorktreeIfSafe(ctx, &run, state.PRHeadOID); kept != "" {
-				run.StatusMsg += "; worktree kept (" + kept + ")"
+		if !params.SkipBlockClose {
+			if err := d.closeRunBlock(ctx, run); err != nil {
+				d.pollMu.Unlock()
+				return ipc.FinishRunResult{Run: run}, err
 			}
 		}
+		run.RexBlockID = ""
+		run.RexWindowID = ""
+		d.returnFinishedWorktree(ctx, &run, state.PRHeadOID, params.Force)
 	}
 
 	updated, uerr := d.store.UpdateRun(run)
@@ -578,34 +612,63 @@ func (d *Daemon) evaluateOpenDelivery(ctx context.Context, run model.Run, projec
 	}
 	switch {
 	case state.PRState == delivery.PROpen && state.PRNumber > 0:
-		checks, cerr := d.delivery.InspectPRChecks(ctx, project, state.PRNumber)
+		checks, cerr := d.delivery.InspectPRChecks(ctx, delivery.RepoArg(project), state.PRNumber)
 		if cerr != nil {
 			res.Waiting = true
 			res.Reason = fmt.Sprintf("PR #%d is open (could not inspect CI checks: %v)", state.PRNumber, cerr)
 			return res, false
 		}
 		res.ChecksInfo = checks.Summary()
-		if checks.State == delivery.PRMerged {
-			return res, true
-		}
-		switch {
-		case checks.Failed > 0:
-			res.Reason = fmt.Sprintf("PR #%d has failing CI checks: %s", state.PRNumber, strings.Join(checks.FailedNames, ", "))
-		case checks.Pending > 0:
-			res.Waiting = true
-			res.Reason = fmt.Sprintf("PR #%d is open; CI checks still running (%s)", state.PRNumber, checks.Summary())
-		case checks.IsMergeBlocked():
-			res.Reason = fmt.Sprintf("PR #%d merge is blocked (%s)", state.PRNumber, strings.ToLower(checks.MergeStateStatus))
-		default:
-			res.Reason = fmt.Sprintf("PR #%d checks passed, but PR is not merged yet", state.PRNumber)
-		}
-		return res, false
+		merged, waiting, reason := delivery.EvaluateOpenPR(state.PRNumber, checks)
+		res.Waiting, res.Reason = waiting, reason
+		return res, merged
 	case state.PRState == delivery.PRClosed:
 		res.Reason = fmt.Sprintf("PR #%d was closed without merging", state.PRNumber)
 		return res, false
 	default:
 		res.Reason = fmt.Sprintf("no merged PR found for branch %s and issue is still open", run.Branch)
 		return res, false
+	}
+}
+
+func terminalFinishResult(run model.Run) (ipc.FinishRunResult, error) {
+	if run.Status != model.RunFinished {
+		return ipc.FinishRunResult{Run: run}, fmt.Errorf("run %s is already %s", run.ID, run.Status)
+	}
+	return ipc.FinishRunResult{
+		Run:      run,
+		Closed:   true,
+		Reason:   "already finished",
+		PRNumber: run.PRNumber,
+		PRURL:    run.PRURL,
+		PRState:  run.PRState,
+	}, nil
+}
+
+func finishWorktreeReason(reason string) string {
+	if reason == worktree.UninspectableReason {
+		return reason + "; retry or pass --force"
+	}
+	return worktree.DescribeKeepReason(reason) + "; commit or push before finishing"
+}
+
+func (d *Daemon) returnFinishedWorktree(ctx context.Context, run *model.Run, deliveredHead string, force bool) {
+	wt := strings.TrimSpace(run.WorktreePath)
+	if wt == "" {
+		return
+	}
+	kept := ""
+	if force {
+		if err := d.returnWorktreeDirect(ctx, *run, wt, true); err != nil {
+			kept = "could not return it"
+		} else {
+			run.WorktreePath = ""
+		}
+	} else {
+		kept = d.returnWorktreeIfSafe(ctx, run, deliveredHead)
+	}
+	if kept != "" && !strings.Contains(run.StatusMsg, "worktree kept") {
+		run.StatusMsg += "; worktree kept (" + kept + ")"
 	}
 }
 
@@ -624,17 +687,16 @@ func (d *Daemon) finishSelfCloseCleanup(runID, rexHost, blockID, deliveredHead s
 		d.pollMu.Unlock()
 		return
 	}
-	if blockID != "" {
-		_ = d.rex.CloseBlock(ctx, rexHost, blockID)
-	}
-	if strings.TrimSpace(run.WorktreePath) != "" {
-		if force {
-			if rerr := d.returnWorktreeDirect(ctx, run, run.WorktreePath); rerr == nil {
-				run.WorktreePath = ""
-			}
-		} else if kept := d.returnWorktreeIfSafe(ctx, &run, deliveredHead); kept != "" && !strings.Contains(run.StatusMsg, "worktree kept") {
-			run.StatusMsg += "; worktree kept (" + kept + ")"
+	blockRun := run
+	blockRun.RexHost, blockRun.RexBlockID = rexHost, blockID
+	if err := d.closeRunBlock(ctx, blockRun); err != nil {
+		if !strings.Contains(run.StatusMsg, "worktree kept") {
+			run.StatusMsg += "; worktree kept (agent terminal could not be closed)"
 		}
+	} else {
+		run.RexBlockID = ""
+		run.RexWindowID = ""
+		d.returnFinishedWorktree(ctx, &run, deliveredHead, force)
 	}
 	if saved, uerr := d.store.UpdateRun(run); uerr == nil {
 		run = saved
@@ -653,7 +715,7 @@ func (d *Daemon) verifyWorktreeClean(ctx context.Context, run model.Run, deliver
 	sshTarget, _ := d.hosts.ResolveTarget(host)
 	status, err := d.worktree.Inspect(ctx, host, sshTarget, wtPath, deliveredHead)
 	if err != nil {
-		return "could not inspect worktree"
+		return worktree.UninspectableReason
 	}
 	if !status.SafeToReturn() {
 		return status.KeepReason()
@@ -661,7 +723,7 @@ func (d *Daemon) verifyWorktreeClean(ctx context.Context, run model.Run, deliver
 	return ""
 }
 
-func (d *Daemon) returnWorktreeDirect(ctx context.Context, run model.Run, wtPath string) error {
+func (d *Daemon) returnWorktreeDirect(ctx context.Context, run model.Run, wtPath string, force bool) error {
 	project, err := d.store.GetProject(run.Project)
 	if err != nil {
 		return fmt.Errorf("load project: %w", err)
@@ -670,7 +732,11 @@ func (d *Daemon) returnWorktreeDirect(ctx context.Context, run model.Run, wtPath
 	sshTarget, _ := d.hosts.ResolveTarget(host)
 	repoPath := worktree.ResolveRepoPath(project, host, d.cfg)
 	retStart := time.Now()
-	if err := d.worktree.Return(ctx, host, sshTarget, repoPath, wtPath); err != nil {
+	returnFn := d.worktree.Return
+	if force {
+		returnFn = d.worktree.ReturnForce
+	}
+	if err := returnFn(ctx, host, sshTarget, repoPath, wtPath); err != nil {
 		if !isWorktreeAlreadyReturnedErr(err) {
 			d.logger.LogRun(run.RunDir, debuglog.Entry{
 				Level:      "error",
@@ -732,7 +798,7 @@ func (d *Daemon) buildRunDispatchEnv(run model.Run, project model.Project, artif
 		"DISPATCH_DELIVERY_HOOK": run.DeliveryMethod,
 		"DISPATCH_BRANCH":        branch,
 	}
-	if repo := projectRepoSlug(project); repo != "" {
+	if repo := delivery.RepoArg(project); repo != "" {
 		env["DISPATCH_REPO"] = repo
 	}
 	if strings.TrimSpace(finishScript) != "" {
@@ -756,18 +822,6 @@ func (d *Daemon) buildResumeDispatchEnv(run model.Run, artifactDir string) map[s
 	return d.buildRunDispatchEnv(run, project, artifactDir, run.Branch, finishScript)
 }
 
-func projectRepoSlug(project model.Project) string {
-	owner, repo := strings.TrimSpace(project.Owner), strings.TrimSpace(project.Repo)
-	if owner == "" || repo == "" {
-		return ""
-	}
-	host := strings.TrimSpace(project.GitHost)
-	if host == "" || strings.EqualFold(host, "github.com") {
-		return owner + "/" + repo
-	}
-	return host + "/" + owner + "/" + repo
-}
-
 func finishScriptContent() string {
 	return `#!/bin/sh
 set -eu
@@ -775,6 +829,19 @@ set -eu
 if command -v dispatch >/dev/null 2>&1; then
   exec dispatch run finish "$@"
 fi
+
+to_seconds() {
+  case "$1" in
+    *h) n="${1%h}"; mult=3600 ;;
+    *m) n="${1%m}"; mult=60 ;;
+    *s) n="${1%s}"; mult=1 ;;
+    *) n="$1"; mult=1 ;;
+  esac
+  case "$n" in
+    ''|*[!0-9]*) echo "finish: invalid duration: $1" >&2; exit 2 ;;
+  esac
+  echo $((n * mult))
+}
 
 WAIT=0
 FORCE=0
@@ -785,11 +852,14 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --wait) WAIT=1 ;;
     --force) FORCE=1 ;;
-    --timeout) shift; TIMEOUT="${1:-900}" ;;
-    --interval) shift; INTERVAL="${1:-15}" ;;
+    --timeout=*) TIMEOUT="$(to_seconds "${1#*=}")" ;;
+    --timeout) shift; TIMEOUT="$(to_seconds "${1:-}")" ;;
+    --interval=*) INTERVAL="$(to_seconds "${1#*=}")" ;;
+    --interval) shift; INTERVAL="$(to_seconds "${1:-}")" ;;
+    --message=*|-m=*) ;;
     --message|-m) shift ;;
   esac
-  shift || break
+  [ $# -gt 0 ] && shift
 done
 
 close_block() {
@@ -810,42 +880,93 @@ if [ -n "$(git status --porcelain 2>/dev/null || true)" ]; then
 fi
 
 BRANCH="${DISPATCH_BRANCH:-$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)}"
-REPO="${DISPATCH_REPO:-}"
-if [ -z "$BRANCH" ]; then
+if [ -z "$BRANCH" ] || [ "$BRANCH" = "HEAD" ]; then
   echo "finish: could not determine git branch" >&2
   exit 1
 fi
 
-REPO_ARGS=""
-if [ -n "$REPO" ]; then
-  REPO_ARGS="-R $REPO"
+set --
+if [ -n "${DISPATCH_REPO:-}" ]; then
+  set -- -R "$DISPATCH_REPO"
 fi
 
-ELAPSED=0
+PR_QUERY='[.[] | {n: .number, s: .state, o: .headRefOid, r: ({"MERGED": 3, "OPEN": 2, "CLOSED": 1}[.state] // 0)}] | sort_by([.r, .n]) | last // empty | "\(.n) \(.s) \(.o)"'
+CHECKS_QUERY='[.statusCheckRollup[]? | if (.status // "") != "" then (if .status != "COMPLETED" then "pending" elif (.conclusion == "SUCCESS" or .conclusion == "NEUTRAL" or .conclusion == "SKIPPED") then "passed" elif (.conclusion // "") == "" then "pending" else "failed" end) else (if .state == "SUCCESS" then "passed" elif (.state == "FAILURE" or .state == "ERROR") then "failed" else "pending" end) end] as $c | "\(.state) \(.mergeStateStatus // "UNKNOWN") \($c | length) \($c | map(select(. == "failed")) | length) \($c | map(select(. == "pending")) | length)"'
+
+head_delivered() {
+  if [ -n "$1" ] && git merge-base --is-ancestor HEAD "$1" 2>/dev/null; then
+    return 0
+  fi
+  [ "$(git rev-list --count HEAD --not --remotes 2>/dev/null || echo 1)" = "0" ]
+}
+
+DEADLINE=$(( $(date +%s) + TIMEOUT ))
 while :; do
-  PR_JSON="$(gh pr list $REPO_ARGS --head "$BRANCH" --state all --limit 10 --json number,state,headRefOid 2>/dev/null || echo '[]')"
-  MERGED_OID="$(printf '%s' "$PR_JSON" | tr '{}' '\n' | grep '"state":"MERGED"' | head -n1 | sed -n 's/.*"headRefOid":"\([^"]*\)".*/\1/p')"
-  if [ -n "$MERGED_OID" ]; then
-    if ! git merge-base --is-ancestor HEAD "$MERGED_OID" 2>/dev/null; then
-      echo "finish: local HEAD has commits not in merged PR ($MERGED_OID)" >&2
+  PR="$(gh pr list "$@" --head "$BRANCH" --state all --limit 10 --json number,state,headRefOid --jq "$PR_QUERY" 2>/dev/null || true)"
+  NUM="$(printf '%s' "$PR" | cut -d' ' -f1)"
+  STATE="$(printf '%s' "$PR" | cut -d' ' -f2)"
+  OID="$(printf '%s' "$PR" | cut -d' ' -f3)"
+  REASON=""
+  case "$STATE" in
+    MERGED) ;;
+    OPEN)
+      CHECKS="$(gh pr view "$NUM" "$@" --json state,mergeStateStatus,statusCheckRollup --jq "$CHECKS_QUERY" 2>/dev/null || true)"
+      if [ -z "$CHECKS" ]; then
+        REASON="PR #$NUM is open (could not inspect CI checks)"
+      else
+        VIEW_STATE="$(printf '%s' "$CHECKS" | cut -d' ' -f1)"
+        MERGE_STATE="$(printf '%s' "$CHECKS" | cut -d' ' -f2)"
+        TOTAL="$(printf '%s' "$CHECKS" | cut -d' ' -f3)"
+        FAILED="$(printf '%s' "$CHECKS" | cut -d' ' -f4)"
+        PENDING="$(printf '%s' "$CHECKS" | cut -d' ' -f5)"
+        if [ "$VIEW_STATE" = "MERGED" ]; then
+          STATE=MERGED
+        elif [ "$VIEW_STATE" = "CLOSED" ]; then
+          echo "finish: PR #$NUM was closed without merging" >&2
+          exit 1
+        elif [ "$FAILED" -gt 0 ]; then
+          echo "finish: PR #$NUM has failing CI checks" >&2
+          exit 1
+        elif [ "$MERGE_STATE" = "DIRTY" ]; then
+          echo "finish: PR #$NUM has merge conflicts" >&2
+          exit 1
+        elif [ "$PENDING" -gt 0 ]; then
+          REASON="PR #$NUM is open; CI checks still running"
+        elif [ "$TOTAL" -eq 0 ]; then
+          REASON="PR #$NUM is open; no checks reported yet"
+        else
+          REASON="PR #$NUM checks passed; waiting for it to merge"
+        fi
+      fi
+      ;;
+    CLOSED)
+      echo "finish: PR #$NUM was closed without merging" >&2
+      exit 1
+      ;;
+    *)
+      echo "finish: no merged PR found for branch $BRANCH" >&2
+      exit 1
+      ;;
+  esac
+
+  if [ "$STATE" = "MERGED" ]; then
+    if ! head_delivered "$OID"; then
+      echo "finish: worktree has unpushed commits not in merged PR #$NUM; push them before finishing" >&2
       exit 1
     fi
     close_block
-    echo "finish: verified merged PR for $BRANCH; closing session"
+    echo "finish: verified merged PR #$NUM for $BRANCH; closing session"
     exit 0
   fi
 
-  OPEN_NUM="$(printf '%s' "$PR_JSON" | tr '{}' '\n' | grep '"state":"OPEN"' | head -n1 | sed -n 's/.*"number":\([0-9]*\).*/\1/p')"
-  if [ -n "$OPEN_NUM" ] && [ "$WAIT" -eq 1 ] && [ "$ELAPSED" -lt "$TIMEOUT" ]; then
+  if [ "$WAIT" -eq 1 ] && [ "$(date +%s)" -lt "$DEADLINE" ]; then
     sleep "$INTERVAL"
-    ELAPSED=$((ELAPSED + INTERVAL))
     continue
   fi
-
-  if [ -n "$OPEN_NUM" ]; then
-    echo "finish: PR #$OPEN_NUM is still open and not merged" >&2
+  if [ "$WAIT" -eq 1 ]; then
+    echo "finish: timed out waiting: $REASON" >&2
   else
-    echo "finish: no merged PR found for branch $BRANCH" >&2
+    echo "finish: $REASON" >&2
   fi
   exit 1
 done

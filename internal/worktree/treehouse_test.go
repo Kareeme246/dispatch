@@ -156,6 +156,22 @@ func TestAcquireAndReturnRemoteSSH(t *testing.T) {
 	if remoteRet.name != "ssh" || remoteRet.args[2] != "dev@worker1.local" || !strings.Contains(remoteRet.args[5], remotePathExport) || !strings.Contains(remoteRet.args[5], "treehouse return") {
 		t.Fatalf("unexpected remote Return call: %+v", remoteRet)
 	}
+	if strings.Contains(remoteRet.args[5], "--force") {
+		t.Fatalf("expected unforced remote return without --force: %s", remoteRet.args[5])
+	}
+
+	if err := mgr.ReturnForce(context.Background(), "local", "", "/tmp/dev/repo", "/tmp/pool/s1/dispatch"); err != nil {
+		t.Fatalf("local ReturnForce error: %v", err)
+	}
+	if got := runner.calls[3]; !reflect.DeepEqual(got.args, []string{"return", "--force", "/tmp/pool/s1/dispatch"}) {
+		t.Fatalf("unexpected local ReturnForce call: %+v", got)
+	}
+	if err := mgr.ReturnForce(context.Background(), "worker1", "dev@worker1.local", "~/projects/dispatch", "/tmp/remote/pool/s1/dispatch"); err != nil {
+		t.Fatalf("remote ReturnForce error: %v", err)
+	}
+	if got := runner.calls[4]; !strings.Contains(got.args[5], "treehouse return --force ") || !strings.Contains(got.args[5], "/tmp/remote/pool/s1/dispatch") {
+		t.Fatalf("unexpected remote ReturnForce call: %+v", got)
+	}
 }
 
 func TestSyncPromptToRemote(t *testing.T) {

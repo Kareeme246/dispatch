@@ -1689,6 +1689,9 @@ func (m *Model) View() tea.View {
 func (m *Model) render() string {
 	lay := m.computeLayout()
 
+	if m.closeConfirm != nil {
+		return renderOverlayCenter(lay.width, lay.height, m.closeConfirm.view(m.styles, lay.width))
+	}
 	if m.onboardingModal != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.onboardingModal.view(m.styles, lay.width, m.spinner.View()))
 	}
@@ -1700,9 +1703,6 @@ func (m *Model) render() string {
 	}
 	if m.addHostModal != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.addHostModal.view(m.styles, lay.width, m.spinner.View()))
-	}
-	if m.closeConfirm != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.closeConfirm.view(m.styles, lay.width))
 	}
 	if m.showHelp {
 		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height))

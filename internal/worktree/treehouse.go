@@ -191,13 +191,25 @@ func isUnknownFlagError(err error, stderr []byte) bool {
 }
 
 func (m *Manager) Return(ctx context.Context, host string, sshTarget string, repoPath string, worktreePath string) error {
+	return m.returnWorktree(ctx, host, sshTarget, repoPath, worktreePath, false)
+}
+
+func (m *Manager) ReturnForce(ctx context.Context, host string, sshTarget string, repoPath string, worktreePath string) error {
+	return m.returnWorktree(ctx, host, sshTarget, repoPath, worktreePath, true)
+}
+
+func (m *Manager) returnWorktree(ctx context.Context, host string, sshTarget string, repoPath string, worktreePath string, force bool) error {
 	wt := strings.TrimSpace(worktreePath)
 	if wt == "" {
 		return fmt.Errorf("worktree path is required")
 	}
+	args := []string{"return", wt}
+	if force {
+		args = []string{"return", "--force", wt}
+	}
 
 	if isLocalHost(host) {
-		_, stderr, err := m.runner.Run(ctx, repoPath, m.binary, "return", wt)
+		_, stderr, err := m.runner.Run(ctx, repoPath, m.binary, args...)
 		if err != nil {
 			return wrapCmdError("treehouse return", err, stderr)
 		}
@@ -209,7 +221,7 @@ func (m *Manager) Return(ctx context.Context, host string, sshTarget string, rep
 		return fmt.Errorf("missing ssh target for remote host %q", host)
 	}
 
-	innerCmd := fmt.Sprintf("%s return %s", m.binary, shellQuotePath(wt))
+	innerCmd := fmt.Sprintf("%s %s %s", m.binary, strings.Join(args[:len(args)-1], " "), shellQuotePath(wt))
 	if strings.TrimSpace(repoPath) != "" {
 		innerCmd = fmt.Sprintf("cd %s && %s", shellQuotePath(repoPath), innerCmd)
 	}
@@ -248,8 +260,17 @@ func (s Status) KeepReason() string {
 	case s.Unpushed > 0:
 		return fmt.Sprintf("%d unpushed commit(s)", s.Unpushed)
 	default:
-		return "could not verify its state"
+		return UninspectableReason
 	}
+}
+
+const UninspectableReason = "could not inspect worktree"
+
+func DescribeKeepReason(reason string) string {
+	if reason == UninspectableReason {
+		return reason
+	}
+	return "worktree has " + reason
 }
 
 func (m *Manager) Inspect(ctx context.Context, host string, sshTarget string, worktreePath string, deliveredHead string) (Status, error) {

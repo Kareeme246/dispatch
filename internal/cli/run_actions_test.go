@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -237,5 +238,90 @@ func TestRunCloseCLIProvisioningNeedsForce(t *testing.T) {
 	code, out, errOut = runCLI(t, baseDir, runner, nil, "run", "close", runID, "--force")
 	if code != 0 || !strings.Contains(out, "status: cancelled") || !strings.Contains(out, "cancelled while provisioning") {
 		t.Fatalf("expected forced close to cancel provisioning run (%d): out=%s err=%s", code, out, errOut)
+	}
+	forceReturned := false
+	for _, c := range runner.calls {
+		if c.Name == "treehouse" && strings.Join(c.Args, " ") == "return --force /tmp/wt-15" {
+			forceReturned = true
+		}
+	}
+	if !forceReturned {
+		t.Fatalf("expected forced close without a daemon to force-return the leased worktree, calls=%+v", runner.calls)
+	}
+	cfg := config.DefaultConfig(baseDir)
+	st, err := store.Open(cfg.DBPath(), cfg.RunsDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	if got, _ := st.GetRun(runID); got.WorktreePath != "" {
+		t.Fatalf("expected cancelled provisioning run to have no worktree recorded, got %q", got.WorktreePath)
+	}
+}
+
+func TestRunFinishCLIStandaloneAcceptsPushedHeadAfterBranchUpdate(t *testing.T) {
+	baseDir := t.TempDir()
+	runner := newFakeRunner()
+	runner.handlers = func(_, name string, args []string) ([]byte, []byte, error) {
+		switch name {
+		case "git":
+			switch args[0] {
+			case "merge-base":
+				return nil, []byte("not ancestor"), errors.New("exit 1")
+			case "rev-list":
+				return []byte("0\n"), nil, nil
+			}
+		case "gh":
+			if args[1] == "list" {
+				return []byte(`[{"number":92,"url":"u","state":"OPEN","headRefOid":"feed"}]`), nil, nil
+			}
+			if args[1] == "view" {
+				return []byte(`{"state":"MERGED","mergeStateStatus":"UNKNOWN","statusCheckRollup":[]}`), nil, nil
+			}
+		}
+		return nil, nil, nil
+	}
+	t.Setenv("DISPATCH_RUN_ID", "remote-unknown-id")
+	t.Setenv("DISPATCH_BRANCH", "dispatch/92-feed")
+	t.Setenv("DISPATCH_REPO", "acme/app")
+	t.Setenv("REX_BLOCK", "")
+
+	code, out, errOut := runCLI(t, baseDir, runner, nil, "run", "finish")
+	if code != 0 || !strings.Contains(out, "closed: true") || !strings.Contains(out, "PR #92 merged") {
+		t.Fatalf("expected merged PR with pushed HEAD to finish even when list lags (%d): out=%s err=%s", code, out, errOut)
+	}
+}
+
+func TestRunFinishCLIStandaloneWaitsForGreenPRToMerge(t *testing.T) {
+	baseDir := t.TempDir()
+	polls := 0
+	runner := newFakeRunner()
+	runner.handlers = func(_, name string, args []string) ([]byte, []byte, error) {
+		switch name {
+		case "git":
+			return nil, nil, nil
+		case "gh":
+			if args[1] == "list" {
+				polls++
+				if polls < 3 {
+					return []byte(`[{"number":93,"url":"u","state":"OPEN","headRefOid":"abc"}]`), nil, nil
+				}
+				return []byte(`[{"number":93,"url":"u","state":"MERGED","headRefOid":"abc"}]`), nil, nil
+			}
+			return []byte(`{"state":"OPEN","mergeStateStatus":"CLEAN","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}`), nil, nil
+		}
+		return nil, nil, nil
+	}
+	t.Setenv("DISPATCH_RUN_ID", "remote-unknown-id")
+	t.Setenv("DISPATCH_BRANCH", "dispatch/93-abc")
+	t.Setenv("REX_BLOCK", "")
+
+	code, out, errOut := runCLI(t, baseDir, runner, nil, "run", "finish")
+	if code == 0 || !strings.Contains(out+errOut, "waiting for it to merge") {
+		t.Fatalf("expected green unmerged PR without --wait to fail (%d): out=%s err=%s", code, out, errOut)
+	}
+	code, out, errOut = runCLI(t, baseDir, runner, nil, "run", "finish", "--wait", "--interval", "5ms", "--timeout", "2s")
+	if code != 0 || !strings.Contains(out, "PR #93 merged") {
+		t.Fatalf("expected --wait to keep polling a green PR until it merges (%d): out=%s err=%s", code, out, errOut)
 	}
 }

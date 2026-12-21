@@ -75,14 +75,14 @@ func (c *Checker) Track(source string, tracker IssueTracker) {
 }
 
 func (c *Checker) Check(ctx context.Context, project model.Project, run model.Run) (State, error) {
-	repo := repoArg(project)
+	repo := RepoArg(project)
 	issueClosed := c.issueClosedFunc(normalizeSource(run.Source), project, repo)
 	if repo == "" && issueClosed == nil {
 		return State{}, ErrUnsupported
 	}
 	var st State
 	if branch := strings.TrimSpace(run.Branch); branch != "" && repo != "" {
-		pr, err := c.pullRequest(ctx, repo, branch)
+		pr, err := c.FindPR(ctx, repo, branch)
 		if err != nil {
 			return State{}, err
 		}
@@ -140,9 +140,9 @@ type prRecord struct {
 	HeadRefOid string `json:"headRefOid"`
 }
 
-func (c *Checker) pullRequest(ctx context.Context, repo, branch string) (State, error) {
-	out, err := c.gh(ctx, "pr", "list", "-R", repo, "--head", branch, "--state", "all", "--limit", "10",
-		"--json", "number,url,state,headRefOid")
+func (c *Checker) FindPR(ctx context.Context, repo, branch string) (State, error) {
+	out, err := c.gh(ctx, withRepo([]string{"pr", "list"}, repo, "--head", branch, "--state", "all", "--limit", "10",
+		"--json", "number,url,state,headRefOid")...)
 	if err != nil {
 		return State{}, err
 	}
@@ -196,7 +196,7 @@ func isIssueNumber(id string) bool {
 	return err == nil && n > 0
 }
 
-func repoArg(project model.Project) string {
+func RepoArg(project model.Project) string {
 	owner, repo := strings.TrimSpace(project.Owner), strings.TrimSpace(project.Repo)
 	if owner == "" || repo == "" {
 		return ""
@@ -206,4 +206,11 @@ func repoArg(project model.Project) string {
 		return owner + "/" + repo
 	}
 	return host + "/" + owner + "/" + repo
+}
+
+func withRepo(head []string, repo string, rest ...string) []string {
+	if repo != "" {
+		head = append(head, "-R", repo)
+	}
+	return append(head, rest...)
 }

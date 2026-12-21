@@ -64,6 +64,7 @@ type Daemon struct {
 	schedMu          sync.Mutex
 	pollMu           sync.Mutex
 	unreachableCount map[string]int
+	provisioning     map[string]bool
 	openedBoards     map[string]bool
 	stopOnce         sync.Once
 	stopCh           chan struct{}
@@ -846,8 +847,7 @@ func (d *Daemon) TickScheduler(ctx context.Context) error {
 					},
 				})
 				run.StatusMsg = msg
-				if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-					run = updated
+				if d.saveIfStatus(&run, model.RunQueued) {
 					d.broadcastEvent("run.updated", &run)
 				}
 			}
@@ -868,13 +868,13 @@ func (d *Daemon) TickScheduler(ctx context.Context) error {
 			},
 		})
 
-		activeCounts[chosen]++
 		run.AssignedHost = chosen
 		run.Status = model.RunProvisioning
 		run.StatusMsg = "provisioning on " + chosen
-		if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-			run = updated
+		if !d.saveIfStatus(&run, model.RunQueued) {
+			continue
 		}
+		activeCounts[chosen]++
 		_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
 			Timestamp: time.Now().UTC(),
 			RunID:     run.ID,
@@ -903,6 +903,7 @@ func (d *Daemon) TickScheduler(ctx context.Context) error {
 }
 
 func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
+	defer d.trackProvisioning(run.ID)()
 	provStart := time.Now()
 	failRun := func(err error, leased bool, sshTarget, repoPath, wtPath string) bool {
 		if leased && wtPath != "" {
@@ -1798,6 +1799,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	if err != nil {
 		return model.Run{}, err
 	}
+	loadedAt := run.UpdatedAt
 
 	rexHost := strings.TrimSpace(run.RexHost)
 	if rexHost == "" && strings.TrimSpace(run.AssignedHost) != "" && !strings.EqualFold(run.AssignedHost, "local") {
@@ -1985,13 +1987,9 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		run.StartedAt = &now
 	}
 
-	d.pollMu.Lock()
-	delete(d.unreachableCount, run.ID)
-	d.pollMu.Unlock()
-
-	updated, err := d.store.UpdateRun(run)
+	updated, err := d.saveResumed(ctx, run, loadedAt)
 	if err != nil {
-		return run, err
+		return updated, err
 	}
 	run = updated
 
