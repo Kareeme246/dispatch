@@ -654,7 +654,7 @@ func (a *app) newRunCmd() *cobra.Command {
 	logsCmd.Flags().IntVar(&logsLines, "lines", 50, "Number of most recent log entries to show (0 for all)")
 	logsCmd.Flags().BoolVar(&logsFull, "full", false, "Include full command, stdout, stderr, and details columns")
 
-	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), logsCmd, focusCmd, resumeCmd, proxyCmd, cancelCmd, cleanupCmd)
+	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), logsCmd, focusCmd, resumeCmd, proxyCmd, a.newRunSuspendCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), cancelCmd, cleanupCmd)
 	return cmd
 }
 

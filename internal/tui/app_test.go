@@ -60,6 +60,7 @@ type fakeDaemon struct {
 	cancelledIDs []string
 	cleanedIDs   []string
 	resumedIDs   []string
+	session      *fakeSessionState
 	subCh        chan ipc.Event
 	startErr     error
 	focusErr     error
@@ -871,30 +872,29 @@ func TestCancelAndCleanupShortcut(t *testing.T) {
 
 	cmd := sendKey(m, "x")
 	pumpCmd(m, cmd)
-	if len(daemon.cancelledIDs) != 1 || daemon.cancelledIDs[0] != "run-1" {
-		t.Fatalf("expected CancelRun for active run-1, got %v", daemon.cancelledIDs)
+	if len(daemon.closedCalls()) != 1 || daemon.closedCalls()[0].id != "run-1" {
+		t.Fatalf("expected CloseRun for active run-1, got %+v", daemon.closedCalls())
 	}
 
 	for _, r := range m.visibleRuns() {
 		if r.ID == "run-1" {
-			t.Fatalf("expected a run the user cancelled to leave the live Agents list")
+			t.Fatalf("expected a run the user closed to leave the live Agents list")
 		}
 	}
-
 	m.runs[1].Status = model.RunFinished
 	m.runs[1].WorktreePath = "/tmp/wt-2"
 	m.selectMainTab(tabHistory)
 	selectAgentByID(t, m, "run-2")
 	cmd = sendKey(m, "x")
 	pumpCmd(m, cmd)
-	if len(daemon.cleanedIDs) != 1 || daemon.cleanedIDs[0] != "run-2" {
-		t.Fatalf("expected CleanupRun for the finished run-2 with a kept worktree, got %v", daemon.cleanedIDs)
+	if len(daemon.closedCalls()) != 2 || daemon.closedCalls()[1].id != "run-2" {
+		t.Fatalf("expected CloseRun for finished run-2 with a kept worktree, got %+v", daemon.closedCalls())
 	}
 
 	m.runs[1].WorktreePath = ""
 	sendKey(m, "x")
-	if len(daemon.cleanedIDs) != 1 || !m.toastErr || !strings.Contains(m.toastText, "no worktree left") {
-		t.Fatalf("expected no CleanupRun once the worktree is gone, got %v toast=%q", daemon.cleanedIDs, m.toastText)
+	if len(daemon.closedCalls()) != 2 || !m.toastErr || !strings.Contains(m.toastText, "no worktree left") {
+		t.Fatalf("expected no CloseRun once worktree is gone, got %+v toast=%q", daemon.closedCalls(), m.toastText)
 	}
 }
 
@@ -1888,8 +1888,8 @@ func TestRunDetailInspectorModal(t *testing.T) {
 		t.Fatalf("expected x inside runDetailView to close modal and trigger cleanup")
 	}
 	pumpCmd(m, cleanCmd)
-	if len(daemon.cleanedIDs) != 1 || daemon.cleanedIDs[0] != "run-fail" {
-		t.Fatalf("expected CleanupRun called for run-fail from modal, got %v", daemon.cleanedIDs)
+	if len(daemon.closedCalls()) != 1 || daemon.closedCalls()[0].id != "run-fail" {
+		t.Fatalf("expected CloseRun called for run-fail from modal, got %+v", daemon.closedCalls())
 	}
 
 	for _, r := range m.liveRuns() {
@@ -2576,7 +2576,7 @@ func TestReboundKeysDriveTheTUIAndHelp(t *testing.T) {
 		t.Fatalf("expected o to jump to the agent block after rebinding")
 	}
 	m.toastText, m.toastCLI = "", ""
-	if !strings.Contains(viewText(m), "o jump to block") {
+	if !strings.Contains(viewText(m), "o jump") {
 		t.Fatalf("expected the footer hint to follow the rebinding:\n%s", viewText(m))
 	}
 	m.width = 140

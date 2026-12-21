@@ -239,10 +239,6 @@ func (m *Model) selectedRun() (model.Run, bool) {
 	return runs[m.agentCursor], true
 }
 
-func hasCleanableWorktree(run model.Run) bool {
-	return run.Status == model.RunParked || (run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) != "")
-}
-
 func prSummary(run model.Run) string {
 	if run.PRNumber == 0 {
 		return ""
@@ -250,12 +246,12 @@ func prSummary(run model.Run) string {
 	return strings.TrimSpace(fmt.Sprintf("#%d %s · %s", run.PRNumber, run.PRState, run.PRURL))
 }
 
-func cancelOrCleanupHint(km keyMap, run model.Run) string {
+func closeActionHint(km keyMap, run model.Run) string {
 	switch {
-	case hasCleanableWorktree(run):
-		return km.hint(ctxDetail, actCancelOrCleanup, "clean up worktree")
+	case run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) != "":
+		return km.hint(ctxDetail, actClose, "clean up worktree")
 	case !run.Status.IsTerminal():
-		return km.hint(ctxDetail, actCancelOrCleanup, "cancel")
+		return km.hint(ctxDetail, actClose, "close")
 	default:
 		return ""
 	}
@@ -263,12 +259,29 @@ func cancelOrCleanupHint(km keyMap, run model.Run) string {
 
 func (m *Model) runsTabActionHint() string {
 	run, ok := m.selectedRun()
-	switch {
-	case ok && hasCleanableWorktree(run):
-		return joinHints(m.keys.hint(ctxMain, actResume, "resume"), m.keys.hint(ctxMain, actCancelOrCleanup, "clean up"))
-	case m.isHistoryTab():
+	if m.isHistoryTab() {
+		if ok && strings.TrimSpace(run.WorktreePath) != "" {
+			return joinHints(m.keys.hint(ctxMain, actResume, "resume"), m.keys.hint(ctxMain, actClose, "clean up"))
+		}
 		return ""
+	}
+	if !ok {
+		return m.keys.hint(ctxMain, actJumpToBlock, "jump")
+	}
+	switch {
+	case run.Status == model.RunParked:
+		return joinHints(m.keys.hint(ctxMain, actResume, "resume"), m.keys.hint(ctxMain, actClose, "close"))
+	case run.Status == model.RunQueued:
+		return m.keys.hint(ctxMain, actClose, "close")
+	case run.Status == model.RunProvisioning:
+		return joinHints(m.keys.hint(ctxMain, actJumpToBlock, "jump"), m.keys.hint(ctxMain, actClose, "close"))
+	case run.Status.IsActive():
+		return joinHints(
+			m.keys.hint(ctxMain, actJumpToBlock, "jump"),
+			m.keys.hint(ctxMain, actSuspend, "suspend"),
+			m.keys.hint(ctxMain, actClose, "close"),
+		)
 	default:
-		return m.keys.hint(ctxMain, actJumpToBlock, "jump to block")
+		return m.keys.hint(ctxMain, actClose, "close")
 	}
 }

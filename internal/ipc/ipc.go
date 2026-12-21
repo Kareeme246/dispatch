@@ -66,6 +66,36 @@ type ReprioritizeParams struct {
 	Priority model.Priority `json:"priority"`
 }
 
+type CloseRunParams struct {
+	ID    string `json:"id"`
+	Force bool   `json:"force,omitempty"`
+}
+
+type CloseRunResult struct {
+	Run        model.Run `json:"run"`
+	NeedsForce bool      `json:"needs_force,omitempty"`
+	KeepReason string    `json:"keep_reason,omitempty"`
+}
+
+type FinishRunParams struct {
+	ID             string `json:"id"`
+	Force          bool   `json:"force,omitempty"`
+	Message        string `json:"message,omitempty"`
+	CallerBlock    string `json:"caller_block,omitempty"`
+	SkipBlockClose bool   `json:"-"`
+}
+
+type FinishRunResult struct {
+	Run        model.Run `json:"run"`
+	Closed     bool      `json:"closed"`
+	Waiting    bool      `json:"waiting,omitempty"`
+	Reason     string    `json:"reason,omitempty"`
+	PRNumber   int       `json:"pr_number,omitempty"`
+	PRURL      string    `json:"pr_url,omitempty"`
+	PRState    string    `json:"pr_state,omitempty"`
+	ChecksInfo string    `json:"checks_info,omitempty"`
+}
+
 type Client struct {
 	socketPath string
 }
@@ -144,9 +174,9 @@ func (c *Client) call(ctx context.Context, method string, params any, out any) e
 	}
 	if !resp.OK {
 		if resp.Error != "" {
-			return errors.New(resp.Error)
+			return &RemoteError{Message: resp.Error}
 		}
-		return fmt.Errorf("rpc %s failed", method)
+		return &RemoteError{Message: fmt.Sprintf("rpc %s failed", method)}
 	}
 	if out != nil && len(resp.Data) > 0 {
 		if err := json.Unmarshal(resp.Data, out); err != nil {
@@ -154,6 +184,14 @@ func (c *Client) call(ctx context.Context, method string, params any, out any) e
 		}
 	}
 	return nil
+}
+
+type RemoteError struct {
+	Message string
+}
+
+func (e *RemoteError) Error() string {
+	return e.Message
 }
 
 func (c *Client) Ping(ctx context.Context) bool {
@@ -220,6 +258,24 @@ func (c *Client) CleanupRun(ctx context.Context, id string) (model.Run, error) {
 func (c *Client) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	var out model.Run
 	err := c.call(ctx, "run.resume", RunIDParams{ID: id}, &out)
+	return out, err
+}
+
+func (c *Client) SuspendRun(ctx context.Context, id string) (model.Run, error) {
+	var out model.Run
+	err := c.call(ctx, "run.suspend", RunIDParams{ID: id}, &out)
+	return out, err
+}
+
+func (c *Client) CloseRun(ctx context.Context, id string, force bool) (CloseRunResult, error) {
+	var out CloseRunResult
+	err := c.call(ctx, "run.close", CloseRunParams{ID: id, Force: force}, &out)
+	return out, err
+}
+
+func (c *Client) FinishRun(ctx context.Context, params FinishRunParams) (FinishRunResult, error) {
+	var out FinishRunResult
+	err := c.call(ctx, "run.finish", params, &out)
 	return out, err
 }
 

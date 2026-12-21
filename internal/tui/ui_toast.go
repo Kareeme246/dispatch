@@ -59,11 +59,14 @@ func (m *Model) detailFooterHints() string {
 		if m.runDetail.canFocus() {
 			h = append(h, m.keys.hint(ctxDetail, actJumpToBlock, "jump to block"))
 		}
+		if m.runDetail.canSuspend() {
+			h = append(h, m.keys.hint(ctxDetail, actSuspend, "suspend"))
+		}
 		if m.runDetail.canResume() {
 			h = append(h, m.keys.hint(ctxDetail, actResume, "resume"))
 		}
 		h = append(h,
-			cancelOrCleanupHint(m.keys, m.runDetail.run),
+			closeActionHint(m.keys, m.runDetail.run),
 			m.keys.hint(ctxDetail, actBack, "back"),
 			m.keys.hint(ctxMain, actHelp, "keys"),
 		)

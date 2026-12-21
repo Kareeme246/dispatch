@@ -90,10 +90,10 @@ questions for the user.
 | `working` | The agent is working. |
 | `blocked` | The agent waits for an answer, a permission or a review. |
 | `idle` | The agent finished a turn and waits for the user. |
-| `parked` | The agent stopped before delivering (its terminal closed or it exited). Its worktree is kept and it can be resumed. |
+| `parked` | The agent stopped before delivering (someone suspended it, its terminal closed or it exited). Its worktree is kept and it can be resumed. |
 | `finished` | Delivered: its PR merged, its issue closed, or the agent reported it finished. |
 | `failed` | It could not run, and nothing is left to resume. |
-| `cancelled` | Someone cancelled it or discarded its work. |
+| `cancelled` | Someone cancelled it, closed it before delivery or discarded its work. |
 
 Dispatch checks delivery on its own. When a run's PR merges (or its issue
 closes with no PR open) and the agent isn't working, dispatch closes the
@@ -101,20 +101,41 @@ agent's terminal, returns the worktree if nothing would be lost, and moves the
 run to history. A worktree with uncommitted or unpushed work is kept, and the
 run's message says why.
 
+Dispatch checks delivery right after an agent goes from working or blocked to
+idle, and again every 45 seconds, so a session closes on its own soon after its
+PR merges.
+
+How a run finishes depends on its delivery method:
+
+- Auto-merging methods (`direct-pr`, `adversarial`): once the agent has opened
+  and merged its PR, it runs `dispatch run finish --wait`, or
+  `sh "$DISPATCH_FINISH_SCRIPT" --wait` when `dispatch` is not on `PATH`. The
+  command checks that the worktree is clean, that CI checks pass and that the PR
+  merged, then closes the session. A non-zero exit means something still blocks
+  the merge: fix it and run the command again.
+- `human-review`: the agent leaves the PR open and does not call `run finish`
+  or `$DISPATCH_FINISH_SCRIPT`. Dispatch closes the session once a human merges
+  the PR.
+
 ## Act on runs
 
 ```sh
-dispatch run resume RUN_ID    # restart a parked run's agent in its kept worktree
-dispatch run cleanup RUN_ID   # return a kept worktree (discards a parked run's work)
-dispatch run cancel RUN_ID    # stop a queued or live run
-dispatch run focus RUN_ID     # show the agent's terminal to the user in Rex
-dispatch run proxy RUN_ID     # open a remote run's Lavish board or dev server locally
-dispatch queue ls             # queued runs; dispatch queue reprioritize RUN_ID --priority high
+dispatch run suspend RUN_ID             # stop the agent terminal, keep its worktree (parked)
+dispatch run close RUN_ID [--force]     # stop the agent, return its worktree, move to history
+dispatch run finish [RUN_ID] [--wait]   # verify clean worktree + merged PR/CI, then close out
+dispatch run resume RUN_ID              # restart a parked run's agent in its kept worktree
+dispatch run cleanup RUN_ID             # return a kept worktree (discards a parked run's work)
+dispatch run cancel RUN_ID              # stop a queued or live run (leaves worktree leased)
+dispatch run focus RUN_ID               # show the agent's terminal to the user in Rex
+dispatch run proxy RUN_ID               # open a remote run's Lavish board or dev server locally
+dispatch queue ls                       # queued runs; dispatch queue reprioritize RUN_ID --priority high
 ```
 
-Ask before cancelling, cleaning up or resuming a run you didn't start: these
-act on someone else's work. Use `run focus` only when the user wants to see
-the agent.
+Ask before suspending, closing, finishing, cancelling, cleaning up or resuming
+a run you didn't start: these act on someone else's work. `--force` on
+`run close` or `run finish` discards uncommitted and unpushed work, so use it
+only when the user agrees to lose that work. Use `run focus` only when the user
+wants to see the agent.
 
 ## Where things live
 

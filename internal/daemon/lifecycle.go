@@ -15,7 +15,14 @@ import (
 	"github.com/Kareeme246/dispatch/internal/worktree"
 )
 
-const deliveryCheckInterval = 2 * time.Minute
+const deliveryCheckInterval = 45 * time.Second
+
+func (d *Daemon) TriggerDeliveryCheck(runID string) {
+	select {
+	case d.deliveryCh <- runID:
+	default:
+	}
+}
 
 func (d *Daemon) deliveryLoop(ctx context.Context) {
 	_ = d.SweepDelivery(ctx)
@@ -27,6 +34,10 @@ func (d *Daemon) deliveryLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			_ = d.SweepDelivery(ctx)
+		case runID := <-d.deliveryCh:
+			if run, err := d.store.GetRun(runID); err == nil {
+				d.checkDeliveryFor(ctx, run)
+			}
 		}
 	}
 }
@@ -49,25 +60,29 @@ func (d *Daemon) SweepDelivery(ctx context.Context) error {
 		return err
 	}
 	for _, candidate := range runs {
-		if !awaitsDelivery(candidate.Status) {
-			continue
-		}
-		state, cerr := d.checkDelivery(ctx, candidate)
-		if cerr != nil && state.PRNumber == 0 {
-			continue
-		}
-		d.pollMu.Lock()
-		run, gerr := d.store.GetRun(candidate.ID)
-		if gerr == nil && awaitsDelivery(run.Status) {
-			if state.Delivered() && run.Status != model.RunWorking {
-				d.wrapUpDelivered(ctx, run, state, "delivered: "+state.Summary(), "daemon")
-			} else {
-				d.recordPR(run, state)
-			}
-		}
-		d.pollMu.Unlock()
+		d.checkDeliveryFor(ctx, candidate)
 	}
 	return nil
+}
+
+func (d *Daemon) checkDeliveryFor(ctx context.Context, candidate model.Run) {
+	if !awaitsDelivery(candidate.Status) {
+		return
+	}
+	state, cerr := d.checkDelivery(ctx, candidate)
+	if cerr != nil && state.PRNumber == 0 {
+		return
+	}
+	d.pollMu.Lock()
+	defer d.pollMu.Unlock()
+	run, gerr := d.store.GetRun(candidate.ID)
+	if gerr == nil && awaitsDelivery(run.Status) {
+		if state.Delivered() && run.Status != model.RunWorking {
+			d.wrapUpDelivered(ctx, run, state, "delivered: "+state.Summary(), "daemon")
+		} else {
+			d.recordPR(run, state)
+		}
+	}
 }
 
 func (d *Daemon) checkDelivery(ctx context.Context, run model.Run) (delivery.State, error) {

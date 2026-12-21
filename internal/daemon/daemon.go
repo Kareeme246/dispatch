@@ -64,11 +64,13 @@ type Daemon struct {
 	schedMu          sync.Mutex
 	pollMu           sync.Mutex
 	unreachableCount map[string]int
+	provisioning     map[string]bool
 	openedBoards     map[string]bool
 	stopOnce         sync.Once
 	stopCh           chan struct{}
 	tickCh           chan struct{}
 	pollCh           chan struct{}
+	deliveryCh       chan string
 }
 
 func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
@@ -104,6 +106,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		stopCh:           make(chan struct{}),
 		tickCh:           make(chan struct{}, 1),
 		pollCh:           make(chan struct{}, 1),
+		deliveryCh:       make(chan string, 64),
 	}
 }
 
@@ -844,8 +847,7 @@ func (d *Daemon) TickScheduler(ctx context.Context) error {
 					},
 				})
 				run.StatusMsg = msg
-				if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-					run = updated
+				if d.saveIfStatus(&run, model.RunQueued) {
 					d.broadcastEvent("run.updated", &run)
 				}
 			}
@@ -866,13 +868,13 @@ func (d *Daemon) TickScheduler(ctx context.Context) error {
 			},
 		})
 
-		activeCounts[chosen]++
 		run.AssignedHost = chosen
 		run.Status = model.RunProvisioning
 		run.StatusMsg = "provisioning on " + chosen
-		if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-			run = updated
+		if !d.saveIfStatus(&run, model.RunQueued) {
+			continue
 		}
+		activeCounts[chosen]++
 		_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
 			Timestamp: time.Now().UTC(),
 			RunID:     run.ID,
@@ -901,6 +903,7 @@ func (d *Daemon) TickScheduler(ctx context.Context) error {
 }
 
 func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
+	defer d.trackProvisioning(run.ID)()
 	provStart := time.Now()
 	failRun := func(err error, leased bool, sshTarget, repoPath, wtPath string) bool {
 		if leased && wtPath != "" {
@@ -943,8 +946,8 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		run.ErrorMsg = err.Error()
 		run.StatusMsg = "provision failed"
 		run.FinishedAt = &now
-		if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-			run = updated
+		if !d.saveProvisioning(&run) {
+			return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, run.WorktreePath, strings.TrimSpace(run.RexHost), "")
 		}
 		_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
 			Timestamp: now,
@@ -982,15 +985,15 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		runBranch = lease.Branch
 		run.WorktreePath = wtPath
 		run.Branch = runBranch
-		if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-			run = updated
+		if !d.saveProvisioning(&run) {
+			return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, "")
 		}
 	} else {
 		if runBranch == "" {
 			runBranch = branch
 			run.Branch = runBranch
-			if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-				run = updated
+			if !d.saveProvisioning(&run) {
+				return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, "")
 			}
 		}
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
@@ -1138,7 +1141,8 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	})
 
 	cmdStart := time.Now()
-	dispatchEnv := buildDispatchEnv(run, envArtifactDir, runBranch)
+	finishScript := d.prepareFinishScript(ctx, run, sshTarget, remoteRunDir)
+	dispatchEnv := d.buildRunDispatchEnv(run, project, envArtifactDir, runBranch, finishScript)
 	cmd, err := d.harnesses.BuildInteractiveCommandWithContract(run.Harness, run.Model, run.Effort, sysPromptPath, taskPromptPath, dispatchEnv)
 	if err != nil {
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
@@ -1194,8 +1198,8 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	}
 	run.RexHost = rexHost
 	run.RexSessionID = sessionID
-	if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-		run = updated
+	if !d.saveProvisioning(&run) {
+		return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, "")
 	}
 	d.logger.LogRun(run.RunDir, debuglog.Entry{
 		Level:      "info",
@@ -1224,8 +1228,8 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 			run.RexSessionID = sessionID
 			run.StatusMsg = "running on " + run.AssignedHost
 
-			if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-				run = updated
+			if !d.saveProvisioning(&run) {
+				return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, run.RexBlockID)
 			}
 
 			_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
@@ -1309,8 +1313,8 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	run.RexBlockID = blockID
 	run.StatusMsg = "running on " + run.AssignedHost
 
-	if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-		run = updated
+	if !d.saveProvisioning(&run) {
+		return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, blockID)
 	}
 
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
@@ -1462,6 +1466,9 @@ func (d *Daemon) PollStatuses(ctx context.Context) error {
 			if run.Status == model.RunFinished || run.Status == model.RunBlocked || run.Status == model.RunIdle {
 				_, _ = d.store.SyncRunArtifacts(run)
 			}
+			if statusChanged && run.Status == model.RunIdle && (prevStatus == model.RunWorking || prevStatus == model.RunBlocked) {
+				d.TriggerDeliveryCheck(run.ID)
+			}
 
 			d.broadcastEvent("run.updated", &run)
 		}
@@ -1560,18 +1567,6 @@ func isLavishDesignRun(run model.Run) bool {
 func isRemoteRexHost(rexHost string) bool {
 	h := strings.TrimSpace(rexHost)
 	return h != "" && !strings.EqualFold(h, "local")
-}
-
-func buildDispatchEnv(run model.Run, artifactDir, branch string) map[string]string {
-	return map[string]string{
-		"DISPATCH_RUN_ID":        run.ID,
-		"DISPATCH_PROJECT":       run.Project,
-		"DISPATCH_TASK":          string(run.Task),
-		"DISPATCH_ARTIFACT_DIR":  artifactDir,
-		"DISPATCH_DESIGN_HOOK":   run.DesignHook,
-		"DISPATCH_DELIVERY_HOOK": run.DeliveryMethod,
-		"DISPATCH_BRANCH":        branch,
-	}
 }
 
 func (d *Daemon) FocusRun(ctx context.Context, id, viewerBlock string) (ipc.FocusRunResult, error) {
@@ -1804,6 +1799,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	if err != nil {
 		return model.Run{}, err
 	}
+	loadedAt := run.UpdatedAt
 
 	rexHost := strings.TrimSpace(run.RexHost)
 	if rexHost == "" && strings.TrimSpace(run.AssignedHost) != "" && !strings.EqualFold(run.AssignedHost, "local") {
@@ -1869,7 +1865,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	if isRemoteRexHost(rexHost) {
 		envArtifactDir = "~/.dispatch/runs/" + sanitizeSlug(run.Project) + "/" + run.ID + "/artifacts"
 	}
-	dispatchEnv := buildDispatchEnv(run, envArtifactDir, run.Branch)
+	dispatchEnv := d.buildResumeDispatchEnv(ctx, run, envArtifactDir)
 
 	cmdStart := time.Now()
 	cmd, err := d.harnesses.BuildResumeCommand(run.Harness, run.Model, run.Effort, dispatchEnv)
@@ -1991,13 +1987,9 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		run.StartedAt = &now
 	}
 
-	d.pollMu.Lock()
-	delete(d.unreachableCount, run.ID)
-	d.pollMu.Unlock()
-
-	updated, err := d.store.UpdateRun(run)
+	updated, err := d.saveResumed(ctx, run, loadedAt)
 	if err != nil {
-		return run, err
+		return updated, err
 	}
 	run = updated
 
@@ -2215,7 +2207,7 @@ func (d *Daemon) dispatchRPC(ctx context.Context, req ipc.Request) (ipc.Response
 		return ipc.Response{OK: true}, true
 
 	default:
-		return errResponse(fmt.Errorf("unknown method %q", req.Method)), false
+		return d.dispatchSessionRPC(ctx, req)
 	}
 }
 
