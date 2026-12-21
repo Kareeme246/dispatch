@@ -573,15 +573,16 @@ func TestFinishScriptFallbackFailsFastWithoutGH(t *testing.T) {
   rev-parse) echo dispatch/7-beef ;;
 esac
 `)
-	cmd := exec.Command("/bin/sh", script, "--wait", "--timeout=15m")
-	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
-	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", script, "--wait", "--timeout=15m")
+	cmd.Env = []string{"PATH=" + bin}
 	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("expected finish.sh to fail without waiting for the timeout, out=%s", out)
+	}
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || !strings.Contains(string(out), "gh (GitHub CLI) is not installed") {
 		t.Fatalf("expected finish.sh to fail fast without gh, err=%v out=%s", err, out)
-	}
-	if time.Since(start) > 5*time.Second {
-		t.Fatalf("expected finish.sh to fail without waiting for the timeout")
 	}
 }
