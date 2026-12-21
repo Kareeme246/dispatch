@@ -463,7 +463,7 @@ func (a *app) inspectLocalOrchestrator(ctx context.Context) doctorReport {
 }
 
 func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorReport {
-	sshTarget, rexHost := a.hosts.ResolveTarget(alias)
+	sshTarget, rexHost := a.hosts.ResolveSSHTarget(ctx, alias)
 	if sshTarget == "" {
 		sshTarget = alias
 	}
@@ -513,17 +513,19 @@ func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorRepor
 	checks := make([]string, 0, len(workerSpecs)+len(harnessSpecs))
 	for _, sp := range workerSpecs {
 		checks = append(checks, fmt.Sprintf(
-			`if p=$(command -v %s 2>/dev/null); then printf "tool:%s=%%s\n" "$p"; else printf "tool:%s=\n"; fi`,
+			`if p=$(command -v %s 2>/dev/null); then printf "tool:%s=%%s\n" "$p"; %s; else printf "tool:%s=\n"; fi`,
 			doctorShellArg(sp.name),
 			sp.name,
+			doctorStartupProbe("broken-tool:"+sp.name),
 			sp.name,
 		))
 	}
 	for _, hs := range harnessSpecs {
 		checks = append(checks, fmt.Sprintf(
-			`if p=$(command -v %s 2>/dev/null); then printf "harness:%s=%%s\n" "$p"; else printf "harness:%s=\n"; fi`,
+			`if p=$(command -v %s 2>/dev/null); then printf "harness:%s=%%s\n" "$p"; %s; else printf "harness:%s=\n"; fi`,
 			doctorShellArg(hs.Binary),
 			hs.Name,
+			doctorStartupProbe("broken-harness:"+hs.Name),
 			hs.Name,
 		))
 	}
@@ -561,6 +563,8 @@ func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorRepor
 
 	toolPaths := make(map[string]string, len(workerSpecs))
 	harnessFound := make(map[string]bool, len(harnessSpecs))
+	brokenTools := make(map[string]string)
+	brokenHarnesses := make(map[string]string)
 	for _, line := range strings.Split(string(stdout), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -572,6 +576,14 @@ func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorRepor
 		}
 		key = strings.TrimSpace(key)
 		val = strings.TrimSpace(val)
+		if name, ok := strings.CutPrefix(key, "broken-tool:"); ok {
+			brokenTools[name] = val
+			continue
+		}
+		if name, ok := strings.CutPrefix(key, "broken-harness:"); ok {
+			brokenHarnesses[name] = val
+			continue
+		}
 		if name, ok := strings.CutPrefix(key, "tool:"); ok {
 			toolPaths[name] = val
 			continue
@@ -587,7 +599,20 @@ func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorRepor
 
 	for _, sp := range workerSpecs {
 		rawVal := toolPaths[sp.name]
-		if rawVal != "" && rawVal != "0" {
+		if reason, broken := brokenTools[sp.name]; broken && rawVal != "" {
+			if sp.required {
+				allRequiredOK = false
+			}
+			hint := fmt.Sprintf("%s on worker %s is installed at %s but fails to start: %s", sp.name, alias, rawVal, reason)
+			tools = append(tools, doctorToolStatus{
+				Name:        sp.name,
+				Status:      "broken",
+				Required:    sp.required,
+				Path:        rawVal,
+				InstallHint: hint,
+			})
+			hints = append(hints, hint)
+		} else if rawVal != "" && rawVal != "0" {
 			path := rawVal
 			if path == "1" {
 				path = ""
@@ -623,6 +648,10 @@ func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorRepor
 	installedHarnessCount := 0
 	for _, hs := range harnessSpecs {
 		installed := harnessFound[hs.Name]
+		if reason, broken := brokenHarnesses[hs.Name]; broken && installed {
+			installed = false
+			hints = append(hints, fmt.Sprintf("Harness %s on worker %s is installed but fails to start: %s", hs.Name, alias, reason))
+		}
 		if installed {
 			installedHarnessCount++
 		}
@@ -650,6 +679,13 @@ func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorRepor
 		Harnesses: detectedHarnesses,
 		Hints:     hints,
 	}
+}
+
+func doctorStartupProbe(key string) string {
+	return fmt.Sprintf(
+		`if ! out=$("$p" --help 2>&1 </dev/null); then printf "%s=%%s\n" "$(printf '%%s\n' "$out" | grep -v '^[[:space:]]*$' | head -n 1)"; fi`,
+		key,
+	)
 }
 
 func (a *app) orderedDoctorHarnesses() []harness.HarnessInfo {
