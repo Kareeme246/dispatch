@@ -41,7 +41,7 @@ To add another tracker, write a small executable that speaks the [connector prot
 
 Every run gets four layers of context:
 
-1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_DELIVERY_HOOK`, `$DISPATCH_BRANCH`, plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
+1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_DELIVERY_HOOK`, `$DISPATCH_BRANCH`, `$DISPATCH_REPO` and `$DISPATCH_FINISH_SCRIPT` when available, plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
 2. **Workflow contract**: a thin system prompt that points the agent at the skills and CLIs it can use (`lavish-axi`, `no-mistakes`, `gh-axi`) and its sub-agent budget.
 3. **Task**: a clean, issue-only `prompt.md`.
 4. **Telemetry and artifacts**: live status through `rex events`, remote Lavish boards opened with `rex -S <host> forward open`, and outputs indexed from `$DISPATCH_ARTIFACT_DIR/`.
@@ -54,11 +54,11 @@ Each run's prompts, events and artifacts are kept in `~/.dispatch/runs/<project>
 | --- | --- |
 | `queued`, `provisioning` | Waiting for a host slot, then leasing a worktree and opening a Rex terminal. |
 | `working`, `blocked`, `idle` | The agent is live: working, waiting on you, or done with its turn. |
-| `parked` | The agent stopped before delivering (its terminal closed or it exited). The worktree is kept: resume it or clean it up. |
+| `parked` | The agent stopped before delivering (you suspended it, its terminal closed or it exited). The worktree is kept: resume it or close it. |
 | `finished` | Delivered: its PR merged, its issue closed, or the agent reported it finished. |
-| `failed`, `cancelled` | It could not run, or someone cancelled it or discarded its work. |
+| `failed`, `cancelled` | It could not run, or someone cancelled it, closed it before delivery or discarded its work. |
 
-Dispatch watches each run's pull request. Once it merges (or the issue closes with no PR open) and the agent isn't working, dispatch closes the agent's Rex terminal, returns the worktree when nothing would be lost, and moves the run to the **History** tab (`dispatch run ls --history`). Worktrees with uncommitted or unpushed work are kept, and the run says why.
+Dispatch watches each run's pull request. Once it merges (or the issue closes with no PR open) and the agent isn't working, dispatch closes the agent's Rex terminal, returns the worktree when nothing would be lost, and moves the run to the **History** tab (`dispatch run ls --history`). Worktrees with uncommitted or unpushed work are kept, and the run says why. Agents that merge their own PR can close out sooner with `dispatch run finish --wait`, which waits for CI and the merge and checks that the worktree is clean first.
 
 ## Use Dispatch from Coding Agents
 
@@ -101,6 +101,8 @@ Run `dispatch --headless` or `dispatch status` for a text dashboard instead of t
 - **Auto-start**: `dispatch` and `dispatch run start` start `dispatch daemon` in the background (logs in `~/.dispatch/daemon.log`).
 - **Inspect**: `dispatch daemon status`
 - **Stop**: `dispatch daemon stop`
+- **Suspend a run**: `dispatch run suspend <run-id>`, or `s` in the TUI (stops the agent, frees its host slot and keeps the worktree)
+- **Close a run**: `dispatch run close <run-id>`, or `x` in the TUI (stops the agent, returns the worktree and moves the run to History; asks for `--force` or confirmation if work would be lost or the run is still provisioning)
 - **Resume a parked run**: `dispatch run resume <run-id>` (its worktree is kept on disk)
 - **Proxy a remote board or server**: `dispatch run proxy <run-id>`
 - **Clean up a worktree**: `dispatch run cleanup <run-id>` (discards a parked run's work)

@@ -279,7 +279,7 @@ func TestProvisionAndStartStopsWhenClosedMidProvision(t *testing.T) {
 	if got.Status != model.RunCancelled || got.StatusMsg != "cancelled while provisioning" {
 		t.Fatalf("expected cancelled run to stay cancelled, got status=%s msg=%q", got.Status, got.StatusMsg)
 	}
-	if got.WorktreePath != "" || !(treehouseReturned(runner, "/tmp/wt-231") || treehouseForceReturned(runner, "/tmp/wt-231")) {
+	if got.WorktreePath != "" || (!treehouseReturned(runner, "/tmp/wt-231") && !treehouseForceReturned(runner, "/tmp/wt-231")) {
 		t.Fatalf("expected provisioning to return the worktree of the cancelled run, got wt=%q", got.WorktreePath)
 	}
 }
