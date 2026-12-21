@@ -69,6 +69,7 @@ type Daemon struct {
 	stopCh           chan struct{}
 	tickCh           chan struct{}
 	pollCh           chan struct{}
+	deliveryCh       chan struct{}
 }
 
 func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
@@ -104,6 +105,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		stopCh:           make(chan struct{}),
 		tickCh:           make(chan struct{}, 1),
 		pollCh:           make(chan struct{}, 1),
+		deliveryCh:       make(chan struct{}, 1),
 	}
 }
 
@@ -1138,7 +1140,8 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	})
 
 	cmdStart := time.Now()
-	dispatchEnv := buildDispatchEnv(run, envArtifactDir, runBranch)
+	finishScript := d.prepareFinishScript(ctx, run, sshTarget, remoteRunDir)
+	dispatchEnv := d.buildRunDispatchEnv(run, project, envArtifactDir, runBranch, finishScript)
 	cmd, err := d.harnesses.BuildInteractiveCommandWithContract(run.Harness, run.Model, run.Effort, sysPromptPath, taskPromptPath, dispatchEnv)
 	if err != nil {
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
@@ -1462,6 +1465,9 @@ func (d *Daemon) PollStatuses(ctx context.Context) error {
 			if run.Status == model.RunFinished || run.Status == model.RunBlocked || run.Status == model.RunIdle {
 				_, _ = d.store.SyncRunArtifacts(run)
 			}
+			if statusChanged && run.Status == model.RunIdle && (prevStatus == model.RunWorking || prevStatus == model.RunBlocked) {
+				d.TriggerDeliveryCheck()
+			}
 
 			d.broadcastEvent("run.updated", &run)
 		}
@@ -1560,18 +1566,6 @@ func isLavishDesignRun(run model.Run) bool {
 func isRemoteRexHost(rexHost string) bool {
 	h := strings.TrimSpace(rexHost)
 	return h != "" && !strings.EqualFold(h, "local")
-}
-
-func buildDispatchEnv(run model.Run, artifactDir, branch string) map[string]string {
-	return map[string]string{
-		"DISPATCH_RUN_ID":        run.ID,
-		"DISPATCH_PROJECT":       run.Project,
-		"DISPATCH_TASK":          string(run.Task),
-		"DISPATCH_ARTIFACT_DIR":  artifactDir,
-		"DISPATCH_DESIGN_HOOK":   run.DesignHook,
-		"DISPATCH_DELIVERY_HOOK": run.DeliveryMethod,
-		"DISPATCH_BRANCH":        branch,
-	}
 }
 
 func (d *Daemon) FocusRun(ctx context.Context, id, viewerBlock string) (ipc.FocusRunResult, error) {
@@ -1869,7 +1863,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	if isRemoteRexHost(rexHost) {
 		envArtifactDir = "~/.dispatch/runs/" + sanitizeSlug(run.Project) + "/" + run.ID + "/artifacts"
 	}
-	dispatchEnv := buildDispatchEnv(run, envArtifactDir, run.Branch)
+	dispatchEnv := d.buildResumeDispatchEnv(run, envArtifactDir)
 
 	cmdStart := time.Now()
 	cmd, err := d.harnesses.BuildResumeCommand(run.Harness, run.Model, run.Effort, dispatchEnv)
@@ -2215,7 +2209,7 @@ func (d *Daemon) dispatchRPC(ctx context.Context, req ipc.Request) (ipc.Response
 		return ipc.Response{OK: true}, true
 
 	default:
-		return errResponse(fmt.Errorf("unknown method %q", req.Method)), false
+		return d.dispatchSessionRPC(ctx, req)
 	}
 }
 

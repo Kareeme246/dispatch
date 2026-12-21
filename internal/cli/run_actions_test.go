@@ -1,0 +1,158 @@
+package cli
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Kareeme246/dispatch/internal/config"
+	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/store"
+)
+
+func seedActionRun(t *testing.T, status model.RunStatus) (string, string) {
+	t.Helper()
+	baseDir := t.TempDir()
+	cfg := config.DefaultConfig(baseDir)
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(cfg.DBPath(), cfg.RunsDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	if _, err := st.UpsertProject(model.Project{
+		Name:      "app",
+		LocalPath: "/tmp/app",
+		Owner:     "acme",
+		Repo:      "app",
+		GitHost:   "github.com",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := st.CreateRun(model.Run{
+		ID:           "run-act-1",
+		Project:      "app",
+		Source:       "github",
+		IssueID:      "15",
+		Task:         model.TaskImplement,
+		Harness:      "claude",
+		AssignedHost: "local",
+		Status:       status,
+		StatusMsg:    "working",
+		Branch:       "dispatch/15-abcd",
+		WorktreePath: "/tmp/wt-15",
+		RexSessionID: "sess-15",
+		RexWindowID:  "win-15",
+		RexBlockID:   "blk-15",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return baseDir, run.ID
+}
+
+func TestRunSuspendAndCloseCLI(t *testing.T) {
+	baseDir, runID := seedActionRun(t, model.RunWorking)
+	wtOut := "head=abc123\ndirty=2\nunpushed=0\n"
+	prList := `[{"number":77,"url":"https://github.com/acme/app/pull/77","state":"OPEN","headRefOid":"abc123"}]`
+	runner := newFakeRunner()
+	runner.handlers = func(_, name string, args []string) ([]byte, []byte, error) {
+		switch name {
+		case "sh":
+			return []byte(wtOut), nil, nil
+		case "gh":
+			if len(args) > 0 && args[0] == "pr" {
+				return []byte(prList), nil, nil
+			}
+			return []byte(`{"state":"OPEN"}`), nil, nil
+		default:
+			return nil, nil, nil
+		}
+	}
+
+	code, out, _ := runCLI(t, baseDir, runner, nil, "run", "suspend", runID)
+	if code != 0 || !strings.Contains(out, "status: parked") || !strings.Contains(out, "suspended · worktree kept") {
+		t.Fatalf("expected run suspend to park run (%d):\n%s", code, out)
+	}
+
+	code, out, errOut := runCLI(t, baseDir, runner, nil, "run", "close", runID)
+	if code == 0 || (!strings.Contains(out+errOut, "uncommitted changes") && !strings.Contains(out+errOut, "--force")) {
+		t.Fatalf("expected dirty run close without --force to fail (%d): out=%s err=%s", code, out, errOut)
+	}
+
+	code, out, _ = runCLI(t, baseDir, runner, nil, "run", "close", runID, "--force")
+	if code != 0 || !strings.Contains(out, "status: cancelled") || !strings.Contains(out, "closed by user") {
+		t.Fatalf("expected forced close to succeed (%d):\n%s", code, out)
+	}
+}
+
+func TestRunFinishCLIWaitThenMerge(t *testing.T) {
+	baseDir, runID := seedActionRun(t, model.RunWorking)
+	polls := 0
+	runner := newFakeRunner()
+	runner.handlers = func(_, name string, args []string) ([]byte, []byte, error) {
+		switch name {
+		case "sh":
+			return []byte("head=abc123\ndirty=0\nunpushed=0\ndelivered=1\n"), nil, nil
+		case "gh":
+			if len(args) >= 2 && args[0] == "pr" && args[1] == "list" {
+				polls++
+				if polls == 1 {
+					return []byte(`[{"number":88,"url":"https://github.com/acme/app/pull/88","state":"OPEN","headRefOid":"abc123"}]`), nil, nil
+				}
+				return []byte(`[{"number":88,"url":"https://github.com/acme/app/pull/88","state":"MERGED","headRefOid":"abc123"}]`), nil, nil
+			}
+			if len(args) >= 2 && args[0] == "pr" && args[1] == "view" {
+				return []byte(`{"state":"OPEN","mergeStateStatus":"UNKNOWN","statusCheckRollup":[{"name":"ci","status":"IN_PROGRESS"}]}`), nil, nil
+			}
+			return []byte(`{"state":"OPEN"}`), nil, nil
+		default:
+			return nil, nil, nil
+		}
+	}
+
+	t.Setenv("DISPATCH_RUN_ID", runID)
+	code, out, errOut := runCLI(t, baseDir, runner, nil, "run", "finish", "--wait", "--interval", "5ms", "--timeout", "2s")
+	if code != 0 || !strings.Contains(out, "closed: true") || !strings.Contains(out, "delivered: PR #88 merged") {
+		t.Fatalf("expected finish --wait to close after merge (%d): out=%s err=%s", code, out, errOut)
+	}
+}
+
+func TestRunFinishCLIStandaloneFallback(t *testing.T) {
+	baseDir := t.TempDir()
+	runner := newFakeRunner()
+	closedBlock := false
+	runner.handlers = func(_, name string, args []string) ([]byte, []byte, error) {
+		switch name {
+		case "git":
+			if len(args) >= 1 && args[0] == "status" {
+				return []byte(""), nil, nil
+			}
+			if len(args) >= 1 && args[0] == "merge-base" {
+				return nil, nil, nil
+			}
+		case "gh":
+			if len(args) >= 2 && args[0] == "pr" && args[1] == "list" {
+				return []byte(`[{"number":91,"url":"https://github.com/acme/app/pull/91","state":"MERGED","headRefOid":"deadbeef"}]`), nil, nil
+			}
+		case "sh":
+			if len(args) >= 4 && args[3] == "blk-remote-91" {
+				closedBlock = true
+			}
+			return nil, nil, nil
+		}
+		return nil, nil, nil
+	}
+
+	t.Setenv("DISPATCH_RUN_ID", "remote-unknown-id")
+	t.Setenv("DISPATCH_BRANCH", "dispatch/91-beef")
+	t.Setenv("DISPATCH_REPO", "acme/app")
+	t.Setenv("REX_BLOCK", "blk-remote-91")
+
+	code, out, errOut := runCLI(t, baseDir, runner, nil, "run", "finish")
+	if code != 0 || !strings.Contains(out, "closed: true") || !closedBlock {
+		t.Fatalf("expected standalone finish to verify PR and close REX_BLOCK (%d): closedBlock=%v out=%s err=%s", code, closedBlock, out, errOut)
+	}
+}

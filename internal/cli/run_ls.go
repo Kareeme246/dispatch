@@ -172,22 +172,22 @@ func runNextSteps(r model.Run) []string {
 	case model.RunParked:
 		return []string{
 			fmt.Sprintf("Run 'dispatch run resume %s' to restart the agent in its preserved worktree", r.ID),
-			fmt.Sprintf("Run 'dispatch run cleanup %s' to discard the worktree", r.ID),
+			fmt.Sprintf("Run 'dispatch run close %s' to close the run and clean up its worktree", r.ID),
 		}
 	case model.RunBlocked, model.RunIdle:
 		return []string{
 			fmt.Sprintf("Run 'dispatch run focus %s' to jump to the agent's terminal", r.ID),
-			fmt.Sprintf("Run 'dispatch run inspect %s' to view run details and events", r.ID),
+			fmt.Sprintf("Run 'dispatch run close %s' to close and clean up the run", r.ID),
 		}
 	case model.RunQueued, model.RunProvisioning, model.RunWorking:
 		return []string{
 			fmt.Sprintf("Run 'dispatch run wait %s' to block until it needs attention or ends", r.ID),
-			fmt.Sprintf("Run 'dispatch run inspect %s' to view run details and events", r.ID),
+			fmt.Sprintf("Run 'dispatch run suspend %s' to pause it and keep its worktree", r.ID),
 		}
 	}
 	hints := []string{fmt.Sprintf("Run 'dispatch run inspect %s' to view run details and events", r.ID)}
 	if strings.TrimSpace(r.WorktreePath) != "" {
-		hints = append(hints, fmt.Sprintf("Run 'dispatch run cleanup %s' to return its kept worktree", r.ID))
+		hints = append(hints, fmt.Sprintf("Run 'dispatch run close %s' to return its kept worktree", r.ID))
 	}
 	return hints
 }

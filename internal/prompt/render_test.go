@@ -274,3 +274,44 @@ func TestRenderSystemContractAndTaskPromptSplit(t *testing.T) {
 		t.Errorf("Render should combine RenderSystemContract + RenderTaskPrompt")
 	}
 }
+
+func TestRenderCompletionAndAutoCloseSection(t *testing.T) {
+	cfg := config.DefaultConfig("/tmp/dispatch")
+
+	for _, method := range []string{"adversarial", "direct-pr"} {
+		run := model.Run{
+			ID:             "run-auto",
+			Project:        "dispatch",
+			Source:         "github",
+			IssueID:        "15",
+			Task:           model.TaskImplement,
+			Branch:         "dispatch/15-abcd",
+			DeliveryMethod: method,
+		}
+		out := RenderSystemContract(cfg, run)
+		for _, want := range []string{
+			"$DISPATCH_FINISH_SCRIPT",
+			"## Completion & Auto-Close",
+			"dispatch run finish --wait",
+			`sh "$DISPATCH_FINISH_SCRIPT" --wait`,
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("method %s: missing %q in contract:\n%s", method, want, out)
+			}
+		}
+	}
+
+	humanRun := model.Run{
+		ID:             "run-human",
+		Project:        "dispatch",
+		Source:         "github",
+		IssueID:        "15",
+		Task:           model.TaskImplement,
+		Branch:         "dispatch/15-efgh",
+		DeliveryMethod: "human-review",
+	}
+	humanOut := RenderSystemContract(cfg, humanRun)
+	if !strings.Contains(humanOut, "## Completion & Auto-Close") || !strings.Contains(humanOut, "do not call `dispatch run finish`") {
+		t.Errorf("expected human-review completion guidance, got:\n%s", humanOut)
+	}
+}

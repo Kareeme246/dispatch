@@ -104,12 +104,15 @@ run's message says why.
 ## Act on runs
 
 ```sh
-dispatch run resume RUN_ID    # restart a parked run's agent in its kept worktree
-dispatch run cleanup RUN_ID   # return a kept worktree (discards a parked run's work)
-dispatch run cancel RUN_ID    # stop a queued or live run
-dispatch run focus RUN_ID     # show the agent's terminal to the user in Rex
-dispatch run proxy RUN_ID     # open a remote run's Lavish board or dev server locally
-dispatch queue ls             # queued runs; dispatch queue reprioritize RUN_ID --priority high
+dispatch run suspend RUN_ID             # stop the agent terminal, keep its worktree (parked)
+dispatch run close RUN_ID [--force]     # stop the agent, return its worktree, move to history
+dispatch run finish [RUN_ID] [--wait]   # verify clean worktree + merged PR/CI, then close out
+dispatch run resume RUN_ID              # restart a parked run's agent in its kept worktree
+dispatch run cleanup RUN_ID             # return a kept worktree (discards a parked run's work)
+dispatch run cancel RUN_ID              # stop a queued or live run (leaves worktree leased)
+dispatch run focus RUN_ID               # show the agent's terminal to the user in Rex
+dispatch run proxy RUN_ID               # open a remote run's Lavish board or dev server locally
+dispatch queue ls                       # queued runs; dispatch queue reprioritize RUN_ID --priority high
 ```
 
 Ask before cancelling, cleaning up or resuming a run you didn't start: these

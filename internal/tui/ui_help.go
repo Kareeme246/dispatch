@@ -81,8 +81,10 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string
 	agentsSpecs := []helpRowSpec{
 		{ctx: ctxMain, actions: []keyAction{actOpen}, about: "Jump to agent or inspect run"},
 		{ctx: ctxMain, actions: []keyAction{actJumpToBlock}, about: "Jump to the agent's Rex block"},
+		{ctx: ctxMain, actions: []keyAction{actSuspend}, about: "Suspend active run (keep worktree)"},
+		{ctx: ctxMain, actions: []keyAction{actResume}, about: "Resume parked run in kept worktree"},
+		{ctx: ctxMain, actions: []keyAction{actClose}, about: "Close run & clean up worktree"},
 		{ctx: ctxMain, actions: []keyAction{actProxy}, about: "Open remote run's board or server"},
-		{ctx: ctxMain, actions: []keyAction{actCancelOrCleanup}, about: "Cancel a live run"},
 		{ctx: ctxMain, actions: []keyAction{actToggleFilter}, about: "Filter this project or all projects"},
 		{ctx: ctxMain, actions: []keyAction{actInfo}, about: "Show run details"},
 	}
@@ -97,7 +99,7 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string
 	historySpecs := []helpRowSpec{
 		{ctx: ctxMain, actions: []keyAction{actOpen, actInfo}, about: "Show run details"},
 		{ctx: ctxMain, actions: []keyAction{actResume}, about: "Resume parked run in kept worktree"},
-		{ctx: ctxMain, actions: []keyAction{actCancelOrCleanup}, about: "Clean up a past run's worktree"},
+		{ctx: ctxMain, actions: []keyAction{actClose}, about: "Clean up a past run's worktree"},
 		{ctx: ctxMain, actions: []keyAction{actToggleFilter}, about: "Filter this project or all projects"},
 	}
 
@@ -107,8 +109,9 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string
 		{ctx: ctxDetail, actions: []keyAction{actPageDown, actPageUp}, about: "Page down / up"},
 		{ctx: ctxDetail, actions: []keyAction{actScrollTop, actScrollBottom}, about: "Scroll to top / bottom"},
 		{ctx: ctxDetail, actions: []keyAction{actJumpToBlock}, about: "Run: jump to Rex block"},
+		{ctx: ctxDetail, actions: []keyAction{actSuspend}, about: "Run: suspend (keep worktree)"},
 		{ctx: ctxDetail, actions: []keyAction{actResume}, about: "Run: resume"},
-		{ctx: ctxDetail, actions: []keyAction{actCancelOrCleanup}, about: "Run: cancel or clean up"},
+		{ctx: ctxDetail, actions: []keyAction{actClose}, about: "Run: close & clean up worktree"},
 		{ctx: ctxDetail, actions: []keyAction{actDispatch}, about: "Issue: dispatch"},
 		{ctx: ctxDetail, actions: []keyAction{actOpenBrowser}, about: "Issue: open URL in browser"},
 		{ctx: ctxDetail, actions: []keyAction{actSettings}, about: "Open settings"},

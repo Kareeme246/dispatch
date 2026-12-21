@@ -19,6 +19,20 @@ func (m *registerHostModal) updateInputMsg(msg tea.Msg) tea.Cmd {
 }
 
 func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.closeConfirm != nil {
+		run := m.closeConfirm.run
+		outcome, closed := m.closeConfirm.update(msg)
+		if closed {
+			m.closeConfirm = nil
+		}
+		switch outcome {
+		case closeConfirmDiscard:
+			return m, m.closeRun(run, true)
+		case closeConfirmSuspend:
+			return m, m.suspendRun(run)
+		}
+		return m, nil
+	}
 	if m.wizard != nil {
 		done, cancelled, req, cmd := m.wizard.update(msg)
 		if cancelled {

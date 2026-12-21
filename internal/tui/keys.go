@@ -20,36 +20,37 @@ const (
 type keyAction string
 
 const (
-	actNoOp            keyAction = "no_op"
-	actQuit            keyAction = "quit"
-	actHelp            keyAction = "help"
-	actRefresh         keyAction = "refresh"
-	actSettings        keyAction = "settings"
-	actAddHost         keyAction = "add_host"
-	actPrevTab         keyAction = "prev_tab"
-	actNextTab         keyAction = "next_tab"
-	actMoveDown        keyAction = "move_down"
-	actMoveUp          keyAction = "move_up"
-	actTop             keyAction = "top"
-	actBottom          keyAction = "bottom"
-	actOpen            keyAction = "open"
-	actExploreIssue    keyAction = "explore_issue"
-	actOpenBrowser     keyAction = "open_browser"
-	actInfo            keyAction = "info"
-	actDispatch        keyAction = "dispatch"
-	actJumpToBlock     keyAction = "jump_to_block"
-	actResume          keyAction = "resume"
-	actProxy           keyAction = "proxy"
-	actCancelOrCleanup keyAction = "cancel_or_cleanup"
-	actToggleFilter    keyAction = "toggle_filter"
-	actBack            keyAction = "back"
-	actFocusList       keyAction = "focus_list"
-	actScrollDown      keyAction = "scroll_down"
-	actScrollUp        keyAction = "scroll_up"
-	actPageDown        keyAction = "page_down"
-	actPageUp          keyAction = "page_up"
-	actScrollTop       keyAction = "scroll_top"
-	actScrollBottom    keyAction = "scroll_bottom"
+	actNoOp         keyAction = "no_op"
+	actQuit         keyAction = "quit"
+	actHelp         keyAction = "help"
+	actRefresh      keyAction = "refresh"
+	actSettings     keyAction = "settings"
+	actAddHost      keyAction = "add_host"
+	actPrevTab      keyAction = "prev_tab"
+	actNextTab      keyAction = "next_tab"
+	actMoveDown     keyAction = "move_down"
+	actMoveUp       keyAction = "move_up"
+	actTop          keyAction = "top"
+	actBottom       keyAction = "bottom"
+	actOpen         keyAction = "open"
+	actExploreIssue keyAction = "explore_issue"
+	actOpenBrowser  keyAction = "open_browser"
+	actInfo         keyAction = "info"
+	actDispatch     keyAction = "dispatch"
+	actJumpToBlock  keyAction = "jump_to_block"
+	actSuspend      keyAction = "suspend"
+	actResume       keyAction = "resume"
+	actProxy        keyAction = "proxy"
+	actClose        keyAction = "close"
+	actToggleFilter keyAction = "toggle_filter"
+	actBack         keyAction = "back"
+	actFocusList    keyAction = "focus_list"
+	actScrollDown   keyAction = "scroll_down"
+	actScrollUp     keyAction = "scroll_up"
+	actPageDown     keyAction = "page_down"
+	actPageUp       keyAction = "page_up"
+	actScrollTop    keyAction = "scroll_top"
+	actScrollBottom keyAction = "scroll_bottom"
 )
 
 type keyBindingDoc struct {
@@ -73,9 +74,10 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actInfo, "Show details of the selection"},
 		{actDispatch, "Dispatch the selected issue"},
 		{actJumpToBlock, "Jump to the agent's Rex block"},
+		{actSuspend, "Suspend an active run and keep its worktree"},
 		{actResume, "Resume a parked run in its kept worktree"},
 		{actProxy, "Open a remote run's board or server locally"},
-		{actCancelOrCleanup, "Cancel a live run, or clean up a parked or past run's worktree"},
+		{actClose, "Close a run and clean up its worktree"},
 		{actToggleFilter, "Show agents for this project or all projects"},
 		{actRefresh, "Refresh issues, hosts and daemon state"},
 		{actSettings, "Settings (current project sources, harnesses, tools, connectors)"},
@@ -92,8 +94,9 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actScrollTop, "Scroll to the top"},
 		{actScrollBottom, "Scroll to the bottom"},
 		{actJumpToBlock, "Run view: jump to the agent's Rex block"},
+		{actSuspend, "Run view: suspend and keep worktree"},
 		{actResume, "Run view: resume"},
-		{actCancelOrCleanup, "Run view: cancel or clean up"},
+		{actClose, "Run view: close or clean up worktree"},
 		{actDispatch, "Issue view: dispatch this issue"},
 		{actOpenBrowser, "Issue view: open original GitHub or Linear URL in browser"},
 		{actSettings, "Open settings"},
@@ -116,9 +119,10 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"i":      actInfo,
 		"d":      actDispatch,
 		"b":      actJumpToBlock,
+		"s":      actSuspend,
 		"u":      actResume,
 		"p":      actProxy,
-		"x":      actCancelOrCleanup,
+		"x":      actClose,
 		"f":      actToggleFilter,
 		"r":      actRefresh,
 		",":      actSettings,
@@ -135,8 +139,9 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"g": actScrollTop,
 		"G": actScrollBottom,
 		"b": actJumpToBlock, "f": actJumpToBlock,
+		"s": actSuspend,
 		"u": actResume,
-		"x": actCancelOrCleanup,
+		"x": actClose,
 		"d": actDispatch,
 		"o": actOpenBrowser,
 		",": actSettings,
@@ -185,6 +190,9 @@ func loadKeyMap(path string) (keyMap, []string) {
 		}
 		for key, actionName := range binds {
 			action := keyAction(strings.TrimSpace(actionName))
+			if action == "cancel_or_cleanup" {
+				action = actClose
+			}
 			if action == actNoOp {
 				delete(known, key)
 				continue

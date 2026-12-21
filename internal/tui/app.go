@@ -36,6 +36,8 @@ type daemonAPI interface {
 	FocusRun(ctx context.Context, id, viewerBlock string) (ipc.FocusRunResult, error)
 	CancelRun(ctx context.Context, id string) (model.Run, error)
 	CleanupRun(ctx context.Context, id string) (model.Run, error)
+	SuspendRun(ctx context.Context, id string) (model.Run, error)
+	CloseRun(ctx context.Context, id string, force bool) (ipc.CloseRunResult, error)
 	ResumeRun(ctx context.Context, id string) (model.Run, error)
 	Subscribe(ctx context.Context) (<-chan ipc.Event, error)
 	Tick(ctx context.Context) error
@@ -168,6 +170,7 @@ type Model struct {
 	addProjModal    *addProjectModal
 	addHostModal    *registerHostModal
 	settingsModal   *harnessSettingsModal
+	closeConfirm    *closeConfirmModal
 	showHelp        bool
 
 	runDetail   *runDetailView
@@ -515,6 +518,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.setToast(fmt.Sprintf("%s run %s (%s)", msg.action, msg.run.ID, msg.run.Status), false)
 		return m, m.fetchSnapshotCmd()
 
+	case runCloseMsg:
+		return m.handleRunCloseMsg(msg)
+
 	case runProxiedMsg:
 		if msg.err != nil {
 			m.setToast(fmt.Sprintf("Proxy failed for %s: %v", msg.runID, msg.err), true)
@@ -692,14 +698,19 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 		case actBack:
 			m.runDetail = nil
 			m.clampAgentCursor()
+		case actSuspend:
+			if m.runDetail.canSuspend() {
+				m.runDetail = nil
+				return m, m.suspendRun(run)
+			}
 		case actResume:
 			if m.runDetail.canResume() {
 				m.runDetail = nil
 				return m, m.resumeRun(run)
 			}
-		case actCancelOrCleanup:
+		case actClose:
 			m.runDetail = nil
-			return m, m.cancelOrCleanupRun(run)
+			return m, m.closeRun(run, false)
 		case actJumpToBlock:
 			if m.runDetail.canFocus() {
 				m.runDetail = nil
@@ -735,7 +746,7 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) hasOpenModal() bool {
-	return m.onboardingModal != nil || m.wizard != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.showHelp
+	return m.onboardingModal != nil || m.wizard != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.showHelp
 }
 
 func (m *Model) hasFocusView() bool {
@@ -916,6 +927,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		m.setToast("Select an agent on the Agents tab to jump to its Rex block", true)
 		return m, nil
 
+	case actSuspend:
+		return m, m.suspendSelectedRun()
+
 	case actResume:
 		return m, m.resumeSelectedRun()
 
@@ -947,8 +961,8 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 
-	case actCancelOrCleanup:
-		return m, m.cancelOrCleanupSelectedRun()
+	case actClose:
+		return m, m.closeSelectedRun()
 
 	case actOpen:
 		return m, m.triggerEnter()
@@ -1223,37 +1237,6 @@ func readBoardURL(artifactDir string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(data))
-}
-
-func (m *Model) cancelOrCleanupSelectedRun() tea.Cmd {
-	runs := m.visibleRuns()
-	if len(runs) == 0 || m.agentCursor < 0 || m.agentCursor >= len(runs) {
-		m.setToast("No agent run selected", true)
-		return nil
-	}
-	return m.cancelOrCleanupRun(runs[m.agentCursor])
-}
-
-func (m *Model) cancelOrCleanupRun(run model.Run) tea.Cmd {
-	if m.daemon == nil {
-		m.setToast("Daemon client unavailable", true)
-		return nil
-	}
-	api := m.daemon
-	if run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) == "" {
-		m.setToast(fmt.Sprintf("Run %s has no worktree left to clean up", run.ID), true)
-		return nil
-	}
-	if run.Status.IsTerminal() || run.Status == model.RunParked {
-		return func() tea.Msg {
-			updated, err := api.CleanupRun(context.Background(), run.ID)
-			return runActionMsg{action: "Cleaned up", run: updated, err: err}
-		}
-	}
-	return func() tea.Msg {
-		updated, err := api.CancelRun(context.Background(), run.ID)
-		return runActionMsg{action: "Cancelled", run: updated, err: err}
-	}
 }
 
 func (m *Model) fetchSnapshotCmd() tea.Cmd {
@@ -1717,6 +1700,9 @@ func (m *Model) render() string {
 	}
 	if m.addHostModal != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.addHostModal.view(m.styles, lay.width, m.spinner.View()))
+	}
+	if m.closeConfirm != nil {
+		return renderOverlayCenter(lay.width, lay.height, m.closeConfirm.view(m.styles, lay.width))
 	}
 	if m.showHelp {
 		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height))

@@ -15,7 +15,14 @@ import (
 	"github.com/Kareeme246/dispatch/internal/worktree"
 )
 
-const deliveryCheckInterval = 2 * time.Minute
+const deliveryCheckInterval = 45 * time.Second
+
+func (d *Daemon) TriggerDeliveryCheck() {
+	select {
+	case d.deliveryCh <- struct{}{}:
+	default:
+	}
+}
 
 func (d *Daemon) deliveryLoop(ctx context.Context) {
 	_ = d.SweepDelivery(ctx)
@@ -26,6 +33,8 @@ func (d *Daemon) deliveryLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			_ = d.SweepDelivery(ctx)
+		case <-d.deliveryCh:
 			_ = d.SweepDelivery(ctx)
 		}
 	}

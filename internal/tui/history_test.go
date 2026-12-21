@@ -64,7 +64,7 @@ func TestParkedRunsStayOnAgentsWithResumeAndCleanup(t *testing.T) {
 	selectAgentByID(t, m, "run-parked")
 
 	view := viewText(m)
-	for _, want := range []string{"‖", "Rex terminal closed · worktree kept", "u resume · x clean up"} {
+	for _, want := range []string{"‖", "Rex terminal closed · worktree kept", "u resume · x close"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q for a parked run:\n%s", want, view)
 		}
@@ -85,7 +85,7 @@ func TestParkedRunsStayOnAgentsWithResumeAndCleanup(t *testing.T) {
 	}
 
 	pumpCmd(m, sendKey(m, "x"))
-	if len(daemon.cleanedIDs) != 1 || daemon.cleanedIDs[0] != "run-parked" || len(daemon.cancelledIDs) != 0 {
-		t.Fatalf("expected x on a parked run to clean up its worktree, cleaned=%v cancelled=%v", daemon.cleanedIDs, daemon.cancelledIDs)
+	if len(daemon.closedCalls()) != 1 || daemon.closedCalls()[0].id != "run-parked" {
+		t.Fatalf("expected x on a parked run to close and clean up its worktree, closed=%+v", daemon.closedCalls())
 	}
 }
