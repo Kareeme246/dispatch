@@ -232,76 +232,84 @@ func parseHexRGB(hex string) (uint8, uint8, uint8, bool) {
 const paneGutter = 1
 
 type styles struct {
-	theme            Theme
-	paneTitleAct     lipgloss.Style
-	paneTitleInact   lipgloss.Style
-	dividerMuted     lipgloss.Style
-	dividerActive    lipgloss.Style
-	sectionLabel     lipgloss.Style
-	syncTag          lipgloss.Style
-	rowNormal        lipgloss.Style
-	rowSelected      lipgloss.Style
-	rowMuted         lipgloss.Style
-	rowAdd           lipgloss.Style
-	rowAddSelected   lipgloss.Style
-	tabActive        lipgloss.Style
-	tabActiveDim     lipgloss.Style
-	tabInactive      lipgloss.Style
-	badgeIssue       lipgloss.Style
-	badgePriority    lipgloss.Style
-	badgeP0          lipgloss.Style
-	badgeP1          lipgloss.Style
-	hostFree         lipgloss.Style
-	hostBusy         lipgloss.Style
-	hostSaturated    lipgloss.Style
-	hostUnknown      lipgloss.Style
-	previewTitle     lipgloss.Style
-	previewMeta      lipgloss.Style
-	previewBody      lipgloss.Style
-	footerKeys       lipgloss.Style
-	toastInfo        lipgloss.Style
-	toastErr         lipgloss.Style
-	toastCLI         lipgloss.Style
-	toastInfoPill    lipgloss.Style
-	toastErrPill     lipgloss.Style
-	toastCLIPill     lipgloss.Style
-	overlayBox       lipgloss.Style
-	overlayLine      lipgloss.Style
-	overlayTitle     lipgloss.Style
-	overlaySubtitle  lipgloss.Style
-	overlayErr       lipgloss.Style
-	overlayHint      lipgloss.Style
-	overlayTabAct    lipgloss.Style
-	overlayTabInact  lipgloss.Style
-	overlayTabBadge  lipgloss.Style
-	overlayRule      lipgloss.Style
-	overlaySection   lipgloss.Style
-	overlayRowSel    lipgloss.Style
-	overlayBtnPrim   lipgloss.Style
-	overlayBtnSec    lipgloss.Style
-	overlayMuted     lipgloss.Style
-	overlayDone      lipgloss.Style
-	overlayWarn      lipgloss.Style
-	overlayAuto      lipgloss.Style
-	overlayDim       lipgloss.Style
-	fieldFocused     lipgloss.Style
-	fieldBlurred     lipgloss.Style
-	fieldBarActive   lipgloss.Style
-	fieldBarInactive lipgloss.Style
-	linkStyle        lipgloss.Style
-	stepDone         lipgloss.Style
-	stepCurrent      lipgloss.Style
-	stepPending      lipgloss.Style
-	checkEnabled     lipgloss.Style
-	checkDisabled    lipgloss.Style
-	badgeGit         lipgloss.Style
-	badgeAuto        lipgloss.Style
-	badgeWarn        lipgloss.Style
-	detailLabel      lipgloss.Style
-	detailValue      lipgloss.Style
-	errorLine        lipgloss.Style
-	inputStyles      textinput.Styles
-	paneInputStyles  textinput.Styles
+	theme             Theme
+	paneTitleAct      lipgloss.Style
+	paneTitleInact    lipgloss.Style
+	dividerMuted      lipgloss.Style
+	dividerActive     lipgloss.Style
+	sectionLabel      lipgloss.Style
+	syncTag           lipgloss.Style
+	rowNormal         lipgloss.Style
+	rowSelected       lipgloss.Style
+	rowMuted          lipgloss.Style
+	rowAdd            lipgloss.Style
+	rowAddSelected    lipgloss.Style
+	tabActive         lipgloss.Style
+	tabActiveDim      lipgloss.Style
+	tabInactive       lipgloss.Style
+	badgeIssue        lipgloss.Style
+	badgePriority     lipgloss.Style
+	badgeP0           lipgloss.Style
+	badgeP1           lipgloss.Style
+	hostFree          lipgloss.Style
+	hostBusy          lipgloss.Style
+	hostSaturated     lipgloss.Style
+	hostUnknown       lipgloss.Style
+	previewTitle      lipgloss.Style
+	previewMeta       lipgloss.Style
+	previewBody       lipgloss.Style
+	footerKeys        lipgloss.Style
+	toastInfo         lipgloss.Style
+	toastErr          lipgloss.Style
+	toastCLI          lipgloss.Style
+	toastInfoPill     lipgloss.Style
+	toastErrPill      lipgloss.Style
+	toastCLIPill      lipgloss.Style
+	overlayBox        lipgloss.Style
+	overlayLine       lipgloss.Style
+	overlayTitle      lipgloss.Style
+	overlaySubtitle   lipgloss.Style
+	overlayErr        lipgloss.Style
+	overlayHint       lipgloss.Style
+	overlayTabAct     lipgloss.Style
+	overlayTabInact   lipgloss.Style
+	overlayTabBadge   lipgloss.Style
+	overlayRule       lipgloss.Style
+	overlaySection    lipgloss.Style
+	overlayRowSel     lipgloss.Style
+	overlayBtnPrim    lipgloss.Style
+	overlayBtnSec     lipgloss.Style
+	overlayMuted      lipgloss.Style
+	overlayDone       lipgloss.Style
+	overlayWarn       lipgloss.Style
+	overlayAuto       lipgloss.Style
+	overlayDim        lipgloss.Style
+	fieldFocused      lipgloss.Style
+	fieldBlurred      lipgloss.Style
+	fieldBarActive    lipgloss.Style
+	fieldBarInactive  lipgloss.Style
+	linkStyle         lipgloss.Style
+	stepDone          lipgloss.Style
+	stepCurrent       lipgloss.Style
+	stepPending       lipgloss.Style
+	checkEnabled      lipgloss.Style
+	checkDisabled     lipgloss.Style
+	badgeGit          lipgloss.Style
+	badgeAuto         lipgloss.Style
+	badgeWarn         lipgloss.Style
+	detailLabel       lipgloss.Style
+	detailValue       lipgloss.Style
+	detailIssuePill   lipgloss.Style
+	detailProjectPill lipgloss.Style
+	detailAccentVal   lipgloss.Style
+	detailTag         lipgloss.Style
+	detailMutedVal    lipgloss.Style
+	detailDebugLabel  lipgloss.Style
+	detailDebugValue  lipgloss.Style
+	detailErrBoxBar   lipgloss.Style
+	errorLine         lipgloss.Style
+	inputStyles       textinput.Styles
+	paneInputStyles   textinput.Styles
 }
 
 func defaultStyles() styles {
@@ -553,6 +561,29 @@ func stylesFromTheme(t Theme) styles {
 			Bold(true),
 		detailValue: lipgloss.NewStyle().
 			Foreground(text),
+		detailIssuePill: lipgloss.NewStyle().
+			Background(surface0).
+			Foreground(mauve).
+			Bold(true).
+			Padding(0, 1),
+		detailProjectPill: lipgloss.NewStyle().
+			Background(surface0).
+			Foreground(subtext).
+			Padding(0, 1),
+		detailAccentVal: lipgloss.NewStyle().
+			Foreground(teal).
+			Bold(true),
+		detailTag: lipgloss.NewStyle().
+			Foreground(peach),
+		detailMutedVal: lipgloss.NewStyle().
+			Foreground(subtext),
+		detailDebugLabel: lipgloss.NewStyle().
+			Foreground(overlay0),
+		detailDebugValue: lipgloss.NewStyle().
+			Foreground(overlay1),
+		detailErrBoxBar: lipgloss.NewStyle().
+			Foreground(red).
+			Bold(true),
 		errorLine: lipgloss.NewStyle().
 			Foreground(red),
 		inputStyles:     overlayInput,
@@ -569,6 +600,27 @@ func (s styles) paneInputBar(focused bool) lipgloss.Style {
 
 func (s styles) statusStyle(status model.RunStatus) lipgloss.Style {
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(s.statusColorHex(status)))
+}
+
+func (s styles) detailStatusBadge(status model.RunStatus) lipgloss.Style {
+	return lipgloss.NewStyle().
+		Background(lipgloss.Color(s.theme.Surface0)).
+		Foreground(lipgloss.Color(s.statusColorHex(status))).
+		Bold(true).
+		Padding(0, 1)
+}
+
+func (s styles) prStateStyle(state string) lipgloss.Style {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "merged":
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(s.theme.Green)).Bold(true)
+	case "open":
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(s.theme.Teal)).Bold(true)
+	case "closed":
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(s.theme.Red)).Bold(true)
+	default:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(s.theme.Overlay1)).Bold(true)
+	}
 }
 
 func (s styles) statusColorHex(status model.RunStatus) string {
@@ -624,34 +676,37 @@ func renderStatusIcon(status model.RunStatus, spinnerView string) string {
 	return renderStatusIconWith(defaultStyles(), status, spinnerView)
 }
 
-func renderStatusIconWith(st styles, status model.RunStatus, spinnerView string) string {
-	style := st.statusStyle(status)
+func statusGlyph(status model.RunStatus, spinnerView string) string {
 	switch status {
 	case model.RunWorking:
 		frame := strings.TrimSpace(spinnerView)
 		if frame == "" {
 			frame = "⠋"
 		}
-		return style.Render(frame)
+		return frame
 	case model.RunFinished:
-		return style.Render("✓")
+		return "✓"
 	case model.RunBlocked:
-		return style.Render("●")
+		return "●"
 	case model.RunFailed:
-		return style.Render("✗")
+		return "✗"
 	case model.RunParked:
-		return style.Render("‖")
+		return "‖"
 	case model.RunIdle:
-		return style.Render("○")
+		return "○"
 	case model.RunQueued:
-		return style.Render("◷")
+		return "◷"
 	case model.RunProvisioning:
-		return style.Render("◌")
+		return "◌"
 	case model.RunCancelled:
-		return style.Render("×")
+		return "×"
 	default:
-		return style.Render("○")
+		return "○"
 	}
+}
+
+func renderStatusIconWith(st styles, status model.RunStatus, spinnerView string) string {
+	return st.statusStyle(status).Render(statusGlyph(status, spinnerView))
 }
 
 func renderRunStatusBadge(run model.Run, spinnerView string, st styles) string {

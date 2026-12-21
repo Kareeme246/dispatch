@@ -13,7 +13,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
-	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/execx"
 	"github.com/Kareeme246/dispatch/internal/gitinfo"
 	"github.com/Kareeme246/dispatch/internal/harness"
@@ -1539,125 +1538,6 @@ func appendDetailField(body *[]string, st styles, width int, label string, val s
 			*body = append(*body, strings.Repeat(" ", detailLabelWidth+1)+st.detailValue.Render(line))
 		}
 	}
-}
-
-type runDetailView struct {
-	hosts    []model.HostMetrics
-	run      model.Run
-	extraErr string
-	scroll   int
-}
-
-func newRunDetailView(run model.Run, _ *store.Store, extraErr string) *runDetailView {
-	return &runDetailView{
-		run:      run,
-		extraErr: strings.TrimSpace(extraErr),
-	}
-}
-
-func (m *runDetailView) canResume() bool {
-	return strings.TrimSpace(m.run.WorktreePath) != "" && !m.run.Status.IsActive() && m.run.Status != model.RunQueued
-}
-
-func (m *runDetailView) canFocus() bool {
-	return strings.TrimSpace(m.run.RexSessionID) != "" && m.run.Status.IsActive()
-}
-
-func (m *runDetailView) render(st styles, _ keyMap, innerWidth int, height int, spinnerFrame string) []string {
-	titleText := formatIssueBadge(m.run.Source, m.run.IssueID)
-	if m.run.Project != "" {
-		titleText += " · " + m.run.Project
-	}
-	statusBadge := renderStatusIconWith(st, m.run.Status, spinnerFrame) + " " + st.statusStyle(m.run.Status).Bold(true).Render(string(m.run.Status))
-	headerLine := st.paneTitleAct.Render(truncateText(titleText, maxInt(16, innerWidth-16))) + "   " + statusBadge
-
-	headerLines := []string{headerLine}
-	if strings.TrimSpace(m.run.IssueTitle) != "" {
-		headerLines = append(headerLines, st.previewMeta.Render(truncateText(m.run.IssueTitle, innerWidth)))
-	}
-	headerLines = append(headerLines, st.dividerMuted.Render(strings.Repeat("─", innerWidth)))
-
-	body := make([]string, 0, 24)
-	appendDetailField(&body, st, innerWidth, "Run ID", m.run.ID, false)
-
-	taskStr := string(m.run.Task)
-	if m.run.DesignHook != "" {
-		taskStr += " · design:" + m.run.DesignHook
-	}
-	if m.run.DeliveryMethod != "" {
-		taskStr += " · delivery:" + m.run.DeliveryMethod
-	}
-	appendDetailField(&body, st, innerWidth, "Task", taskStr, false)
-
-	modelName := strings.TrimSpace(m.run.Model)
-	if modelName == "" {
-		modelName = "default"
-	}
-	harnessParts := []string{m.run.Harness, modelName}
-	if m.run.Effort != "" {
-		harnessParts = append(harnessParts, "effort:"+m.run.Effort)
-	}
-	appendDetailField(&body, st, innerWidth, "Harness", strings.Join(harnessParts, " / "), false)
-
-	hostParts := make([]string, 0, 2)
-	if m.run.RequestedHost != "" {
-		hostParts = append(hostParts, "requested:"+model.HostDisplayName(m.run.RequestedHost, m.hosts))
-	}
-	if m.run.AssignedHost != "" {
-		hostParts = append(hostParts, "assigned:"+model.HostDisplayName(m.run.AssignedHost, m.hosts))
-	}
-	if len(hostParts) > 0 {
-		appendDetailField(&body, st, innerWidth, "Host", strings.Join(hostParts, " · "), false)
-	}
-
-	appendDetailField(&body, st, innerWidth, "Branch", m.run.Branch, false)
-	appendDetailField(&body, st, innerWidth, "PR", prSummary(m.run), false)
-	if m.run.WorktreePath != "" {
-		appendDetailField(&body, st, innerWidth, "Worktree", shortenHome(m.run.WorktreePath), false)
-	}
-	if strings.TrimSpace(m.run.RunDir) != "" {
-		appendDetailField(&body, st, innerWidth, "Debug Log", shortenHome(debuglog.RunLogPath(m.run.RunDir)), false)
-	}
-
-	rexParts := make([]string, 0, 3)
-	if m.run.RexSessionID != "" {
-		rexParts = append(rexParts, m.run.RexSessionID)
-	}
-	if m.run.RexBlockID != "" {
-		rexParts = append(rexParts, m.run.RexBlockID)
-	}
-	if m.run.RexHost != "" {
-		rexParts = append(rexParts, "host:"+m.run.RexHost)
-	}
-	if len(rexParts) > 0 {
-		appendDetailField(&body, st, innerWidth, "Rex", strings.Join(rexParts, " · "), false)
-	} else {
-		appendDetailField(&body, st, innerWidth, "Rex", "(no active Rex session)", false)
-	}
-
-	hasErrSection := m.extraErr != "" || strings.TrimSpace(m.run.ErrorMsg) != "" || ((m.run.Status == model.RunFailed || m.run.Status == model.RunCancelled) && strings.TrimSpace(m.run.StatusMsg) != "")
-	if hasErrSection {
-		body = append(body, "", st.errorLine.Bold(true).Render("ERROR"))
-		if m.extraErr != "" {
-			for _, line := range wrapText("Focus failed: "+m.extraErr, innerWidth) {
-				body = append(body, st.errorLine.Render(line))
-			}
-		}
-		if errMsg := strings.TrimSpace(m.run.ErrorMsg); errMsg != "" {
-			for _, line := range wrapText(errMsg, innerWidth) {
-				body = append(body, st.errorLine.Render(line))
-			}
-		}
-		if statusMsg := strings.TrimSpace(m.run.StatusMsg); statusMsg != "" && statusMsg != strings.TrimSpace(m.run.ErrorMsg) {
-			for _, line := range wrapText("Status: "+statusMsg, innerWidth) {
-				body = append(body, st.errorLine.Render(line))
-			}
-		}
-	} else if statusMsg := strings.TrimSpace(m.run.StatusMsg); statusMsg != "" {
-		appendDetailField(&body, st, innerWidth, "Status", statusMsg, false)
-	}
-
-	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
 }
 
 type issueDetailView struct {

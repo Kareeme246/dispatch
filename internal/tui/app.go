@@ -693,30 +693,7 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 
 	switch {
 	case m.runDetail != nil:
-		run := m.runDetail.run
-		switch action {
-		case actBack:
-			m.runDetail = nil
-			m.clampAgentCursor()
-		case actSuspend:
-			if m.runDetail.canSuspend() {
-				m.runDetail = nil
-				return m, m.suspendRun(run)
-			}
-		case actResume:
-			if m.runDetail.canResume() {
-				m.runDetail = nil
-				return m, m.resumeRun(run)
-			}
-		case actClose:
-			m.runDetail = nil
-			return m, m.closeRun(run, false)
-		case actJumpToBlock:
-			if m.runDetail.canFocus() {
-				m.runDetail = nil
-				return m, m.focusRunCmd(run.ID)
-			}
-		}
+		return m.handleRunDetailAction(action)
 	case m.issueDetail != nil:
 		issue := m.issueDetail.issue
 		switch action {
