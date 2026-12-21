@@ -101,6 +101,22 @@ agent's terminal, returns the worktree if nothing would be lost, and moves the
 run to history. A worktree with uncommitted or unpushed work is kept, and the
 run's message says why.
 
+Dispatch checks delivery right after an agent goes from working or blocked to
+idle, and again every 45 seconds, so a session closes on its own soon after its
+PR merges.
+
+How a run finishes depends on its delivery method:
+
+- Auto-merging methods (`direct-pr`, `adversarial`): once the agent has opened
+  and merged its PR, it runs `dispatch run finish --wait`, or
+  `sh "$DISPATCH_FINISH_SCRIPT" --wait` when `dispatch` is not on `PATH`. The
+  command checks that the worktree is clean, that CI checks pass and that the PR
+  merged, then closes the session. A non-zero exit means something still blocks
+  the merge: fix it and run the command again.
+- `human-review`: the agent leaves the PR open and does not call `run finish`
+  or `$DISPATCH_FINISH_SCRIPT`. Dispatch closes the session once a human merges
+  the PR.
+
 ## Act on runs
 
 ```sh

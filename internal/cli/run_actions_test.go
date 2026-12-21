@@ -156,3 +156,50 @@ func TestRunFinishCLIStandaloneFallback(t *testing.T) {
 		t.Fatalf("expected standalone finish to verify PR and close REX_BLOCK (%d): closedBlock=%v out=%s err=%s", code, closedBlock, out, errOut)
 	}
 }
+
+func TestRunFinishCLIInProcessSelfCloseClosesCallerBlock(t *testing.T) {
+	baseDir, runID := seedActionRun(t, model.RunIdle)
+	closedBlock := false
+	runner := newFakeRunner()
+	runner.handlers = func(_, name string, args []string) ([]byte, []byte, error) {
+		switch name {
+		case "sh":
+			if len(args) >= 4 && strings.Contains(args[1], "rex block close") && args[3] == "blk-15" {
+				closedBlock = true
+				return nil, nil, nil
+			}
+			return []byte("head=abc123\ndirty=0\nunpushed=0\ndelivered=1\n"), nil, nil
+		case "gh":
+			if len(args) >= 2 && args[0] == "pr" && args[1] == "list" {
+				return []byte(`[{"number":89,"url":"https://github.com/acme/app/pull/89","state":"MERGED","headRefOid":"abc123"}]`), nil, nil
+			}
+			return []byte(`{"state":"CLOSED"}`), nil, nil
+		default:
+			return nil, nil, nil
+		}
+	}
+
+	t.Setenv("DISPATCH_RUN_ID", runID)
+	t.Setenv("REX_BLOCK", "blk-15")
+	code, out, errOut := runCLI(t, baseDir, runner, nil, "run", "finish")
+	if code != 0 || !strings.Contains(out, "closed: true") {
+		t.Fatalf("expected in-process finish to close run (%d): out=%s err=%s", code, out, errOut)
+	}
+	if !closedBlock {
+		t.Fatalf("expected in-process self-close to close $REX_BLOCK via detached rex block close")
+	}
+
+	cfg := config.DefaultConfig(baseDir)
+	st, err := store.Open(cfg.DBPath(), cfg.RunsDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	got, err := st.GetRun(runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != model.RunFinished || got.RexBlockID != "" || got.RexWindowID != "" {
+		t.Fatalf("expected finished run with no live block recorded, got status=%s block=%q window=%q", got.Status, got.RexBlockID, got.RexWindowID)
+	}
+}

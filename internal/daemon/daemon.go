@@ -69,7 +69,7 @@ type Daemon struct {
 	stopCh           chan struct{}
 	tickCh           chan struct{}
 	pollCh           chan struct{}
-	deliveryCh       chan struct{}
+	deliveryCh       chan string
 }
 
 func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
@@ -105,7 +105,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		stopCh:           make(chan struct{}),
 		tickCh:           make(chan struct{}, 1),
 		pollCh:           make(chan struct{}, 1),
-		deliveryCh:       make(chan struct{}, 1),
+		deliveryCh:       make(chan string, 64),
 	}
 }
 
@@ -1466,7 +1466,7 @@ func (d *Daemon) PollStatuses(ctx context.Context) error {
 				_, _ = d.store.SyncRunArtifacts(run)
 			}
 			if statusChanged && run.Status == model.RunIdle && (prevStatus == model.RunWorking || prevStatus == model.RunBlocked) {
-				d.TriggerDeliveryCheck()
+				d.TriggerDeliveryCheck(run.ID)
 			}
 
 			d.broadcastEvent("run.updated", &run)

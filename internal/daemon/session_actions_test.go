@@ -161,6 +161,9 @@ func TestFinishRunChecksGateAndSelfClose(t *testing.T) {
 	if !res.Closed || res.Run.Status != model.RunFinished || res.Run.StatusMsg != "delivered: PR #232 merged" {
 		t.Fatalf("expected self-close FinishRun to mark finished, got %+v", res)
 	}
+	if res.Run.RexBlockID != "" || res.Run.RexWindowID != "" {
+		t.Fatalf("expected self-close FinishRun to record the block as gone immediately, got block=%q window=%q", res.Run.RexBlockID, res.Run.RexWindowID)
+	}
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -174,18 +177,47 @@ func TestFinishRunChecksGateAndSelfClose(t *testing.T) {
 	t.Fatalf("expected async self-close cleanup to close block and return worktree, got wt=%q closed=%v", got.WorktreePath, blockClosed(runner))
 }
 
-func TestIdleTransitionTriggersDeliveryCheck(t *testing.T) {
+func TestIdleTransitionTriggersDeliveryCheckForThatRunOnly(t *testing.T) {
 	world := &lifecycleWorld{prs: openPR, issueState: "OPEN", worktree: cleanWorktree, blockAlive: true, program: "done"}
 	_, st, _, d := setupTestEnv(t, world.run)
-	_ = newLifecycleRun(t, st, "run-idle-trigger", model.RunWorking)
+	transitioned := newLifecycleRun(t, st, "run-idle-trigger", model.RunWorking)
+	_ = newLifecycleRun(t, st, "run-already-idle", model.RunIdle)
 
 	if err := d.PollStatuses(context.Background()); err != nil {
 		t.Fatalf("PollStatuses: %v", err)
 	}
 
 	select {
-	case <-d.deliveryCh:
+	case id := <-d.deliveryCh:
+		if id != transitioned.ID {
+			t.Fatalf("expected delivery check for %s, got %s", transitioned.ID, id)
+		}
 	default:
 		t.Fatalf("expected transition from working to idle to signal deliveryCh")
+	}
+	select {
+	case id := <-d.deliveryCh:
+		t.Fatalf("expected only the transitioned run to be checked, also got %s", id)
+	default:
+	}
+}
+
+func TestSuspendAndCloseRefuseProvisioningRun(t *testing.T) {
+	world := &lifecycleWorld{prs: openPR, issueState: "OPEN", worktree: cleanWorktree, blockAlive: true, program: "working"}
+	_, st, runner, d := setupTestEnv(t, world.run)
+	run := newLifecycleRun(t, st, "run-provisioning", model.RunProvisioning)
+
+	if _, err := d.SuspendRun(context.Background(), run.ID); err == nil || !strings.Contains(err.Error(), "still provisioning") {
+		t.Fatalf("expected SuspendRun to refuse provisioning run, got err=%v", err)
+	}
+	if _, err := d.CloseRun(context.Background(), run.ID, true); err == nil || !strings.Contains(err.Error(), "still provisioning") {
+		t.Fatalf("expected CloseRun to refuse provisioning run, got err=%v", err)
+	}
+	if blockClosed(runner) || treehouseReturned(runner, "/tmp/wt-231") {
+		t.Fatalf("expected provisioning run's block and worktree to be left alone")
+	}
+	still, _ := st.GetRun(run.ID)
+	if still.Status != model.RunProvisioning || still.WorktreePath != "/tmp/wt-231" {
+		t.Fatalf("expected provisioning run untouched, got %+v", still)
 	}
 }

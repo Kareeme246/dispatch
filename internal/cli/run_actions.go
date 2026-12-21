@@ -196,6 +196,7 @@ func (a *app) executeFinish(ctx context.Context, params ipc.FinishRunParams, wai
 	deadline := time.Now().Add(timeout)
 	useDaemon := false
 	useLocalStore := false
+	localSelfClose := false
 
 	if params.ID != "" {
 		if a.client.Ping(ctx) {
@@ -204,8 +205,9 @@ func (a *app) executeFinish(ctx context.Context, params ipc.FinishRunParams, wai
 			}
 		}
 		if !useDaemon {
-			if _, err := a.store.GetRun(params.ID); err == nil {
+			if run, err := a.store.GetRun(params.ID); err == nil {
 				useLocalStore = true
+				localSelfClose = params.CallerBlock != "" && params.CallerBlock == strings.TrimSpace(run.RexBlockID)
 			} else if !errors.Is(err, store.ErrNotFound) {
 				return ipc.FinishRunResult{}, err
 			}
@@ -233,6 +235,9 @@ func (a *app) executeFinish(ctx context.Context, params ipc.FinishRunParams, wai
 		}
 		if err != nil {
 			return res, err
+		}
+		if res.Closed && localSelfClose {
+			a.closeCallerBlockAsync(ctx, params.CallerBlock)
 		}
 		if res.Closed || !res.Waiting || !wait {
 			return res, nil

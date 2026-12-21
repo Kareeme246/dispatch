@@ -260,7 +260,7 @@ func renderCompletionSection(b *strings.Builder, cfg *config.Config, run model.R
 	}
 	b.WriteString("After opening and merging your pull request, run `dispatch run finish --wait` (or `sh \"$DISPATCH_FINISH_SCRIPT\" --wait` if `dispatch` is not on `PATH`).\n")
 	b.WriteString("This deterministically verifies worktree cleanliness, CI check status, and GitHub merge state, then closes this session cleanly once the change is landed.\n")
-	b.WriteString("If it exits non-zero, fix any failing CI checks, uncommitted changes, or merge blockers and re-run it — or report clearly what is blocking the merge.\n")
+	b.WriteString("If it exits non-zero, fix any failing CI checks, uncommitted changes, or merge blockers and re-run it - or report clearly what is blocking the merge.\n")
 }
 
 func substitutePlaceholders(text string, artifactDir string, branch string) string {

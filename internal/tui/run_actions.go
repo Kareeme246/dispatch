@@ -111,26 +111,32 @@ func (c *closeConfirmModal) view(st styles, maxWidth int) string {
 }
 
 func runCanSuspend(run model.Run) bool {
-	if !run.Status.IsActive() {
-		return false
-	}
-	if run.Status == model.RunProvisioning && strings.TrimSpace(run.WorktreePath) == "" {
-		return false
-	}
-	return true
+	return run.Status.IsActive() && run.Status != model.RunProvisioning
 }
 
 func (m *runDetailView) canSuspend() bool {
 	return runCanSuspend(m.run)
 }
 
-func (m *Model) suspendSelectedRun() tea.Cmd {
+func (m *Model) selectedRunForAction() (model.Run, bool) {
+	if m.activePane != paneMain || !m.isRunsTab() {
+		m.setToast("Select a run on the Agents or History tab first", true)
+		return model.Run{}, false
+	}
 	runs := m.visibleRuns()
 	if len(runs) == 0 || m.agentCursor < 0 || m.agentCursor >= len(runs) {
 		m.setToast("No agent run selected", true)
+		return model.Run{}, false
+	}
+	return runs[m.agentCursor], true
+}
+
+func (m *Model) suspendSelectedRun() tea.Cmd {
+	run, ok := m.selectedRunForAction()
+	if !ok {
 		return nil
 	}
-	return m.suspendRun(runs[m.agentCursor])
+	return m.suspendRun(run)
 }
 
 func (m *Model) suspendRun(run model.Run) tea.Cmd {
@@ -157,12 +163,11 @@ func (m *Model) suspendRun(run model.Run) tea.Cmd {
 }
 
 func (m *Model) closeSelectedRun() tea.Cmd {
-	runs := m.visibleRuns()
-	if len(runs) == 0 || m.agentCursor < 0 || m.agentCursor >= len(runs) {
-		m.setToast("No agent run selected", true)
+	run, ok := m.selectedRunForAction()
+	if !ok {
 		return nil
 	}
-	return m.closeRun(runs[m.agentCursor], false)
+	return m.closeRun(run, false)
 }
 
 func (m *Model) closeRun(run model.Run, force bool) tea.Cmd {
@@ -172,6 +177,10 @@ func (m *Model) closeRun(run model.Run, force bool) tea.Cmd {
 	}
 	if run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) == "" {
 		m.setToast(fmt.Sprintf("Run %s has no worktree left to clean up", run.ID), true)
+		return nil
+	}
+	if run.Status == model.RunProvisioning {
+		m.setToast(fmt.Sprintf("Run %s is still provisioning; close it once its agent starts", run.ID), true)
 		return nil
 	}
 	api := m.daemon

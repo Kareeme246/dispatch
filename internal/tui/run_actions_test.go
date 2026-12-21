@@ -190,3 +190,53 @@ func TestLegacyCancelOrCleanupKeyAliasMapsToClose(t *testing.T) {
 		t.Fatalf("expected legacy alias to map to actClose, got %q", got)
 	}
 }
+
+func TestSuspendAndCloseIgnoredOutsideRunsList(t *testing.T) {
+	m, daemon, _, _ := newTestHarnessModel(t)
+	m.agentCursor = 0
+
+	m.activePane = paneProjects
+	m.mainTab = tabAgents
+	m.suspendSelectedRun()
+	m.closeSelectedRun()
+	if !strings.Contains(m.toastText, "Select a run on the Agents or History tab") {
+		t.Fatalf("expected guidance toast when the projects pane is focused, got %q", m.toastText)
+	}
+
+	m.activePane = paneMain
+	m.projectCursor = 1
+	m.mainTab = tabIssues
+	if !m.isIssuesTab() {
+		t.Fatalf("expected Issues tab to be active with a project selected")
+	}
+	m.suspendSelectedRun()
+	m.closeSelectedRun()
+
+	if ids := daemon.suspendedIDs(); len(ids) != 0 {
+		t.Fatalf("expected no suspend outside the runs list, got %v", ids)
+	}
+	if calls := daemon.closedCalls(); len(calls) != 0 {
+		t.Fatalf("expected no close outside the runs list, got %v", calls)
+	}
+}
+
+func TestProvisioningRunCannotBeSuspendedOrClosed(t *testing.T) {
+	m, daemon, _, _ := newTestHarnessModel(t)
+	run := model.Run{ID: "run-prov", Project: "alpha", Status: model.RunProvisioning, WorktreePath: "/tmp/wt-prov"}
+
+	if runCanSuspend(run) {
+		t.Fatalf("expected provisioning run to be non-suspendable even with a worktree")
+	}
+	if cmd := m.suspendRun(run); cmd != nil {
+		t.Fatalf("expected no suspend command for provisioning run")
+	}
+	if cmd := m.closeRun(run, false); cmd != nil {
+		t.Fatalf("expected no close command for provisioning run")
+	}
+	if !strings.Contains(m.toastText, "still provisioning") {
+		t.Fatalf("expected provisioning toast, got %q", m.toastText)
+	}
+	if len(daemon.suspendedIDs()) != 0 || len(daemon.closedCalls()) != 0 {
+		t.Fatalf("expected daemon untouched for provisioning run")
+	}
+}

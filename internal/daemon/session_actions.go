@@ -81,9 +81,9 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 		d.pollMu.Unlock()
 		return run, fmt.Errorf("cannot suspend run %s in terminal status %s", run.ID, run.Status)
 	}
-	if run.Status == model.RunProvisioning && strings.TrimSpace(run.WorktreePath) == "" {
+	if run.Status == model.RunProvisioning {
 		d.pollMu.Unlock()
-		return run, fmt.Errorf("run %s is still provisioning and has no worktree yet", run.ID)
+		return run, errStillProvisioning(run)
 	}
 
 	closedBlock := false
@@ -147,6 +147,10 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 	return run, nil
 }
 
+func errStillProvisioning(run model.Run) error {
+	return fmt.Errorf("run %s is still provisioning; wait for its agent to start, then try again", run.ID)
+}
+
 func (d *Daemon) CloseRun(ctx context.Context, id string, force bool) (ipc.CloseRunResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -154,6 +158,9 @@ func (d *Daemon) CloseRun(ctx context.Context, id string, force bool) (ipc.Close
 	run, err := d.store.GetRun(strings.TrimSpace(id))
 	if err != nil {
 		return ipc.CloseRunResult{}, err
+	}
+	if run.Status == model.RunProvisioning {
+		return ipc.CloseRunResult{Run: run}, errStillProvisioning(run)
 	}
 
 	var (
@@ -185,6 +192,10 @@ func (d *Daemon) CloseRun(ctx context.Context, id string, force bool) (ipc.Close
 	d.pollMu.Lock()
 	if fresh, gerr := d.store.GetRun(run.ID); gerr == nil {
 		run = fresh
+	}
+	if run.Status == model.RunProvisioning {
+		d.pollMu.Unlock()
+		return ipc.CloseRunResult{Run: run}, errStillProvisioning(run)
 	}
 	wasTerminal := run.Status.IsTerminal()
 	wasActive := run.Status.IsActive()
@@ -401,12 +412,12 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 	run.FinishedAt = &now
 	delete(d.unreachableCount, run.ID)
 
+	run.RexBlockID = ""
+	run.RexWindowID = ""
 	if !selfClose {
 		if blockID != "" {
 			_ = d.rex.CloseBlock(ctx, rexHost, blockID)
 		}
-		run.RexBlockID = ""
-		run.RexWindowID = ""
 		if strings.TrimSpace(run.WorktreePath) != "" {
 			if params.Force {
 				if rerr := d.returnWorktreeDirect(ctx, run, run.WorktreePath); rerr == nil {
@@ -524,8 +535,6 @@ func (d *Daemon) finishSelfCloseCleanup(runID, rexHost, blockID, deliveredHead s
 	if blockID != "" {
 		_ = d.rex.CloseBlock(ctx, rexHost, blockID)
 	}
-	run.RexBlockID = ""
-	run.RexWindowID = ""
 	if strings.TrimSpace(run.WorktreePath) != "" {
 		if force {
 			if rerr := d.returnWorktreeDirect(ctx, run, run.WorktreePath); rerr == nil {
