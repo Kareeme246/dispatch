@@ -904,6 +904,16 @@ if [ -z "$BRANCH" ] || [ "$BRANCH" = "HEAD" ]; then
   exit 1
 fi
 
+if ! command -v gh >/dev/null 2>&1; then
+  echo "finish: gh (GitHub CLI) is not installed or not on PATH; install and authenticate it, or pass --force" >&2
+  exit 1
+fi
+GH_ERR="$(mktemp)"
+trap 'rm -f "$GH_ERR"' EXIT
+gh_error() {
+  tr '\n' ' ' < "$GH_ERR" | sed 's/ *$//'
+}
+
 set --
 if [ -n "${DISPATCH_REPO:-}" ]; then
   set -- -R "$DISPATCH_REPO"
@@ -921,7 +931,7 @@ head_delivered() {
 
 DEADLINE=$(( $(date +%s) + TIMEOUT ))
 while :; do
-  if PR="$(gh pr list "$@" --head "$BRANCH" --state all --limit 10 --json number,state,headRefOid --jq "$PR_QUERY" 2>/dev/null)"; then
+  if PR="$(gh pr list "$@" --head "$BRANCH" --state all --limit 10 --json number,state,headRefOid --jq "$PR_QUERY" 2>"$GH_ERR")"; then
     LOOKUP=ok
   else
     LOOKUP=failed
@@ -933,14 +943,14 @@ while :; do
   REASON=""
   if [ "$LOOKUP" = failed ]; then
     STATE=LOOKUP_FAILED
-    REASON="could not check delivery (gh pr list failed for branch $BRANCH)"
+    REASON="could not check delivery (gh pr list failed for branch $BRANCH: $(gh_error))"
   fi
   case "$STATE" in
     MERGED|LOOKUP_FAILED) ;;
     OPEN)
-      CHECKS="$(gh pr view "$NUM" "$@" --json state,mergeStateStatus,statusCheckRollup --jq "$CHECKS_QUERY" 2>/dev/null || true)"
+      CHECKS="$(gh pr view "$NUM" "$@" --json state,mergeStateStatus,statusCheckRollup --jq "$CHECKS_QUERY" 2>"$GH_ERR" || true)"
       if [ -z "$CHECKS" ]; then
-        REASON="PR #$NUM is open (could not inspect CI checks)"
+        REASON="PR #$NUM is open (could not inspect CI checks: $(gh_error))"
       else
         VIEW_STATE="$(printf '%s' "$CHECKS" | cut -d' ' -f1)"
         MERGE_STATE="$(printf '%s' "$CHECKS" | cut -d' ' -f2)"

@@ -174,9 +174,9 @@ func (c *Client) call(ctx context.Context, method string, params any, out any) e
 	}
 	if !resp.OK {
 		if resp.Error != "" {
-			return errors.New(resp.Error)
+			return &RemoteError{Message: resp.Error}
 		}
-		return fmt.Errorf("rpc %s failed", method)
+		return &RemoteError{Message: fmt.Sprintf("rpc %s failed", method)}
 	}
 	if out != nil && len(resp.Data) > 0 {
 		if err := json.Unmarshal(resp.Data, out); err != nil {
@@ -184,6 +184,14 @@ func (c *Client) call(ctx context.Context, method string, params any, out any) e
 		}
 	}
 	return nil
+}
+
+type RemoteError struct {
+	Message string
+}
+
+func (e *RemoteError) Error() string {
+	return e.Message
 }
 
 func (c *Client) Ping(ctx context.Context) bool {

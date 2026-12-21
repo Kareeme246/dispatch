@@ -496,7 +496,7 @@ func TestFinishScriptFallbackChecksCIAndMergeState(t *testing.T) {
 
 func TestFinishScriptFallbackRetriesFailedPRLookup(t *testing.T) {
 	out, code, _ := runFinishScript(t, "FAIL", "", "--wait", "--timeout=1s", "--interval=1s")
-	if code == 0 || !strings.Contains(out, "timed out waiting: could not check delivery") || strings.Contains(out, "no merged PR found") {
+	if code == 0 || !strings.Contains(out, "timed out waiting: could not check delivery") || !strings.Contains(out, "HTTP 502") || strings.Contains(out, "no merged PR found") {
 		t.Fatalf("expected failed gh lookup to be retried until timeout, code=%d out=%s", code, out)
 	}
 	out, code, _ = runFinishScript(t, "[]", "")
@@ -555,5 +555,33 @@ func TestRemoteFinishScriptOmittedWhenSyncFails(t *testing.T) {
 	}
 	if got := d.prepareFinishScript(context.Background(), run, "", ""); got != filepath.Join(run.RunDir, "finish.sh") {
 		t.Fatalf("expected local finish script path for local runs, got %q", got)
+	}
+}
+
+func TestFinishScriptFallbackFailsFastWithoutGH(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "finish.sh")
+	if err := os.WriteFile(script, []byte(finishScriptContent()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeStub(t, bin, "git", `case "$1" in
+  status) exit 0 ;;
+  rev-parse) echo dispatch/7-beef ;;
+esac
+`)
+	cmd := exec.Command("/bin/sh", script, "--wait", "--timeout=15m")
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	start := time.Now()
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || !strings.Contains(string(out), "gh (GitHub CLI) is not installed") {
+		t.Fatalf("expected finish.sh to fail fast without gh, err=%v out=%s", err, out)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("expected finish.sh to fail without waiting for the timeout")
 	}
 }

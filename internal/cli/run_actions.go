@@ -158,6 +158,12 @@ func (a *app) newRunFinishCmd() *cobra.Command {
 			} else {
 				runID = strings.TrimSpace(os.Getenv("DISPATCH_RUN_ID"))
 			}
+			if runID == "" {
+				return usageError("missing run ID",
+					"Pass a run ID: dispatch run finish RUN_ID",
+					"Inside a dispatched agent session, $DISPATCH_RUN_ID provides it automatically",
+				)
+			}
 			if interval <= 0 {
 				interval = 15 * time.Second
 			}
@@ -174,6 +180,9 @@ func (a *app) newRunFinishCmd() *cobra.Command {
 			}
 
 			res, err := a.executeFinish(ctx, params, wait, timeout, interval)
+			if errors.Is(err, store.ErrNotFound) {
+				return runtimeError(err, "Run 'dispatch run ls' to list live runs")
+			}
 			if err != nil {
 				return runtimeError(err,
 					"Fix any uncommitted changes, failing CI checks, or unmerged PRs and re-run 'dispatch run finish --wait'",
@@ -206,23 +215,24 @@ func (a *app) executeFinish(ctx context.Context, params ipc.FinishRunParams, wai
 	useLocalStore := false
 	localSelfClose := false
 
-	if params.ID != "" {
-		if a.client.Ping(ctx) {
-			if _, err := a.client.GetRun(ctx, params.ID); err == nil {
-				useDaemon = true
-			}
+	if a.client.Ping(ctx) {
+		if _, err := a.client.GetRun(ctx, params.ID); err == nil {
+			useDaemon = true
 		}
-		if !useDaemon {
-			if run, err := a.store.GetRun(params.ID); err == nil {
-				useLocalStore = true
-				localSelfClose = params.CallerBlock != "" && params.CallerBlock == strings.TrimSpace(run.RexBlockID)
-			} else if !errors.Is(err, store.ErrNotFound) {
-				return ipc.FinishRunResult{}, err
-			}
+	}
+	if !useDaemon {
+		if run, err := a.store.GetRun(params.ID); err == nil {
+			useLocalStore = true
+			localSelfClose = params.CallerBlock != "" && params.CallerBlock == strings.TrimSpace(run.RexBlockID)
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return ipc.FinishRunResult{}, err
 		}
 	}
 
 	if !useDaemon && !useLocalStore {
+		if params.ID == "" || params.ID != strings.TrimSpace(os.Getenv("DISPATCH_RUN_ID")) {
+			return ipc.FinishRunResult{}, fmt.Errorf("run %q: %w", params.ID, store.ErrNotFound)
+		}
 		return a.finishStandalone(ctx, params, wait, deadline, interval)
 	}
 
@@ -241,6 +251,10 @@ func (a *app) executeFinish(ctx context.Context, params ipc.FinishRunParams, wai
 			res, err = a.client.FinishRun(ctx, params)
 		} else {
 			res, err = localDaemon.FinishRun(ctx, params)
+		}
+		var remoteErr *ipc.RemoteError
+		if err != nil && useDaemon && wait && ctx.Err() == nil && !errors.As(err, &remoteErr) {
+			res, err = ipc.FinishRunResult{Waiting: true, Reason: fmt.Sprintf("could not reach daemon: %v", err)}, nil
 		}
 		if err != nil {
 			return res, err

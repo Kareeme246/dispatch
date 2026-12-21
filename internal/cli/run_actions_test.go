@@ -1,8 +1,13 @@
 package cli
 
 import (
+	"bufio"
+	"encoding/json"
 	"errors"
+	"net"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Kareeme246/dispatch/internal/config"
@@ -347,5 +352,118 @@ func TestRunFinishCLIStandaloneRetriesFailedPRLookup(t *testing.T) {
 	code, out, errOut := runCLI(t, baseDir, runner, nil, "run", "finish", "--wait", "--interval", "5ms", "--timeout", "2s")
 	if code != 0 || !strings.Contains(out, "PR #94 merged") || lookups != 2 {
 		t.Fatalf("expected a failed PR lookup to be retried under --wait (%d, lookups=%d): out=%s err=%s", code, lookups, out, errOut)
+	}
+}
+
+func TestRunFinishCLIRefusesUnknownOrMissingRunID(t *testing.T) {
+	baseDir := t.TempDir()
+	closedBlock := false
+	runner := newFakeRunner()
+	runner.handlers = func(_, name string, args []string) ([]byte, []byte, error) {
+		if name == "sh" && len(args) >= 4 && args[3] == "blk-user" {
+			closedBlock = true
+		}
+		if name == "gh" {
+			return []byte(`[{"number":95,"url":"u","state":"MERGED","headRefOid":"abc"}]`), nil, nil
+		}
+		return nil, nil, nil
+	}
+	t.Setenv("REX_BLOCK", "blk-user")
+	t.Setenv("DISPATCH_RUN_ID", "")
+
+	code, out, errOut := runCLI(t, baseDir, runner, nil, "run", "finish", "--force", "-m", "completed manually")
+	if code != 2 || !strings.Contains(out+errOut, "missing run ID") {
+		t.Fatalf("expected missing run ID usage error (%d): out=%s err=%s", code, out, errOut)
+	}
+	code, out, errOut = runCLI(t, baseDir, runner, nil, "run", "finish", "mistyped-id", "--force")
+	if code == 0 || !strings.Contains(out+errOut, "not found") {
+		t.Fatalf("expected unknown run ID to fail as not found (%d): out=%s err=%s", code, out, errOut)
+	}
+	t.Setenv("DISPATCH_RUN_ID", "agent-run-id")
+	code, out, errOut = runCLI(t, baseDir, runner, nil, "run", "finish", "other-run-id")
+	if code == 0 || !strings.Contains(out+errOut, "not found") {
+		t.Fatalf("expected explicit ID different from DISPATCH_RUN_ID to fail as not found (%d): out=%s err=%s", code, out, errOut)
+	}
+	if closedBlock {
+		t.Fatalf("expected no $REX_BLOCK close when the run could not be resolved")
+	}
+}
+
+func startFakeDaemon(t *testing.T, finish func(call int, conn net.Conn)) (string, *int) {
+	t.Helper()
+	baseDir, err := os.MkdirTemp("/tmp", "disp-c-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(baseDir) })
+	cfg := config.DefaultConfig(baseDir)
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", cfg.SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var mu sync.Mutex
+	calls := 0
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				line, err := bufio.NewReader(conn).ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				var req struct {
+					Method string `json:"method"`
+				}
+				_ = json.Unmarshal(line, &req)
+				switch req.Method {
+				case "status":
+					_, _ = conn.Write([]byte(`{"ok":true,"data":{"running":true}}` + "\n"))
+				case "run.get":
+					_, _ = conn.Write([]byte(`{"ok":true,"data":{"id":"run-ipc","status":"working"}}` + "\n"))
+				case "run.finish":
+					mu.Lock()
+					calls++
+					n := calls
+					mu.Unlock()
+					finish(n, conn)
+				default:
+					_, _ = conn.Write([]byte(`{"ok":false,"error":"unknown method"}` + "\n"))
+				}
+			}(conn)
+		}
+	}()
+	return baseDir, &calls
+}
+
+func TestRunFinishCLIRetriesDaemonTransportErrorsUnderWait(t *testing.T) {
+	baseDir, calls := startFakeDaemon(t, func(call int, conn net.Conn) {
+		if call == 1 {
+			return
+		}
+		_, _ = conn.Write([]byte(`{"ok":true,"data":{"closed":true,"reason":"delivered: PR #5 merged","run":{"id":"run-ipc","status":"finished"}}}` + "\n"))
+	})
+	t.Setenv("REX_BLOCK", "")
+	code, out, errOut := runCLI(t, baseDir, newFakeRunner(), nil, "run", "finish", "run-ipc", "--wait", "--interval", "5ms", "--timeout", "2s")
+	if code != 0 || !strings.Contains(out, "delivered: PR #5 merged") || *calls != 2 {
+		t.Fatalf("expected a dropped daemon connection to be retried under --wait (%d, calls=%d): out=%s err=%s", code, *calls, out, errOut)
+	}
+}
+
+func TestRunFinishCLIReturnsDaemonApplicationErrorsImmediately(t *testing.T) {
+	baseDir, calls := startFakeDaemon(t, func(_ int, conn net.Conn) {
+		_, _ = conn.Write([]byte(`{"ok":false,"error":"run run-ipc is already cancelled"}` + "\n"))
+	})
+	t.Setenv("REX_BLOCK", "")
+	code, out, errOut := runCLI(t, baseDir, newFakeRunner(), nil, "run", "finish", "run-ipc", "--wait", "--interval", "5ms", "--timeout", "2s")
+	if code == 0 || !strings.Contains(out+errOut, "already cancelled") || *calls != 1 {
+		t.Fatalf("expected daemon-reported errors to end --wait at once (%d, calls=%d): out=%s err=%s", code, *calls, out, errOut)
 	}
 }
