@@ -17,11 +17,12 @@ type fakeCloseCall struct {
 }
 
 type fakeSessionState struct {
-	suspendedIDs []string
-	closed       []fakeCloseCall
-	needsForce   bool
-	keepReason   string
-	closeStatus  model.RunStatus
+	suspendedIDs     []string
+	closed           []fakeCloseCall
+	needsForce       bool
+	needsForceStatus model.RunStatus
+	keepReason       string
+	closeStatus      model.RunStatus
 }
 
 func (d *fakeDaemon) sessionState() *fakeSessionState {
@@ -75,13 +76,17 @@ func (d *fakeDaemon) CloseRun(_ context.Context, id string, force bool) (ipc.Clo
 	st := d.sessionState()
 	st.closed = append(st.closed, fakeCloseCall{id: id, force: force})
 	if st.needsForce && !force {
+		pendingStatus := st.needsForceStatus
+		if pendingStatus == "" {
+			pendingStatus = model.RunWorking
+		}
 		return ipc.CloseRunResult{
 			Run: model.Run{
 				ID:           id,
 				Project:      "alpha",
 				Source:       "github",
 				IssueID:      "42",
-				Status:       model.RunWorking,
+				Status:       pendingStatus,
 				WorktreePath: "/tmp/wt-" + id,
 			},
 			NeedsForce: true,
@@ -220,23 +225,45 @@ func TestSuspendAndCloseIgnoredOutsideRunsList(t *testing.T) {
 	}
 }
 
-func TestProvisioningRunCannotBeSuspendedOrClosed(t *testing.T) {
+func TestProvisioningRunForceClosesThroughConfirmModal(t *testing.T) {
 	m, daemon, _, _ := newTestHarnessModel(t)
-	run := model.Run{ID: "run-prov", Project: "alpha", Status: model.RunProvisioning, WorktreePath: "/tmp/wt-prov"}
+	m.activePane = paneMain
+	m.mainTab = tabAgents
+	m.runs[0].Status = model.RunProvisioning
+	selectAgentByID(t, m, "run-1")
+	daemon.sessionState().needsForce = true
+	daemon.sessionState().needsForceStatus = model.RunProvisioning
+	daemon.sessionState().keepReason = "still provisioning"
 
-	if runCanSuspend(run) {
-		t.Fatalf("expected provisioning run to be non-suspendable even with a worktree")
+	if !strings.Contains(viewText(m), "x close") {
+		t.Fatalf("expected close hint for provisioning run:\n%s", viewText(m))
 	}
-	if cmd := m.suspendRun(run); cmd != nil {
-		t.Fatalf("expected no suspend command for provisioning run")
+	pumpCmd(m, sendKey(m, "s"))
+	if ids := daemon.suspendedIDs(); len(ids) != 0 {
+		t.Fatalf("expected provisioning run not to be suspended, got %v", ids)
 	}
-	if cmd := m.closeRun(run, false); cmd != nil {
-		t.Fatalf("expected no close command for provisioning run")
+
+	pumpCmd(m, sendKey(m, "x"))
+	if m.closeConfirm == nil {
+		t.Fatalf("expected x on provisioning run to open the confirm modal")
 	}
-	if !strings.Contains(m.toastText, "still provisioning") {
-		t.Fatalf("expected provisioning toast, got %q", m.toastText)
+	modalView := viewText(m)
+	for _, want := range []string{"run is still provisioning", "Cancel provisioning & close"} {
+		if !strings.Contains(modalView, want) {
+			t.Fatalf("expected %q in provisioning confirm modal:\n%s", want, modalView)
+		}
 	}
-	if len(daemon.suspendedIDs()) != 0 || len(daemon.closedCalls()) != 0 {
-		t.Fatalf("expected daemon untouched for provisioning run")
+	if strings.Contains(modalView, "Suspend & keep worktree") {
+		t.Fatalf("expected no suspend option for provisioning run:\n%s", modalView)
+	}
+	pumpCmd(m, sendKey(m, "s"))
+	if m.closeConfirm == nil || len(daemon.suspendedIDs()) != 0 {
+		t.Fatalf("expected s to do nothing in provisioning confirm modal")
+	}
+
+	pumpCmd(m, sendKey(m, "x"))
+	calls := daemon.closedCalls()
+	if len(calls) != 2 || calls[0].force || !calls[1].force || calls[1].id != "run-1" {
+		t.Fatalf("expected unforced then forced close of run-1, got %+v", calls)
 	}
 }

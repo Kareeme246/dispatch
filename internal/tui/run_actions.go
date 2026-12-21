@@ -72,17 +72,21 @@ func (c *closeConfirmModal) view(st styles, maxWidth int) string {
 		subtitle = c.run.Project + " · " + issueLabel + " · " + c.run.ID
 	}
 
+	title, warning, consequence, action := "worktree has unsaved work", "Worktree has "+c.reason+".", "Closing will discard this worktree and move the run to History.", "Close & discard worktree"
+	if c.run.Status == model.RunProvisioning {
+		title, warning, consequence, action = "run is still provisioning", "Run is still provisioning.", "Closing will cancel provisioning and move the run to History.", "Cancel provisioning & close"
+	}
 	body := []string{
-		st.overlayWarn.Render(" " + truncateText("Worktree has "+c.reason+".", innerWidth-1)),
+		st.overlayWarn.Render(" " + truncateText(warning, innerWidth-1)),
 		"",
-		st.overlayLine.Render(" " + truncateText("Closing will discard this worktree and move the run to History.", innerWidth-1)),
+		st.overlayLine.Render(" " + truncateText(consequence, innerWidth-1)),
 	}
 	if strings.TrimSpace(c.run.WorktreePath) != "" {
 		body = append(body, st.overlayMuted.Render(" "+truncateText("Worktree: "+shortenHome(c.run.WorktreePath), innerWidth-1)))
 	}
 	body = append(body, "")
 	body = append(body,
-		st.overlayLine.Render(" ")+st.overlayAuto.Render("Enter / x  ")+st.overlayLine.Render("Close & discard worktree"),
+		st.overlayLine.Render(" ")+st.overlayAuto.Render("Enter / x  ")+st.overlayLine.Render(action),
 	)
 	if c.canSuspend {
 		body = append(body,
@@ -99,7 +103,7 @@ func (c *closeConfirmModal) view(st styles, maxWidth int) string {
 	}
 
 	return renderOverlayFrame(st, overlaySpec{
-		title:        "worktree has unsaved work",
+		title:        title,
 		subtitle:     subtitle,
 		body:         body,
 		hint:         hint,
@@ -177,10 +181,6 @@ func (m *Model) closeRun(run model.Run, force bool) tea.Cmd {
 	}
 	if run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) == "" {
 		m.setToast(fmt.Sprintf("Run %s has no worktree left to clean up", run.ID), true)
-		return nil
-	}
-	if run.Status == model.RunProvisioning {
-		m.setToast(fmt.Sprintf("Run %s is still provisioning; close it once its agent starts", run.ID), true)
 		return nil
 	}
 	api := m.daemon

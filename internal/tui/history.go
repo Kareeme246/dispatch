@@ -250,8 +250,6 @@ func closeActionHint(km keyMap, run model.Run) string {
 	switch {
 	case run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) != "":
 		return km.hint(ctxDetail, actClose, "clean up worktree")
-	case run.Status == model.RunProvisioning:
-		return ""
 	case !run.Status.IsTerminal():
 		return km.hint(ctxDetail, actClose, "close")
 	default:
@@ -276,7 +274,7 @@ func (m *Model) runsTabActionHint() string {
 	case run.Status == model.RunQueued:
 		return m.keys.hint(ctxMain, actClose, "close")
 	case run.Status == model.RunProvisioning:
-		return m.keys.hint(ctxMain, actJumpToBlock, "jump")
+		return joinHints(m.keys.hint(ctxMain, actJumpToBlock, "jump"), m.keys.hint(ctxMain, actClose, "close"))
 	case run.Status.IsActive():
 		return joinHints(
 			m.keys.hint(ctxMain, actJumpToBlock, "jump"),

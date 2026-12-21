@@ -97,6 +97,12 @@ func (a *app) newRunCloseCmd() *cobra.Command {
 					"Run 'dispatch run ls' to list live runs",
 				)
 			}
+			if res.NeedsForce && res.Run.Status == model.RunProvisioning {
+				return runtimeError(
+					fmt.Errorf("refusing to close run %s without --force: it is still provisioning", res.Run.ID),
+					fmt.Sprintf("Run 'dispatch run close %s --force' to cancel provisioning and move it to History", res.Run.ID),
+				)
+			}
 			if res.NeedsForce {
 				reason := strings.TrimSpace(res.KeepReason)
 				if reason == "" {
@@ -221,6 +227,7 @@ func (a *app) executeFinish(ctx context.Context, params ipc.FinishRunParams, wai
 	var localDaemon *daemon.Daemon
 	if useLocalStore {
 		localDaemon = daemon.New(a.cfg, a.store, a.runner)
+		params.SkipBlockClose = localSelfClose
 	}
 
 	for {

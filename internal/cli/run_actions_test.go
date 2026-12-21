@@ -160,12 +160,26 @@ func TestRunFinishCLIStandaloneFallback(t *testing.T) {
 func TestRunFinishCLIInProcessSelfCloseClosesCallerBlock(t *testing.T) {
 	baseDir, runID := seedActionRun(t, model.RunIdle)
 	closedBlock := false
+	returnedWorktree := false
+	returnedBeforeBlockClose := false
+	closedOwnBlockDirectly := false
 	runner := newFakeRunner()
 	runner.handlers = func(_, name string, args []string) ([]byte, []byte, error) {
 		switch name {
+		case "treehouse":
+			if len(args) >= 2 && args[0] == "return" && args[1] == "/tmp/wt-15" {
+				returnedWorktree = true
+			}
+			return nil, nil, nil
+		case "rex":
+			if len(args) >= 3 && args[0] == "block" && args[1] == "close" && args[2] == "blk-15" {
+				closedOwnBlockDirectly = true
+			}
+			return nil, nil, nil
 		case "sh":
 			if len(args) >= 4 && strings.Contains(args[1], "rex block close") && args[3] == "blk-15" {
 				closedBlock = true
+				returnedBeforeBlockClose = returnedWorktree
 				return nil, nil, nil
 			}
 			return []byte("head=abc123\ndirty=0\nunpushed=0\ndelivered=1\n"), nil, nil
@@ -188,6 +202,12 @@ func TestRunFinishCLIInProcessSelfCloseClosesCallerBlock(t *testing.T) {
 	if !closedBlock {
 		t.Fatalf("expected in-process self-close to close $REX_BLOCK via detached rex block close")
 	}
+	if closedOwnBlockDirectly {
+		t.Fatalf("expected in-process finish not to close its own block synchronously")
+	}
+	if !returnedWorktree || !returnedBeforeBlockClose {
+		t.Fatalf("expected worktree returned before the caller block close was scheduled, returned=%v before=%v", returnedWorktree, returnedBeforeBlockClose)
+	}
 
 	cfg := config.DefaultConfig(baseDir)
 	st, err := store.Open(cfg.DBPath(), cfg.RunsDir())
@@ -199,7 +219,23 @@ func TestRunFinishCLIInProcessSelfCloseClosesCallerBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != model.RunFinished || got.RexBlockID != "" || got.RexWindowID != "" {
-		t.Fatalf("expected finished run with no live block recorded, got status=%s block=%q window=%q", got.Status, got.RexBlockID, got.RexWindowID)
+	if got.Status != model.RunFinished || got.RexBlockID != "" || got.RexWindowID != "" || got.WorktreePath != "" {
+		t.Fatalf("expected finished run with no live block or worktree recorded, got status=%s block=%q window=%q wt=%q", got.Status, got.RexBlockID, got.RexWindowID, got.WorktreePath)
+	}
+}
+
+func TestRunCloseCLIProvisioningNeedsForce(t *testing.T) {
+	baseDir, runID := seedActionRun(t, model.RunProvisioning)
+	runner := newFakeRunner()
+	runner.handlers = func(_, _ string, _ []string) ([]byte, []byte, error) { return nil, nil, nil }
+
+	code, out, errOut := runCLI(t, baseDir, runner, nil, "run", "close", runID)
+	if code == 0 || !strings.Contains(out+errOut, "still provisioning") || !strings.Contains(out+errOut, "--force") {
+		t.Fatalf("expected provisioning close without --force to ask for --force (%d): out=%s err=%s", code, out, errOut)
+	}
+
+	code, out, errOut = runCLI(t, baseDir, runner, nil, "run", "close", runID, "--force")
+	if code != 0 || !strings.Contains(out, "status: cancelled") || !strings.Contains(out, "cancelled while provisioning") {
+		t.Fatalf("expected forced close to cancel provisioning run (%d): out=%s err=%s", code, out, errOut)
 	}
 }

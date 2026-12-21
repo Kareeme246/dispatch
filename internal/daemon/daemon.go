@@ -945,8 +945,8 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		run.ErrorMsg = err.Error()
 		run.StatusMsg = "provision failed"
 		run.FinishedAt = &now
-		if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-			run = updated
+		if !d.saveProvisioning(&run) {
+			return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, run.WorktreePath, strings.TrimSpace(run.RexHost), "")
 		}
 		_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
 			Timestamp: now,
@@ -984,15 +984,15 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		runBranch = lease.Branch
 		run.WorktreePath = wtPath
 		run.Branch = runBranch
-		if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-			run = updated
+		if !d.saveProvisioning(&run) {
+			return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, "")
 		}
 	} else {
 		if runBranch == "" {
 			runBranch = branch
 			run.Branch = runBranch
-			if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-				run = updated
+			if !d.saveProvisioning(&run) {
+				return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, "")
 			}
 		}
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
@@ -1197,8 +1197,8 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	}
 	run.RexHost = rexHost
 	run.RexSessionID = sessionID
-	if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-		run = updated
+	if !d.saveProvisioning(&run) {
+		return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, "")
 	}
 	d.logger.LogRun(run.RunDir, debuglog.Entry{
 		Level:      "info",
@@ -1227,8 +1227,8 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 			run.RexSessionID = sessionID
 			run.StatusMsg = "running on " + run.AssignedHost
 
-			if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-				run = updated
+			if !d.saveProvisioning(&run) {
+				return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, run.RexBlockID)
 			}
 
 			_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
@@ -1312,8 +1312,8 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	run.RexBlockID = blockID
 	run.StatusMsg = "running on " + run.AssignedHost
 
-	if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-		run = updated
+	if !d.saveProvisioning(&run) {
+		return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, blockID)
 	}
 
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{

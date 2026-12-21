@@ -19,6 +19,8 @@ import (
 
 const selfCloseGraceDelay = 250 * time.Millisecond
 
+const provisioningKeepReason = "still provisioning"
+
 func (d *Daemon) dispatchSessionRPC(ctx context.Context, req ipc.Request) (ipc.Response, bool) {
 	switch req.Method {
 	case "run.suspend":
@@ -151,6 +153,96 @@ func errStillProvisioning(run model.Run) error {
 	return fmt.Errorf("run %s is still provisioning; wait for its agent to start, then try again", run.ID)
 }
 
+func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool) (ipc.CloseRunResult, error) {
+	d.pollMu.Lock()
+	run, err := d.store.GetRun(id)
+	if err != nil {
+		d.pollMu.Unlock()
+		return ipc.CloseRunResult{}, err
+	}
+	if run.Status != model.RunProvisioning {
+		d.pollMu.Unlock()
+		return d.CloseRun(ctx, id, force)
+	}
+	if !force {
+		d.pollMu.Unlock()
+		return ipc.CloseRunResult{Run: run, NeedsForce: true, KeepReason: provisioningKeepReason}, nil
+	}
+	if blockID := strings.TrimSpace(run.RexBlockID); blockID != "" {
+		_ = d.rex.CloseBlock(ctx, run.RexHost, blockID)
+	}
+	delete(d.unreachableCount, run.ID)
+	now := time.Now().UTC()
+	run.RexBlockID = ""
+	run.RexWindowID = ""
+	run.Status = model.RunCancelled
+	run.StatusMsg = "cancelled while provisioning"
+	run.ErrorMsg = ""
+	run.FinishedAt = &now
+	updated, uerr := d.store.UpdateRun(run)
+	d.pollMu.Unlock()
+	if uerr != nil {
+		return ipc.CloseRunResult{Run: run}, uerr
+	}
+	run = updated
+	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
+		Timestamp: now,
+		RunID:     run.ID,
+		Type:      "closed",
+		Status:    run.Status,
+		Message:   run.StatusMsg,
+		Source:    "user",
+	})
+	d.broadcastEvent("run.updated", &run)
+	d.TriggerTick()
+	return ipc.CloseRunResult{Run: run}, nil
+}
+
+func (d *Daemon) saveProvisioning(run *model.Run) bool {
+	d.pollMu.Lock()
+	defer d.pollMu.Unlock()
+	if fresh, err := d.store.GetRun(run.ID); err == nil && fresh.Status != model.RunProvisioning {
+		return false
+	}
+	if updated, err := d.store.UpdateRun(*run); err == nil {
+		*run = updated
+	}
+	return true
+}
+
+func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, sshTarget, repoPath, wtPath, rexHost, blockID string) bool {
+	if blockID = strings.TrimSpace(blockID); blockID != "" {
+		_ = d.rex.CloseBlock(ctx, rexHost, blockID)
+	}
+	returned := true
+	if wtPath = strings.TrimSpace(wtPath); wtPath != "" {
+		if err := d.worktree.Return(ctx, run.AssignedHost, sshTarget, repoPath, wtPath); err != nil && !isWorktreeAlreadyReturnedErr(err) {
+			returned = false
+		}
+	}
+	d.pollMu.Lock()
+	fresh, err := d.store.GetRun(run.ID)
+	if err == nil && returned && fresh.WorktreePath != "" {
+		fresh.WorktreePath = ""
+		if saved, uerr := d.store.UpdateRun(fresh); uerr == nil {
+			fresh = saved
+		}
+	}
+	d.pollMu.Unlock()
+	d.logger.LogRun(run.RunDir, debuglog.Entry{
+		Level:     "info",
+		Component: "provision",
+		RunID:     run.ID,
+		Host:      run.AssignedHost,
+		Action:    "provision.cancelled",
+		Details:   map[string]any{"worktree_path": wtPath, "worktree_returned": returned, "block_id": blockID},
+	})
+	if err == nil {
+		d.broadcastEvent("run.updated", &fresh)
+	}
+	return false
+}
+
 func (d *Daemon) CloseRun(ctx context.Context, id string, force bool) (ipc.CloseRunResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -160,7 +252,7 @@ func (d *Daemon) CloseRun(ctx context.Context, id string, force bool) (ipc.Close
 		return ipc.CloseRunResult{}, err
 	}
 	if run.Status == model.RunProvisioning {
-		return ipc.CloseRunResult{Run: run}, errStillProvisioning(run)
+		return d.closeProvisioningRun(ctx, run.ID, force)
 	}
 
 	var (
@@ -195,7 +287,7 @@ func (d *Daemon) CloseRun(ctx context.Context, id string, force bool) (ipc.Close
 	}
 	if run.Status == model.RunProvisioning {
 		d.pollMu.Unlock()
-		return ipc.CloseRunResult{Run: run}, errStillProvisioning(run)
+		return d.closeProvisioningRun(ctx, run.ID, force)
 	}
 	wasTerminal := run.Status.IsTerminal()
 	wasActive := run.Status.IsActive()
@@ -402,7 +494,7 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 	}
 	blockID := strings.TrimSpace(run.RexBlockID)
 	rexHost := run.RexHost
-	selfClose := callerBlock != "" && callerBlock == blockID
+	selfClose := callerBlock != "" && callerBlock == blockID && !params.SkipBlockClose
 
 	run = applyPR(run, state)
 	now := time.Now().UTC()
@@ -415,7 +507,7 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 	run.RexBlockID = ""
 	run.RexWindowID = ""
 	if !selfClose {
-		if blockID != "" {
+		if blockID != "" && !params.SkipBlockClose {
 			_ = d.rex.CloseBlock(ctx, rexHost, blockID)
 		}
 		if strings.TrimSpace(run.WorktreePath) != "" {

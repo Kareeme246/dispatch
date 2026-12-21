@@ -78,10 +78,11 @@ type CloseRunResult struct {
 }
 
 type FinishRunParams struct {
-	ID          string `json:"id"`
-	Force       bool   `json:"force,omitempty"`
-	Message     string `json:"message,omitempty"`
-	CallerBlock string `json:"caller_block,omitempty"`
+	ID             string `json:"id"`
+	Force          bool   `json:"force,omitempty"`
+	Message        string `json:"message,omitempty"`
+	CallerBlock    string `json:"caller_block,omitempty"`
+	SkipBlockClose bool   `json:"-"`
 }
 
 type FinishRunResult struct {

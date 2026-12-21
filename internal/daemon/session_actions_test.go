@@ -202,7 +202,7 @@ func TestIdleTransitionTriggersDeliveryCheckForThatRunOnly(t *testing.T) {
 	}
 }
 
-func TestSuspendAndCloseRefuseProvisioningRun(t *testing.T) {
+func TestProvisioningRunRefusesSuspendAndNeedsForceToClose(t *testing.T) {
 	world := &lifecycleWorld{prs: openPR, issueState: "OPEN", worktree: cleanWorktree, blockAlive: true, program: "working"}
 	_, st, runner, d := setupTestEnv(t, world.run)
 	run := newLifecycleRun(t, st, "run-provisioning", model.RunProvisioning)
@@ -210,14 +210,66 @@ func TestSuspendAndCloseRefuseProvisioningRun(t *testing.T) {
 	if _, err := d.SuspendRun(context.Background(), run.ID); err == nil || !strings.Contains(err.Error(), "still provisioning") {
 		t.Fatalf("expected SuspendRun to refuse provisioning run, got err=%v", err)
 	}
-	if _, err := d.CloseRun(context.Background(), run.ID, true); err == nil || !strings.Contains(err.Error(), "still provisioning") {
-		t.Fatalf("expected CloseRun to refuse provisioning run, got err=%v", err)
+	res, err := d.CloseRun(context.Background(), run.ID, false)
+	if err != nil {
+		t.Fatalf("CloseRun(force=false): %v", err)
+	}
+	if !res.NeedsForce || res.Run.Status != model.RunProvisioning {
+		t.Fatalf("expected provisioning close without force to ask for force, got %+v", res)
 	}
 	if blockClosed(runner) || treehouseReturned(runner, "/tmp/wt-231") {
-		t.Fatalf("expected provisioning run's block and worktree to be left alone")
+		t.Fatalf("expected unforced close to leave provisioning run alone")
 	}
 	still, _ := st.GetRun(run.ID)
-	if still.Status != model.RunProvisioning || still.WorktreePath != "/tmp/wt-231" {
+	if still.Status != model.RunProvisioning {
 		t.Fatalf("expected provisioning run untouched, got %+v", still)
+	}
+
+	forced, err := d.CloseRun(context.Background(), run.ID, true)
+	if err != nil {
+		t.Fatalf("CloseRun(force=true): %v", err)
+	}
+	if forced.NeedsForce || forced.Run.Status != model.RunCancelled || forced.Run.FinishedAt == nil || forced.Run.RexBlockID != "" {
+		t.Fatalf("expected forced close to cancel provisioning run, got %+v", forced.Run)
+	}
+	if !blockClosed(runner) {
+		t.Fatalf("expected forced close to close any recorded block")
+	}
+}
+
+func TestProvisionAndStartStopsWhenClosedMidProvision(t *testing.T) {
+	world := &lifecycleWorld{blockAlive: true, program: "working"}
+	var (
+		d      *Daemon
+		runID  = "run-cancel-mid-provision"
+		closed bool
+	)
+	_, st, runner, dd := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+		if name == "rex" && !closed {
+			closed = true
+			if _, err := d.CloseRun(context.Background(), runID, true); err != nil {
+				t.Errorf("CloseRun mid-provision: %v", err)
+			}
+		}
+		return world.run(dir, name, args)
+	})
+	d = dd
+	run := newLifecycleRun(t, st, runID, model.RunProvisioning)
+	run.RexBlockID = ""
+	run.RexWindowID = ""
+	run, _ = st.UpdateRun(run)
+
+	if d.provisionAndStart(context.Background(), run) {
+		t.Fatalf("expected provisioning to report it did not start a cancelled run")
+	}
+	if !closed {
+		t.Fatalf("expected test to close the run while it was provisioning")
+	}
+	got, _ := st.GetRun(runID)
+	if got.Status != model.RunCancelled || got.StatusMsg != "cancelled while provisioning" {
+		t.Fatalf("expected cancelled run to stay cancelled, got status=%s msg=%q", got.Status, got.StatusMsg)
+	}
+	if got.WorktreePath != "" || !treehouseReturned(runner, "/tmp/wt-231") {
+		t.Fatalf("expected provisioning to return the worktree of the cancelled run, got wt=%q", got.WorktreePath)
 	}
 }
