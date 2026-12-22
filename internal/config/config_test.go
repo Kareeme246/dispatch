@@ -110,3 +110,38 @@ func TestDirectPRDeliveryReachesConfigsSavedBeforeItExisted(t *testing.T) {
 		t.Fatalf("expected the saved default delivery kept, got %q", cfg.Hooks.DefaultDelivery)
 	}
 }
+
+func TestSplitReviewBlockConfigPersistence(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("initial load: %v", err)
+	}
+	if cfg.Hooks.SplitReviewBlock {
+		t.Fatalf("expected SplitReviewBlock default false")
+	}
+
+	cfg.Hooks.SplitReviewBlock = true
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("save enabled: %v", err)
+	}
+	reloaded, err := Load(dir)
+	if err != nil {
+		t.Fatalf("reload enabled: %v", err)
+	}
+	if !reloaded.Hooks.SplitReviewBlock {
+		t.Fatalf("expected SplitReviewBlock true after reload")
+	}
+
+	reloaded.Hooks.SplitReviewBlock = false
+	if err := reloaded.Save(); err != nil {
+		t.Fatalf("save disabled: %v", err)
+	}
+	reloaded2, err := Load(dir)
+	if err != nil {
+		t.Fatalf("reload disabled: %v", err)
+	}
+	if reloaded2.Hooks.SplitReviewBlock {
+		t.Fatalf("expected SplitReviewBlock false after disabling")
+	}
+}

@@ -50,6 +50,7 @@ func newSettingsModalWithConnectors(reg *harness.Registry, toolMgr *tools.Manage
 		runner: runner,
 		input:  in,
 	}
+	m.workflow = &workflowSettingsState{cfg: cfg}
 	m.connectors.reload(issueReg)
 	if target != nil {
 		if len(providers) == 0 && issueReg != nil {
@@ -70,9 +71,9 @@ func (m *harnessSettingsModal) initCmd() tea.Cmd {
 
 func (m *harnessSettingsModal) visibleTabs() []settingsTab {
 	if m.project != nil {
-		return []settingsTab{settingsTabProject, settingsTabHarnesses, settingsTabTools, settingsTabConnectors}
+		return []settingsTab{settingsTabProject, settingsTabHarnesses, settingsTabTools, settingsTabConnectors, settingsTabWorkflow}
 	}
-	return []settingsTab{settingsTabHarnesses, settingsTabTools, settingsTabConnectors}
+	return []settingsTab{settingsTabHarnesses, settingsTabTools, settingsTabConnectors, settingsTabWorkflow}
 }
 
 func (c *connectorSettingsState) editing() bool {

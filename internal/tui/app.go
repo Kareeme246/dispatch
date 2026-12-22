@@ -39,6 +39,7 @@ type daemonAPI interface {
 	SuspendRun(ctx context.Context, id string) (model.Run, error)
 	CloseRun(ctx context.Context, id string, force bool) (ipc.CloseRunResult, error)
 	ResumeRun(ctx context.Context, id string) (model.Run, error)
+	StartReview(ctx context.Context, params ipc.StartReviewParams) (ipc.StartReviewResult, error)
 	Subscribe(ctx context.Context) (<-chan ipc.Event, error)
 	Tick(ctx context.Context) error
 }
@@ -517,17 +518,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case runCloseMsg:
 		return m.handleRunCloseMsg(msg)
 
+	case runReviewMsg:
+		return m.handleRunReviewMsg(msg)
+
 	case runProxiedMsg:
-		if msg.err != nil {
-			m.setToast(fmt.Sprintf("Proxy failed for %s: %v", msg.runID, msg.err), true)
-			return m, nil
-		}
-		note := fmt.Sprintf("Proxied remote run %s on %s", msg.runID, msg.host)
-		if strings.TrimSpace(msg.output) != "" {
-			note += " - " + strings.TrimSpace(msg.output)
-		}
-		m.setToast(note, false)
-		return m, nil
+		return m.handleRunProxiedMsg(msg)
 
 	case wizardModelsLoadedMsg:
 		if m.wizard != nil {
@@ -911,6 +906,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 
 	case actProxy:
 		return m, m.proxySelectedRun()
+
+	case actStartReview:
+		return m, m.startReviewSelectedRun()
 
 	case actToggleFilter:
 		m.filterAgentsByProject = !m.filterAgentsByProject

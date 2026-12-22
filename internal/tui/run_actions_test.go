@@ -19,6 +19,8 @@ type fakeCloseCall struct {
 type fakeSessionState struct {
 	suspendedIDs     []string
 	closed           []fakeCloseCall
+	reviews          []ipc.StartReviewParams
+	reviewAlready    bool
 	needsForce       bool
 	needsForceStatus model.RunStatus
 	keepReason       string

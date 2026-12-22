@@ -48,6 +48,8 @@ func (a *app) newRunCmd() *cobra.Command {
 		startHost           string
 		startPriority       string
 		startDelivery       string
+		startSplitReview    bool
+		startNoSplitReview  bool
 		startIdempotencyKey string
 		startForce          bool
 		startNoDaemon       bool
@@ -189,23 +191,29 @@ func (a *app) newRunCmd() *cobra.Command {
 				host = "auto"
 			}
 
+			splitReview, err := resolveSplitReviewFlag(startSplitReview, startNoSplitReview, a.cfg.Hooks.SplitReviewBlock)
+			if err != nil {
+				return err
+			}
+
 			req := model.DispatchRequest{
-				Project:        projectName,
-				Source:         source,
-				IssueID:        issueID,
-				IssueTitle:     strings.TrimSpace(startTitle),
-				Task:           task,
-				DesignHook:     designHook,
-				Harness:        harnessName,
-				Model:          strings.TrimSpace(startModel),
-				Effort:         effort,
-				Subagents:      subagents,
-				SubagentsNote:  strings.TrimSpace(startSubagentsNote),
-				TargetHost:     host,
-				Priority:       priority,
-				DeliveryMethod: delivery,
-				IdempotencyKey: strings.TrimSpace(startIdempotencyKey),
-				Force:          startForce,
+				Project:          projectName,
+				Source:           source,
+				IssueID:          issueID,
+				IssueTitle:       strings.TrimSpace(startTitle),
+				Task:             task,
+				DesignHook:       designHook,
+				Harness:          harnessName,
+				Model:            strings.TrimSpace(startModel),
+				Effort:           effort,
+				Subagents:        subagents,
+				SubagentsNote:    strings.TrimSpace(startSubagentsNote),
+				TargetHost:       host,
+				Priority:         priority,
+				DeliveryMethod:   delivery,
+				SplitReviewBlock: splitReview,
+				IdempotencyKey:   strings.TrimSpace(startIdempotencyKey),
+				Force:            startForce,
 			}
 
 			var run model.Run
@@ -256,6 +264,8 @@ func (a *app) newRunCmd() *cobra.Command {
 	startCmd.Flags().StringVar(&startHost, "host", "auto", "Target host alias or auto (default=auto)")
 	startCmd.Flags().StringVar(&startPriority, "priority", string(model.PriorityNormal), "Queue priority (critical|high|normal|low, default=normal)")
 	startCmd.Flags().StringVar(&startDelivery, "delivery", "", "Delivery hook (adversarial|human-review|direct-pr)")
+	startCmd.Flags().BoolVar(&startSplitReview, "split-review", false, "Start adversarial review pipelines in a split-screen Rex block on the right")
+	startCmd.Flags().BoolVar(&startNoSplitReview, "no-split-review", false, "Run adversarial review inline instead of splitting a Rex block (overrides config)")
 	startCmd.Flags().StringVar(&startIdempotencyKey, "idempotency-key", "", "Client-supplied idempotency key for safe retries")
 	startCmd.Flags().BoolVar(&startForce, "force", false, "Force creating a new run even if a non-terminal run already exists for the same issue and task")
 	startCmd.Flags().BoolVar(&startNoDaemon, "no-daemon", false, "Queue directly in the local state store without contacting or starting the daemon")
@@ -648,7 +658,7 @@ func (a *app) newRunCmd() *cobra.Command {
 	logsCmd.Flags().IntVar(&logsLines, "lines", 50, "Number of most recent log entries to show (0 for all)")
 	logsCmd.Flags().BoolVar(&logsFull, "full", false, "Include full command, stdout, stderr, and details columns")
 
-	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), logsCmd, focusCmd, resumeCmd, proxyCmd, a.newRunSuspendCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), cancelCmd, cleanupCmd)
+	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), logsCmd, focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), cancelCmd, cleanupCmd)
 	return cmd
 }
 
@@ -1325,84 +1335,4 @@ func selectArtifactPath(artifacts []model.Artifact, artifactDir string, requeste
 		return artifacts[0].Path
 	}
 	return ""
-}
-
-func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
-	fields := [][2]any{
-		{"id", r.ID},
-		{"project", r.Project},
-		{"source", r.Source},
-		{"issue", r.IssueID},
-		{"title", r.IssueTitle},
-		{"task", string(r.Task)},
-		{"harness", r.Harness},
-		{"subagents", string(r.Subagents)},
-		{"requested_host", r.RequestedHost},
-		{"priority", string(r.Priority)},
-		{"delivery", r.DeliveryMethod},
-		{"status", string(r.Status)},
-	}
-	if r.IdempotencyKey != "" {
-		fields = append(fields, [2]any{"idempotency_key", r.IdempotencyKey})
-	}
-	if r.Model != "" {
-		fields = append(fields, [2]any{"model", r.Model})
-	}
-	if r.DesignHook != "" {
-		fields = append(fields, [2]any{"design_hook", r.DesignHook})
-	}
-	if r.Effort != "" {
-		fields = append(fields, [2]any{"effort", r.Effort})
-	}
-	if r.SubagentsNote != "" {
-		fields = append(fields, [2]any{"subagents_note", r.SubagentsNote})
-	}
-	if r.AssignedHost != "" {
-		fields = append(fields, [2]any{"assigned_host", r.AssignedHost})
-	}
-	if r.StatusMsg != "" {
-		fields = append(fields, [2]any{"status_msg", r.StatusMsg})
-	}
-	if r.ErrorMsg != "" {
-		fields = append(fields, [2]any{"error_msg", r.ErrorMsg})
-	}
-	if r.Branch != "" {
-		fields = append(fields, [2]any{"branch", r.Branch})
-	}
-	if r.PRNumber != 0 {
-		fields = append(fields, [2]any{"pr", strings.TrimSpace(prLabel(r) + " " + r.PRURL)})
-	}
-	if r.WorktreePath != "" {
-		fields = append(fields, [2]any{"worktree", axi.CollapseHome(r.WorktreePath)})
-	}
-	if r.RexHost != "" {
-		fields = append(fields, [2]any{"rex_host", r.RexHost})
-	}
-	if r.RexSessionID != "" {
-		fields = append(fields, [2]any{"rex_session", r.RexSessionID})
-	}
-	if r.RexBlockID != "" {
-		fields = append(fields, [2]any{"rex_block", r.RexBlockID})
-	}
-	if r.RunDir != "" {
-		fields = append(fields, [2]any{"run_dir", axi.CollapseHome(r.RunDir)})
-		fields = append(fields, [2]any{"debug_log", axi.CollapseHome(debuglog.RunLogPath(r.RunDir))})
-	}
-	if r.ArtifactDir != "" {
-		fields = append(fields, [2]any{"artifact_dir", axi.CollapseHome(r.ArtifactDir)})
-	}
-	if !r.CreatedAt.IsZero() {
-		fields = append(fields, [2]any{"created_at", shortTime(r.CreatedAt)})
-	}
-	if s := optTimeStr(r.StartedAt); s != "" {
-		fields = append(fields, [2]any{"started_at", s})
-	}
-	if f := optTimeStr(r.FinishedAt); f != "" {
-		fields = append(fields, [2]any{"finished_at", f})
-	}
-	doc := axi.NewDoc().Object("run", fields)
-	if len(hints) > 0 {
-		doc.Help(hints...)
-	}
-	return doc
 }

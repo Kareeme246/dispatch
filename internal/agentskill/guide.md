@@ -59,6 +59,8 @@ dispatch run start --project app --issue 42 --host pro16
   `dispatch harness ls`. `--model` and `--effort` override its defaults.
 - `--delivery`: `adversarial` (default, reviewed by another agent),
   `human-review`, or `direct-pr` (merge once CI passes).
+- `--split-review` / `--no-split-review`: override `hooks.split_review_block`
+  to run `no-mistakes` in a right split-screen Rex block instead of inline.
 - `--priority`: `critical`, `high`, `normal` (default) or `low`.
 - `--idempotency-key KEY`: makes retries safe; the same key returns the same run.
 
@@ -124,12 +126,15 @@ How a run finishes depends on its delivery method:
 ```sh
 dispatch run suspend RUN_ID             # stop the agent terminal, keep its worktree (parked)
 dispatch run close RUN_ID [--force]     # stop the agent, return its worktree, move to history
+dispatch run review [RUN_ID] [--intent TEXT] [--yes]  # start no-mistakes in a right split Rex block
 dispatch run finish [RUN_ID] [--wait]   # verify clean worktree + merged PR/CI, then close out
 dispatch run resume RUN_ID              # restart a parked run's agent in its kept worktree
 dispatch run cleanup RUN_ID             # return a kept worktree (discards a parked run's work)
 dispatch run cancel RUN_ID              # stop a queued or live run (leaves worktree leased)
 dispatch run focus RUN_ID               # show the agent's terminal to the user in Rex
 dispatch run proxy RUN_ID               # open a remote run's Lavish board or dev server locally
+dispatch config show                    # inspect hooks.split_review_block and defaults
+dispatch config set hooks.split_review_block true
 dispatch queue ls                       # queued runs; dispatch queue reprioritize RUN_ID --priority high
 ```
 

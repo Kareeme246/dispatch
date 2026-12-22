@@ -238,6 +238,13 @@ func renderSubagentsSection(b *strings.Builder, run model.Run) {
 	}
 }
 
+func splitReviewEnabled(cfg *config.Config, run model.Run) bool {
+	if run.SplitReviewBlock {
+		return true
+	}
+	return cfg != nil && cfg.Hooks.SplitReviewBlock
+}
+
 func renderDeliverySection(b *strings.Builder, cfg *config.Config, run model.Run, artifactDir string) {
 	hook, ok := cfg.FindDeliveryHook(run.DeliveryMethod)
 	if !ok {
@@ -246,6 +253,15 @@ func renderDeliverySection(b *strings.Builder, cfg *config.Config, run model.Run
 		return
 	}
 	label := firstNonEmpty(hook.Label, hook.Name)
+	if hook.Name == "adversarial" && splitReviewEnabled(cfg, run) {
+		fmt.Fprintf(b, "Delivery method (`%s` - %s, split-screen Rex block):\n\n", hook.Name, label)
+		b.WriteString("When implementation is complete, commit all changes cleanly on the current feature branch.\n")
+		b.WriteString("Instead of running `no-mistakes` inline in this terminal, launch the review pipeline in a split-screen Rex block on the right so anyone inspecting this tab can watch the review live side-by-side:\n\n")
+		b.WriteString("- Preferred: run `dispatch run review --intent \"<concise summary of what was implemented>\"` (add `--yes` to auto-resolve eligible gates, or omit `--intent` to launch the interactive `no-mistakes` CLI in the split block).\n")
+		b.WriteString("- Fallback if `dispatch` is not on `PATH`: run `rex split -b \"$REX_BLOCK\" --split=right --keep-open --label review --focus=false -- no-mistakes axi run --intent \"<concise summary>\"` (or `-- no-mistakes` for the interactive CLI).\n")
+		b.WriteString("- Monitor the review pipeline, address any findings or questions on the same branch, and keep the split block visible until delivery completes.\n")
+		return
+	}
 	fmt.Fprintf(b, "Delivery method (`%s` - %s):\n\n", hook.Name, label)
 	promptText := substitutePlaceholders(hook.Prompt, artifactDir, run.Branch)
 	b.WriteString(strings.TrimSpace(promptText))
