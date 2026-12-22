@@ -60,10 +60,12 @@ type dispatchWizard struct {
 	editingSubagentNote bool
 	noteInput           textinput.Model
 
-	req         model.DispatchRequest
-	issue       model.Issue
-	issueDetail *model.IssueDetail
-	issueScroll int
+	req          model.DispatchRequest
+	issue        model.Issue
+	issues       []model.Issue
+	issueDetail  *model.IssueDetail
+	issueDetails map[string]*model.IssueDetail
+	issueScroll  int
 }
 
 func newDispatchWizard(
@@ -74,8 +76,45 @@ func newDispatchWizard(
 	hosts []model.HostMetrics,
 	harnessReg *harness.Registry,
 ) *dispatchWizard {
+	return newMultiDispatchWizard(cfg, project, []model.Issue{issue}, harnesses, hosts, harnessReg)
+}
+
+func newMultiDispatchWizard(
+	cfg *config.Config,
+	project model.Project,
+	selected []model.Issue,
+	harnesses []harness.HarnessInfo,
+	hosts []model.HostMetrics,
+	harnessReg *harness.Registry,
+) *dispatchWizard {
 	noteIn := newFormInput("optional note (enter to skip/continue)", 300, 36)
 	customIn := newFormInput("enter model id...", 128, 36)
+
+	var primary model.Issue
+	if len(selected) > 0 {
+		primary = selected[0]
+	}
+	req := model.DispatchRequest{
+		Project:    project.Name,
+		Source:     primary.Source,
+		IssueID:    primary.ID,
+		IssueTitle: primary.Title,
+		TargetHost: "auto",
+		Priority:   model.PriorityNormal,
+		Subagents:  model.SubagentsNone,
+	}
+	if len(selected) > 1 {
+		runIssues := make([]model.RunIssue, 0, len(selected))
+		for _, it := range selected {
+			runIssues = append(runIssues, model.RunIssue{
+				Source: it.Source,
+				ID:     it.ID,
+				Title:  it.Title,
+				URL:    it.URL,
+			})
+		}
+		req.Issues = runIssues
+	}
 
 	w := &dispatchWizard{
 		cfg:              cfg,
@@ -87,19 +126,26 @@ func newDispatchWizard(
 		cursor:           0,
 		customModelInput: customIn,
 		noteInput:        noteIn,
-		issue:            issue,
-		req: model.DispatchRequest{
-			Project:    project.Name,
-			Source:     issue.Source,
-			IssueID:    issue.ID,
-			IssueTitle: issue.Title,
-			TargetHost: "auto",
-			Priority:   model.PriorityNormal,
-			Subagents:  model.SubagentsNone,
-		},
+		issue:            primary,
+		issues:           cloneIssues(selected),
+		issueDetails:     make(map[string]*model.IssueDetail),
+		req:              req,
 	}
 	w.syncCursorForCurrentStep()
 	return w
+}
+
+func (w *dispatchWizard) setIssueDetail(key string, detail *model.IssueDetail) {
+	if detail == nil {
+		return
+	}
+	if w.issueDetails == nil {
+		w.issueDetails = make(map[string]*model.IssueDetail)
+	}
+	w.issueDetails[key] = detail
+	if issueDetailKey(w.req.Project, w.issue.Source, w.issue.ID) == key {
+		w.issueDetail = detail
+	}
 }
 
 func stepsForTask(task model.TaskType) []wizardStep {
@@ -678,6 +724,7 @@ func (w *dispatchWizard) previewRequest() model.DispatchRequest {
 		Source:     w.req.Source,
 		IssueID:    w.req.IssueID,
 		IssueTitle: w.req.IssueTitle,
+		Issues:     w.req.Issues,
 	}
 
 	for i := 0; i < w.stepIdx && i < len(w.steps); i++ {
@@ -781,7 +828,12 @@ func (w *dispatchWizard) renderMainWorkspace(st styles, mainWidth int, mainHeigh
 	}
 
 	leftLines := w.renderVerticalAccordion(st, wizardW, mainHeight, spinnerFrame)
-	issueLines := buildIssueContextLines(st, w.issue, w.issueDetail, contextW)
+	var issueLines []string
+	if len(w.issues) > 1 {
+		issueLines = buildMultiIssueContextLines(st, w.issues, w.issueDetails, w.req.Project, contextW)
+	} else {
+		issueLines = buildIssueContextLines(st, w.issue, w.issueDetail, contextW)
+	}
 	rightLines, nextScroll := renderScrolledColumn(issueLines, w.issueScroll, mainHeight, st)
 	w.issueScroll = nextScroll
 
@@ -805,11 +857,7 @@ func (w *dispatchWizard) renderMainWorkspace(st styles, mainWidth int, mainHeigh
 }
 
 func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height int, spinnerFrame string) []string {
-	badge := formatIssueBadge(w.issue.Source, w.issue.ID)
-	headerPlain := fmt.Sprintf("dispatch · %s", badge)
-	if w.req.Project != "" {
-		headerPlain += " · " + w.req.Project
-	}
+	headerPlain := formatWizardHeader(w)
 
 	header := []string{
 		st.paneTitleAct.Render(truncateText(headerPlain, width)),
@@ -934,12 +982,7 @@ func formatDispatchCLI(req model.DispatchRequest) string {
 	if req.Project != "" {
 		parts = append(parts, "--project", cliQuote(req.Project))
 	}
-	if req.Source != "" {
-		parts = append(parts, "--source", cliQuote(req.Source))
-	}
-	if req.IssueID != "" {
-		parts = append(parts, "--issue", cliQuote(req.IssueID))
-	}
+	parts = append(parts, formatDispatchCLIIssues(req)...)
 	if req.Task != "" {
 		parts = append(parts, "--task", cliQuote(string(req.Task)))
 	}

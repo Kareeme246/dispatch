@@ -194,6 +194,9 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 		{"delivery", r.DeliveryMethod},
 		{"status", string(r.Status)},
 	}
+	if r.IsMultiIssue() {
+		fields = append(fields, [2]any{"issues", strings.Join(r.IssueRefs(), ", ")})
+	}
 	if r.SplitReviewBlock {
 		fields = append(fields, [2]any{"split_review_block", true})
 	}
@@ -259,6 +262,7 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 		fields = append(fields, [2]any{"finished_at", f})
 	}
 	doc := axi.NewDoc().Object("run", fields)
+	attachRunIssuesTable(doc, r)
 	if len(hints) > 0 {
 		doc.Help(hints...)
 	}

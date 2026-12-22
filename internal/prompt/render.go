@@ -33,6 +33,9 @@ func RenderSystemContract(cfg *config.Config, run model.Run) string {
 	if run.Branch != "" {
 		fmt.Fprintf(&b, "- Branch: `%s` (`$DISPATCH_BRANCH`)\n", run.Branch)
 	}
+	if run.IsMultiIssue() {
+		fmt.Fprintf(&b, "- Issues: `%s` (`$DISPATCH_ISSUES`)\n", strings.Join(run.IssueRefs(), ", "))
+	}
 	if run.WorktreePath != "" {
 		fmt.Fprintf(&b, "- Worktree: `%s`\n", run.WorktreePath)
 	}
@@ -167,21 +170,36 @@ func renderTaskSection(b *strings.Builder, cfg *config.Config, run model.Run, ar
 		artifactText = fmt.Sprintf("`$DISPATCH_ARTIFACT_DIR` (`%s`)", artifactDir)
 	}
 
+	issueCount := len(run.AllIssues())
 	switch run.Task {
 	case model.TaskDesign:
-		b.WriteString("Complete the **design phase** for this issue only. Do not implement, ship, or merge production code in this run.\n\n")
+		if issueCount > 1 {
+			fmt.Fprintf(b, "Complete the **design phase** for all %d listed issues together in this run. Do not implement, ship, or merge production code in this run.\n\n", issueCount)
+		} else {
+			b.WriteString("Complete the **design phase** for this issue only. Do not implement, ship, or merge production code in this run.\n\n")
+		}
 		renderDesignHook(b, cfg, run.DesignHook, artifactDir)
 		fmt.Fprintf(b, "Save all finalized design artifacts and a concise `design-summary.md` into %s.\n", artifactText)
 
 	case model.TaskDesignImplement:
 		b.WriteString("Complete this task in **two strictly gated sequential phases as the same agent**:\n\n")
-		b.WriteString("1. **Design Phase (Phase Gate)**: Complete the design first using the design hook below, save finalized design artifacts and `design-summary.md` into " + artifactText + ", and STOP until the user explicitly approves the design before writing any implementation code.\n")
-		fmt.Fprintf(b, "2. **Implementation Phase**: Only after explicit user approval, proceed as the same agent to implement the approved design cleanly in %s and complete the Delivery workflow below.\n\n", branchText)
+		if issueCount > 1 {
+			fmt.Fprintf(b, "1. **Design Phase (Phase Gate)**: Complete a cohesive design covering all %d listed issues first using the design hook below, save finalized design artifacts and `design-summary.md` into %s, and STOP until the user explicitly approves the design before writing any implementation code.\n", issueCount, artifactText)
+			fmt.Fprintf(b, "2. **Implementation Phase**: Only after explicit user approval, proceed as the same agent to implement the approved design for all %d listed issues cleanly in %s and complete the Delivery workflow below.\n\n", issueCount, branchText)
+		} else {
+			b.WriteString("1. **Design Phase (Phase Gate)**: Complete the design first using the design hook below, save finalized design artifacts and `design-summary.md` into " + artifactText + ", and STOP until the user explicitly approves the design before writing any implementation code.\n")
+			fmt.Fprintf(b, "2. **Implementation Phase**: Only after explicit user approval, proceed as the same agent to implement the approved design cleanly in %s and complete the Delivery workflow below.\n\n", branchText)
+		}
 		renderDesignHook(b, cfg, run.DesignHook, artifactDir)
 
 	default:
-		fmt.Fprintf(b, "Implement this issue cleanly in %s.\n", branchText)
-		b.WriteString("Keep changes focused on the issue requirements, verify with relevant tests, and follow the Delivery instructions below.\n")
+		if issueCount > 1 {
+			fmt.Fprintf(b, "Implement all %d listed issues cleanly together in %s.\n", issueCount, branchText)
+			b.WriteString("Address every listed issue completely, keep changes cohesive, verify with relevant tests, and follow the Delivery instructions below.\n")
+		} else {
+			fmt.Fprintf(b, "Implement this issue cleanly in %s.\n", branchText)
+			b.WriteString("Keep changes focused on the issue requirements, verify with relevant tests, and follow the Delivery instructions below.\n")
+		}
 	}
 }
 

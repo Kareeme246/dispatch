@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,7 +11,6 @@ import (
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
-	"github.com/Kareeme246/dispatch/internal/prompt"
 	"github.com/Kareeme246/dispatch/internal/rex"
 )
 
@@ -54,23 +51,6 @@ func (d *Daemon) promptConfigForRun(run model.Run) *config.Config {
 	cp := *d.cfg
 	cp.Hooks.SplitReviewBlock = run.SplitReviewBlock
 	return &cp
-}
-
-func (d *Daemon) writeRunPrompts(run model.Run, detail *model.IssueDetail) error {
-	promptCfg := d.promptConfigForRun(run)
-	sysContract := prompt.RenderSystemContract(promptCfg, run)
-	taskPrompt := prompt.RenderTaskPrompt(run, detail)
-	promptText := prompt.Render(promptCfg, run, detail)
-	if err := os.WriteFile(filepath.Join(run.RunDir, "system_prompt.md"), []byte(sysContract), 0o644); err != nil {
-		return fmt.Errorf("write system prompt: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(run.RunDir, "task_prompt.md"), []byte(taskPrompt), 0o644); err != nil {
-		return fmt.Errorf("write task prompt: %w", err)
-	}
-	if _, err := d.store.WritePrompt(run, promptText); err != nil {
-		return fmt.Errorf("write prompt: %w", err)
-	}
-	return nil
 }
 
 func (d *Daemon) handleStartReviewRPC(ctx context.Context, req ipc.Request) ipc.Response {

@@ -33,9 +33,11 @@ dispatch issue ls --project my-repo               # GitHub and Linear issues tog
 dispatch issue create --project my-repo --source linear --title "Add search" --priority high
 dispatch issue create --project my-repo --source linear --schema
 dispatch run start --project my-repo --issue ENG-42
+dispatch run start --project my-repo --issue ENG-42 --issue ENG-43
+dispatch run start --project my-repo --issue linear:ENG-42,github:12
 ```
 
-In the TUI, press `Shift+N` on the **Issues** tab to open the internal issue editor with source tabs, markdown description editing, dynamic source-specific fields (GitHub labels/assignees/milestone/type, Linear priority/labels/assignee, or custom connector schema fields), `Ctrl+S` to create, and `Ctrl+D` to create and dispatch immediately.
+In the TUI, press `Space` on the **Issues** tab to toggle multiple issues into a selection (`Esc` clears the selection), then press `d` or `Enter` to dispatch all selected issues together to a single agent run. Press `Shift+N` on the **Issues** tab to open the internal issue editor with source tabs, markdown description editing, dynamic source-specific fields (GitHub labels/assignees/milestone/type, Linear priority/labels/assignee, or custom connector schema fields), `Ctrl+S` to create, and `Ctrl+D` to create and dispatch immediately.
 
 GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. Dispatch infers the source from the issue ID (`42` or `ENG-42`); pass `--source` to choose. `dispatch connector ls` shows which sources are ready.
 
@@ -45,7 +47,7 @@ To add another tracker, write a small executable that speaks the [connector prot
 
 Every run gets four layers of context:
 
-1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_DELIVERY_HOOK`, `$DISPATCH_BRANCH`, `$DISPATCH_REPO`, `$DISPATCH_FINISH_SCRIPT`, and `$DISPATCH_SPLIT_REVIEW_BLOCK` (when enabled), plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
+1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ISSUES`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_DELIVERY_HOOK`, `$DISPATCH_BRANCH`, `$DISPATCH_REPO`, `$DISPATCH_FINISH_SCRIPT`, and `$DISPATCH_SPLIT_REVIEW_BLOCK` (when enabled), plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
 2. **Workflow contract**: a thin system prompt that points the agent at the skills and CLIs it can use (`lavish-axi`, `no-mistakes`, `gh-axi`) and its sub-agent budget.
 3. **Task**: a clean, issue-only `prompt.md`.
 4. **Telemetry and artifacts**: live status through `rex events`, remote Lavish boards opened with `rex -S <host> forward open`, and outputs indexed from `$DISPATCH_ARTIFACT_DIR/`.

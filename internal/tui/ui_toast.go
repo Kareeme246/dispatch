@@ -115,18 +115,7 @@ func (m *Model) footerHints() string {
 			m.keys.hint(ctxMain, actQuit, "quit"),
 		)
 	case m.isIssuesTab():
-		return joinHints(
-			m.keys.hint(ctxMain, actOpen, "dispatch"),
-			m.keys.hint(ctxMain, actCreateIssue, "new issue"),
-			m.keys.hint(ctxMain, actExploreIssue, "explore"),
-			m.keys.hint(ctxMain, actOpenBrowser, "open link"),
-			m.keys.pairHint(ctxMain, actPrevTab, actNextTab, "tabs"),
-			m.keys.hint(ctxMain, actBack, "projects"),
-			m.keys.hint(ctxMain, actSettings, "settings"),
-			m.keys.hint(ctxMain, actRefresh, "refresh"),
-			m.keys.hint(ctxMain, actHelp, "keys"),
-			m.keys.hint(ctxMain, actQuit, "quit"),
-		)
+		return m.issuesFooterHints()
 	default:
 		tabsHint := ""
 		if !m.inOverview() {

@@ -35,7 +35,7 @@ func (a *app) newRunCmd() *cobra.Command {
 
 	var (
 		startProject        string
-		startIssue          string
+		startIssues         []string
 		startSource         string
 		startTitle          string
 		startTask           string
@@ -60,6 +60,8 @@ func (a *app) newRunCmd() *cobra.Command {
 		Example: strings.Join([]string{
 			"dispatch run start --project app --issue 42 --task design --design-hook native-plan --harness claude",
 			"dispatch run start --project app --issue 42 --task implement --delivery adversarial --subagents 2-5 --harness claude",
+			"dispatch run start --project app --issue OFF-19 --issue OFF-20 --harness claude",
+			"dispatch run start --project app --issue linear:OFF-19,github:42 --harness claude",
 		}, "\n"),
 		Args: exactArgs(0, "dispatch run start accepts flags only, no positional arguments",
 			"Run 'dispatch run start --project <name> --issue <id> --harness claude'",
@@ -80,31 +82,10 @@ func (a *app) newRunCmd() *cobra.Command {
 					"Run 'dispatch run start --project <name> --issue <id> --harness claude'",
 				)
 			}
-			issueID := strings.TrimSpace(startIssue)
-			if issueID == "" {
-				return usageError("missing required flag --issue",
-					fmt.Sprintf("Run 'dispatch issue ls --project %s' to browse open issues", projectName),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue <id> --harness claude'", projectName),
-				)
-			}
-
-			proj, err := a.store.GetProject(projectName)
-			if err != nil {
-				if errors.Is(err, store.ErrNotFound) {
-					return runtimeError(fmt.Errorf("project %q not found", projectName),
-						"Run 'dispatch project ls' to view registered projects",
-						"Run 'dispatch project add /path/to/repo' to register a project",
-					)
-				}
-				return runtimeError(err, "Run 'dispatch project ls' to view registered projects")
-			}
-
-			prov, err := a.resolveIssueSource(proj, startSource, issueID,
-				fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --source %%s --harness claude'", projectName, issueID))
+			source, issueID, resolvedIssues, err := a.prepareStartIssues(projectName, startIssues, startSource, startTitle)
 			if err != nil {
 				return err
 			}
-			source := prov.Name()
 
 			task := model.TaskType(strings.ToLower(strings.TrimSpace(startTask)))
 			if task == "" {
@@ -201,6 +182,7 @@ func (a *app) newRunCmd() *cobra.Command {
 				Source:           source,
 				IssueID:          issueID,
 				IssueTitle:       strings.TrimSpace(startTitle),
+				Issues:           resolvedIssues,
 				Task:             task,
 				DesignHook:       designHook,
 				Harness:          harnessName,
@@ -251,7 +233,7 @@ func (a *app) newRunCmd() *cobra.Command {
 		},
 	}
 	startCmd.Flags().StringVar(&startProject, "project", "", "Registered project name (required)")
-	startCmd.Flags().StringVar(&startIssue, "issue", "", "Issue ID or number (required)")
+	startCmd.Flags().StringArrayVar(&startIssues, "issue", nil, "Issue ID or number (repeatable, comma-separated, or source:id; required)")
 	startCmd.Flags().StringVar(&startSource, "source", "", "Issue source such as github or linear (default: inferred from the ID)")
 	startCmd.Flags().StringVar(&startTitle, "title", "", "Optional override for issue title")
 	startCmd.Flags().StringVar(&startTask, "task", string(model.TaskImplement), "Task type (design|implement|design+implement, default=implement)")

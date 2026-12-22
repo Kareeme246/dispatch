@@ -28,7 +28,6 @@ import (
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/issues"
 	"github.com/Kareeme246/dispatch/internal/model"
-	"github.com/Kareeme246/dispatch/internal/prompt"
 	"github.com/Kareeme246/dispatch/internal/resources"
 	"github.com/Kareeme246/dispatch/internal/rex"
 	"github.com/Kareeme246/dispatch/internal/store"
@@ -433,12 +432,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		return model.Run{}, fmt.Errorf("load project %q: %w", req.Project, err)
 	}
 
-	req.IssueID = strings.TrimSpace(req.IssueID)
-	if req.IssueID == "" {
-		return model.Run{}, fmt.Errorf("issue_id is required")
-	}
-
-	prov, err := d.issueSource(project, &req)
+	resolvedIssues, err := d.resolveDispatchIssues(project, &req)
 	if err != nil {
 		return model.Run{}, err
 	}
@@ -509,7 +503,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 	req.IdempotencyKey = strings.TrimSpace(req.IdempotencyKey)
 
 	d.dispatchMu.Lock()
-	existing, dupReason, found, derr := d.findDuplicateRun(project.Name, req.Source, req.IssueID, req.Task, req.IdempotencyKey, req.Force)
+	existing, dupReason, found, derr := d.findDuplicateRun(project.Name, req.Issues, req.Task, req.IdempotencyKey, req.Force)
 	d.dispatchMu.Unlock()
 	if derr != nil {
 		return model.Run{}, fmt.Errorf("check duplicate run: %w", derr)
@@ -519,14 +513,10 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		return existing, nil
 	}
 
-	detail := d.fetchIssue(ctx, prov, project, &req)
-	req.IssueTitle = strings.TrimSpace(req.IssueTitle)
-	if req.IssueTitle == "" && detail != nil {
-		req.IssueTitle = strings.TrimSpace(detail.Title)
-	}
+	runIssues, details := d.fetchDispatchIssues(ctx, project, resolvedIssues, &req)
 
 	d.dispatchMu.Lock()
-	existing, dupReason, found, derr = d.findDuplicateRun(project.Name, req.Source, req.IssueID, req.Task, req.IdempotencyKey, req.Force)
+	existing, dupReason, found, derr = d.findDuplicateRun(project.Name, runIssues, req.Task, req.IdempotencyKey, req.Force)
 	if derr != nil {
 		d.dispatchMu.Unlock()
 		return model.Run{}, fmt.Errorf("check duplicate run: %w", derr)
@@ -547,6 +537,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		Source:           req.Source,
 		IssueID:          req.IssueID,
 		IssueTitle:       req.IssueTitle,
+		Issues:           runIssues,
 		Task:             req.Task,
 		DesignHook:       req.DesignHook,
 		Harness:          req.Harness,
@@ -569,7 +560,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		return model.Run{}, fmt.Errorf("create run: %w", err)
 	}
 
-	if err := d.writeRunPrompts(run, detail); err != nil {
+	if err := d.writeRunPrompts(run, details); err != nil {
 		return model.Run{}, err
 	}
 
@@ -608,7 +599,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 	return run, nil
 }
 
-func (d *Daemon) findDuplicateRun(projectName, source, issueID string, task model.TaskType, idempotencyKey string, force bool) (model.Run, string, bool, error) {
+func (d *Daemon) findDuplicateRun(projectName string, reqIssues []model.RunIssue, task model.TaskType, idempotencyKey string, force bool) (model.Run, string, bool, error) {
 	runs, err := d.store.ListRuns(store.RunFilter{})
 	if err != nil {
 		return model.Run{}, "", false, err
@@ -625,7 +616,7 @@ func (d *Daemon) findDuplicateRun(projectName, source, issueID string, task mode
 			if r.Status.IsTerminal() {
 				continue
 			}
-			if r.Project == projectName && r.Source == source && r.IssueID == issueID && r.Task == task {
+			if r.Project == projectName && r.Task == task && sameRunIssueSet(r.AllIssues(), reqIssues) {
 				return r, "active_run", true, nil
 			}
 		}
@@ -1009,15 +1000,10 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	localSysPath := filepath.Join(run.RunDir, "system_prompt.md")
 	localTaskPath := filepath.Join(run.RunDir, "task_prompt.md")
 
-	if _, statErr := os.Stat(localSysPath); errors.Is(statErr, os.ErrNotExist) {
-		sysCopy := run
-		sysCopy.Branch = runBranch
-		sysCopy.WorktreePath = wtPath
-		_ = os.WriteFile(localSysPath, []byte(prompt.RenderSystemContract(d.promptConfigForRun(sysCopy), sysCopy)), 0o644)
-	}
-	if _, statErr := os.Stat(localTaskPath); errors.Is(statErr, os.ErrNotExist) {
-		localTaskPath = localPromptPath
-	}
+	sysCopy := run
+	sysCopy.Branch = runBranch
+	sysCopy.WorktreePath = wtPath
+	localTaskPath = d.ensureProvisionPrompts(ctx, project, sysCopy, localSysPath, localTaskPath, localPromptPath)
 
 	sysPromptPath := localSysPath
 	taskPromptPath := localTaskPath
@@ -2302,10 +2288,16 @@ func buildBranchName(run model.Run) string {
 		issueSlug = "issue"
 	}
 	suffix := shortRunSuffix(run.ID)
+	if run.IsMultiIssue() {
+		return buildMultiBranchName(issueSlug, run.AdditionalIssueCount(), suffix)
+	}
 	return fmt.Sprintf("dispatch/%s-%s", issueSlug, suffix)
 }
 
 func buildWindowName(run model.Run) string {
+	if run.IsMultiIssue() {
+		return buildMultiWindowName(run)
+	}
 	issueSlug := sanitizeBranchToken(run.IssueID)
 	if issueSlug == "" {
 		issueSlug = "run"

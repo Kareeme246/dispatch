@@ -105,7 +105,7 @@ func (m *runDetailView) hasErrorSection() bool {
 }
 
 func (m *runDetailView) renderHeader(st styles, innerWidth int, spinnerFrame string, hasErr bool) []string {
-	badgeText := formatIssueBadge(m.run.Source, m.run.IssueID)
+	badgeText := formatRunIssueBadge(m.run)
 	statusText := statusGlyph(m.run.Status, spinnerFrame) + " " + string(m.run.Status)
 	if m.run.Status == model.RunQueued && m.run.Priority != "" {
 		statusText += " " + m.run.Priority.Badge()
@@ -174,6 +174,38 @@ func (m *runDetailView) renderErrorSection(st styles, innerWidth int) []string {
 		addCallout("Status: " + statusMsg)
 	}
 	return lines
+}
+
+func (m *runDetailView) renderIssuesSection(st styles, innerWidth int) []string {
+	if !m.run.IsMultiIssue() {
+		return nil
+	}
+	all := m.run.AllIssues()
+	out := make([]string, 0, len(all)+1)
+	out = append(out, st.sectionLabel.Render(fmt.Sprintf("◆ ISSUES (%d)", len(all))))
+	indent := strings.Repeat(" ", detailIndentWidth)
+	for _, it := range all {
+		badge := formatIssueBadge(it.Source, it.ID)
+		srcTag := formatIssueSourceTag(it.Source)
+		leadPlain := indent + badge + " " + srcTag
+		leadStyled := indent + st.badgeIssue.Render(badge) + " " + st.rowMuted.Render(srcTag)
+		title := strings.TrimSpace(it.Title)
+		if title == "" {
+			out = append(out, lipgloss.NewStyle().MaxWidth(innerWidth).MaxHeight(1).Render(leadStyled))
+			continue
+		}
+		budget := maxInt(8, innerWidth-lipgloss.Width(leadPlain)-2)
+		wrapped := wrapText(title, budget)
+		contIndent := strings.Repeat(" ", minInt(innerWidth-budget, lipgloss.Width(leadPlain)+2))
+		for i, line := range wrapped {
+			if i == 0 {
+				out = append(out, lipgloss.NewStyle().MaxWidth(innerWidth).MaxHeight(1).Render(leadStyled+"  "+st.detailValue.Render(line)))
+			} else {
+				out = append(out, lipgloss.NewStyle().MaxWidth(innerWidth).MaxHeight(1).Render(contIndent+st.detailValue.Render(line)))
+			}
+		}
+	}
+	return out
 }
 
 func (m *runDetailView) renderExecutionSection(st styles, innerWidth int, now time.Time) []string {
@@ -619,6 +651,7 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 	if hasErr {
 		appendSection(m.renderErrorSection(st, innerWidth))
 	}
+	appendSection(m.renderIssuesSection(st, innerWidth))
 	appendSection(m.renderExecutionSection(st, innerWidth, time.Now()))
 	appendSection(m.renderDeliverySection(st, innerWidth))
 	appendSection(m.renderDebugSection(st, km, innerWidth))

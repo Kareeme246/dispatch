@@ -50,8 +50,11 @@ are set up once with `dispatch host register NAME ssh://HOST --setup-rex
 
 ```sh
 dispatch run start --project app --issue 42 --host pro16
+dispatch run start --project app --issue ENG-12 --issue ENG-13 --host pro16
+dispatch run start --project app --issue linear:ENG-12,github:42 --host auto
 ```
 
+- `--issue`: repeat `--issue`, pass a comma-separated list, or prefix entries with `source:id` (for example `linear:ENG-12,github:42`) to dispatch multiple related issues together to one agent run.
 - `--host`: a host alias from `dispatch host ls`, or `auto` (the default) to
   pick the host with the most headroom. Use the host the user named.
 - `--task`: `implement` (default), `design`, or `design+implement`.
@@ -148,7 +151,7 @@ wants to see the agent.
 
 Each run keeps its prompts, `events.jsonl`, `debug.jsonl` and artifacts in
 `~/.dispatch/runs/PROJECT/RUN_ID/`; `dispatch run inspect` prints the paths.
-Agents inside a run see `$DISPATCH_RUN_ID`, `$DISPATCH_ARTIFACT_DIR` and
+Agents inside a run see `$DISPATCH_RUN_ID`, `$DISPATCH_ISSUES`, `$DISPATCH_ARTIFACT_DIR` and
 `$DISPATCH_BRANCH`, and should save files the user should see in the
 artifact directory.
 
