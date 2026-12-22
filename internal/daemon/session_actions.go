@@ -832,6 +832,9 @@ func (d *Daemon) buildRunDispatchEnv(run model.Run, project model.Project, artif
 	if repo := delivery.RepoArg(project); repo != "" {
 		env["DISPATCH_REPO"] = repo
 	}
+	if refs := run.IssueRefs(); len(refs) > 0 {
+		env["DISPATCH_ISSUES"] = strings.Join(refs, ",")
+	}
 	if strings.TrimSpace(finishScript) != "" {
 		env["DISPATCH_FINISH_SCRIPT"] = finishScript
 	}

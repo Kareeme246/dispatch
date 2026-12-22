@@ -308,11 +308,19 @@ func (s *ResourceSnapshot) AllHosts() []HostMetrics {
 	return out
 }
 
+type RunIssue struct {
+	Source string `json:"source"`
+	ID     string `json:"id"`
+	Title  string `json:"title,omitempty"`
+	URL    string `json:"url,omitempty"`
+}
+
 type DispatchRequest struct {
 	Project          string       `json:"project"`
 	Source           string       `json:"source"`
 	IssueID          string       `json:"issue_id"`
 	IssueTitle       string       `json:"issue_title,omitempty"`
+	Issues           []RunIssue   `json:"issues,omitempty"`
 	Task             TaskType     `json:"task"`
 	DesignHook       string       `json:"design_hook,omitempty"`
 	Harness          string       `json:"harness"`
@@ -335,6 +343,7 @@ type Run struct {
 	Source           string       `json:"source"`
 	IssueID          string       `json:"issue_id"`
 	IssueTitle       string       `json:"issue_title"`
+	Issues           []RunIssue   `json:"issues,omitempty"`
 	Task             TaskType     `json:"task"`
 	DesignHook       string       `json:"design_hook,omitempty"`
 	Harness          string       `json:"harness"`

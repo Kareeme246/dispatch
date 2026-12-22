@@ -240,6 +240,7 @@ type styles struct {
 	dividerActive     lipgloss.Style
 	sectionLabel      lipgloss.Style
 	syncTag           lipgloss.Style
+	selectionPill     lipgloss.Style
 	rowNormal         lipgloss.Style
 	rowSelected       lipgloss.Style
 	rowMuted          lipgloss.Style
@@ -395,6 +396,11 @@ func stylesFromTheme(t Theme) styles {
 			Foreground(accent),
 		syncTag: lipgloss.NewStyle().
 			Foreground(overlay0),
+		selectionPill: lipgloss.NewStyle().
+			Background(surface0).
+			Foreground(accent).
+			Bold(true).
+			Padding(0, 1),
 		rowNormal: lipgloss.NewStyle().
 			Foreground(text),
 		rowSelected: lipgloss.NewStyle().

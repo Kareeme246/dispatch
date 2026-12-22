@@ -81,7 +81,7 @@ func (a *app) newRunLsCmd() *cobra.Command {
 				allRows = append(allRows, []string{
 					r.ID,
 					r.Project,
-					r.IssueID,
+					runIssueColumn(r),
 					string(r.Task),
 					r.Harness,
 					r.Model,

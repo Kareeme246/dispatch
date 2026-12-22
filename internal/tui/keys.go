@@ -33,6 +33,7 @@ const (
 	actTop          keyAction = "top"
 	actBottom       keyAction = "bottom"
 	actOpen         keyAction = "open"
+	actSelectIssue  keyAction = "select_issue"
 	actCreateIssue  keyAction = "create_issue"
 	actExploreIssue keyAction = "explore_issue"
 	actOpenBrowser  keyAction = "open_browser"
@@ -72,6 +73,7 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actTop, "Jump to the top"},
 		{actBottom, "Jump to the bottom"},
 		{actOpen, "Open selection"},
+		{actSelectIssue, "Toggle issue selection for multi-issue dispatch"},
 		{actCreateIssue, "Create a new issue in a configured source"},
 		{actExploreIssue, "Explore the selected issue in the full workspace"},
 		{actOpenBrowser, "Open the original GitHub or Linear issue in your browser"},
@@ -121,6 +123,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"g":      actTop,
 		"G":      actBottom,
 		"enter":  actOpen,
+		"space":  actSelectIssue,
 		"N":      actCreateIssue,
 		"I":      actExploreIssue,
 		"o":      actOpenBrowser,
@@ -229,7 +232,13 @@ func actionAllowed(ctx keyContext, action keyAction) bool {
 }
 
 func (k keyMap) action(ctx keyContext, key string) keyAction {
-	return k.bindings[ctx][key]
+	if act, ok := k.bindings[ctx][key]; ok {
+		return act
+	}
+	if key == " " {
+		return k.bindings[ctx]["space"]
+	}
+	return ""
 }
 
 func (k keyMap) keysFor(ctx keyContext, action keyAction) []string {

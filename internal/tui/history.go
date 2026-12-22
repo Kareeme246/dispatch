@@ -227,7 +227,7 @@ func (m *Model) noteRunTransition(run model.Run) {
 	if !ok || !prev.Status.IsLive() || run.Status.IsLive() {
 		return
 	}
-	note := fmt.Sprintf("%s %s: %s - moved to History", formatIssueBadge(run.Source, run.IssueID), run.Status, strings.TrimSpace(run.StatusMsg))
+	note := fmt.Sprintf("%s %s: %s - moved to History", formatRunIssueBadge(run), run.Status, strings.TrimSpace(run.StatusMsg))
 	m.setToast(note, run.Status == model.RunFailed)
 }
 

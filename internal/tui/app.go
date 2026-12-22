@@ -148,18 +148,19 @@ type Model struct {
 	daemonOnline bool
 	resourceErr  string
 
-	issueProviders     []issues.Provider
-	mainTab            mainTab
-	runCursors         map[mainTab][2]int
-	issues             []model.Issue
-	issuesPending      map[string]bool
-	issuesProject      string
-	issuesErrs         map[string]string
-	issueCursor        int
-	issueOffset        int
-	issuesCache        map[string][]model.Issue
-	issueDetailCache   map[string]*model.IssueDetail
-	selectedIssueByKey map[string]string
+	issueProviders       []issues.Provider
+	mainTab              mainTab
+	runCursors           map[mainTab][2]int
+	issues               []model.Issue
+	issuesPending        map[string]bool
+	issuesProject        string
+	issuesErrs           map[string]string
+	issueCursor          int
+	issueOffset          int
+	issuesCache          map[string][]model.Issue
+	issueDetailCache     map[string]*model.IssueDetail
+	selectedIssueByKey   map[string]string
+	selectedIssuesByProj map[string][]string
 
 	harnesses []harness.HarnessInfo
 
@@ -252,6 +253,7 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 		issuesCache:           make(map[string][]model.Issue),
 		issueDetailCache:      make(map[string]*model.IssueDetail),
 		selectedIssueByKey:    make(map[string]string),
+		selectedIssuesByProj:  make(map[string][]string),
 		issuesPending:         make(map[string]bool),
 		issuesErrs:            make(map[string]string),
 		runCursors:            make(map[mainTab][2]int),
@@ -475,10 +477,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		if m.wizard != nil && msg.err == nil && msg.detail != nil {
-			wKey := issueDetailKey(m.wizard.req.Project, m.wizard.issue.Source, m.wizard.issue.ID)
-			if wKey == msg.key {
-				m.wizard.issueDetail = msg.detail
-			}
+			m.wizard.setIssueDetail(msg.key, msg.detail)
 		}
 		return m, nil
 
@@ -489,8 +488,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.toastCLI = cliCmd
 			return m, nil
 		}
+		m.clearProjectIssueSelection(msg.req.Project)
 		m.upsertRun(msg.run)
-		m.setToast(fmt.Sprintf("Dispatched %s (%s)", formatIssueBadge(msg.run.Source, msg.run.IssueID), msg.run.Status), false)
+		m.setToast(fmt.Sprintf("Dispatched %s (%s)", formatRunIssueBadge(msg.run), msg.run.Status), false)
 		m.toastCLI = cliCmd
 		return m, m.fetchSnapshotCmd()
 
@@ -775,6 +775,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.activePane == paneMain {
+			if m.isIssuesTab() && m.clearCurrentProjectIssueSelection() {
+				return m, nil
+			}
 			m.activePane = paneProjects
 			if proj, ok := m.selectedProject(); ok {
 				m.selectProjectByName(proj.Name)
@@ -853,13 +856,15 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		m.setToast("Select an issue on the issues tab to open its link", true)
 		return m, nil
 
+	case actSelectIssue:
+		if m.activePane == paneMain && m.isIssuesTab() {
+			m.toggleCurrentIssueSelection()
+		}
+		return m, nil
+
 	case actDispatch:
 		if m.activePane == paneMain && m.isIssuesTab() {
-			if m.issueCursor >= 0 && m.issueCursor < len(m.issues) {
-				return m, m.openDispatchWizardForIssue(m.issues[m.issueCursor])
-			}
-			m.setToast("No issue selected to dispatch", true)
-			return m, nil
+			return m, m.openDispatchWizardForSelection()
 		}
 		if m.inOverview() {
 			m.setToast("Select a project to browse its issues and dispatch", true)
@@ -1025,32 +1030,7 @@ func (m *Model) refreshIssuesForCurrentProjectCmd() tea.Cmd {
 }
 
 func (m *Model) openDispatchWizardForIssue(issue model.Issue) tea.Cmd {
-	proj, ok := m.selectedProject()
-	if !ok {
-		m.setToast("Select or add a project first", true)
-		return nil
-	}
-	if m.harnessReg != nil {
-		m.harnesses = m.harnessReg.DetectLocal(context.Background())
-	}
-	m.closeFocusView()
-	m.activePane = paneMain
-	m.wizard = newDispatchWizard(m.cfg, proj, issue, m.harnesses, m.hosts, m.harnessReg)
-	key := issueDetailKey(proj.Name, issue.Source, issue.ID)
-	if cached := m.issueDetailCache[key]; cached != nil {
-		m.wizard.issueDetail = cached
-		return nil
-	}
-	prov := m.providerFor(issue.Source)
-	if prov == nil || !prov.Available() {
-		return nil
-	}
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		detail, err := prov.Get(ctx, proj, issue.ID)
-		return issueDetailLoadedMsg{key: key, detail: detail, err: err}
-	}
+	return m.openDispatchWizardForIssues([]model.Issue{issue})
 }
 
 func (m *Model) openSelectedIssueDetail() tea.Cmd {
@@ -1110,11 +1090,7 @@ func (m *Model) triggerEnter() tea.Cmd {
 			return nil
 		}
 		if m.isIssuesTab() {
-			if m.issueCursor >= 0 && m.issueCursor < len(m.issues) {
-				return m.openDispatchWizardForIssue(m.issues[m.issueCursor])
-			}
-			m.setToast("No issue selected to dispatch", true)
-			return nil
+			return m.openDispatchWizardForSelection()
 		}
 		return m.openSelectedIssueDetail()
 	}
@@ -1789,6 +1765,11 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 	case m.isIssuesTab() && m.issueSourceWarning() != "":
 		tabLine += " " + m.styles.errorLine.Render("· "+m.issueSourceWarning())
 	}
+	if m.isIssuesTab() {
+		if badge := m.issuesSelectionHeaderBadge(); badge != "" {
+			tabLine += " " + badge
+		}
+	}
 
 	if crumb := m.focusViewCrumb(); crumb != "" {
 		tabLine = tabs + " " + m.styles.syncTag.Render("›") + " " + m.styles.paneTitleAct.Render(crumb)
@@ -1894,7 +1875,7 @@ func (m *Model) renderOverviewAgent(run model.Run, width int, highlighted bool, 
 	if title == "" {
 		title = string(run.Task)
 	}
-	head := formatIssueBadge(run.Source, run.IssueID)
+	head := formatRunIssueBadge(run)
 	if title != "" {
 		head += "  " + title
 	}
@@ -1924,7 +1905,7 @@ func (m *Model) renderOverviewAgent(run model.Run, width int, highlighted bool, 
 func (m *Model) focusViewCrumb() string {
 	switch {
 	case m.runDetail != nil:
-		return "Run " + formatIssueBadge(m.runDetail.run.Source, m.runDetail.run.IssueID)
+		return "Run " + formatRunIssueBadge(m.runDetail.run)
 	case m.issueDetail != nil:
 		return "Issue " + model.IssueRef(m.issueDetail.issue.Source, m.issueDetail.issue.ID)
 	case m.projectInfo != nil:
@@ -1947,7 +1928,7 @@ func (m *Model) renderFocusView(width, height int) []string {
 
 func (m *Model) renderAgentRow(run model.Run, width int, highlighted bool, cursorMark bool) string {
 	statusBadge := renderRunStatusBadge(run, m.spinner.View(), m.styles)
-	rest := formatIssueBadge(run.Source, run.IssueID) + "  " + runMessage(run)
+	rest := formatRunIssueBadge(run) + "  " + runMessage(run)
 	badgeW := lipgloss.Width(statusBadge)
 	restW := maxInt(1, width-badgeW-1)
 	trimmedRest := truncateText(rest, restW)
@@ -2016,44 +1997,6 @@ func (m *Model) renderSidebarHost(h model.HostMetrics, width int) []string {
 		clamp.Render(head),
 		clamp.Render(m.styles.rowMuted.Render("  " + truncateText(stats, maxInt(1, width-2)))),
 	}
-}
-
-func (m *Model) renderIssueRow(issue model.Issue, width int, highlighted bool, cursorMark bool) string {
-	sourcePart := m.alignedIssueSourceTag(issue)
-	idPart := m.alignedIssueBadge(issue)
-	meta := ""
-	switch {
-	case issue.Author != "" && issue.Created != "":
-		meta = fmt.Sprintf("  @%s · %s", issue.Author, issue.Created)
-	case issue.Author != "":
-		meta = "  @" + issue.Author
-	case issue.Created != "":
-		meta = "  " + issue.Created
-	}
-
-	prefix, prefixW := "", 0
-	if cursorMark {
-		prefix, prefixW = "› ", 2
-	}
-
-	metaW := lipgloss.Width(meta)
-	if metaW > width/3 {
-		meta = truncateText(meta, width/3)
-		metaW = lipgloss.Width(meta)
-	}
-	leadW := lipgloss.Width(sourcePart) + 1 + lipgloss.Width(idPart)
-	titleBudget := maxInt(6, width-prefixW-leadW-2-metaW)
-	title := truncateText(issue.Title, titleBudget)
-	rowText := truncateText(fmt.Sprintf("%s %s  %s%s", sourcePart, idPart, title, meta), width)
-
-	if highlighted {
-		return m.styles.rowSelected.Width(width).MaxWidth(width).MaxHeight(1).Render(rowText)
-	}
-	lead := m.styles.rowMuted.Render(sourcePart) + " " + m.styles.badgeIssue.Render(idPart)
-	if cursorMark {
-		lead = m.styles.rowMuted.Render(prefix) + lead
-	}
-	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(lead + "  " + m.styles.rowNormal.Render(title) + m.styles.rowMuted.Render(meta))
 }
 
 func (m *Model) renderFooter(width int) string {

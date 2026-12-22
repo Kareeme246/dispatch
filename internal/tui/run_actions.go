@@ -67,7 +67,7 @@ func (c *closeConfirmModal) update(msg tea.Msg) (closeConfirmOutcome, bool) {
 
 func (c *closeConfirmModal) view(st styles, maxWidth int) string {
 	boxWidth, innerWidth := resolveOverlayWidths(overlayWidthCompact, maxWidth)
-	issueLabel := formatIssueBadge(c.run.Source, c.run.IssueID)
+	issueLabel := formatRunIssueBadge(c.run)
 	subtitle := c.run.ID
 	if c.run.Project != "" {
 		subtitle = c.run.Project + " · " + issueLabel + " · " + c.run.ID
