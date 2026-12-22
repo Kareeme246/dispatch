@@ -20,7 +20,7 @@ func TestHerdrStyleSettingsNavigationAndActionButtons(t *testing.T) {
 	sendKey(m, "e")
 
 	harnessesView := viewText(m)
-	for _, want := range []string{"settings", "project", "harnesses", "tools", "connectors", "↵ toggle", "esc close", "j/k select  q/e section"} {
+	for _, want := range []string{"settings", "project", "harnesses", "tools", "connectors", "workflow", "↵ toggle", "esc close", "j/k select  q/e section"} {
 		if !strings.Contains(harnessesView, want) {
 			t.Fatalf("expected %q in harnesses settings view:\n%s", want, harnessesView)
 		}
@@ -53,6 +53,13 @@ func TestHerdrStyleSettingsNavigationAndActionButtons(t *testing.T) {
 
 	sendKey(m, "q")
 	sendKey(m, "q")
+	if m.settingsModal.tab != settingsTabWorkflow {
+		t.Fatalf("expected q wrap from project to switch to workflow tab, got %v", m.settingsModal.tab)
+	}
+	sendKey(m, "q")
+	if m.settingsModal.tab != settingsTabConnectors {
+		t.Fatalf("expected q from workflow to switch to connectors tab, got %v", m.settingsModal.tab)
+	}
 	for i, item := range m.settingsModal.connectors.items {
 		if item.name == model.SourceLinear {
 			m.settingsModal.connectors.cursor = i

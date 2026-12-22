@@ -97,6 +97,20 @@ type FinishRunResult struct {
 	ChecksInfo string    `json:"checks_info,omitempty"`
 }
 
+type StartReviewParams struct {
+	ID     string `json:"id"`
+	Intent string `json:"intent,omitempty"`
+	Skip   string `json:"skip,omitempty"`
+	Yes    bool   `json:"yes,omitempty"`
+}
+
+type StartReviewResult struct {
+	Run         model.Run `json:"run"`
+	BlockID     string    `json:"block_id"`
+	Command     []string  `json:"command,omitempty"`
+	AlreadyOpen bool      `json:"already_open,omitempty"`
+}
+
 type Client struct {
 	socketPath string
 }
@@ -277,6 +291,12 @@ func (c *Client) CloseRun(ctx context.Context, id string, force bool) (CloseRunR
 func (c *Client) FinishRun(ctx context.Context, params FinishRunParams) (FinishRunResult, error) {
 	var out FinishRunResult
 	err := c.call(ctx, "run.finish", params, &out)
+	return out, err
+}
+
+func (c *Client) StartReview(ctx context.Context, params StartReviewParams) (StartReviewResult, error) {
+	var out StartReviewResult
+	err := c.call(ctx, "run.review", params, &out)
 	return out, err
 }
 

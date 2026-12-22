@@ -154,6 +154,8 @@ func (d *Daemon) wrapUpDelivered(ctx context.Context, run model.Run, state deliv
 		}
 	}
 
+	d.closeReviewBlock(ctx, &run)
+
 	run = applyPR(run, state)
 	if kept := d.returnWorktreeIfSafe(ctx, &run, state.PRHeadOID); kept != "" {
 		msg += "; worktree kept (" + kept + ")"

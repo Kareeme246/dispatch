@@ -320,3 +320,57 @@ func TestRenderCompletionAndAutoCloseSection(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderSplitReviewBlockDelivery(t *testing.T) {
+	baseRun := model.Run{
+		ID:             "run-split-rev",
+		Project:        "dispatch",
+		Source:         "linear",
+		IssueID:        "OFF-20",
+		Task:           model.TaskImplement,
+		Branch:         "dispatch/off-20-abcd",
+		DeliveryMethod: "adversarial",
+	}
+
+	disabledCfg := config.DefaultConfig("/tmp/dispatch")
+	disabledOut := RenderSystemContract(disabledCfg, baseRun)
+	if strings.Contains(disabledOut, "dispatch run review") || strings.Contains(disabledOut, "rex split") {
+		t.Fatalf("expected default adversarial prompt without split review instructions:\n%s", disabledOut)
+	}
+	if !strings.Contains(disabledOut, "load and follow the `no-mistakes` skill") {
+		t.Fatalf("expected original adversarial prompt preserved when disabled:\n%s", disabledOut)
+	}
+
+	cfgEnabled := config.DefaultConfig("/tmp/dispatch")
+	cfgEnabled.Hooks.SplitReviewBlock = true
+	for name, out := range map[string]string{
+		"via config": RenderSystemContract(cfgEnabled, baseRun),
+		"via run": func() string {
+			r := baseRun
+			r.SplitReviewBlock = true
+			return RenderSystemContract(disabledCfg, r)
+		}(),
+	} {
+		for _, want := range []string{
+			"split-screen Rex block",
+			"dispatch run review",
+			`rex split -b "$REX_BLOCK" --split=right --keep-open --label review --focus=false`,
+			"no-mistakes",
+		} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%s: expected %q in rendered contract:\n%s", name, want, out)
+			}
+		}
+		if strings.Contains(out, "load and follow the `no-mistakes` skill") {
+			t.Fatalf("%s: should replace inline skill instructions with split-screen instructions:\n%s", name, out)
+		}
+	}
+
+	humanRun := baseRun
+	humanRun.DeliveryMethod = "human-review"
+	humanRun.SplitReviewBlock = true
+	humanOut := RenderSystemContract(cfgEnabled, humanRun)
+	if strings.Contains(humanOut, "dispatch run review") || !strings.Contains(humanOut, "gh-axi pr create") {
+		t.Fatalf("non-adversarial delivery must stay unchanged even when split review is enabled:\n%s", humanOut)
+	}
+}

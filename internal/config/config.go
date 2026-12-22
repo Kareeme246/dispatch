@@ -69,10 +69,11 @@ type HookConfig struct {
 }
 
 type HooksConfig struct {
-	DefaultDesign   string       `yaml:"default_design" json:"default_design"`
-	DefaultDelivery string       `yaml:"default_delivery" json:"default_delivery"`
-	Design          []HookConfig `yaml:"design,omitempty" json:"design,omitempty"`
-	Delivery        []HookConfig `yaml:"delivery,omitempty" json:"delivery,omitempty"`
+	DefaultDesign    string       `yaml:"default_design" json:"default_design"`
+	DefaultDelivery  string       `yaml:"default_delivery" json:"default_delivery"`
+	SplitReviewBlock bool         `yaml:"split_review_block,omitempty" json:"split_review_block,omitempty"`
+	Design           []HookConfig `yaml:"design,omitempty" json:"design,omitempty"`
+	Delivery         []HookConfig `yaml:"delivery,omitempty" json:"delivery,omitempty"`
 }
 
 const (
@@ -347,6 +348,9 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.Hooks.DefaultDelivery != "" {
 		dst.Hooks.DefaultDelivery = src.Hooks.DefaultDelivery
+	}
+	if src.Hooks.SplitReviewBlock {
+		dst.Hooks.SplitReviewBlock = true
 	}
 	if len(src.Hooks.Design) > 0 {
 		dst.Hooks.Design = mergeHooks(dst.Hooks.Design, src.Hooks.Design)

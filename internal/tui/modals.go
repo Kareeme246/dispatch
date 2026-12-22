@@ -864,6 +864,7 @@ type harnessSettingsModal struct {
 	toolMgr                      *tools.Manager
 	connectors                   *connectorSettingsState
 	project                      *projectSettingsState
+	workflow                     *workflowSettingsState
 	tab                          settingsTab
 	items                        []harness.HarnessInfo
 	cursor                       int
@@ -1051,12 +1052,8 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 		return false, false, false, nil
 	}
 
-	if m.tab == settingsTabProject {
-		return m.updateProjectTab(keyMsg)
-	}
-
-	if m.tab == settingsTabConnectors {
-		return m.updateConnectorsTab(keyMsg)
+	if closed, changed, launch, cmd, handled := m.dispatchSettingsTab(keyMsg); handled {
+		return closed, changed, launch, cmd
 	}
 
 	if m.tab == settingsTabTools {

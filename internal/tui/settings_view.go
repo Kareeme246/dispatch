@@ -36,6 +36,8 @@ func (m *harnessSettingsModal) settingsTabItems() []tabItem {
 			return "tools", toolsBadge
 		case settingsTabConnectors:
 			return "connectors", false
+		case settingsTabWorkflow:
+			return "workflow", false
 		default:
 			return "harnesses", false
 		}
@@ -211,6 +213,8 @@ func (m *harnessSettingsModal) view(st styles, maxWidth int, spinnerFrame string
 		body, hint, primaryLabel = m.renderProjectTab(st, innerWidth)
 	case settingsTabConnectors:
 		body, hint, primaryLabel = m.renderConnectorsTab(st, innerWidth)
+	case settingsTabWorkflow:
+		body, hint, primaryLabel = m.renderWorkflowTab(st, innerWidth)
 	case settingsTabTools:
 		body, hint, primaryLabel = m.renderToolsTab(st, innerWidth)
 	default:

@@ -83,6 +83,10 @@ func (m *Model) handleRunDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 			m.runDetail = nil
 			return m, m.focusRunCmd(run.ID)
 		}
+	case actStartReview:
+		if m.runDetail.canStartReview() {
+			return m, m.startReviewRun(run)
+		}
 	case actOpenBrowser:
 		if m.runDetail.canOpenPR() {
 			return m, openExternalURLCmd(run.PRURL)
@@ -315,6 +319,7 @@ func (m *runDetailView) renderDebugSection(st styles, km keyMap, innerWidth int)
 		appendDebug("Artifacts", shortenHome(artDir))
 	}
 	appendDebug("Rex", formatRexDebugSummary(m.run))
+	appendDebug("Review Block", m.run.ReviewBlockID)
 	appendDebug("Idempotency", m.run.IdempotencyKey)
 
 	return lines

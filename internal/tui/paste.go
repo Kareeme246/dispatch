@@ -44,6 +44,10 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if done {
 			m.wizard = nil
+			if req.SplitReviewBlock == nil && m.cfg != nil {
+				v := m.cfg.Hooks.SplitReviewBlock
+				req.SplitReviewBlock = &v
+			}
 			return m, tea.Batch(cmd, m.startRunCmd(req))
 		}
 		return m, cmd
@@ -72,6 +76,9 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 				extraCmds = append(extraCmds, rcmd)
 			}
 		} else if changed || closed {
+			if changed && m.settingsModal.tab == settingsTabWorkflow && m.settingsModal.statusMsg != "" {
+				m.setToast(m.settingsModal.statusMsg, false)
+			}
 			if rcmd := m.reloadAfterSettings(changed); rcmd != nil {
 				extraCmds = append(extraCmds, rcmd)
 			}

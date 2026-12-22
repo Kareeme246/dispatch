@@ -45,7 +45,7 @@ To add another tracker, write a small executable that speaks the [connector prot
 
 Every run gets four layers of context:
 
-1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_DELIVERY_HOOK`, `$DISPATCH_BRANCH`, `$DISPATCH_REPO` and `$DISPATCH_FINISH_SCRIPT` when available, plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
+1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_DELIVERY_HOOK`, `$DISPATCH_BRANCH`, `$DISPATCH_REPO`, `$DISPATCH_FINISH_SCRIPT`, and `$DISPATCH_SPLIT_REVIEW_BLOCK` (when enabled), plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
 2. **Workflow contract**: a thin system prompt that points the agent at the skills and CLIs it can use (`lavish-axi`, `no-mistakes`, `gh-axi`) and its sub-agent budget.
 3. **Task**: a clean, issue-only `prompt.md`.
 4. **Telemetry and artifacts**: live status through `rex events`, remote Lavish boards opened with `rex -S <host> forward open`, and outputs indexed from `$DISPATCH_ARTIFACT_DIR/`.
@@ -95,8 +95,17 @@ dispatch run start \
   --subagents 2-5 \
   --host auto \
   --priority high \
-  --delivery adversarial
+  --delivery adversarial \
+  --split-review
 ```
+
+To launch adversarial (`no-mistakes`) review pipelines in a split-screen Rex block on the right of the agent's terminal by default, enable `hooks.split_review_block`:
+
+```sh
+dispatch config set hooks.split_review_block true
+```
+
+You can also toggle it in the TUI Settings modal (`,` -> `workflow`), override per run with `--split-review` / `--no-split-review`, or open the split review block for any active run at any time with `dispatch run review [run-id]` (or `R` in the TUI).
 
 Run `dispatch --headless` or `dispatch status` for a text dashboard instead of the TUI.
 

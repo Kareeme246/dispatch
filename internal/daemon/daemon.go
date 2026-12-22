@@ -541,25 +541,26 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 	runID := generateRunID(now, req.Source, req.IssueID)
 
 	run := model.Run{
-		ID:             runID,
-		IdempotencyKey: req.IdempotencyKey,
-		Project:        project.Name,
-		Source:         req.Source,
-		IssueID:        req.IssueID,
-		IssueTitle:     req.IssueTitle,
-		Task:           req.Task,
-		DesignHook:     req.DesignHook,
-		Harness:        req.Harness,
-		Model:          req.Model,
-		Effort:         req.Effort,
-		Subagents:      req.Subagents,
-		SubagentsNote:  req.SubagentsNote,
-		RequestedHost:  req.TargetHost,
-		Priority:       req.Priority,
-		DeliveryMethod: req.DeliveryMethod,
-		Status:         model.RunQueued,
-		StatusMsg:      "queued",
-		CreatedAt:      now,
+		ID:               runID,
+		IdempotencyKey:   req.IdempotencyKey,
+		Project:          project.Name,
+		Source:           req.Source,
+		IssueID:          req.IssueID,
+		IssueTitle:       req.IssueTitle,
+		Task:             req.Task,
+		DesignHook:       req.DesignHook,
+		Harness:          req.Harness,
+		Model:            req.Model,
+		Effort:           req.Effort,
+		Subagents:        req.Subagents,
+		SubagentsNote:    req.SubagentsNote,
+		RequestedHost:    req.TargetHost,
+		Priority:         req.Priority,
+		DeliveryMethod:   req.DeliveryMethod,
+		SplitReviewBlock: d.resolveSplitReviewBlock(req),
+		Status:           model.RunQueued,
+		StatusMsg:        "queued",
+		CreatedAt:        now,
 	}
 
 	run, err = d.store.CreateRun(run)
@@ -568,17 +569,8 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		return model.Run{}, fmt.Errorf("create run: %w", err)
 	}
 
-	sysContract := prompt.RenderSystemContract(d.cfg, run)
-	taskPrompt := prompt.RenderTaskPrompt(run, detail)
-	promptText := prompt.Render(d.cfg, run, detail)
-	if err := os.WriteFile(filepath.Join(run.RunDir, "system_prompt.md"), []byte(sysContract), 0o644); err != nil {
-		return model.Run{}, fmt.Errorf("write system prompt: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(run.RunDir, "task_prompt.md"), []byte(taskPrompt), 0o644); err != nil {
-		return model.Run{}, fmt.Errorf("write task prompt: %w", err)
-	}
-	if _, err := d.store.WritePrompt(run, promptText); err != nil {
-		return model.Run{}, fmt.Errorf("write prompt: %w", err)
+	if err := d.writeRunPrompts(run, detail); err != nil {
+		return model.Run{}, err
 	}
 
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
@@ -1021,7 +1013,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		sysCopy := run
 		sysCopy.Branch = runBranch
 		sysCopy.WorktreePath = wtPath
-		_ = os.WriteFile(localSysPath, []byte(prompt.RenderSystemContract(d.cfg, sysCopy)), 0o644)
+		_ = os.WriteFile(localSysPath, []byte(prompt.RenderSystemContract(d.promptConfigForRun(sysCopy), sysCopy)), 0o644)
 	}
 	if _, statErr := os.Stat(localTaskPath); errors.Is(statErr, os.ErrNotExist) {
 		localTaskPath = localPromptPath
@@ -1604,6 +1596,7 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 			})
 		}
 	}
+	d.closeReviewBlock(ctx, &run)
 
 	now := time.Now().UTC()
 	run.Status = model.RunCancelled

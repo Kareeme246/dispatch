@@ -42,6 +42,7 @@ const (
 	actSuspend      keyAction = "suspend"
 	actResume       keyAction = "resume"
 	actProxy        keyAction = "proxy"
+	actStartReview  keyAction = "start_review"
 	actClose        keyAction = "close"
 	actToggleFilter keyAction = "toggle_filter"
 	actToggleDebug  keyAction = "toggle_debug"
@@ -80,10 +81,11 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actSuspend, "Suspend an active run and keep its worktree"},
 		{actResume, "Resume a parked run in its kept worktree"},
 		{actProxy, "Open a remote run's board or server locally"},
+		{actStartReview, "Open the no-mistakes review pipeline in a split Rex block"},
 		{actClose, "Close a run and clean up its worktree"},
 		{actToggleFilter, "Show agents for this project or all projects"},
 		{actRefresh, "Refresh issues, hosts and daemon state"},
-		{actSettings, "Settings (current project sources, harnesses, tools, connectors)"},
+		{actSettings, "Settings (project sources, harnesses, tools, connectors, workflow)"},
 		{actAddHost, "Add a host"},
 		{actHelp, "Show key bindings"},
 		{actQuit, "Quit"},
@@ -97,6 +99,7 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actScrollTop, "Scroll to the top"},
 		{actScrollBottom, "Scroll to the bottom"},
 		{actJumpToBlock, "Run view: jump to the agent's Rex block"},
+		{actStartReview, "Run view: open no-mistakes review in a split Rex block"},
 		{actSuspend, "Run view: suspend and keep worktree"},
 		{actResume, "Run view: resume"},
 		{actClose, "Run view: close or clean up worktree"},
@@ -127,6 +130,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"s":      actSuspend,
 		"u":      actResume,
 		"p":      actProxy,
+		"R":      actStartReview,
 		"x":      actClose,
 		"f":      actToggleFilter,
 		"r":      actRefresh,
@@ -144,6 +148,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"g": actScrollTop,
 		"G": actScrollBottom,
 		"b": actJumpToBlock, "f": actJumpToBlock,
+		"R": actStartReview,
 		"s": actSuspend,
 		"u": actResume,
 		"x": actClose,

@@ -56,6 +56,9 @@ func (d *Daemon) dispatchSessionRPC(ctx context.Context, req ipc.Request) (ipc.R
 		}
 		return okResponse(res), false
 
+	case "run.review":
+		return d.handleStartReviewRPC(ctx, req), false
+
 	default:
 		return errResponse(fmt.Errorf("unknown method %q", req.Method)), false
 	}
@@ -93,6 +96,7 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 		d.pollMu.Unlock()
 		return run, err
 	}
+	d.closeReviewBlock(ctx, &run)
 
 	delete(d.unreachableCount, run.ID)
 	now := time.Now().UTC()
@@ -181,6 +185,7 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 		d.pollMu.Unlock()
 		return ipc.CloseRunResult{Run: run}, err
 	}
+	d.closeReviewBlock(ctx, &run)
 	if wt := strings.TrimSpace(run.WorktreePath); wt != "" && !d.provisioning[run.ID] {
 		if err := d.returnWorktreeDirect(ctx, run, wt, true); err != nil {
 			d.pollMu.Unlock()
@@ -367,6 +372,7 @@ func (d *Daemon) CloseRun(ctx context.Context, id string, force bool) (ipc.Close
 		d.pollMu.Unlock()
 		return ipc.CloseRunResult{Run: run}, err
 	}
+	d.closeReviewBlock(ctx, &run)
 
 	returnedPath := strings.TrimSpace(run.WorktreePath)
 	if returnedPath != "" {
@@ -562,6 +568,7 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 				return ipc.FinishRunResult{Run: run}, err
 			}
 		}
+		d.closeReviewBlock(ctx, &run)
 		run.RexBlockID = ""
 		run.RexWindowID = ""
 		d.returnFinishedWorktree(ctx, &run, state.PRHeadOID, params.Force)
@@ -701,6 +708,7 @@ func (d *Daemon) finishSelfCloseCleanup(runID, rexHost, blockID, deliveredHead s
 	}
 	blockRun := run
 	blockRun.RexHost, blockRun.RexBlockID = rexHost, blockID
+	d.closeReviewBlock(ctx, &run)
 	if err := d.closeRunBlock(ctx, blockRun); err != nil {
 		if !strings.Contains(run.StatusMsg, "worktree kept") {
 			run.StatusMsg += "; worktree kept (agent terminal could not be closed)"
@@ -826,6 +834,9 @@ func (d *Daemon) buildRunDispatchEnv(run model.Run, project model.Project, artif
 	}
 	if strings.TrimSpace(finishScript) != "" {
 		env["DISPATCH_FINISH_SCRIPT"] = finishScript
+	}
+	if run.SplitReviewBlock {
+		env["DISPATCH_SPLIT_REVIEW_BLOCK"] = "1"
 	}
 	return env
 }
