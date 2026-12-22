@@ -89,7 +89,7 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actClose, "Close a run and clean up its worktree, or close a dispatch issue"},
 		{actToggleFilter, "Show agents for this project or all projects"},
 		{actRefresh, "Refresh issues, hosts and daemon state"},
-		{actSettings, "Settings (project sources, harnesses, tools, connectors, workflow)"},
+		{actSettings, "Settings (project sources, harnesses, tools, connectors, workflow, about)"},
 		{actAddHost, "Add a host"},
 		{actHelp, "Show key bindings"},
 		{actQuit, "Quit"},

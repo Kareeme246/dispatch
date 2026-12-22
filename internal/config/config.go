@@ -80,7 +80,22 @@ const (
 	LinearAPIKeyEnv            = "LINEAR_API_KEY"
 	LinearOAuthClientIDEnv     = "LINEAR_OAUTH_CLIENT_ID"
 	DefaultLinearOAuthRedirect = "http://127.0.0.1:42819/callback"
+	NoUpdateCheckEnv           = "DISPATCH_NO_UPDATE_CHECK"
 )
+
+type UpdatesConfig struct {
+	Check *bool `yaml:"check,omitempty" json:"check,omitempty"`
+}
+
+func (u UpdatesConfig) CheckEnabled() bool {
+	if env := strings.ToLower(strings.TrimSpace(os.Getenv(NoUpdateCheckEnv))); env == "1" || env == "true" || env == "yes" {
+		return false
+	}
+	if u.Check != nil {
+		return *u.Check
+	}
+	return true
+}
 
 type LinearConfig struct {
 	APIKey           string `yaml:"api_key,omitempty" json:"-"`
@@ -107,8 +122,12 @@ func (c ConnectorConfig) TimeoutDuration() time.Duration {
 
 type Config struct {
 	BaseDir             string                     `yaml:"-" json:"base_dir"`
+	AppVersion          string                     `yaml:"-" json:"-"`
+	AppCommit           string                     `yaml:"-" json:"-"`
+	AppDate             string                     `yaml:"-" json:"-"`
 	Theme               string                     `yaml:"theme,omitempty" json:"theme,omitempty"`
 	OnboardingCompleted bool                       `yaml:"onboarding_completed,omitempty" json:"onboarding_completed,omitempty"`
+	Updates             UpdatesConfig              `yaml:"updates,omitempty" json:"updates,omitempty"`
 	Scheduler           SchedulerConfig            `yaml:"scheduler" json:"scheduler"`
 	Hosts               []HostConfig               `yaml:"hosts,omitempty" json:"hosts,omitempty"`
 	Harnesses           map[string]HarnessConfig   `yaml:"harnesses,omitempty" json:"harnesses,omitempty"`
@@ -247,6 +266,10 @@ func (c *Config) LinearOAuthTokenPath() string {
 	return filepath.Join(c.BaseDir, "linear-oauth.json")
 }
 
+func (c *Config) UpdateCheckPath() string {
+	return filepath.Join(c.BaseDir, "update-check.json")
+}
+
 func (c *Config) EnsureDirs() error {
 	if err := os.MkdirAll(c.BaseDir, 0o755); err != nil {
 		return err
@@ -294,6 +317,10 @@ func (c *Config) Save() error {
 func mergeConfig(dst, src *Config) {
 	if src.OnboardingCompleted {
 		dst.OnboardingCompleted = true
+	}
+	if src.Updates.Check != nil {
+		v := *src.Updates.Check
+		dst.Updates.Check = &v
 	}
 	if src.Scheduler.PollInterval != "" {
 		dst.Scheduler.PollInterval = src.Scheduler.PollInterval

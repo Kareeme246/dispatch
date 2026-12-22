@@ -154,8 +154,11 @@ dispatch run cleanup RUN_ID             # return a kept worktree (discards a par
 dispatch run cancel RUN_ID              # stop a queued or live run (leaves worktree leased)
 dispatch run focus RUN_ID               # show the agent's terminal to the user in Rex
 dispatch run proxy RUN_ID               # open a remote run's Lavish board or dev server locally
-dispatch config show                    # inspect hooks.split_review_block and defaults
+dispatch config show                    # inspect hooks.split_review_block, updates.check and defaults
 dispatch config set hooks.split_review_block true
+dispatch config set updates.check false # disable automatic 24h update checks (or set DISPATCH_NO_UPDATE_CHECK=1)
+dispatch update --check                 # check latest release and install-method update command
+dispatch update                         # self-update (install.sh / go install) or show Homebrew upgrade command
 dispatch queue ls                       # queued runs; dispatch queue reprioritize RUN_ID --priority high
 ```
 

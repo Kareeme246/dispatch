@@ -18,6 +18,9 @@ const (
 )
 
 func (m *harnessSettingsModal) toolsNeedAttention() bool {
+	if m.dispatchUpdateAvailable() {
+		return true
+	}
 	for _, t := range m.tools {
 		if t.Required && !t.Installed {
 			return true
@@ -38,6 +41,8 @@ func (m *harnessSettingsModal) settingsTabItems() []tabItem {
 			return "connectors", false
 		case settingsTabWorkflow:
 			return "workflow", false
+		case settingsTabAbout:
+			return "about", false
 		default:
 			return "harnesses", false
 		}
@@ -106,21 +111,6 @@ func renderHarnessCheckRow(st styles, item harness.HarnessInfo, innerWidth int, 
 		14,
 		strings.Join(plainParts, " "),
 		padMetaGap(st, styledParts...),
-		selected,
-	)
-}
-
-func renderDispatchToolCheckRow(st styles, innerWidth int, selected bool) string {
-	descBudget := maxInt(8, innerWidth-32)
-	desc := truncateText("· Dispatch CLI & TUI", descBudget)
-	return renderOverlayCheckRow(
-		st,
-		innerWidth,
-		checkEnabledState,
-		"dispatch",
-		12,
-		"(self) "+desc,
-		padMetaGap(st, st.overlayAuto.Render("(self)"), st.overlayMuted.Render(desc)),
 		selected,
 	)
 }
@@ -215,6 +205,8 @@ func (m *harnessSettingsModal) view(st styles, maxWidth int, spinnerFrame string
 		body, hint, primaryLabel = m.renderConnectorsTab(st, innerWidth)
 	case settingsTabWorkflow:
 		body, hint, primaryLabel = m.renderWorkflowTab(st, innerWidth)
+	case settingsTabAbout:
+		body, hint, primaryLabel = m.renderAboutTab(st, innerWidth)
 	case settingsTabTools:
 		body, hint, primaryLabel = m.renderToolsTab(st, innerWidth)
 	default:
@@ -243,17 +235,23 @@ func (m *harnessSettingsModal) renderHarnessesTab(st styles, innerWidth int) ([]
 }
 
 func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]string, string, string) {
+	info := m.dispatchInstallInfo()
 	body := []string{
 		st.overlaySection.Render(" tools & updates"),
 		st.overlaySubtitle.Render(truncateText(" manage dispatch updates and companion cli tools", innerWidth)),
 		"",
-		renderDispatchToolCheckRow(st, innerWidth, m.toolCursor == 0),
+		renderDispatchToolRow(st, innerWidth, m.toolCursor == 0, m.dispatchVersion(), info, m.updateNotice),
 	}
 	for i, t := range m.tools {
 		body = append(body, renderToolCheckRow(st, t, innerWidth, m.toolCursor == i+1))
 	}
 	primaryLabel := " ↵ update "
-	if m.toolCursor > 0 && m.toolCursor-1 < len(m.tools) {
+	if m.toolCursor == 0 {
+		body = append(body, renderDispatchUpdateDetail(st, innerWidth, m.dispatchVersion(), info, m.updateNotice)...)
+		if !info.CanSelfUpdate {
+			primaryLabel = " ↵ command "
+		}
+	} else if m.toolCursor > 0 && m.toolCursor-1 < len(m.tools) {
 		sel := m.tools[m.toolCursor-1]
 		if !sel.Installed {
 			if sel.CanInstall {
@@ -263,7 +261,7 @@ func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]stri
 			}
 		}
 	}
-	return body, "j/k select  q/e section  i install  u update  I/U all  o setup", primaryLabel
+	return body, "j/k select  q/e section  c check  i install  u update  I/U all  o setup", primaryLabel
 }
 
 func (m *harnessSettingsModal) renderConnectorsTab(st styles, innerWidth int) ([]string, string, string) {

@@ -230,11 +230,9 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}()
 
 	if _, isOS := d.runner.(*execx.OSRunner); isOS {
+		d.startUpdateCheckLoop(runCtx, &wg)
 		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			d.watchRexEvents(runCtx, "")
-		}()
+		go func() { defer wg.Done(); d.watchRexEvents(runCtx, "") }()
 		seenHosts := make(map[string]bool)
 		for _, hc := range d.cfg.Hosts {
 			rh := strings.TrimSpace(hc.RexHost)

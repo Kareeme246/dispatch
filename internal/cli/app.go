@@ -38,6 +38,7 @@ type Options struct {
 	Date          string
 	LaunchTUI     TUILauncher
 	IsInteractive func() bool
+	DetectInstall func(currentVersion string) tools.DetectOptions
 }
 
 type ExitError struct {
@@ -173,6 +174,9 @@ func (a *app) initRuntime() error {
 			"Run 'dispatch doctor' to inspect your environment",
 		)
 	}
+	cfg.AppVersion = a.opts.Version
+	cfg.AppCommit = a.opts.Commit
+	cfg.AppDate = a.opts.Date
 	st, err := store.Open(cfg.DBPath(), cfg.RunsDir())
 	if err != nil {
 		return runtimeError(fmt.Errorf("open state store: %w", err),
@@ -194,7 +198,7 @@ func (a *app) initRuntime() error {
 	a.harnesses = harnessReg
 	a.issues = issueReg
 	a.hosts = hostsMgr
-	a.tools = tools.NewManager(a.runner)
+	a.tools = a.newToolManager()
 	return nil
 }
 

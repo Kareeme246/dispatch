@@ -589,6 +589,11 @@ func (m *Model) targetProjectForSettings() *model.Project {
 func (m *Model) openSettings() tea.Cmd {
 	target := m.targetProjectForSettings()
 	m.settingsModal = newSettingsModalWithConnectors(m.harnessReg, m.toolMgr, m.cfg, m.runner, m.issueReg, target, m.issueProviders)
+	if m.version != "" {
+		m.settingsModal.version = m.version
+	}
+	m.settingsModal.updateNotice = m.updateNotice
+	m.settingsModal.reloadTools()
 	return m.settingsModal.initCmd()
 }
 
