@@ -58,7 +58,8 @@ type FocusRunParams struct {
 }
 
 type FocusRunResult struct {
-	BroughtToViewer bool `json:"brought_to_viewer,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	WindowID  string `json:"window_id,omitempty"`
 }
 
 type ReprioritizeParams struct {

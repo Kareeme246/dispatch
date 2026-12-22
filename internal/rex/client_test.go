@@ -248,9 +248,21 @@ func TestProgramStatusMappingAndProcessFallback(t *testing.T) {
 	}
 }
 
+func assertNoWindowMove(t *testing.T, calls []invocation) {
+	t.Helper()
+	for _, c := range calls {
+		for i := 0; i+1 < len(c.args); i++ {
+			if c.args[i] == "window" && c.args[i+1] == "move" {
+				t.Fatalf("FocusRun must never invoke window move, got %v", c.args)
+			}
+		}
+	}
+}
+
 func TestFocusRunAndCloseBlock(t *testing.T) {
 	runner := &fakeRunner{
 		responses: []response{
+			{stdout: []byte(`{"session_id":"session:s1","block":{"block_id":"block:b1","window_id":"window:w1"}}`)},
 			{stdout: []byte(`{"clients":[{"client_id":"client:cli","info":{"kind":"cli"},"connection_state":"connected"},{"client_id":"client:app","info":{"kind":"app"},"connection_state":"connected"}]}`)},
 			{stdout: []byte(`{"clients":[]}`)},
 			{stdout: []byte(`{}`)},
@@ -260,14 +272,20 @@ func TestFocusRunAndCloseBlock(t *testing.T) {
 	}
 	client := NewClient(runner)
 
-	if _, err := client.FocusRun(context.Background(), FocusTarget{RexHost: "worker1", SessionID: "session:s1", WindowID: "window:w1", BlockID: "block:b1"}); err != nil {
+	res, err := client.FocusRun(context.Background(), FocusTarget{RexHost: "worker1", SessionID: "session:s1", WindowID: "window:w1", BlockID: "block:b1"})
+	if err != nil {
 		t.Fatalf("FocusRun should succeed when session.select succeeds even if secondary focus fails: %v", err)
 	}
+	if res.SessionID != "session:s1" || res.WindowID != "window:w1" {
+		t.Fatalf("unexpected focus result: %+v", res)
+	}
+	assertNoWindowMove(t, runner.calls)
+	wantInspect := []string{"-S", "worker1", "block", "inspect", "block:b1", "--json"}
 	wantClientLs := []string{"-S", "worker1", "client", "ls", "--json"}
 	wantLocalLs := []string{"client", "ls", "--json"}
 	wantSelect := []string{"-S", "worker1", "-C", "client:app", "do", "session.select", "session_id=session:s1", "window_id=window:w1"}
 	wantFocus := []string{"-S", "worker1", "focus", "-s", "session:s1", "block:b1"}
-	for i, want := range [][]string{wantClientLs, wantLocalLs, wantSelect, wantFocus} {
+	for i, want := range [][]string{wantInspect, wantClientLs, wantLocalLs, wantSelect, wantFocus} {
 		if !reflect.DeepEqual(runner.calls[i].args, want) {
 			t.Fatalf("call %d: expected %v, got %v", i, want, runner.calls[i].args)
 		}
@@ -277,8 +295,8 @@ func TestFocusRunAndCloseBlock(t *testing.T) {
 		t.Fatalf("CloseBlock error: %v", err)
 	}
 	wantClose := []string{"block", "close", "block:b1"}
-	if !reflect.DeepEqual(runner.calls[4].args, wantClose) {
-		t.Fatalf("expected %v, got %v", wantClose, runner.calls[4].args)
+	if !reflect.DeepEqual(runner.calls[5].args, wantClose) {
+		t.Fatalf("expected %v, got %v", wantClose, runner.calls[5].args)
 	}
 }
 
@@ -290,6 +308,7 @@ func TestFocusRunPrefersTheViewersAppOnARemoteHost(t *testing.T) {
 		{"client_id":"client:cli","info":{"kind":"cli"},"connection_state":"connected"}]}`
 	localClients := `{"clients":[{"client_id":"client:local-app","info":{"kind":"app","label":"macbook24"},"connection_state":"connected"}]}`
 	runner := &fakeRunner{responses: []response{
+		{stdout: []byte(`{"session_id":"session:s1","block":{"block_id":"block:b1","window_id":"window:w1"}}`)},
 		{stdout: []byte(remoteClients)},
 		{stdout: []byte(localClients)},
 		{stdout: []byte(`null`)},
@@ -298,9 +317,10 @@ func TestFocusRunPrefersTheViewersAppOnARemoteHost(t *testing.T) {
 	if _, err := NewClient(runner).FocusRun(context.Background(), FocusTarget{RexHost: "pro16", SessionID: "session:s1", WindowID: "window:w1", BlockID: "block:b1"}); err != nil {
 		t.Fatalf("FocusRun error: %v", err)
 	}
+	assertNoWindowMove(t, runner.calls)
 	wantSelect := []string{"-S", "pro16", "-C", "client:mac-app", "do", "session.select", "session_id=session:s1", "window_id=window:w1"}
-	if !reflect.DeepEqual(runner.calls[2].args, wantSelect) {
-		t.Fatalf("expected the jump to target the viewer's own app, got %v", runner.calls[2].args)
+	if !reflect.DeepEqual(runner.calls[3].args, wantSelect) {
+		t.Fatalf("expected the jump to target the viewer's own app, got %v", runner.calls[3].args)
 	}
 
 	refusal := errors.New("exit status 1")
@@ -314,6 +334,7 @@ func TestFocusRunPrefersTheViewersAppOnARemoteHost(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Rex.app on this machine, so dispatch cannot jump to the agent on pro16") || strings.Contains(err.Error(), "macbook24") {
 		t.Fatalf("expected the error to call the viewer's app 'this machine' and name the agent's host, got %v", err)
 	}
+	assertNoWindowMove(t, refusing.calls)
 }
 
 func TestFocusRunFallsBackWhenAnAppRefusesActions(t *testing.T) {
@@ -335,6 +356,7 @@ func TestFocusRunFallsBackWhenAnAppRefusesActions(t *testing.T) {
 	}
 
 	allRefuse := &fakeRunner{responses: []response{
+		{stdout: []byte(`{"session_id":"session:s1","block":{"block_id":"block:b1","window_id":"window:w1"}}`)},
 		{stdout: []byte(clients)},
 		{stdout: []byte(`{"clients":[]}`)},
 		{err: refusal, stderr: []byte("Error: Rex.app is not accepting actions. Turn on Remote Control in its Settings under General.")},
@@ -345,9 +367,10 @@ func TestFocusRunFallsBackWhenAnAppRefusesActions(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "remote control is off in Rex.app on pro16, so dispatch cannot jump to the agent on pro16") {
 		t.Fatalf("expected an actionable Remote Control error naming the preferred app, got %v", err)
 	}
-	if got := allRefuse.calls[4].args; !reflect.DeepEqual(got, []string{"-S", "pro16", "focus", "-s", "session:s1", "block:b1"}) {
+	if got := allRefuse.calls[5].args; !reflect.DeepEqual(got, []string{"-S", "pro16", "focus", "-s", "session:s1", "block:b1"}) {
 		t.Fatalf("expected the agent block focused on the server even when no app accepts, got %v", got)
 	}
+	assertNoWindowMove(t, allRefuse.calls)
 
 	mixed := &fakeRunner{responses: []response{
 		{stdout: []byte(clients)},
@@ -361,63 +384,146 @@ func TestFocusRunFallsBackWhenAnAppRefusesActions(t *testing.T) {
 	}
 }
 
-func TestFocusRunBringsTheAgentTabToTheViewerWhenRemoteControlIsOff(t *testing.T) {
+func TestFocusRunJumpsInPlaceAndNeverMovesWindows(t *testing.T) {
 	refusal := errors.New("exit status 1")
 	appRefuses := response{err: refusal, stderr: []byte("Error: Rex.app is not accepting actions. Turn on Remote Control in its Settings under General.")}
 	clients := response{stdout: []byte(`{"clients":[{"client_id":"client:app","info":{"kind":"app","label":"macbook24"},"connection_state":"connected"}]}`)}
 	viewer := response{stdout: []byte(`{"session_id":"session:viewer","block":{"block_id":"block:viewer","window_id":"window:tui"}}`)}
 
-	runner := &fakeRunner{responses: []response{
+	otherSession := &fakeRunner{responses: []response{
+		{stdout: []byte(`{"session_id":"session:agent","block":{"block_id":"block:b1","window_id":"window:w1"}}`)},
 		clients,
 		appRefuses,
 		{},
 		viewer,
-		{stdout: []byte(`{"session_id":"session:agent","block":{"block_id":"block:b1","window_id":"window:w1"}}`)},
-		{},
-		{},
 	}}
-	res, err := NewClient(runner).FocusRun(context.Background(), FocusTarget{SessionID: "session:agent", WindowID: "window:stale", BlockID: "block:b1", ViewerBlock: "block:viewer"})
-	if err != nil {
-		t.Fatalf("expected the tab to be brought to the viewer, got %v", err)
+	_, err := NewClient(otherSession).FocusRun(context.Background(), FocusTarget{SessionID: "session:agent", WindowID: "window:stale", BlockID: "block:b1", ViewerBlock: "block:viewer"})
+	if err == nil || !strings.Contains(err.Error(), "remote control is off") {
+		t.Fatalf("expected actionable Remote Control error when agent is in another session, got %v", err)
 	}
-	if !res.BroughtToViewer || res.SessionID != "session:viewer" || res.WindowID != "window:w1" {
-		t.Fatalf("expected the agent's window reported in the viewer's session, got %+v", res)
-	}
-	wantMove := []string{"window", "move", "window:w1", "-s", "session:agent", "--to", "session:viewer", "--focus"}
-	if got := runner.calls[5].args; !reflect.DeepEqual(got, wantMove) {
-		t.Fatalf("expected %v, got %v", wantMove, got)
-	}
-	wantFocus := []string{"focus", "-s", "session:viewer", "block:b1"}
-	if got := runner.calls[6].args; !reflect.DeepEqual(got, wantFocus) {
-		t.Fatalf("expected %v, got %v", wantFocus, got)
+	assertNoWindowMove(t, otherSession.calls)
+	wantSelect := []string{"-C", "client:app", "do", "session.select", "session_id=session:agent", "window_id=window:w1"}
+	if got := otherSession.calls[2].args; !reflect.DeepEqual(got, wantSelect) {
+		t.Fatalf("expected %v, got %v", wantSelect, got)
 	}
 
 	alreadyHere := &fakeRunner{responses: []response{
+		{stdout: []byte(`{"session_id":"session:viewer","block":{"block_id":"block:b1","window_id":"window:w1"}}`)},
 		clients,
 		appRefuses,
 		{},
 		viewer,
-		{stdout: []byte(`{"session_id":"session:viewer","block":{"block_id":"block:b1","window_id":"window:w1"}}`)},
 		{},
 		{},
 	}}
-	if _, err := NewClient(alreadyHere).FocusRun(context.Background(), FocusTarget{SessionID: "session:viewer", BlockID: "block:b1", ViewerBlock: "block:viewer"}); err != nil {
-		t.Fatalf("expected a tab already in the viewer's session to be focused, got %v", err)
+	res, err := NewClient(alreadyHere).FocusRun(context.Background(), FocusTarget{SessionID: "session:viewer", BlockID: "block:b1", ViewerBlock: "block:viewer"})
+	if err != nil {
+		t.Fatalf("expected a tab already in the viewer's session to be focused in place, got %v", err)
 	}
+	if res.SessionID != "session:viewer" || res.WindowID != "window:w1" {
+		t.Fatalf("unexpected same-session focus result: %+v", res)
+	}
+	assertNoWindowMove(t, alreadyHere.calls)
 	wantWindowFocus := []string{"window", "focus", "window:w1", "-s", "session:viewer"}
 	if got := alreadyHere.calls[5].args; !reflect.DeepEqual(got, wantWindowFocus) {
 		t.Fatalf("expected %v, got %v", wantWindowFocus, got)
 	}
+	wantFocus := []string{"focus", "-s", "session:viewer", "block:b1"}
+	if got := alreadyHere.calls[6].args; !reflect.DeepEqual(got, wantFocus) {
+		t.Fatalf("expected %v, got %v", wantFocus, got)
+	}
 
-	remote := &fakeRunner{responses: []response{clients, {}, appRefuses, {}}}
+	remote := &fakeRunner{responses: []response{
+		{stdout: []byte(`{"session_id":"session:agent","block":{"block_id":"block:b1","window_id":"window:w1"}}`)},
+		clients,
+		{},
+		appRefuses,
+		{},
+	}}
 	_, err = NewClient(remote).FocusRun(context.Background(), FocusTarget{RexHost: "pro16", SessionID: "session:agent", BlockID: "block:b1", ViewerBlock: "block:viewer"})
 	if err == nil || !strings.Contains(err.Error(), "remote control is off") {
 		t.Fatalf("expected the Remote Control error for an agent on another server, got %v", err)
 	}
-	for _, c := range remote.calls {
-		if len(c.args) > 2 && c.args[2] == "window" {
-			t.Fatalf("must not move windows across Rex servers, got %v", c.args)
-		}
+	assertNoWindowMove(t, remote.calls)
+}
+
+func TestFocusRunResolvesLiveBlockLocationBeforeJumping(t *testing.T) {
+	clients := response{stdout: []byte(`{"clients":[{"client_id":"client:app","info":{"kind":"app","label":"macbook24"},"connection_state":"connected"}]}`)}
+
+	staleSessionAndWindow := &fakeRunner{responses: []response{
+		{stdout: []byte(`{"session_id":"session:live","block":{"block_id":"block:b1","window_id":"window:live"}}`)},
+		clients,
+		{stdout: []byte(`{}`)},
+		{stdout: []byte(``)},
+	}}
+	res, err := NewClient(staleSessionAndWindow).FocusRun(context.Background(), FocusTarget{
+		SessionID:   "session:stale",
+		WindowID:    "window:stale",
+		BlockID:     "block:b1",
+		ViewerBlock: "block:viewer",
+	})
+	if err != nil {
+		t.Fatalf("expected jump to live block location to succeed, got %v", err)
+	}
+	if res.SessionID != "session:live" || res.WindowID != "window:live" {
+		t.Fatalf("expected live location returned, got %+v", res)
+	}
+	assertNoWindowMove(t, staleSessionAndWindow.calls)
+	wantSelect := []string{"-C", "client:app", "do", "session.select", "session_id=session:live", "window_id=window:live"}
+	if got := staleSessionAndWindow.calls[2].args; !reflect.DeepEqual(got, wantSelect) {
+		t.Fatalf("expected %v, got %v", wantSelect, got)
+	}
+	wantFocus := []string{"focus", "-s", "session:live", "block:b1"}
+	if got := staleSessionAndWindow.calls[3].args; !reflect.DeepEqual(got, wantFocus) {
+		t.Fatalf("expected %v, got %v", wantFocus, got)
+	}
+
+	missingWindow := &fakeRunner{responses: []response{
+		{stdout: []byte(`{"session_id":"session:agent","block":{"block_id":"block:b1","window_id":"window:discovered"}}`)},
+		clients,
+		{stdout: []byte(`{}`)},
+		{stdout: []byte(``)},
+	}}
+	res, err = NewClient(missingWindow).FocusRun(context.Background(), FocusTarget{
+		SessionID: "session:agent",
+		BlockID:   "block:b1",
+	})
+	if err != nil || res.SessionID != "session:agent" || res.WindowID != "window:discovered" {
+		t.Fatalf("expected discovered window id, got res=%+v err=%v", res, err)
+	}
+	wantSelectDiscovered := []string{"-C", "client:app", "do", "session.select", "session_id=session:agent", "window_id=window:discovered"}
+	if got := missingWindow.calls[2].args; !reflect.DeepEqual(got, wantSelectDiscovered) {
+		t.Fatalf("expected %v, got %v", wantSelectDiscovered, got)
+	}
+
+	inspectUnsupported := &fakeRunner{responses: []response{
+		{stdout: []byte(`{}`)},
+		clients,
+		{stdout: []byte(`{}`)},
+		{stdout: []byte(``)},
+	}}
+	res, err = NewClient(inspectUnsupported).FocusRun(context.Background(), FocusTarget{
+		SessionID: "session:fallback",
+		WindowID:  "window:fallback",
+		BlockID:   "block:b1",
+	})
+	if err != nil || res.SessionID != "session:fallback" || res.WindowID != "window:fallback" {
+		t.Fatalf("expected fallback to stored ids when inspect lacks session, got res=%+v err=%v", res, err)
+	}
+
+	notFound := &fakeRunner{responses: []response{
+		{stderr: []byte("Error: block block:gone not found"), err: errors.New("exit status 1")},
+	}}
+	_, err = NewClient(notFound).FocusRun(context.Background(), FocusTarget{
+		SessionID: "session:agent",
+		WindowID:  "window:w1",
+		BlockID:   "block:gone",
+	})
+	if err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("expected not found error when block no longer exists, got %v", err)
+	}
+	if len(notFound.calls) != 1 {
+		t.Fatalf("expected FocusRun to stop after block not found, got %d calls", len(notFound.calls))
 	}
 }
 

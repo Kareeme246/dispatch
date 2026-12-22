@@ -81,9 +81,8 @@ type runStartedMsg struct {
 }
 
 type runFocusedMsg struct {
-	runID       string
-	broughtHere bool
-	err         error
+	runID string
+	err   error
 }
 
 type runActionMsg struct {
@@ -500,11 +499,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.openRunDetail(run, msg.err.Error())
 			}
 		} else {
-			text := fmt.Sprintf("Jumped to the agent's Rex block for run %s", msg.runID)
-			if msg.broughtHere {
-				text = fmt.Sprintf("Showing run %s's tab in this session (Rex.app Remote Control is off)", msg.runID)
-			}
-			m.setToast(text, false)
+			m.setToast(fmt.Sprintf("Jumped to the agent's Rex block for run %s", msg.runID), false)
 		}
 		return m, nil
 
@@ -1418,8 +1413,8 @@ func (m *Model) focusRunCmd(runID string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		res, err := api.FocusRun(ctx, runID, viewerBlock)
-		return runFocusedMsg{runID: runID, broughtHere: res.BroughtToViewer, err: err}
+		_, err := api.FocusRun(ctx, runID, viewerBlock)
+		return runFocusedMsg{runID: runID, err: err}
 	}
 }
 

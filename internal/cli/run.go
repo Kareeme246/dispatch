@@ -16,7 +16,6 @@ import (
 	"github.com/Kareeme246/dispatch/internal/daemon"
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/harness"
-	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/store"
 	"github.com/spf13/cobra"
@@ -372,13 +371,12 @@ func (a *app) newRunCmd() *cobra.Command {
 			}
 			id := strings.TrimSpace(args[0])
 			viewerBlock := os.Getenv("REX_BLOCK")
-			var res ipc.FocusRunResult
 			var err error
 			if a.client.Ping(ctx) {
-				res, err = a.client.FocusRun(ctx, id, viewerBlock)
+				_, err = a.client.FocusRun(ctx, id, viewerBlock)
 			} else {
 				d := daemon.New(a.cfg, a.store, a.runner)
-				res, err = d.FocusRun(ctx, id, viewerBlock)
+				_, err = d.FocusRun(ctx, id, viewerBlock)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -386,13 +384,9 @@ func (a *app) newRunCmd() *cobra.Command {
 					"Run 'dispatch run ls' to view active runs",
 				)
 			}
-			payload := map[string]any{"focused": id, "brought_here": res.BroughtToViewer}
+			payload := map[string]any{"focused": id}
 			doc := axi.NewDoc().
-				KV("focused", id)
-			if res.BroughtToViewer {
-				doc = doc.KV("brought_here", "Rex.app Remote Control is off, so the agent's tab is shown in this session")
-			}
-			doc = doc.
+				KV("focused", id).
 				Help(fmt.Sprintf("Run 'dispatch run inspect %s' to inspect run details", id))
 			return a.writeOutput(payload, doc)
 		},

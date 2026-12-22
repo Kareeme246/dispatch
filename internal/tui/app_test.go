@@ -2719,10 +2719,10 @@ func TestStartupShowsTheOverview(t *testing.T) {
 	}
 }
 
-func TestJumpToastSaysWhenTheTabWasBroughtHere(t *testing.T) {
+func TestJumpToastConfirmsJumpingToAgentBlock(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
-	_, _ = m.Update(runFocusedMsg{runID: "run-1", broughtHere: true})
-	if !strings.Contains(m.toastText, "in this session") || m.toastErr {
-		t.Fatalf("expected a toast saying the tab moved here, got %q err=%v", m.toastText, m.toastErr)
+	_, _ = m.Update(runFocusedMsg{runID: "run-1"})
+	if !strings.Contains(m.toastText, "Jumped to the agent's Rex block for run run-1") || m.toastErr {
+		t.Fatalf("expected a jump confirmation toast, got %q err=%v", m.toastText, m.toastErr)
 	}
 }
