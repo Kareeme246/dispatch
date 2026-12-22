@@ -16,8 +16,8 @@ import (
 func (a *app) newIssueCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "issue",
-		Short:   "Browse project issues",
-		Example: "dispatch issue ls --project app\ndispatch issue view 42 --project app",
+		Short:   "Browse and create project issues",
+		Example: "dispatch issue ls --project app\ndispatch issue view 42 --project app\ndispatch issue create --project app --title \"Fix bug\"",
 		Args:    groupArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.renderHelp(cmd)
@@ -283,6 +283,6 @@ func (a *app) newIssueCmd() *cobra.Command {
 	viewCmd.Flags().StringVar(&viewProject, "project", "", "Registered project name (required)")
 	viewCmd.Flags().StringVar(&viewSource, "source", "", "Issue source such as github or linear (default: inferred from the ID)")
 
-	cmd.AddCommand(lsCmd, viewCmd)
+	cmd.AddCommand(lsCmd, viewCmd, a.newIssueCreateCmd())
 	return cmd
 }

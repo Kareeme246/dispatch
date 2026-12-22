@@ -31,6 +31,8 @@ dispatch host ls             # hosts: alias, verdict (free/busy/saturated), acti
 dispatch issue ls --project app
 dispatch issue view 42 --project app
 dispatch issue view ENG-12 --project app   # a Linear issue
+dispatch issue create --project app --source linear --title "Fix login" --priority high
+dispatch issue create --project app --source linear --schema   # inspect source-specific fields
 dispatch connector ls        # issue sources (github, linear, external) and whether they are ready
 ```
 

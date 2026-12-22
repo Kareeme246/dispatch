@@ -33,6 +33,7 @@ const (
 	actTop          keyAction = "top"
 	actBottom       keyAction = "bottom"
 	actOpen         keyAction = "open"
+	actCreateIssue  keyAction = "create_issue"
 	actExploreIssue keyAction = "explore_issue"
 	actOpenBrowser  keyAction = "open_browser"
 	actInfo         keyAction = "info"
@@ -70,6 +71,7 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actTop, "Jump to the top"},
 		{actBottom, "Jump to the bottom"},
 		{actOpen, "Open selection"},
+		{actCreateIssue, "Create a new issue in a configured source"},
 		{actExploreIssue, "Explore the selected issue in the full workspace"},
 		{actOpenBrowser, "Open the original GitHub or Linear issue in your browser"},
 		{actInfo, "Show details of the selection"},
@@ -116,6 +118,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"g":      actTop,
 		"G":      actBottom,
 		"enter":  actOpen,
+		"N":      actCreateIssue,
 		"I":      actExploreIssue,
 		"o":      actOpenBrowser,
 		"i":      actInfo,
@@ -326,6 +329,8 @@ func displayKey(key string) string {
 		return "Space"
 	case "I":
 		return "Shift+I"
+	case "N":
+		return "Shift+N"
 	case "ctrl+c":
 		return "Ctrl+C"
 	case "ctrl+d":

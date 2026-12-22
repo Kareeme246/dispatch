@@ -87,9 +87,19 @@ func (g *guardedProvider) Get(ctx context.Context, project model.Project, id str
 	if detail == nil {
 		return nil, fmt.Errorf("%s: issue %s not found", g.name, strings.TrimSpace(id))
 	}
+	return g.cleanDetail(detail, project, strings.TrimSpace(id))
+}
+
+func (g *guardedProvider) cleanDetail(detail *model.IssueDetail, project model.Project, ref string) (*model.IssueDetail, error) {
+	if detail == nil {
+		return nil, fmt.Errorf("%s returned an empty issue detail", g.name)
+	}
 	issue, ok := g.cleanIssue(detail.Issue, project)
 	if !ok {
-		return nil, fmt.Errorf("%s returned an invalid issue ID for %s", g.name, strings.TrimSpace(id))
+		if ref != "" {
+			return nil, fmt.Errorf("%s returned an invalid issue ID for %s", g.name, ref)
+		}
+		return nil, fmt.Errorf("%s returned an invalid issue ID", g.name)
 	}
 	clean := &model.IssueDetail{
 		Issue: issue,

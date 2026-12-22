@@ -28,10 +28,12 @@ const (
 )
 
 const (
-	CapabilityList  = "list"
-	CapabilityGet   = "get"
-	CapabilityState = "state"
-	CapabilityScope = "scope"
+	CapabilityList         = "list"
+	CapabilityGet          = "get"
+	CapabilityState        = "state"
+	CapabilityScope        = "scope"
+	CapabilityCreate       = "create"
+	CapabilityCreateSchema = "create_schema"
 )
 
 var baseConnectorEnv = []string{
@@ -51,14 +53,24 @@ type ConnectorProject struct {
 	RemoteURL string `json:"remote_url,omitempty"`
 }
 
+type ConnectorCreatePayload struct {
+	Title     string            `json:"title"`
+	Body      string            `json:"body,omitempty"`
+	Labels    []string          `json:"labels,omitempty"`
+	Priority  string            `json:"priority,omitempty"`
+	Assignees []string          `json:"assignees,omitempty"`
+	Fields    map[string]string `json:"fields,omitempty"`
+}
+
 type ConnectorRequest struct {
-	Protocol  int               `json:"protocol"`
-	Operation string            `json:"operation"`
-	Project   *ConnectorProject `json:"project,omitempty"`
-	State     string            `json:"state,omitempty"`
-	Limit     int               `json:"limit,omitempty"`
-	ID        string            `json:"id,omitempty"`
-	Scope     string            `json:"scope,omitempty"`
+	Protocol  int                     `json:"protocol"`
+	Operation string                  `json:"operation"`
+	Project   *ConnectorProject       `json:"project,omitempty"`
+	State     string                  `json:"state,omitempty"`
+	Limit     int                     `json:"limit,omitempty"`
+	ID        string                  `json:"id,omitempty"`
+	Scope     string                  `json:"scope,omitempty"`
+	Issue     *ConnectorCreatePayload `json:"issue,omitempty"`
 }
 
 type ConnectorDescription struct {
@@ -302,6 +314,64 @@ func (e *ExternalProvider) ValidateScope(ctx context.Context, scope string) (str
 		return "", err
 	}
 	return resp.Scope, nil
+}
+
+func (e *ExternalProvider) SupportsCreate(ctx context.Context) bool {
+	desc, err := e.Describe(ctx)
+	return err == nil && desc.Supports(CapabilityCreate)
+}
+
+func (e *ExternalProvider) CreateSchema(ctx context.Context, project model.Project) (CreateSchema, error) {
+	desc, err := e.Describe(ctx)
+	if err != nil {
+		return CreateSchema{}, err
+	}
+	if !desc.Supports(CapabilityCreate) {
+		return CreateSchema{}, ErrUnsupported
+	}
+	if !desc.Supports(CapabilityCreateSchema) {
+		return CreateSchema{
+			SchemaVersion: CreateSchemaVersion,
+			Source:        e.name,
+			DisplayName:   e.DisplayName(),
+		}, nil
+	}
+	var schema CreateSchema
+	if err := e.call(ctx, "create_schema", ConnectorRequest{Project: e.project(project)}, &schema); err != nil {
+		return CreateSchema{}, err
+	}
+	if schema.SchemaVersion != CreateSchemaVersion {
+		return CreateSchema{}, fmt.Errorf("connector %s returned create schema version %d, dispatch supports %d", e.name, schema.SchemaVersion, CreateSchemaVersion)
+	}
+	return schema, nil
+}
+
+func (e *ExternalProvider) Create(ctx context.Context, project model.Project, req CreateIssueRequest) (*model.IssueDetail, error) {
+	desc, err := e.Describe(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !desc.Supports(CapabilityCreate) {
+		return nil, ErrUnsupported
+	}
+	var resp struct {
+		Issue *model.IssueDetail `json:"issue"`
+	}
+	payload := &ConnectorCreatePayload{
+		Title:     req.Title,
+		Body:      req.Body,
+		Labels:    req.Labels,
+		Priority:  req.Priority,
+		Assignees: req.Assignees,
+		Fields:    req.Fields,
+	}
+	if err := e.call(ctx, "create", ConnectorRequest{Project: e.project(project), Issue: payload}, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Issue == nil {
+		return nil, fmt.Errorf("connector %s create did not return an issue", e.name)
+	}
+	return resp.Issue, nil
 }
 
 func (e *ExternalProvider) project(p model.Project) *ConnectorProject {

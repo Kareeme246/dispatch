@@ -166,6 +166,7 @@ type Model struct {
 
 	onboardingModal *onboardingModal
 	wizard          *dispatchWizard
+	issueEditor     *issueEditorModal
 	addProjModal    *addProjectModal
 	addHostModal    *registerHostModal
 	settingsModal   *harnessSettingsModal
@@ -718,7 +719,7 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) hasOpenModal() bool {
-	return m.onboardingModal != nil || m.wizard != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.showHelp
+	return m.onboardingModal != nil || m.wizard != nil || m.issueEditor != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.showHelp
 }
 
 func (m *Model) hasFocusView() bool {
@@ -831,6 +832,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 
 	case actAddHost:
 		return m, m.openAddHost()
+
+	case actCreateIssue:
+		return m, m.openIssueEditor()
 
 	case actExploreIssue:
 		if m.activePane == paneMain && m.isIssuesTab() {
@@ -1267,10 +1271,6 @@ func (m *Model) recordSelectedIssueID() {
 	m.selectedIssueByKey[m.issuesProject] = issueUID(m.issues[m.issueCursor])
 }
 
-func issueUID(issue model.Issue) string {
-	return strings.ToLower(strings.TrimSpace(issue.Source)) + ":" + strings.TrimPrefix(strings.TrimSpace(issue.ID), "#")
-}
-
 func (m *Model) issuesLoading() bool {
 	proj, ok := m.selectedProject()
 	if !ok {
@@ -1663,6 +1663,9 @@ func (m *Model) render() string {
 
 	if m.closeConfirm != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.closeConfirm.view(m.styles, lay.width))
+	}
+	if m.issueEditor != nil {
+		return renderOverlayCenter(lay.width, lay.height, m.issueEditor.view(m.styles, lay.width, lay.height, m.spinner.View()))
 	}
 	if m.onboardingModal != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.onboardingModal.view(m.styles, lay.width, m.spinner.View()))
@@ -2059,23 +2062,6 @@ func (m *Model) renderFooter(width int) string {
 	avail := maxInt(16, width-2)
 	bar := " " + renderFooterBar(m.styles, avail, m.footerHints(), m.toastText, m.toastErr, m.toastCLI)
 	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(bar)
-}
-
-func issuesCacheKey(project, source string) string {
-	return project + "|" + strings.ToLower(strings.TrimSpace(source))
-}
-
-func issueDetailKey(project, source, id string) string {
-	return project + ":" + strings.ToLower(source) + ":" + id
-}
-
-func cloneIssues(src []model.Issue) []model.Issue {
-	if src == nil {
-		return nil
-	}
-	out := make([]model.Issue, len(src))
-	copy(out, src)
-	return out
 }
 
 func appendHostConfigIfMissing(hostsList []model.HostMetrics, hc config.HostConfig) []model.HostMetrics {

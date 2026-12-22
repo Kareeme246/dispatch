@@ -154,3 +154,24 @@ func projectSourcesLabel(p model.Project) string {
 	}
 	return strings.Join(parts, " ")
 }
+
+func issueUID(issue model.Issue) string {
+	return strings.ToLower(strings.TrimSpace(issue.Source)) + ":" + strings.TrimPrefix(strings.TrimSpace(issue.ID), "#")
+}
+
+func issuesCacheKey(project, source string) string {
+	return project + "|" + strings.ToLower(strings.TrimSpace(source))
+}
+
+func issueDetailKey(project, source, id string) string {
+	return project + ":" + strings.ToLower(source) + ":" + id
+}
+
+func cloneIssues(src []model.Issue) []model.Issue {
+	if src == nil {
+		return nil
+	}
+	out := make([]model.Issue, len(src))
+	copy(out, src)
+	return out
+}
