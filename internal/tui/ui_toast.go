@@ -117,6 +117,7 @@ func (m *Model) footerHints() string {
 	case m.isIssuesTab():
 		return joinHints(
 			m.keys.hint(ctxMain, actOpen, "dispatch"),
+			m.keys.hint(ctxMain, actCreateIssue, "new issue"),
 			m.keys.hint(ctxMain, actExploreIssue, "explore"),
 			m.keys.hint(ctxMain, actOpenBrowser, "open link"),
 			m.keys.pairHint(ctxMain, actPrevTab, actNextTab, "tabs"),

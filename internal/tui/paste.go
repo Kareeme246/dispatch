@@ -33,6 +33,9 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.issueEditor != nil {
+		return m.updateIssueEditorMsg(msg)
+	}
 	if m.wizard != nil {
 		done, cancelled, req, cmd := m.wizard.update(msg)
 		if cancelled {

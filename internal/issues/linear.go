@@ -73,7 +73,7 @@ const linearProjectsQuery = `query DispatchProjects($first: Int) {
       slugId
       state
       teams(first: 10) {
-        nodes { key name }
+        nodes { id key name }
       }
     }
   }
@@ -81,7 +81,7 @@ const linearProjectsQuery = `query DispatchProjects($first: Int) {
 
 const linearWorkspaceScopesQuery = `query DispatchWorkspaceScopes($first: Int) {
   teams(first: $first) {
-    nodes { key name }
+    nodes { id key name }
   }
   projects(first: $first) {
     nodes {
@@ -90,13 +90,14 @@ const linearWorkspaceScopesQuery = `query DispatchWorkspaceScopes($first: Int) {
       slugId
       state
       teams(first: 10) {
-        nodes { key name }
+        nodes { id key name }
       }
     }
   }
 }`
 
 type linearTeamNode struct {
+	ID   string `json:"id"`
 	Key  string `json:"key"`
 	Name string `json:"name"`
 }

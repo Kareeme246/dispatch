@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2/ansi"
@@ -310,6 +311,7 @@ type styles struct {
 	errorLine         lipgloss.Style
 	inputStyles       textinput.Styles
 	paneInputStyles   textinput.Styles
+	textareaStyles    textarea.Styles
 }
 
 func defaultStyles() styles {
@@ -346,6 +348,30 @@ func stylesFromTheme(t Theme) styles {
 			Prompt:      lipgloss.NewStyle().Foreground(overlay0).Background(surface0),
 		},
 		Cursor: textinput.CursorStyle{
+			Color: accent,
+			Shape: tea.CursorBar,
+			Blink: true,
+		},
+	}
+
+	overlayTextarea := textarea.Styles{
+		Focused: textarea.StyleState{
+			Base:        lipgloss.NewStyle().Background(surface0).Foreground(text),
+			Text:        lipgloss.NewStyle().Background(surface0).Foreground(text),
+			CursorLine:  lipgloss.NewStyle().Background(surface0).Foreground(text),
+			Placeholder: lipgloss.NewStyle().Background(surface0).Foreground(overlay0),
+			EndOfBuffer: lipgloss.NewStyle().Background(surface0).Foreground(surface0),
+			Prompt:      lipgloss.NewStyle().Background(surface0).Foreground(accent),
+		},
+		Blurred: textarea.StyleState{
+			Base:        lipgloss.NewStyle().Background(surface0).Foreground(subtext),
+			Text:        lipgloss.NewStyle().Background(surface0).Foreground(subtext),
+			CursorLine:  lipgloss.NewStyle().Background(surface0).Foreground(subtext),
+			Placeholder: lipgloss.NewStyle().Background(surface0).Foreground(overlay0),
+			EndOfBuffer: lipgloss.NewStyle().Background(surface0).Foreground(surface0),
+			Prompt:      lipgloss.NewStyle().Background(surface0).Foreground(overlay0),
+		},
+		Cursor: textarea.CursorStyle{
 			Color: accent,
 			Shape: tea.CursorBar,
 			Blink: true,
@@ -588,6 +614,7 @@ func stylesFromTheme(t Theme) styles {
 			Foreground(red),
 		inputStyles:     overlayInput,
 		paneInputStyles: overlayInput,
+		textareaStyles:  overlayTextarea,
 	}
 }
 

@@ -91,6 +91,7 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string
 
 	issuesSpecs := []helpRowSpec{
 		{ctx: ctxMain, actions: []keyAction{actOpen, actDispatch}, about: "Dispatch the selected issue"},
+		{ctx: ctxMain, actions: []keyAction{actCreateIssue}, about: "Create a new issue"},
 		{ctx: ctxMain, actions: []keyAction{actExploreIssue}, about: "Explore issue in full workspace"},
 		{ctx: ctxMain, actions: []keyAction{actOpenBrowser}, about: "Open original issue in browser"},
 		{ctx: ctxMain, actions: []keyAction{actInfo}, about: "Show issue details"},

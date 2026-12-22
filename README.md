@@ -24,14 +24,18 @@ dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor
 
 ## Issue Sources
 
-Dispatch reads issues from GitHub and Linear, and from any tracker you connect through an external connector.
+Dispatch reads and creates issues across GitHub, Linear, and any tracker you connect through an external connector.
 
 ```sh
 export LINEAR_API_KEY=lin_api_...                 # or linear.api_key in ~/.dispatch/config.yaml
 dispatch project set my-repo --source linear=ENG  # use Linear team ENG for this project
 dispatch issue ls --project my-repo               # GitHub and Linear issues together
+dispatch issue create --project my-repo --source linear --title "Add search" --priority high
+dispatch issue create --project my-repo --source linear --schema
 dispatch run start --project my-repo --issue ENG-42
 ```
+
+In the TUI, press `Shift+N` on the **Issues** tab to open the internal issue editor with source tabs, markdown description editing, dynamic source-specific fields (GitHub labels/assignees/milestone/type, Linear priority/labels/assignee, or custom connector schema fields), `Ctrl+S` to create, and `Ctrl+D` to create and dispatch immediately.
 
 GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. Dispatch infers the source from the issue ID (`42` or `ENG-42`); pass `--source` to choose. `dispatch connector ls` shows which sources are ready.
 
