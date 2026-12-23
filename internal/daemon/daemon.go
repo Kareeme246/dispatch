@@ -719,7 +719,9 @@ func (d *Daemon) TickScheduler(ctx context.Context) error {
 		run.NextRetryAt = nil
 		run.Status = model.RunProvisioning
 		run.StatusMsg = "provisioning on " + chosen
+		untrack := d.trackProvisioning(run.ID)
 		if !d.saveIfStatus(&run, model.RunQueued) {
+			untrack()
 			continue
 		}
 		activeCounts[chosen]++
@@ -1204,7 +1206,7 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 		return model.Run{}, opErr
 	}
 	defer releaseOp()
-	run, err := d.store.GetRun(runID)
+	run, claimed, _, err := d.claimUnlaunchedRun(runID, "cancelled", model.RunQueued, model.RunProvisioning)
 	if err != nil {
 		return model.Run{}, err
 	}
@@ -1218,24 +1220,28 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 	wasActive := run.Status.IsActive()
 	closeErr := d.closeRunPanes(ctx, &run)
 	deferredCleanup := closeErr != nil && d.canDeferOfflineClose(run, closeErr)
-	if closeErr == nil {
-		run.RexBlockID = ""
-		run.RexWindowID = ""
-	}
 
 	now := time.Now().UTC()
-	clearDisconnectFields(&run)
-	run.PendingCleanup = deferredCleanup
-	run.Status = model.RunCancelled
-	if deferredCleanup {
-		run.StatusMsg = offlineCancelledPendingMsg
-	} else {
-		run.StatusMsg = "cancelled"
-	}
-	run.FinishedAt = &now
-
 	d.pollMu.Lock()
-	updated, err := d.store.UpdateRun(run)
+	updated, err := d.store.GetRun(runID)
+	if err == nil {
+		if closeErr == nil && updated.RexBlockID == run.RexBlockID {
+			updated.RexBlockID = ""
+			updated.RexWindowID = ""
+		}
+		updated.ReviewBlockID = run.ReviewBlockID
+		updated.PendingCleanup = deferredCleanup || claimed && updated.PendingCleanup
+		if !claimed {
+			clearDisconnectFields(&updated)
+			updated.Status = model.RunCancelled
+			updated.StatusMsg = "cancelled"
+			updated.FinishedAt = &now
+		}
+		if deferredCleanup {
+			updated.StatusMsg = offlineCancelledPendingMsg + strings.TrimPrefix(updated.StatusMsg, "cancelled")
+		}
+		updated, err = d.store.UpdateRun(updated)
+	}
 	d.pollMu.Unlock()
 	if err != nil {
 		return model.Run{}, err
@@ -1288,21 +1294,9 @@ func (d *Daemon) CleanupRun(ctx context.Context, id string) (model.Run, error) {
 	if strings.TrimSpace(run.WorktreePath) == "" {
 		return run, nil
 	}
-	if run.Status.IsActive() {
+	if run.Status.IsActive() || run.Status == model.RunQueued {
 		return run, fmt.Errorf("cannot clean up run %s while it is %s; suspend or close it first", run.ID, run.Status)
 	}
-
-	project, err := d.store.GetProject(run.Project)
-	if err != nil {
-		return run, fmt.Errorf("load project: %w", err)
-	}
-
-	host := strings.TrimSpace(run.AssignedHost)
-	if host == "" {
-		host = "local"
-	}
-	sshTarget, _ := d.hosts.ResolveTarget(host)
-	repoPath := worktree.ResolveRepoPath(project, host, d.cfg)
 
 	if err := d.closeRunPanes(ctx, &run); err != nil {
 		return run, err
@@ -1311,57 +1305,13 @@ func (d *Daemon) CleanupRun(ctx context.Context, id string) (model.Run, error) {
 	run.RexWindowID = ""
 
 	returnedPath := run.WorktreePath
-	retStart := time.Now()
-	if err := d.worktree.Return(ctx, host, sshTarget, repoPath, returnedPath); err != nil {
-		if !isWorktreeAlreadyReturnedErr(err) {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "error",
-				Component:  "worktree",
-				RunID:      run.ID,
-				Host:       host,
-				Action:     "worktree.return",
-				DurationMS: time.Since(retStart).Milliseconds(),
-				Error:      err.Error(),
-				Details: map[string]any{
-					"repo_path":     repoPath,
-					"ssh_target":    sshTarget,
-					"worktree_path": returnedPath,
-				},
-			})
-			return run, err
-		}
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:      "info",
-			Component:  "worktree",
-			RunID:      run.ID,
-			Host:       host,
-			Action:     "worktree.return",
-			DurationMS: time.Since(retStart).Milliseconds(),
-			Error:      err.Error(),
-			Details: map[string]any{
-				"repo_path":       repoPath,
-				"ssh_target":      sshTarget,
-				"worktree_path":   returnedPath,
-				"already_cleaned": true,
-			},
-		})
-	} else {
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:      "info",
-			Component:  "worktree",
-			RunID:      run.ID,
-			Host:       host,
-			Action:     "worktree.return",
-			DurationMS: time.Since(retStart).Milliseconds(),
-			Details: map[string]any{
-				"repo_path":     repoPath,
-				"ssh_target":    sshTarget,
-				"worktree_path": returnedPath,
-			},
-		})
+	if err := d.returnWorktreeDirect(ctx, run, returnedPath, false); err != nil {
+		return run, err
 	}
 
 	run.WorktreePath = ""
+	run.PendingCleanup = false
+	run.PendingWorktreeCleanup = false
 	if run.Status == model.RunParked {
 		d.retireParkedRun(ctx, &run)
 	} else if run.StatusMsg == "" || !strings.Contains(run.StatusMsg, "cleaned up") {

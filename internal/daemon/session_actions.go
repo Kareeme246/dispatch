@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/delivery"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/store"
 	"github.com/Kareeme246/dispatch/internal/worktree"
 )
 
@@ -195,18 +197,22 @@ func errStillProvisioning(run model.Run) error {
 }
 
 func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool) (ipc.CloseRunResult, error) {
-	d.pollMu.Lock()
-	run, err := d.store.GetRun(id)
-	isProvActive := d.provisioning[id]
-	d.pollMu.Unlock()
+	if !force {
+		run, err := d.store.GetRun(id)
+		if err != nil {
+			return ipc.CloseRunResult{}, err
+		}
+		if run.Status != model.RunProvisioning {
+			return d.closeNonProvisioningRun(ctx, run, false)
+		}
+		return ipc.CloseRunResult{Run: run, NeedsForce: true, KeepReason: provisioningKeepReason}, nil
+	}
+	run, claimed, isProvActive, err := d.claimUnlaunchedRun(id, "cancelled while provisioning", model.RunProvisioning)
 	if err != nil {
 		return ipc.CloseRunResult{}, err
 	}
-	if run.Status != model.RunProvisioning {
+	if !claimed {
 		return d.closeNonProvisioningRun(ctx, run, force)
-	}
-	if !force {
-		return ipc.CloseRunResult{Run: run, NeedsForce: true, KeepReason: provisioningKeepReason}, nil
 	}
 	deferredCleanup := false
 	if err := d.closeRunPanes(ctx, &run); err != nil {
@@ -230,31 +236,26 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 			}
 		}
 	}
+	closedBlockID := run.RexBlockID
 	d.pollMu.Lock()
 	if fresh, gerr := d.store.GetRun(id); gerr == nil {
 		run = fresh
 	}
-	delete(d.unreachableCount, run.ID)
-	clearDisconnectFields(&run)
 	now := time.Now().UTC()
 	if deferredCleanup {
 		run.PendingCleanup = true
 		run.PendingWorktreeCleanup = true
 		run.StatusMsg = offlineClosedPendingMsg
 	} else {
-		run.PendingCleanup = false
-		run.PendingWorktreeCleanup = false
-		run.RexBlockID = ""
-		run.RexWindowID = ""
+		if run.RexBlockID == closedBlockID {
+			run.RexBlockID = ""
+			run.RexWindowID = ""
+		}
 		run.ReviewBlockID = ""
 		if returnedWT {
 			run.WorktreePath = ""
 		}
-		run.StatusMsg = "cancelled while provisioning"
 	}
-	run.Status = model.RunCancelled
-	run.ErrorMsg = ""
-	run.FinishedAt = &now
 	updated, uerr := d.store.UpdateRun(run)
 	d.pollMu.Unlock()
 	if uerr != nil {
@@ -272,6 +273,28 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 	d.broadcastEvent("run.updated", &run)
 	d.TriggerTick()
 	return ipc.CloseRunResult{Run: run}, nil
+}
+
+func (d *Daemon) claimUnlaunchedRun(id, msg string, statuses ...model.RunStatus) (run model.Run, claimed, provisioning bool, err error) {
+	d.pollMu.Lock()
+	defer d.pollMu.Unlock()
+	run, err = d.store.GetRun(id)
+	if err != nil || !slices.Contains(statuses, run.Status) {
+		return run, false, false, err
+	}
+	now := time.Now().UTC()
+	cancelled := run
+	clearRecoveryFields(&cancelled)
+	delete(d.unreachableCount, id)
+	cancelled.Status = model.RunCancelled
+	cancelled.StatusMsg = msg
+	cancelled.ErrorMsg = ""
+	cancelled.FinishedAt = &now
+	if cancelled, err = d.store.UpdateRun(cancelled); err != nil {
+		return run, false, false, err
+	}
+	d.broadcastEvent("run.updated", &cancelled)
+	return run, true, d.provisioning[id], nil
 }
 
 func (d *Daemon) trackProvisioning(id string) func() {
@@ -327,7 +350,7 @@ func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, ssh
 	blockOpen := closeErr != nil
 	returned := true
 	if wtPath = strings.TrimSpace(wtPath); wtPath != "" && !blockOpen {
-		if err := d.worktree.ReturnForce(ctx, run.AssignedHost, sshTarget, repoPath, wtPath); err != nil && !isWorktreeAlreadyReturnedErr(err) {
+		if err := d.returnLease(ctx, run, sshTarget, repoPath, wtPath, true); err != nil && !isWorktreeAlreadyReturnedErr(err) {
 			returned = false
 		}
 	}
@@ -427,11 +450,10 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		}
 	}
 
-	d.pollMu.Lock()
-	if fresh, gerr := d.store.GetRun(run.ID); gerr == nil {
-		run = fresh
+	run, _, _, err := d.claimUnlaunchedRun(run.ID, "closed by user", model.RunQueued)
+	if err != nil {
+		return ipc.CloseRunResult{Run: run}, err
 	}
-	d.pollMu.Unlock()
 	if run.Status == model.RunProvisioning {
 		return d.closeProvisioningRun(ctx, run.ID, force)
 	}
@@ -577,6 +599,12 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 	}
 	if run.Status.IsTerminal() {
 		return terminalFinishResult(run)
+	}
+	if run.Status == model.RunProvisioning {
+		return ipc.FinishRunResult{Run: run}, errStillProvisioning(run)
+	}
+	if run.Status == model.RunQueued {
+		return ipc.FinishRunResult{Run: run}, fmt.Errorf("cannot finish queued run %s (not started yet); close it instead", run.ID)
 	}
 
 	var state delivery.State
@@ -861,11 +889,7 @@ func (d *Daemon) returnWorktreeDirect(ctx context.Context, run model.Run, wtPath
 	sshTarget, _ := d.hosts.ResolveTarget(host)
 	repoPath := worktree.ResolveRepoPath(project, host, d.cfg)
 	retStart := time.Now()
-	returnFn := d.worktree.Return
-	if force {
-		returnFn = d.worktree.ReturnForce
-	}
-	if err := returnFn(ctx, host, sshTarget, repoPath, wtPath); err != nil {
+	if err := d.returnLease(ctx, run, sshTarget, repoPath, wtPath, force); err != nil {
 		if !isWorktreeAlreadyReturnedErr(err) {
 			d.logger.LogRun(run.RunDir, debuglog.Entry{
 				Level:      "error",
@@ -890,6 +914,27 @@ func (d *Daemon) returnWorktreeDirect(ctx context.Context, run model.Run, wtPath
 		Details:    map[string]any{"repo_path": repoPath, "ssh_target": sshTarget, "worktree_path": wtPath},
 	})
 	return nil
+}
+
+func (d *Daemon) returnLease(ctx context.Context, run model.Run, sshTarget, repoPath, wtPath string, force bool) error {
+	host := d.runHost(run)
+	runs, err := d.store.ListRuns(store.RunFilter{})
+	if err != nil {
+		return fmt.Errorf("check worktree owner: %w", err)
+	}
+	for _, other := range runs {
+		if other.ID == run.ID || other.PendingWorktreeCleanup || strings.TrimSpace(other.WorktreePath) == "" {
+			continue
+		}
+		if strings.EqualFold(d.runHost(other), host) && filepath.Clean(strings.TrimSpace(other.WorktreePath)) == filepath.Clean(wtPath) {
+			d.logWorktreeKept(run, host, "slot now belongs to run "+other.ID, nil)
+			return nil
+		}
+	}
+	if force {
+		return d.worktree.ReturnForce(ctx, host, sshTarget, repoPath, wtPath)
+	}
+	return d.worktree.Return(ctx, host, sshTarget, repoPath, wtPath)
 }
 
 func (d *Daemon) runHost(run model.Run) string {

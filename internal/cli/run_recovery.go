@@ -112,6 +112,8 @@ func (a *app) writeResumeAllOutput(res ipc.ResumeAllResult, interruptedOnly bool
 	switch {
 	case len(res.Resumed) > 0:
 		hints = append(hints, "Run 'dispatch run ls' to monitor resumed runs")
+	case len(res.Failed) > 0:
+		hints = append(hints, "No run could be resumed; run 'dispatch run inspect <id>' for details, or retry once the host is reachable")
 	case interruptedOnly:
 		hints = append(hints,
 			"No interrupted parked runs were found to resume",

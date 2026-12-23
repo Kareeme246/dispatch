@@ -37,6 +37,7 @@ func (d *Daemon) pollStatuses(ctx context.Context, forceAll bool) error {
 		ctx = context.Background()
 	}
 
+	d.checkWakeJump()
 	d.pollMu.Lock()
 	runs, err := d.store.ListActiveRuns()
 	d.pollMu.Unlock()
@@ -86,6 +87,7 @@ func (d *Daemon) pollStatuses(ctx context.Context, forceAll bool) error {
 			hostOutcomes := make([]runProbeOutcome, 0, len(hostRuns))
 			hostReachable := false
 			noteUnreachable := func(rest []model.Run, perr error) {
+				d.checkWakeJump()
 				d.recordHostUnreachable(rexHost, now)
 				for _, rem := range rest {
 					hostOutcomes = append(hostOutcomes, runProbeOutcome{
@@ -268,13 +270,7 @@ func (d *Daemon) settleProbedStop(ctx context.Context, run model.Run, out runPro
 		_ = d.rex.CloseBlock(ctx, run.RexHost, run.RexBlockID)
 		run.RexBlockID = ""
 		run.RexWindowID = ""
-		if out.state.Crashed {
-			run.StopReason = model.StopReasonProcessCrashed
-		} else {
-			run.StopReason = model.StopReasonProcessExited
-		}
-		d.settleStoppedRun(ctx, run, stopReason(out.state.Status, out.state.Message), out.state.Crashed)
-		return
+		run.StopReason = model.StopReasonProcessExited
 	}
 	if out.state.Status == model.RunFailed {
 		run.StopReason = model.StopReasonProcessCrashed

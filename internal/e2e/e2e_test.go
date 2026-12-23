@@ -747,6 +747,7 @@ func TestEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("treehouse log missing lease get:\n%s", env.readToolLog("treehouse"))
 	}
 
+	env.mustRun("run", "cancel", started.ID)
 	env.mustRun("run", "cleanup", started.ID)
 	if !strings.Contains(env.readToolLog("treehouse"), "return "+env.worktreeDir) {
 		t.Fatalf("treehouse log missing return invocation:\n%s", env.readToolLog("treehouse"))
@@ -779,7 +780,7 @@ func TestEndToEndWorkflow(t *testing.T) {
 	}
 
 	var rebuiltRuns []runResp
-	env.mustRunJSON(&rebuiltRuns, "run", "ls", "--json")
+	env.mustRunJSON(&rebuiltRuns, "run", "ls", "--history", "--json")
 	foundRebuilt := false
 	for _, r := range rebuiltRuns {
 		if r.ID == started.ID {

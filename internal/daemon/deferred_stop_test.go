@@ -3,8 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -33,14 +31,7 @@ func TestOfflineProvisionFailureStopsAgentOnReconnect(t *testing.T) {
 	run := remoteRun(t, st, "run-prov-off", model.RunProvisioning)
 	run.RexBlockID, run.RexWindowID = "", ""
 	run, _ = st.UpdateRun(run)
-	if err := os.MkdirAll(run.RunDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"prompt.md", "system_prompt.md", "task_prompt.md"} {
-		if err := os.WriteFile(filepath.Join(run.RunDir, name), []byte("do it"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writePrompts(t, run)
 
 	d.provisionAndStart(context.Background(), run)
 	failed, _ := st.GetRun(run.ID)
@@ -52,7 +43,7 @@ func TestOfflineProvisionFailureStopsAgentOnReconnect(t *testing.T) {
 		world.offline = false
 		world.windows = `{"window_id":"win-late","label":"` + buildWindowName(failed) + `","focused_block_id":"blk-late"}`
 	})
-	d.attemptDeferredCleanup(context.Background(), run.ID, "pro16")
+	d.attemptDeferredCleanup(context.Background(), run.ID, "pro16", false)
 	got, _ := st.GetRun(run.ID)
 	if got.PendingCleanup || !world.sawClose("blk-late") || got.WorktreePath == "" || world.returnCount() != 0 {
 		t.Fatalf("expected the orphan stopped and the worktree kept, got %+v", got)
@@ -88,7 +79,7 @@ func TestOfflineWrapUpsDeferTheRemoteStop(t *testing.T) {
 				t.Fatalf("expected the remote stop pending, got %+v", before)
 			}
 			world.set(func() { world.offline = false })
-			d.attemptDeferredCleanup(context.Background(), run.ID, "pro16")
+			d.attemptDeferredCleanup(context.Background(), run.ID, "pro16", false)
 			got, _ := st.GetRun(run.ID)
 			if got.PendingCleanup || !world.sawClose("blk-231") || world.returnCount() != 0 || got.StatusMsg != before.StatusMsg {
 				t.Fatalf("expected the agent stopped with the outcome intact, got %+v", got)
@@ -129,12 +120,12 @@ func TestDeferredCleanupClosesReviewPaneBeforeWorktree(t *testing.T) {
 		t.Fatalf("offline close forgot the review pane: %+v", got)
 	}
 	world.set(func() { world.offline = false })
-	d.attemptDeferredCleanup(context.Background(), run.ID, "pro16")
+	d.attemptDeferredCleanup(context.Background(), run.ID, "pro16", false)
 	if got, _ := st.GetRun(run.ID); !got.PendingWorktreeCleanup || got.ReviewBlockID != "blk-review" || len(order) != 0 {
 		t.Fatalf("worktree released while the review pane may be live: order=%v run=%+v", order, got)
 	}
 	reviewStuck = false
-	d.attemptDeferredCleanup(context.Background(), run.ID, "pro16")
+	d.attemptDeferredCleanup(context.Background(), run.ID, "pro16", false)
 	got, _ := st.GetRun(run.ID)
 	if !slices.Equal(order, []string{"review", "worktree"}) || got.PendingCleanup || got.ReviewBlockID != "" || got.WorktreePath != "" {
 		t.Fatalf("expected review pane then worktree, got order=%v run=%+v", order, got)
@@ -180,12 +171,12 @@ func TestForceCloseDefersOnAnyUncertainRemoteFailure(t *testing.T) {
 			if _, err := d.CloseRun(context.Background(), run.ID, true); err != nil {
 				t.Fatal(err)
 			}
-			d.attemptDeferredCleanup(context.Background(), run.ID, "pro16")
+			d.attemptDeferredCleanup(context.Background(), run.ID, "pro16", false)
 			if got, _ := st.GetRun(run.ID); !got.PendingCleanup || !got.PendingWorktreeCleanup {
 				t.Fatalf("cleanup gave up while the host was unreachable: %+v", got)
 			}
 			broken = false
-			d.attemptDeferredCleanup(context.Background(), run.ID, "pro16")
+			d.attemptDeferredCleanup(context.Background(), run.ID, "pro16", false)
 			if got, _ := st.GetRun(run.ID); got.PendingCleanup || !world.sawClose("blk-231") || world.returnCount() != 1 {
 				t.Fatalf("expected cleanup after recovery, got %+v", got)
 			}
@@ -203,7 +194,7 @@ func TestDeferredWorktreeReturnRetriesAfterAuthFailure(t *testing.T) {
 	run := remoteRun(t, st, "run-auth", model.RunCancelled)
 	run.PendingCleanup, run.PendingWorktreeCleanup = true, true
 	_, _ = st.UpdateRun(run)
-	if unreachable := d.attemptDeferredCleanup(context.Background(), run.ID, "pro16"); !unreachable {
+	if unreachable := d.attemptDeferredCleanup(context.Background(), run.ID, "pro16", false); !unreachable {
 		t.Fatal("an ssh auth failure was not treated as unreachable")
 	}
 	if got, _ := st.GetRun(run.ID); !got.PendingCleanup || !got.PendingWorktreeCleanup || got.WorktreePath == "" {
@@ -232,7 +223,7 @@ func TestUninspectablePaneIsNotMistakenForNoAgent(t *testing.T) {
 		t.Fatalf("worktree released under a possibly live agent: %+v", res.Run)
 	}
 	inspectFails = false
-	d.attemptDeferredCleanup(context.Background(), run.ID, "pro16")
+	d.attemptDeferredCleanup(context.Background(), run.ID, "pro16", false)
 	if !world.sawClose("blk-agent") || world.returnCount() != 1 {
 		t.Fatal("expected the agent pane closed once it could be inspected")
 	}

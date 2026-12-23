@@ -56,9 +56,14 @@ type recoveryState struct {
 	watcherCtx     context.Context
 	watcherWG      *sync.WaitGroup
 	nowFn          func() time.Time
+	wakeMu         sync.Mutex
+	wakeClock      func() (time.Time, time.Duration)
+	wakeWall       time.Time
+	wakeMono       time.Duration
 }
 
 func newRecoveryState() *recoveryState {
+	started := time.Now()
 	return &recoveryState{
 		hostBackoff:    make(map[string]*hostProbeState),
 		sessionProbeAt: make(map[string]time.Time),
@@ -66,6 +71,10 @@ func newRecoveryState() *recoveryState {
 		inFlightOps:    make(map[string]*runOp),
 		watchers:       make(map[string]context.CancelFunc),
 		nowFn:          time.Now,
+		wakeClock: func() (time.Time, time.Duration) {
+			now := time.Now()
+			return now.Round(0), now.Sub(started)
+		},
 	}
 }
 
@@ -254,25 +263,31 @@ func (d *Daemon) handleWakeJump(slept time.Duration) {
 	}()
 }
 
+func (d *Daemon) checkWakeJump() {
+	d.recovery.wakeMu.Lock()
+	defer d.recovery.wakeMu.Unlock()
+	wall, mono := d.recovery.wakeClock()
+	lastWall, lastMono := d.recovery.wakeWall, d.recovery.wakeMono
+	d.recovery.wakeWall, d.recovery.wakeMono = wall, mono
+	if lastWall.IsZero() {
+		return
+	}
+	slept := wall.Sub(lastWall)
+	if slept >= sleepJumpThreshold && slept-(mono-lastMono) >= sleepJumpThreshold/2 {
+		d.handleWakeJump(slept)
+	}
+}
+
 func (d *Daemon) sleepWatchLoop(ctx context.Context) {
 	ticker := time.NewTicker(sleepCheckInterval)
 	defer ticker.Stop()
-	lastWall := d.now().Unix()
-	lastMono := time.Now()
+	d.checkWakeJump()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			curMono := time.Now()
-			curWall := d.now().Unix()
-			wallDelta := time.Duration(curWall-lastWall) * time.Second
-			monoDelta := curMono.Sub(lastMono)
-			lastWall = curWall
-			lastMono = curMono
-			if wallDelta >= sleepJumpThreshold && wallDelta-monoDelta >= sleepJumpThreshold/2 {
-				d.handleWakeJump(wallDelta)
-			}
+			d.checkWakeJump()
 		}
 	}
 }
@@ -514,7 +529,7 @@ func (d *Daemon) drainPendingCleanups(ctx context.Context, reachableHosts map[st
 		go func() {
 			defer wg.Done()
 			for _, run := range hostRuns {
-				if connErr := d.attemptDeferredCleanup(ctx, run.ID, rexHost); connErr {
+				if connErr := d.attemptDeferredCleanup(ctx, run.ID, rexHost, reachableHosts[rexHost]); connErr {
 					break
 				}
 			}
@@ -523,24 +538,27 @@ func (d *Daemon) drainPendingCleanups(ctx context.Context, reachableHosts map[st
 	wg.Wait()
 }
 
-func (d *Daemon) attemptDeferredCleanup(ctx context.Context, runID, rexHost string) bool {
+func (d *Daemon) attemptDeferredCleanup(ctx context.Context, runID, rexHost string, hostReached bool) bool {
 	release, ok := d.tryBackgroundRunOp(runID)
 	if !ok {
 		return false
 	}
 	defer release()
+	d.pollMu.Lock()
 	run, err := d.store.GetRun(runID)
-	if err != nil || !run.PendingCleanup || !run.Status.IsTerminal() {
+	provisioning := d.provisioning[runID]
+	d.pollMu.Unlock()
+	if err != nil || provisioning || !run.PendingCleanup || !run.Status.IsTerminal() {
 		return false
 	}
 
 	if blockErr := d.closeRunTerminal(ctx, run); blockErr != nil {
-		return d.noteCleanupFailure(run, rexHost, blockErr)
+		return d.noteCleanupFailure(run, rexHost, hostReached, blockErr)
 	}
 	run.RexBlockID = ""
 	run.RexWindowID = ""
 	if reviewErr := d.closeReviewBlock(ctx, &run); reviewErr != nil {
-		return d.noteCleanupFailure(run, rexHost, reviewErr)
+		return d.noteCleanupFailure(run, rexHost, hostReached, reviewErr)
 	}
 
 	wtPath := ""
@@ -549,7 +567,7 @@ func (d *Daemon) attemptDeferredCleanup(ctx context.Context, runID, rexHost stri
 	}
 	if wtPath != "" {
 		if rerr := d.returnWorktreeDirect(ctx, run, wtPath, true); rerr != nil {
-			return d.noteCleanupFailure(run, rexHost, rerr)
+			return d.noteCleanupFailure(run, rexHost, hostReached, rerr)
 		}
 		run.WorktreePath = ""
 	}
@@ -590,11 +608,13 @@ func (d *Daemon) attemptDeferredCleanup(ctx context.Context, runID, rexHost stri
 	return false
 }
 
-func (d *Daemon) noteCleanupFailure(run model.Run, rexHost string, err error) bool {
-	unreachable := rex.IsConnectivityError(err)
-	if unreachable {
+func (d *Daemon) noteCleanupFailure(run model.Run, rexHost string, hostReached bool, err error) bool {
+	unreachable := rex.IsUnreachable(err)
+	if unreachable && !hostReached {
 		d.recordHostUnreachable(rexHost, d.now())
-	} else {
+	}
+	retrying := rex.IsConnectivityError(err)
+	if !retrying {
 		retry := "run close"
 		if run.PendingWorktreeCleanup {
 			retry += " --force"
@@ -604,7 +624,7 @@ func (d *Daemon) noteCleanupFailure(run model.Run, rexHost string, err error) bo
 		run.PendingWorktreeCleanup = false
 	}
 	saved, uerr := d.commitRun(run)
-	if uerr != nil || unreachable {
+	if uerr != nil || retrying {
 		return unreachable
 	}
 	_ = d.store.AppendEvent(saved.RunDir, model.RunEvent{

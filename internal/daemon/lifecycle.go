@@ -213,7 +213,7 @@ func (d *Daemon) returnWorktreeIfSafe(ctx context.Context, run *model.Run, deliv
 			return "could not return it"
 		}
 		repoPath := worktree.ResolveRepoPath(project, host, d.cfg)
-		if rerr := d.worktree.Return(ctx, host, sshTarget, repoPath, wtPath); rerr != nil && !isWorktreeAlreadyReturnedErr(rerr) {
+		if rerr := d.returnLease(ctx, *run, sshTarget, repoPath, wtPath, false); rerr != nil && !isWorktreeAlreadyReturnedErr(rerr) {
 			d.logWorktreeKept(*run, host, "return failed", rerr)
 			return "could not return it"
 		}
@@ -329,6 +329,7 @@ func (d *Daemon) handleStoppedStatus(ctx context.Context, run model.Run, status 
 	default:
 		summary = "agent reported it finished: " + summary
 	}
+	run.StopReason = ""
 	return d.wrapUpDelivered(ctx, run, state, summary, "osc7501")
 }
 
@@ -395,7 +396,7 @@ func (d *Daemon) migrateLegacyRuns() {
 		return
 	}
 	for _, run := range runs {
-		if strings.TrimSpace(run.WorktreePath) == "" {
+		if strings.TrimSpace(run.WorktreePath) == "" || run.PendingCleanup {
 			continue
 		}
 		run.Status = model.RunParked

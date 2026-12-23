@@ -1736,13 +1736,12 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 			tabLine += " " + badge
 		}
 	}
-	if offline := renderDaemonOfflineTag(m.styles, m.daemonOnline, m.daemon != nil); offline != "" {
-		tabLine += offline
-	}
-
+	offline := renderDaemonOfflineTag(m.styles, m.daemonOnline, m.daemon != nil)
 	if crumb := m.focusViewCrumb(); crumb != "" {
-		tabLine = tabs + " " + m.styles.syncTag.Render("›") + " " + m.styles.paneTitleAct.Render(crumb)
+		room := lay.mainInnerW - lipgloss.Width(tabs) - lipgloss.Width(offline) - 3
+		tabLine = tabs + " " + m.styles.syncTag.Render("›") + " " + m.styles.paneTitleAct.Render(truncateText(crumb, maxInt(1, room)))
 	}
+	tabLine += offline
 
 	lines := make([]string, 0, lay.paneInnerH)
 	lines = append(lines, lipgloss.NewStyle().MaxWidth(lay.mainInnerW).MaxHeight(1).Render(tabLine))
@@ -1800,14 +1799,13 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 func (m *Model) renderOverviewPane(lay layoutMetrics, focused bool, divStyle lipgloss.Style) string {
 	runs := m.visibleRuns()
 	header := m.renderTabs(focused)
+	offline := renderDaemonOfflineTag(m.styles, m.daemonOnline, m.daemon != nil)
 	if summary := overviewSummary(m.liveRuns()); summary != "" && m.isAgentsTab() {
-		if room := lay.mainInnerW - lipgloss.Width(header) - 2; room > 0 {
+		if room := lay.mainInnerW - lipgloss.Width(header) - lipgloss.Width(offline) - 2; room > 0 {
 			header += "  " + m.styles.syncTag.Render(truncateText(summary, room))
 		}
 	}
-	if offline := renderDaemonOfflineTag(m.styles, m.daemonOnline, m.daemon != nil); offline != "" {
-		header += offline
-	}
+	header += offline
 
 	lines := make([]string, 0, lay.paneInnerH)
 	lines = append(lines, lipgloss.NewStyle().MaxWidth(lay.mainInnerW).MaxHeight(1).Render(header))

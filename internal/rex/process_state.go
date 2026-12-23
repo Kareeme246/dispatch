@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Kareeme246/dispatch/internal/model"
 )
@@ -99,7 +100,7 @@ func (c *Client) InspectBlockState(ctx context.Context, rexHost, blockID string)
 				state.Crashed = true
 				state.Status = model.RunFailed
 				state.Message = formatProcessExitMessage(code, parsed.exitErr)
-			} else {
+			} else if state.Status != model.RunFinished {
 				state.Status = model.RunFinished
 				state.Message = "process exited"
 			}
@@ -160,7 +161,11 @@ func (c *Client) CaptureTail(ctx context.Context, rexHost, blockID string, maxLi
 	}
 	tail := strings.TrimSpace(strings.Join(lines, "\n"))
 	if maxBytes > 0 && len(tail) > maxBytes {
-		tail = strings.TrimSpace(tail[len(tail)-maxBytes:])
+		start := len(tail) - maxBytes
+		for start < len(tail) && !utf8.RuneStart(tail[start]) {
+			start++
+		}
+		tail = strings.TrimSpace(tail[start:])
 	}
 	return cleaned, tail, nil
 }
@@ -377,12 +382,13 @@ func IsServerDown(err error) bool {
 }
 
 func IsConnectivityError(err error) bool {
+	var uncertain uncertainError
+	return errors.As(err, &uncertain) || IsUnreachable(err)
+}
+
+func IsUnreachable(err error) bool {
 	if err == nil {
 		return false
-	}
-	var uncertain uncertainError
-	if errors.As(err, &uncertain) {
-		return true
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return true

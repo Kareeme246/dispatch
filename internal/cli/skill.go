@@ -213,14 +213,16 @@ func liveRunSummary(runs []model.Run) string {
 			counts["waiting for the user"]++
 		case r.Status == model.RunParked:
 			counts["parked"]++
+		case r.Status == model.RunDisconnected:
+			counts["disconnected"]++
 		case r.Status == model.RunQueued:
 			counts["queued"]++
 		case r.Status.IsActive():
 			counts["working"]++
 		}
 	}
-	parts := make([]string, 0, 4)
-	for _, key := range []string{"working", "waiting for the user", "parked", "queued"} {
+	parts := make([]string, 0, 5)
+	for _, key := range []string{"working", "waiting for the user", "disconnected", "parked", "queued"} {
 		if counts[key] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[key], key))
 		}

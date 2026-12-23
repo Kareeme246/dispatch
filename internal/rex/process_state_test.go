@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/Kareeme246/dispatch/internal/model"
 )
@@ -202,5 +203,18 @@ func TestWindowLookupOnlyTrustsDefinitiveAnswers(t *testing.T) {
 				t.Fatalf("uncertain=%v, got matches=%v err=%v", tc.uncertain, matches, err)
 			}
 		})
+	}
+}
+
+func TestCaptureTailKeepsWholeCharacters(t *testing.T) {
+	for limit := 4; limit <= 9; limit++ {
+		runner := &fakeRunner{responses: []response{{stdout: []byte(strings.Repeat("─", 20) + "●")}}}
+		_, tail, err := NewClient(runner).CaptureTail(context.Background(), "", "block:1", 5, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := strings.Repeat("─", limit/3-1) + "●"; !utf8.ValidString(tail) || tail != want {
+			t.Fatalf("limit %d: got %q, want %q", limit, tail, want)
+		}
 	}
 }
