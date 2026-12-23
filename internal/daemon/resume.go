@@ -395,6 +395,11 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		})
 		return run, err
 	}
+	if ownerID, oerr := d.newerWorktreeOwner(run, d.runHost(run), run.WorktreePath); oerr != nil {
+		return run, oerr
+	} else if ownerID != "" {
+		return run, fmt.Errorf("cannot resume run %s: worktree %s now belongs to newer run %s", run.ID, run.WorktreePath, ownerID)
+	}
 
 	if _, isOS := d.runner.(*execx.OSRunner); isOS && !isRemoteRexHost(rexHost) {
 		if _, statErr := os.Stat(run.WorktreePath); statErr != nil {

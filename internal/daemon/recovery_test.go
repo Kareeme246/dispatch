@@ -482,11 +482,13 @@ func TestResumeAllInterruptedSkipsManualSuspends(t *testing.T) {
 
 	crashed := newLifecycleRun(t, st, "run-crashed", model.RunParked)
 	crashed.RexBlockID = ""
+	crashed.WorktreePath = "/tmp/wt-crashed"
 	crashed.StopReason = model.StopReasonProcessCrashed
 	_, _ = st.UpdateRun(crashed)
 
 	suspended := newLifecycleRun(t, st, "run-suspended", model.RunParked)
 	suspended.RexBlockID = ""
+	suspended.WorktreePath = "/tmp/wt-suspended"
 	suspended.StopReason = model.StopReasonUserSuspend
 	_, _ = st.UpdateRun(suspended)
 

@@ -1,0 +1,306 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Kareeme246/dispatch/internal/config"
+	"github.com/Kareeme246/dispatch/internal/debuglog"
+	"github.com/Kareeme246/dispatch/internal/ipc"
+	"github.com/Kareeme246/dispatch/internal/model"
+)
+
+func TestPruneDryRunAndApplyRespectsSafetyInvariants(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		returnedPaths  []string
+		poolCalls      []string
+		remoteRmCalls  []string
+		dirtyWorktrees = map[string]bool{"/tmp/wt-dirty": true}
+	)
+	cfg, st, _, d := setupTestEnv(t, func(_ string, name string, args []string) ([]byte, []byte, error) {
+		call := joinedCall(name, args)
+		mu.Lock()
+		defer mu.Unlock()
+		if name == "sh" && len(args) >= 2 && args[0] == "-c" && strings.Contains(args[1], "git rev-parse HEAD") {
+			for dirty := range dirtyWorktrees {
+				if strings.Contains(args[1], dirty) {
+					return []byte("head=deadbeef\ndirty=1\nunpushed=0\ndelivered=0\n"), nil, nil
+				}
+			}
+			return []byte("head=deadbeef\ndirty=0\nunpushed=0\ndelivered=0\n"), nil, nil
+		}
+		if name == "treehouse" && len(args) > 0 && args[0] == "return" {
+			returnedPaths = append(returnedPaths, args[len(args)-1])
+			return nil, nil, nil
+		}
+		if name == "treehouse" && len(args) > 0 && args[0] == "prune" {
+			poolCalls = append(poolCalls, call)
+			if strings.Contains(call, "--yes") {
+				return []byte("🌳 Pruned 1 stale worktree across 4 pools and reclaimed 512 MiB.\n"), nil, nil
+			}
+			return []byte("🌳 Dry run: would prune 1 stale worktree across 4 pools and reclaim 512 MiB.\n"), nil, nil
+		}
+		if name == "ssh" {
+			if strings.Contains(call, "treehouse prune") {
+				poolCalls = append(poolCalls, call)
+				return nil, []byte("ssh: connect to host pro16: Connection refused"), errors.New("exit status 255")
+			}
+			if strings.Contains(call, "rm -rf --") {
+				remoteRmCalls = append(remoteRmCalls, call)
+				return nil, nil, nil
+			}
+		}
+		return nil, nil, nil
+	})
+	cfg.Hosts = append(cfg.Hosts, config.HostConfig{Alias: "pro16", SSH: "pro16", RexHost: "pro16"})
+
+	now := time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC)
+	d.recovery.nowFn = func() time.Time { return now }
+	oldTime := now.Add(-10 * 24 * time.Hour)
+	recentTime := now.Add(-2 * time.Hour)
+
+	createAged := func(id string, status model.RunStatus, host, wt string, ref time.Time, pending bool) model.Run {
+		r, err := st.CreateRun(model.Run{
+			ID:             id,
+			Project:        "dispatch",
+			Source:         "github",
+			IssueID:        "42",
+			Task:           model.TaskImplement,
+			Harness:        "claude",
+			AssignedHost:   host,
+			Status:         status,
+			WorktreePath:   wt,
+			PendingCleanup: pending,
+			CreatedAt:      ref,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.FinishedAt = &ref
+		if err := os.WriteFile(filepath.Join(r.RunDir, "prompt.md"), []byte(strings.Repeat("x", 2048)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r, err = st.UpdateRun(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	oldClean := createAged("run-old-clean", model.RunFinished, "local", "/tmp/wt-clean", oldTime, false)
+	oldDirty := createAged("run-old-dirty", model.RunFinished, "local", "/tmp/wt-dirty", oldTime, false)
+	oldRemote := createAged("run-old-remote", model.RunCancelled, "pro16", "", oldTime, false)
+	oldPending := createAged("run-old-pending", model.RunCancelled, "pro16", "", oldTime, true)
+	oldParked := createAged("run-old-parked", model.RunParked, "local", "/tmp/wt-parked", oldTime, false)
+	recentFin := createAged("run-recent", model.RunFinished, "local", "", recentTime, false)
+	activeRun := createAged("run-active", model.RunWorking, "local", "/tmp/wt-active", oldTime, false)
+
+	orphanDir := filepath.Join(st.RunsDir(), "dispatch", "run-orphan-ghost")
+	if err := os.MkdirAll(orphanDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphanDir, "debug.jsonl"), []byte(strings.Repeat("z", 1024)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(orphanDir, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	logPath := debuglog.DaemonLogPath(cfg.BaseDir)
+	bigLine := `{"timestamp":"2026-12-23T10:00:00Z","level":"info","component":"daemon","action":"tick"}` + "\n"
+	bigLog := strings.Repeat(bigLine, 15000)
+	if err := os.WriteFile(logPath, []byte(bigLog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dry, err := d.Prune(context.Background(), ipc.PruneParams{Apply: false, OlderThan: "7d"})
+	if err != nil {
+		t.Fatalf("dry-run Prune: %v", err)
+	}
+	if !dry.DryRun {
+		t.Fatal("expected DryRun=true")
+	}
+	if len(dry.Runs) != 2 {
+		t.Fatalf("expected 2 eligible old terminal runs (oldClean + oldRemote), got %+v", dry.Runs)
+	}
+	if len(dry.OrphanDirs) != 1 || dry.OrphanDirs[0].RunID != "run-orphan-ghost" {
+		t.Fatalf("expected 1 orphan dir in preview, got %+v", dry.OrphanDirs)
+	}
+	if len(dry.Skipped) != 2 {
+		t.Fatalf("expected 2 skipped runs (oldDirty + oldPending), got %+v", dry.Skipped)
+	}
+	if dry.DaemonLog.ReclaimedBytes <= 0 {
+		t.Fatalf("expected daemon.log reclaim > 0, got %+v", dry.DaemonLog)
+	}
+	if len(returnedPaths) != 0 || len(remoteRmCalls) != 0 {
+		t.Fatalf("dry-run must not mutate anything: returned=%v remoteRm=%v", returnedPaths, remoteRmCalls)
+	}
+	if _, err := st.GetRun(oldClean.ID); err != nil {
+		t.Fatal("dry-run deleted oldClean")
+	}
+
+	applied, err := d.Prune(context.Background(), ipc.PruneParams{Apply: true, OlderThan: "7d"})
+	if err != nil {
+		t.Fatalf("apply Prune: %v", err)
+	}
+	if applied.DryRun || len(applied.Runs) != 2 || len(applied.OrphanDirs) != 1 {
+		t.Fatalf("unexpected applied prune result: %+v", applied)
+	}
+	if _, err := st.GetRun(oldClean.ID); err == nil {
+		t.Fatal("expected oldClean deleted")
+	}
+	if _, err := st.GetRun(oldRemote.ID); err == nil {
+		t.Fatal("expected oldRemote deleted")
+	}
+	if _, err := os.Stat(oldClean.RunDir); !os.IsNotExist(err) {
+		t.Fatalf("expected oldClean run dir deleted, err=%v", err)
+	}
+	if _, err := os.Stat(orphanDir); !os.IsNotExist(err) {
+		t.Fatalf("expected orphanDir deleted, err=%v", err)
+	}
+	for _, preserved := range []string{oldDirty.ID, oldPending.ID, oldParked.ID, recentFin.ID, activeRun.ID} {
+		if _, err := st.GetRun(preserved); err != nil {
+			t.Fatalf("expected %s preserved, got err=%v", preserved, err)
+		}
+	}
+	if len(returnedPaths) != 1 || returnedPaths[0] != "/tmp/wt-clean" {
+		t.Fatalf("expected only /tmp/wt-clean returned, got %v", returnedPaths)
+	}
+	if len(remoteRmCalls) != 1 || !strings.Contains(remoteRmCalls[0], oldRemote.ID) {
+		t.Fatalf("expected remote run dir cleanup for %s, got %v", oldRemote.ID, remoteRmCalls)
+	}
+	if len(applied.Pools) != 2 || !applied.Pools[0].Reachable || applied.Pools[0].Removed != 1 || applied.Pools[1].Reachable {
+		t.Fatalf("expected local pool pruned (1 removed) and pro16 unreachable, got %+v", applied.Pools)
+	}
+	logInfo, err := os.Stat(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied.DaemonLog.AfterBytes > debuglog.DefaultPruneKeepBytes || applied.DaemonLog.ReclaimedBytes <= 0 || logInfo.Size() >= int64(len(bigLog)) {
+		t.Fatalf("expected daemon.log trimmed from %d to <= %d bytes (plus audit log), got after=%d size=%d", len(bigLog), debuglog.DefaultPruneKeepBytes, applied.DaemonLog.AfterBytes, logInfo.Size())
+	}
+
+	allForce, err := d.Prune(context.Background(), ipc.PruneParams{
+		Apply:         true,
+		All:           true,
+		IncludeParked: true,
+		Force:         true,
+		SkipPools:     true,
+		SkipLogs:      true,
+	})
+	if err != nil {
+		t.Fatalf("all+force+parked Prune: %v", err)
+	}
+	if len(allForce.Runs) != 3 {
+		t.Fatalf("expected oldDirty, oldParked, recentFin pruned under --all --include-parked --force, got %+v", allForce.Runs)
+	}
+	if _, err := st.GetRun(activeRun.ID); err != nil {
+		t.Fatal("active run must NEVER be pruned even with --all --force")
+	}
+	if _, err := st.GetRun(oldPending.ID); err != nil {
+		t.Fatal("pending cleanup run must NEVER be pruned even with --all --force")
+	}
+}
+
+func TestSaveProgressSnapshotsBranchForPruneCloseAndCleanup(t *testing.T) {
+	var (
+		mu            sync.Mutex
+		snapCalls     int
+		returnedForce []string
+	)
+	_, st, _, d := setupTestEnv(t, func(_ string, name string, args []string) ([]byte, []byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if name == "sh" && len(args) >= 2 && args[0] == "-c" {
+			if strings.Contains(args[1], "git commit-tree") {
+				snapCalls++
+				return []byte("branch=dispatch/saved/off-24-snap\ncommit=abc1234\ndirty=1\n"), nil, nil
+			}
+			if strings.Contains(args[1], "git rev-parse HEAD") {
+				return []byte("head=deadbeef\ndirty=1\nunpushed=0\ndelivered=0\n"), nil, nil
+			}
+		}
+		if name == "treehouse" && len(args) > 0 && args[0] == "return" {
+			returnedForce = append(returnedForce, strings.Join(args, " "))
+			return nil, nil, nil
+		}
+		return nil, nil, nil
+	})
+
+	now := time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC)
+	d.recovery.nowFn = func() time.Time { return now }
+	oldTime := now.Add(-10 * 24 * time.Hour)
+
+	rPrune, err := st.CreateRun(model.Run{
+		ID:           "run-save-prune",
+		Project:      "dispatch",
+		Source:       "linear",
+		IssueID:      "OFF-24",
+		Task:         model.TaskImplement,
+		Harness:      "claude",
+		AssignedHost: "local",
+		Status:       model.RunFinished,
+		Branch:       "dispatch/off-24-snap",
+		WorktreePath: "/tmp/wt-save-prune",
+		CreatedAt:    oldTime,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rPrune.FinishedAt = &oldTime
+	_, _ = st.UpdateRun(rPrune)
+
+	dry, err := d.Prune(context.Background(), ipc.PruneParams{Apply: false, OlderThan: "7d", SaveProgress: true, SkipPools: true, SkipLogs: true})
+	if err != nil {
+		t.Fatalf("dry-run prune --save-progress: %v", err)
+	}
+	if len(dry.Runs) != 1 || dry.Runs[0].SavedBranch != "dispatch/saved/off-24-snap" || snapCalls != 0 {
+		t.Fatalf("expected dry-run preview of saved branch without running snapshot, got %+v snapCalls=%d", dry.Runs, snapCalls)
+	}
+
+	applied, err := d.Prune(context.Background(), ipc.PruneParams{Apply: true, OlderThan: "7d", SaveProgress: true, SkipPools: true, SkipLogs: true})
+	if err != nil {
+		t.Fatalf("apply prune --save-progress: %v", err)
+	}
+	if len(applied.Runs) != 1 || applied.Runs[0].SavedBranch != "dispatch/saved/off-24-snap" || snapCalls != 1 {
+		t.Fatalf("expected snapshot created and returned during prune, got %+v snapCalls=%d", applied.Runs, snapCalls)
+	}
+
+	rClose := newLifecycleRun(t, st, "run-save-close", model.RunParked)
+	rClose.RexBlockID = ""
+	rClose.Branch = "dispatch/off-24-close"
+	rClose.WorktreePath = "/tmp/wt-save-close"
+	_, _ = st.UpdateRun(rClose)
+
+	closeRes, err := d.CloseRunWithOptions(context.Background(), ipc.CloseRunParams{ID: rClose.ID, SaveProgress: true})
+	if err != nil {
+		t.Fatalf("CloseRunWithOptions --save-progress: %v", err)
+	}
+	if closeRes.SavedBranch != "dispatch/saved/off-24-snap" || closeRes.Run.SavedBranch != "dispatch/saved/off-24-snap" || closeRes.Run.WorktreePath != "" {
+		t.Fatalf("expected SavedBranch recorded and worktree returned on close, got %+v", closeRes)
+	}
+
+	rClean := newLifecycleRun(t, st, "run-save-cleanup", model.RunParked)
+	rClean.RexBlockID = ""
+	rClean.Branch = "dispatch/off-24-clean"
+	rClean.WorktreePath = "/tmp/wt-save-clean"
+	_, _ = st.UpdateRun(rClean)
+
+	cleaned, err := d.CleanupRunWithOptions(context.Background(), ipc.CleanupRunParams{ID: rClean.ID, SaveProgress: true})
+	if err != nil {
+		t.Fatalf("CleanupRunWithOptions --save-progress: %v", err)
+	}
+	if cleaned.SavedBranch != "dispatch/saved/off-24-snap" || cleaned.WorktreePath != "" || !strings.Contains(cleaned.StatusMsg, "dispatch/saved/off-24-snap") {
+		t.Fatalf("expected SavedBranch recorded on cleanup, got %+v", cleaned)
+	}
+	if len(returnedForce) != 3 {
+		t.Fatalf("expected 3 force returns after verified snapshots, got %v", returnedForce)
+	}
+}

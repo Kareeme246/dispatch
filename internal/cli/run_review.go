@@ -248,6 +248,9 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 	if r.Branch != "" {
 		fields = append(fields, [2]any{"branch", r.Branch})
 	}
+	if r.SavedBranch != "" {
+		fields = append(fields, [2]any{"saved_branch", r.SavedBranch})
+	}
 	if r.PRNumber != 0 {
 		fields = append(fields, [2]any{"pr", strings.TrimSpace(prLabel(r) + " " + r.PRURL)})
 	}

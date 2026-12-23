@@ -129,12 +129,13 @@ How a run finishes depends on its delivery method:
 
 ```sh
 dispatch run suspend RUN_ID             # stop the agent terminal, keep its worktree (parked)
-dispatch run close RUN_ID [--force]     # stop the agent, return its worktree, move to history (offline --force defers remote cleanup)
+dispatch run close RUN_ID [--force|--save-progress] # stop the agent, return its worktree, move to history (--save-progress snapshots dirty/unpushed work to a dispatch/saved/... git branch first; offline --force defers remote cleanup)
 dispatch run review [RUN_ID] [--intent TEXT] [--yes]  # start no-mistakes in a right split Rex block
 dispatch run finish [RUN_ID] [--wait]   # verify clean worktree + merged PR/CI, then close out
 dispatch run resume RUN_ID              # restart a parked run's exact harness session (by stored harness_session_id) with recovery context
 dispatch run resume --interrupted       # resume all crashed/interrupted parked runs (or --all for every parked run)
-dispatch run cleanup RUN_ID             # return a kept worktree (discards a parked run's work)
+dispatch run cleanup RUN_ID [--save-progress]  # return a kept worktree (--save-progress snapshots dirty/unpushed changes to a dispatch/saved/... git branch first)
+dispatch prune [--yes] [--older-than 7d] [--all] [--include-parked] [--save-progress] [--force] [--prune-orphans]  # dry-run by default; prune old terminal runs, local/remote run dirs, stale worktrees, treehouse pools, and daemon.log
 dispatch run cancel RUN_ID              # stop a queued or live run (leaves worktree leased; an offline remote agent is stopped on reconnect)
 dispatch run focus RUN_ID               # show the agent's terminal to the user in Rex
 dispatch run proxy RUN_ID               # open a remote run's Lavish board or dev server locally

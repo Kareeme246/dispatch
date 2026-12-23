@@ -6,15 +6,17 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/worktree"
 )
 
 type runCloseMsg struct {
-	run        model.Run
-	needsForce bool
-	keepReason string
-	err        error
+	run         model.Run
+	needsForce  bool
+	keepReason  string
+	savedBranch string
+	err         error
 }
 
 type closeConfirmOutcome int
@@ -22,6 +24,7 @@ type closeConfirmOutcome int
 const (
 	closeConfirmNone closeConfirmOutcome = iota
 	closeConfirmDiscard
+	closeConfirmSaveBranch
 	closeConfirmSuspend
 	closeConfirmCancel
 )
@@ -30,6 +33,7 @@ type closeConfirmModal struct {
 	run        model.Run
 	reason     string
 	canSuspend bool
+	canSave    bool
 }
 
 func newCloseConfirmModal(run model.Run, reason string) *closeConfirmModal {
@@ -37,10 +41,15 @@ func newCloseConfirmModal(run model.Run, reason string) *closeConfirmModal {
 	if r == "" {
 		r = "uncommitted or unpushed worktree changes"
 	}
+	canSave := strings.TrimSpace(run.WorktreePath) != "" &&
+		run.Status != model.RunProvisioning &&
+		run.Status != model.RunDisconnected &&
+		r != offlineCloseKeepReason
 	return &closeConfirmModal{
 		run:        run,
 		reason:     r,
 		canSuspend: runCanSuspend(run),
+		canSave:    canSave,
 	}
 }
 
@@ -52,6 +61,11 @@ func (c *closeConfirmModal) update(msg tea.Msg) (closeConfirmOutcome, bool) {
 	switch km.String() {
 	case "enter", "x":
 		return closeConfirmDiscard, true
+	case "b":
+		if c.canSave {
+			return closeConfirmSaveBranch, true
+		}
+		return closeConfirmNone, false
 	case "s":
 		if c.canSuspend {
 			return closeConfirmSuspend, true
@@ -92,6 +106,11 @@ func (c *closeConfirmModal) view(st styles, maxWidth int) string {
 	body = append(body,
 		st.overlayLine.Render(" ")+st.overlayAuto.Render("Enter / x  ")+st.overlayLine.Render(action),
 	)
+	if c.canSave {
+		body = append(body,
+			st.overlayLine.Render(" ")+st.overlayAuto.Render("b          ")+st.overlayLine.Render("Save progress to git branch & close"),
+		)
+	}
 	if c.canSuspend {
 		body = append(body,
 			st.overlayLine.Render(" ")+st.overlayAuto.Render("s          ")+st.overlayLine.Render("Suspend & keep worktree"),
@@ -101,10 +120,15 @@ func (c *closeConfirmModal) view(st styles, maxWidth int) string {
 		st.overlayLine.Render(" ")+st.overlayAuto.Render("Esc        ")+st.overlayLine.Render("Cancel"),
 	)
 
-	hint := "enter/x close & discard · esc cancel"
-	if c.canSuspend {
-		hint = "enter/x close & discard · s suspend · esc cancel"
+	hintParts := []string{"enter/x close & discard"}
+	if c.canSave {
+		hintParts = append(hintParts, "b save to branch")
 	}
+	if c.canSuspend {
+		hintParts = append(hintParts, "s suspend")
+	}
+	hintParts = append(hintParts, "esc cancel")
+	hint := strings.Join(hintParts, " · ")
 
 	return renderOverlayFrame(st, overlaySpec{
 		title:        title,
@@ -177,6 +201,14 @@ func (m *Model) closeSelectedRun() tea.Cmd {
 }
 
 func (m *Model) closeRun(run model.Run, force bool) tea.Cmd {
+	return m.closeRunWithOptions(run, force, false)
+}
+
+func (m *Model) closeRunSaveProgress(run model.Run) tea.Cmd {
+	return m.closeRunWithOptions(run, false, true)
+}
+
+func (m *Model) closeRunWithOptions(run model.Run, force bool, saveProgress bool) tea.Cmd {
 	if m.daemon == nil {
 		m.setToast("Daemon client unavailable", true)
 		return nil
@@ -188,12 +220,21 @@ func (m *Model) closeRun(run model.Run, force bool) tea.Cmd {
 	api := m.daemon
 	runID := run.ID
 	return func() tea.Msg {
-		res, err := api.CloseRun(context.Background(), runID, force)
+		var (
+			res ipc.CloseRunResult
+			err error
+		)
+		if saveProgress {
+			res, err = api.CloseRunWithOptions(context.Background(), ipc.CloseRunParams{ID: runID, SaveProgress: true})
+		} else {
+			res, err = api.CloseRun(context.Background(), runID, force)
+		}
 		return runCloseMsg{
-			run:        res.Run,
-			needsForce: res.NeedsForce,
-			keepReason: res.KeepReason,
-			err:        err,
+			run:         res.Run,
+			needsForce:  res.NeedsForce,
+			keepReason:  res.KeepReason,
+			savedBranch: res.SavedBranch,
+			err:         err,
 		}
 	}
 }
@@ -213,6 +254,10 @@ func (m *Model) handleRunCloseMsg(msg runCloseMsg) (tea.Model, tea.Cmd) {
 	}
 	m.upsertRun(msg.run)
 	m.clampAgentCursor()
-	m.setToast(fmt.Sprintf("Closed run %s (%s)", msg.run.ID, msg.run.Status), false)
+	if msg.savedBranch != "" {
+		m.setToast(fmt.Sprintf("Closed run %s · saved to %s", msg.run.ID, msg.savedBranch), false)
+	} else {
+		m.setToast(fmt.Sprintf("Closed run %s (%s)", msg.run.ID, msg.run.Status), false)
+	}
 	return m, m.fetchSnapshotCmd()
 }

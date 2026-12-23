@@ -122,7 +122,8 @@ Run `dispatch --headless` or `dispatch status` for a text dashboard instead of t
 - **Resume parked runs**: `dispatch run resume <run-id>` (or `--interrupted` / `--all` to bulk-resume after a crash or sleep/reboot; stores a per-run `harness_session_id` so resume targets the exact run session deterministically with recovery context, falling back to `--continue` / original prompt when no saved session exists)
 - **Configure disconnect / wake grace**: `dispatch config set recovery.disconnect_timeout 5m` and `dispatch config set recovery.wake_grace 15s`
 - **Proxy a remote board or server**: `dispatch run proxy <run-id>`
-- **Clean up a worktree**: `dispatch run cleanup <run-id>` (discards a parked run's work)
+- **Clean up a worktree**: `dispatch run cleanup <run-id>` (discards a parked run's work, or pass `--save-progress` to snapshot uncommitted/unpushed changes onto a `dispatch/saved/...` git branch before returning the worktree; also supported by `dispatch run close <run-id> --save-progress` and `b` in the TUI close modal)
+- **Prune old storage & worktrees**: `dispatch prune` (dry-run by default; pass `--yes` to remove old terminal runs and local/remote run dirs, return safe retained worktrees, prune unused `treehouse` pools locally and on reachable remote hosts, and trim `~/.dispatch/daemon.log`; pass `--save-progress` to snapshot dirty/unpushed worktrees to `dispatch/saved/...` branches instead of skipping or discarding them; also available in the TUI via `Shift+P`)
 
 ## Build from Source
 

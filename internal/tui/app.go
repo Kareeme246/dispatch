@@ -38,8 +38,10 @@ type daemonAPI interface {
 	CleanupRun(ctx context.Context, id string) (model.Run, error)
 	SuspendRun(ctx context.Context, id string) (model.Run, error)
 	CloseRun(ctx context.Context, id string, force bool) (ipc.CloseRunResult, error)
+	CloseRunWithOptions(ctx context.Context, params ipc.CloseRunParams) (ipc.CloseRunResult, error)
 	ResumeRun(ctx context.Context, id string) (model.Run, error)
 	StartReview(ctx context.Context, params ipc.StartReviewParams) (ipc.StartReviewResult, error)
+	Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneResult, error)
 	Subscribe(ctx context.Context) (<-chan ipc.Event, error)
 	Tick(ctx context.Context) error
 }
@@ -173,6 +175,7 @@ type Model struct {
 	addHostModal    *registerHostModal
 	settingsModal   *harnessSettingsModal
 	closeConfirm    *closeConfirmModal
+	pruneModal      *pruneModal
 	showHelp        bool
 
 	runDetail   *runDetailView
@@ -518,6 +521,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case runCloseMsg:
 		return m.handleRunCloseMsg(msg)
 
+	case pruneResultMsg:
+		return m.handlePruneResultMsg(msg)
+
 	case runReviewMsg:
 		return m.handleRunReviewMsg(msg)
 
@@ -714,7 +720,7 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) hasOpenModal() bool {
-	return m.onboardingModal != nil || m.wizard != nil || m.issueEditor != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.showHelp
+	return m.onboardingModal != nil || m.wizard != nil || m.issueEditor != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.pruneModal != nil || m.showHelp
 }
 
 func (m *Model) hasFocusView() bool {
@@ -830,6 +836,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 
 	case actAddHost:
 		return m, m.openAddHost()
+
+	case actPrune:
+		return m, m.openPruneModal()
 
 	case actCreateIssue:
 		return m, m.openIssueEditor()
@@ -1601,26 +1610,8 @@ func (m *Model) View() tea.View {
 func (m *Model) render() string {
 	lay := m.computeLayout()
 
-	if m.closeConfirm != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.closeConfirm.view(m.styles, lay.width))
-	}
-	if m.issueEditor != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.issueEditor.view(m.styles, lay.width, lay.height, m.spinner.View()))
-	}
-	if m.onboardingModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.onboardingModal.view(m.styles, lay.width, m.spinner.View()))
-	}
-	if m.addProjModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.addProjModal.view(m.styles, lay.width))
-	}
-	if m.settingsModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.settingsModal.view(m.styles, lay.width, m.spinner.View()))
-	}
-	if m.addHostModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.addHostModal.view(m.styles, lay.width, m.spinner.View()))
-	}
-	if m.showHelp {
-		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height))
+	if modal, ok := m.renderActiveModal(lay); ok {
+		return modal
 	}
 
 	leftPane := m.renderProjectsPane(lay)

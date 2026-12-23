@@ -116,6 +116,8 @@ func TestRunResumeAllOverLiveDaemon(t *testing.T) {
 	if _, err := st.UpsertProject(model.Project{Name: "app", LocalPath: baseDir}); err != nil {
 		t.Fatal(err)
 	}
+	wtCrashed := t.TempDir()
+	wtSuspended := t.TempDir()
 	if _, err := st.CreateRun(model.Run{
 		ID:           "run-crashed-cli",
 		Project:      "app",
@@ -126,7 +128,7 @@ func TestRunResumeAllOverLiveDaemon(t *testing.T) {
 		AssignedHost: "local",
 		Status:       model.RunParked,
 		StopReason:   model.StopReasonProcessCrashed,
-		WorktreePath: baseDir,
+		WorktreePath: wtCrashed,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +143,7 @@ func TestRunResumeAllOverLiveDaemon(t *testing.T) {
 		AssignedHost:     "local",
 		Status:           model.RunParked,
 		StopReason:       model.StopReasonUserSuspend,
-		WorktreePath:     baseDir,
+		WorktreePath:     wtSuspended,
 	}); err != nil {
 		t.Fatal(err)
 	}

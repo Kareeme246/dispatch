@@ -62,11 +62,14 @@ func (a *app) newRunSuspendCmd() *cobra.Command {
 }
 
 func (a *app) newRunCloseCmd() *cobra.Command {
-	var force bool
+	var (
+		force        bool
+		saveProgress bool
+	)
 	cmd := &cobra.Command{
 		Use:     "close <run-id>",
 		Short:   "Close an agent session, return its worktree, and move the run to history",
-		Example: "dispatch run close 20261211-120000-github42-ab12\ndispatch run close <run-id> --force",
+		Example: "dispatch run close 20261211-120000-github42-ab12\ndispatch run close <run-id> --save-progress\ndispatch run close <run-id> --force",
 		Args: exactArgs(1, "missing required argument <run-id>",
 			"Run 'dispatch run ls' to find a run ID",
 			"Run 'dispatch run close <run-id>'",
@@ -80,15 +83,16 @@ func (a *app) newRunCloseCmd() *cobra.Command {
 				ctx = context.Background()
 			}
 			id := strings.TrimSpace(args[0])
+			params := ipc.CloseRunParams{ID: id, Force: force, SaveProgress: saveProgress}
 			var (
 				res ipc.CloseRunResult
 				err error
 			)
 			if a.client.Ping(ctx) {
-				res, err = a.client.CloseRun(ctx, id, force)
+				res, err = a.client.CloseRunWithOptions(ctx, params)
 			} else {
 				d := daemon.New(a.cfg, a.store, a.runner)
-				res, err = d.CloseRun(ctx, id, force)
+				res, err = d.CloseRunWithOptions(ctx, params)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -113,7 +117,10 @@ func (a *app) newRunCloseCmd() *cobra.Command {
 				if reason == "" {
 					reason = "unverified worktree changes"
 				}
-				hints := []string{fmt.Sprintf("Run 'dispatch run close %s --force' to close and discard the worktree", res.Run.ID)}
+				hints := []string{
+					fmt.Sprintf("Run 'dispatch run close %s --save-progress' to snapshot changes onto a dispatch/saved/... git branch and return the worktree", res.Run.ID),
+					fmt.Sprintf("Run 'dispatch run close %s --force' to close and discard the worktree", res.Run.ID),
+				}
 				if res.Run.Status.IsActive() && res.Run.Status != model.RunProvisioning && res.Run.Status != model.RunDisconnected {
 					hints = append(hints, fmt.Sprintf("Run 'dispatch run suspend %s' to stop the agent while keeping its worktree", res.Run.ID))
 				}
@@ -122,14 +129,64 @@ func (a *app) newRunCloseCmd() *cobra.Command {
 					hints...,
 				)
 			}
-			doc := runDetailDoc(res.Run,
+			hints := []string{
 				"Run 'dispatch run ls' to view remaining live runs",
 				"Run 'dispatch run ls --history' to view finished and closed runs",
-			)
+			}
+			if res.Run.SavedBranch != "" {
+				hints = append([]string{fmt.Sprintf("Progress saved on git branch %s (recover with: git checkout %s)", res.Run.SavedBranch, res.Run.SavedBranch)}, hints...)
+			}
+			doc := runDetailDoc(res.Run, hints...)
 			return a.writeOutput(res.Run, doc)
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "Discard uncommitted or unpushed worktree changes without prompting")
+	cmd.Flags().BoolVar(&saveProgress, "save-progress", false, "Snapshot uncommitted and unpushed worktree changes onto a dispatch/saved/... git branch before returning the worktree")
+	return cmd
+}
+
+func (a *app) newRunCleanupCmd() *cobra.Command {
+	var saveProgress bool
+	cmd := &cobra.Command{
+		Use:     "cleanup <run-id>",
+		Short:   "Return the leased treehouse worktree for a run",
+		Example: "dispatch run cleanup 20261211-120000-github42-ab12\ndispatch run cleanup <run-id> --save-progress",
+		Args: exactArgs(1, "missing required argument <run-id>",
+			"Run 'dispatch run ls' to find a run ID",
+			"Run 'dispatch run cleanup <run-id>'",
+		),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.initRuntime(); err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			id := strings.TrimSpace(args[0])
+			params := ipc.CleanupRunParams{ID: id, SaveProgress: saveProgress}
+			var run model.Run
+			var err error
+			if a.client.Ping(ctx) {
+				run, err = a.client.CleanupRunWithOptions(ctx, params)
+			} else {
+				d := daemon.New(a.cfg, a.store, a.runner)
+				run, err = d.CleanupRunWithOptions(ctx, params)
+			}
+			if err != nil {
+				return runtimeError(err,
+					fmt.Sprintf("Run 'dispatch run inspect %s' to inspect worktree state", id),
+				)
+			}
+			hints := []string{"Run 'dispatch run ls' to list runs"}
+			if run.SavedBranch != "" {
+				hints = append([]string{fmt.Sprintf("Progress saved on git branch %s (recover with: git checkout %s)", run.SavedBranch, run.SavedBranch)}, hints...)
+			}
+			doc := runDetailDoc(run, hints...)
+			return a.writeOutput(run, doc)
+		},
+	}
+	cmd.Flags().BoolVar(&saveProgress, "save-progress", false, "Snapshot uncommitted and unpushed worktree changes onto a dispatch/saved/... git branch before returning the worktree")
 	return cmd
 }
 

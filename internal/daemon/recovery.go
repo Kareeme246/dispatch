@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/rex"
 	"github.com/Kareeme246/dispatch/internal/store"
+	"github.com/Kareeme246/dispatch/internal/worktree"
 )
 
 const (
@@ -24,6 +26,9 @@ const (
 	sleepJumpThreshold         = 30 * time.Second
 	hostBackoffBase            = 3 * time.Second
 	hostBackoffMax             = 30 * time.Second
+	cleanupBackoffBase         = 5 * time.Second
+	cleanupBackoffMax          = 60 * time.Second
+	cleanupErrSuffix           = " · last cleanup error: "
 	maxCapturedOutputLines     = 30
 	maxCapturedOutputBytes     = 600
 	lastOutputFileName         = "last_output.txt"
@@ -39,6 +44,12 @@ type hostProbeState struct {
 	nextProbeAt time.Time
 }
 
+type cleanupRetryState struct {
+	rexHost     string
+	attempts    int
+	nextRetryAt time.Time
+}
+
 type runOp struct {
 	name       string
 	background bool
@@ -48,6 +59,7 @@ type runOp struct {
 type recoveryState struct {
 	mu             sync.Mutex
 	hostBackoff    map[string]*hostProbeState
+	cleanupBackoff map[string]*cleanupRetryState
 	sessionProbeAt map[string]time.Time
 	lastSeenAt     map[string]time.Time
 	inFlightOps    map[string]*runOp
@@ -66,6 +78,7 @@ func newRecoveryState() *recoveryState {
 	started := time.Now()
 	return &recoveryState{
 		hostBackoff:    make(map[string]*hostProbeState),
+		cleanupBackoff: make(map[string]*cleanupRetryState),
 		sessionProbeAt: make(map[string]time.Time),
 		lastSeenAt:     make(map[string]time.Time),
 		inFlightOps:    make(map[string]*runOp),
@@ -205,6 +218,78 @@ func (d *Daemon) recordHostUnreachable(rexHost string, now time.Time) int {
 	return st.failures
 }
 
+func cleanupBackoffDuration(attempts int) time.Duration {
+	if attempts <= 1 {
+		return cleanupBackoffBase
+	}
+	shift := attempts - 1
+	if shift > 4 {
+		shift = 4
+	}
+	dur := cleanupBackoffBase << shift
+	if dur > cleanupBackoffMax {
+		return cleanupBackoffMax
+	}
+	return dur
+}
+
+func (d *Daemon) shouldSkipCleanupRetry(runID string, now time.Time) bool {
+	if d.recovery == nil {
+		return false
+	}
+	d.recovery.mu.Lock()
+	defer d.recovery.mu.Unlock()
+	st, ok := d.recovery.cleanupBackoff[runID]
+	if !ok || st.attempts == 0 {
+		return false
+	}
+	return now.Before(st.nextRetryAt)
+}
+
+func (d *Daemon) recordCleanupRetry(runID, rexHost string, now time.Time) {
+	if d.recovery == nil {
+		return
+	}
+	d.recovery.mu.Lock()
+	defer d.recovery.mu.Unlock()
+	st, ok := d.recovery.cleanupBackoff[runID]
+	if !ok {
+		st = &cleanupRetryState{}
+		d.recovery.cleanupBackoff[runID] = st
+	}
+	st.rexHost = rexHost
+	st.attempts++
+	st.nextRetryAt = now.Add(cleanupBackoffDuration(st.attempts))
+}
+
+func (d *Daemon) clearCleanupRetry(runID string) {
+	if d.recovery == nil {
+		return
+	}
+	d.recovery.mu.Lock()
+	delete(d.recovery.cleanupBackoff, runID)
+	d.recovery.mu.Unlock()
+}
+
+func stripCleanupErrorSuffix(msg string) string {
+	if idx := strings.Index(msg, cleanupErrSuffix); idx >= 0 {
+		return strings.TrimSpace(msg[:idx])
+	}
+	return strings.TrimSpace(msg)
+}
+
+func appendCleanupErrorSuffix(msg string, err error) string {
+	base := stripCleanupErrorSuffix(msg)
+	detail := strings.Join(strings.Fields(err.Error()), " ")
+	if len(detail) > 160 {
+		detail = detail[:157] + "..."
+	}
+	if base == "" {
+		return "remote cleanup retry pending" + cleanupErrSuffix + detail
+	}
+	return base + cleanupErrSuffix + detail
+}
+
 func (d *Daemon) recordHostReachable(rexHost string) {
 	if d.recovery == nil {
 		return
@@ -213,6 +298,13 @@ func (d *Daemon) recordHostReachable(rexHost string) {
 	prev, had := d.recovery.hostBackoff[rexHost]
 	wasDown := had && prev != nil && prev.failures > 0
 	delete(d.recovery.hostBackoff, rexHost)
+	if wasDown {
+		for id, st := range d.recovery.cleanupBackoff {
+			if st != nil && st.rexHost == rexHost {
+				delete(d.recovery.cleanupBackoff, id)
+			}
+		}
+	}
 	d.recovery.mu.Unlock()
 	if wasDown && isRemoteRexHost(rexHost) {
 		d.recycleHostWatcher(rexHost)
@@ -236,6 +328,7 @@ func (d *Daemon) handleWakeJump(slept time.Duration) {
 		d.recovery.mu.Lock()
 		d.recovery.wakeGraceUntil = now.Add(grace)
 		d.recovery.hostBackoff = make(map[string]*hostProbeState)
+		d.recovery.cleanupBackoff = make(map[string]*cleanupRetryState)
 		d.recovery.mu.Unlock()
 	}
 	d.logger.Log(debuglog.Entry{
@@ -509,6 +602,9 @@ func (d *Daemon) drainPendingCleanups(ctx context.Context, reachableHosts map[st
 		if !run.PendingCleanup {
 			continue
 		}
+		if !forceAll && d.shouldSkipCleanupRetry(run.ID, now) {
+			continue
+		}
 		rh := d.resolveRunRexHost(run)
 		if !reachableHosts[rh] && d.shouldSkipHostProbe(rh, now, forceAll) {
 			continue
@@ -573,11 +669,12 @@ func (d *Daemon) attemptDeferredCleanup(ctx context.Context, runID, rexHost stri
 	}
 
 	d.recordHostReachable(rexHost)
+	d.clearCleanupRetry(run.ID)
 
 	run.StatusMsg = strings.NewReplacer(
 		offlineCancelledPendingMsg, offlineCancelledStoppedMsg,
 		offlineClosedPendingMsg, offlineClosedCleanedMsg,
-	).Replace(run.StatusMsg)
+	).Replace(stripCleanupErrorSuffix(run.StatusMsg))
 	run.PendingCleanup = false
 	run.PendingWorktreeCleanup = false
 	fresh, uerr := d.commitRun(run)
@@ -609,12 +706,17 @@ func (d *Daemon) attemptDeferredCleanup(ctx context.Context, runID, rexHost stri
 }
 
 func (d *Daemon) noteCleanupFailure(run model.Run, rexHost string, hostReached bool, err error) bool {
+	now := d.now()
 	unreachable := rex.IsUnreachable(err)
 	if unreachable && !hostReached {
-		d.recordHostUnreachable(rexHost, d.now())
+		d.recordHostUnreachable(rexHost, now)
 	}
 	retrying := rex.IsConnectivityError(err)
-	if !retrying {
+	if retrying {
+		d.recordCleanupRetry(run.ID, rexHost, now)
+		run.StatusMsg = appendCleanupErrorSuffix(run.StatusMsg, err)
+	} else {
+		d.clearCleanupRetry(run.ID)
 		retry := "run close"
 		if run.PendingWorktreeCleanup {
 			retry += " --force"
@@ -624,11 +726,15 @@ func (d *Daemon) noteCleanupFailure(run model.Run, rexHost string, hostReached b
 		run.PendingWorktreeCleanup = false
 	}
 	saved, uerr := d.commitRun(run)
-	if uerr != nil || retrying {
-		return unreachable
+	if uerr != nil {
+		return unreachable && !hostReached
+	}
+	if retrying {
+		d.broadcastEvent("run.updated", &saved)
+		return unreachable && !hostReached
 	}
 	_ = d.store.AppendEvent(saved.RunDir, model.RunEvent{
-		Timestamp: d.now(),
+		Timestamp: now,
 		RunID:     saved.ID,
 		Type:      "cleanup_failed",
 		Status:    saved.Status,
@@ -741,4 +847,86 @@ func (d *Daemon) canDeferOfflineClose(run model.Run, err error) bool {
 		return false
 	}
 	return run.Status == model.RunDisconnected || isRemoteRexHost(d.resolveRunRexHost(run)) && rex.IsConnectivityError(err)
+}
+
+func recordWorktreeLease(run *model.Run, lease worktree.LeaseResult, now time.Time) (string, string) {
+	run.WorktreePath = lease.Path
+	run.Branch = lease.Branch
+	t := now.UTC()
+	run.WorktreeAcquiredAt = &t
+	return lease.Path, lease.Branch
+}
+
+func isNewerWorktreeOwner(run, other model.Run) bool {
+	hasRunAcq := run.WorktreeAcquiredAt != nil && !run.WorktreeAcquiredAt.IsZero()
+	hasOtherAcq := other.WorktreeAcquiredAt != nil && !other.WorktreeAcquiredAt.IsZero()
+	if hasRunAcq && hasOtherAcq {
+		if other.WorktreeAcquiredAt.After(*run.WorktreeAcquiredAt) {
+			return true
+		}
+		if run.WorktreeAcquiredAt.After(*other.WorktreeAcquiredAt) {
+			return false
+		}
+	} else if hasOtherAcq != hasRunAcq {
+		return hasOtherAcq
+	}
+	hasRunStart := run.StartedAt != nil && !run.StartedAt.IsZero()
+	hasOtherStart := other.StartedAt != nil && !other.StartedAt.IsZero()
+	if hasRunStart && hasOtherStart {
+		if other.StartedAt.After(*run.StartedAt) {
+			return true
+		}
+		if run.StartedAt.After(*other.StartedAt) {
+			return false
+		}
+	}
+	if other.CreatedAt.After(run.CreatedAt) {
+		return true
+	}
+	if run.CreatedAt.After(other.CreatedAt) {
+		return false
+	}
+	return !other.Status.IsTerminal() && run.Status.IsTerminal()
+}
+
+func (d *Daemon) newerWorktreeOwner(run model.Run, host, wtPath string) (string, error) {
+	runs, err := d.store.ListRuns(store.RunFilter{})
+	if err != nil {
+		return "", fmt.Errorf("check worktree owner: %w", err)
+	}
+	cleanTarget := filepath.Clean(strings.TrimSpace(wtPath))
+	for _, other := range runs {
+		if other.ID == run.ID || other.PendingWorktreeCleanup || strings.TrimSpace(other.WorktreePath) == "" {
+			continue
+		}
+		if !strings.EqualFold(d.runHost(other), host) || filepath.Clean(strings.TrimSpace(other.WorktreePath)) != cleanTarget {
+			continue
+		}
+		if isNewerWorktreeOwner(run, other) {
+			return other.ID, nil
+		}
+	}
+	return "", nil
+}
+
+func (d *Daemon) rollbackClaimedRun(preClaim model.Run, claimedAt time.Time, clearedBlock bool) model.Run {
+	d.pollMu.Lock()
+	defer d.pollMu.Unlock()
+	fresh, err := d.store.GetRun(preClaim.ID)
+	if err != nil {
+		return preClaim
+	}
+	if fresh.Status != model.RunCancelled || !fresh.UpdatedAt.Equal(claimedAt) {
+		return fresh
+	}
+	if clearedBlock {
+		preClaim.RexBlockID = ""
+		preClaim.RexWindowID = ""
+		preClaim.ReviewBlockID = ""
+	}
+	if restored, uerr := d.store.UpdateRun(preClaim); uerr == nil {
+		d.broadcastEvent("run.updated", &restored)
+		return restored
+	}
+	return fresh
 }

@@ -15,7 +15,6 @@ import (
 	"github.com/Kareeme246/dispatch/internal/delivery"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
-	"github.com/Kareeme246/dispatch/internal/store"
 	"github.com/Kareeme246/dispatch/internal/worktree"
 )
 
@@ -41,7 +40,7 @@ func (d *Daemon) dispatchSessionRPC(ctx context.Context, req ipc.Request) (ipc.R
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			return errResponse(fmt.Errorf("invalid run.close params: %w", err)), false
 		}
-		res, err := d.CloseRun(ctx, params.ID, params.Force)
+		res, err := d.CloseRunWithOptions(ctx, params)
 		if err != nil {
 			return errResponse(err), false
 		}
@@ -60,6 +59,9 @@ func (d *Daemon) dispatchSessionRPC(ctx context.Context, req ipc.Request) (ipc.R
 
 	case "run.review":
 		return d.handleStartReviewRPC(ctx, req), false
+
+	case "storage.prune":
+		return d.handlePruneRPC(ctx, req), false
 
 	case "run.resume_all":
 		var params ipc.ResumeAllParams
@@ -207,19 +209,20 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 		}
 		return ipc.CloseRunResult{Run: run, NeedsForce: true, KeepReason: provisioningKeepReason}, nil
 	}
-	run, claimed, isProvActive, err := d.claimUnlaunchedRun(id, "cancelled while provisioning", model.RunProvisioning)
+	run, claimed, isProvActive, claimedAt, err := d.claimUnlaunchedRun(id, "cancelled while provisioning", model.RunProvisioning)
 	if err != nil {
 		return ipc.CloseRunResult{}, err
 	}
 	if !claimed {
 		return d.closeNonProvisioningRun(ctx, run, force)
 	}
+	preClaim := run
 	deferredCleanup := false
 	if err := d.closeRunPanes(ctx, &run); err != nil {
 		if d.canDeferOfflineClose(run, err) {
 			deferredCleanup = true
 		} else {
-			return ipc.CloseRunResult{Run: run}, err
+			return ipc.CloseRunResult{Run: d.rollbackClaimedRun(preClaim, claimedAt, false)}, err
 		}
 	}
 	returnedWT := false
@@ -229,7 +232,7 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 				if d.canDeferOfflineClose(run, err) {
 					deferredCleanup = true
 				} else {
-					return ipc.CloseRunResult{Run: run}, err
+					return ipc.CloseRunResult{Run: d.rollbackClaimedRun(preClaim, claimedAt, true)}, err
 				}
 			} else {
 				returnedWT = true
@@ -275,12 +278,12 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 	return ipc.CloseRunResult{Run: run}, nil
 }
 
-func (d *Daemon) claimUnlaunchedRun(id, msg string, statuses ...model.RunStatus) (run model.Run, claimed, provisioning bool, err error) {
+func (d *Daemon) claimUnlaunchedRun(id, msg string, statuses ...model.RunStatus) (run model.Run, claimed, provisioning bool, claimedAt time.Time, err error) {
 	d.pollMu.Lock()
 	defer d.pollMu.Unlock()
 	run, err = d.store.GetRun(id)
 	if err != nil || !slices.Contains(statuses, run.Status) {
-		return run, false, false, err
+		return run, false, false, time.Time{}, err
 	}
 	now := time.Now().UTC()
 	cancelled := run
@@ -291,10 +294,10 @@ func (d *Daemon) claimUnlaunchedRun(id, msg string, statuses ...model.RunStatus)
 	cancelled.ErrorMsg = ""
 	cancelled.FinishedAt = &now
 	if cancelled, err = d.store.UpdateRun(cancelled); err != nil {
-		return run, false, false, err
+		return run, false, false, time.Time{}, err
 	}
 	d.broadcastEvent("run.updated", &cancelled)
-	return run, true, d.provisioning[id], nil
+	return run, true, d.provisioning[id], cancelled.UpdatedAt, nil
 }
 
 func (d *Daemon) trackProvisioning(id string) func() {
@@ -450,13 +453,15 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		}
 	}
 
-	run, _, _, err := d.claimUnlaunchedRun(run.ID, "closed by user", model.RunQueued)
+	run, claimed, _, claimedAt, err := d.claimUnlaunchedRun(run.ID, "closed by user", model.RunQueued)
 	if err != nil {
 		return ipc.CloseRunResult{Run: run}, err
 	}
 	if run.Status == model.RunProvisioning {
 		return d.closeProvisioningRun(ctx, run.ID, force)
 	}
+	preClaim := run
+	d.clearCleanupRetry(run.ID)
 	wasTerminal := run.Status.IsTerminal()
 	wasActive := run.Status.IsActive()
 	closedBlock := strings.TrimSpace(run.RexBlockID) != ""
@@ -466,6 +471,9 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 			deferredCleanup = true
 			closedBlock = false
 		} else {
+			if claimed {
+				run = d.rollbackClaimedRun(preClaim, claimedAt, false)
+			}
 			return ipc.CloseRunResult{Run: run}, err
 		}
 	}
@@ -477,6 +485,9 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 				deferredCleanup = true
 				returnedPath = ""
 			} else {
+				if claimed {
+					run = d.rollbackClaimedRun(preClaim, claimedAt, true)
+				}
 				return ipc.CloseRunResult{Run: run}, rerr
 			}
 		}
@@ -918,18 +929,13 @@ func (d *Daemon) returnWorktreeDirect(ctx context.Context, run model.Run, wtPath
 
 func (d *Daemon) returnLease(ctx context.Context, run model.Run, sshTarget, repoPath, wtPath string, force bool) error {
 	host := d.runHost(run)
-	runs, err := d.store.ListRuns(store.RunFilter{})
+	ownerID, err := d.newerWorktreeOwner(run, host, wtPath)
 	if err != nil {
-		return fmt.Errorf("check worktree owner: %w", err)
+		return err
 	}
-	for _, other := range runs {
-		if other.ID == run.ID || other.PendingWorktreeCleanup || strings.TrimSpace(other.WorktreePath) == "" {
-			continue
-		}
-		if strings.EqualFold(d.runHost(other), host) && filepath.Clean(strings.TrimSpace(other.WorktreePath)) == filepath.Clean(wtPath) {
-			d.logWorktreeKept(run, host, "slot now belongs to run "+other.ID, nil)
-			return nil
-		}
+	if ownerID != "" {
+		d.logWorktreeKept(run, host, "slot now belongs to run "+ownerID, nil)
+		return nil
 	}
 	if force {
 		return d.worktree.ReturnForce(ctx, host, sshTarget, repoPath, wtPath)

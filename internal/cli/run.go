@@ -334,7 +334,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			if !run.Status.IsTerminal() {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run cancel %s' to cancel this run", run.ID))
 			}
-			if run.WorktreePath != "" {
+			if run.WorktreePath != "" && !run.Status.IsActive() && run.Status != model.RunQueued {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run cleanup %s' to return the leased worktree", run.ID))
 			}
 			if len(artifacts) > 0 {
@@ -428,42 +428,7 @@ func (a *app) newRunCmd() *cobra.Command {
 		},
 	}
 
-	cleanupCmd := &cobra.Command{
-		Use:     "cleanup <run-id>",
-		Short:   "Return the leased treehouse worktree for a run",
-		Example: "dispatch run cleanup 20261211-120000-github42-ab12",
-		Args: exactArgs(1, "missing required argument <run-id>",
-			"Run 'dispatch run ls' to find a run ID",
-			"Run 'dispatch run cleanup <run-id>'",
-		),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.initRuntime(); err != nil {
-				return err
-			}
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			id := strings.TrimSpace(args[0])
-			var run model.Run
-			var err error
-			if a.client.Ping(ctx) {
-				run, err = a.client.CleanupRun(ctx, id)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				run, err = d.CleanupRun(ctx, id)
-			}
-			if err != nil {
-				return runtimeError(err,
-					fmt.Sprintf("Run 'dispatch run inspect %s' to inspect worktree state", id),
-				)
-			}
-			doc := runDetailDoc(run,
-				"Run 'dispatch run ls' to list runs",
-			)
-			return a.writeOutput(run, doc)
-		},
-	}
+	cleanupCmd := a.newRunCleanupCmd()
 
 	var (
 		proxyTarget  string

@@ -838,10 +838,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 			return failRun(err, false, sshTarget, repoPath, "")
 		}
 
-		wtPath = lease.Path
-		runBranch = lease.Branch
-		run.WorktreePath = wtPath
-		run.Branch = runBranch
+		wtPath, runBranch = recordWorktreeLease(&run, lease, d.now())
 		if !d.saveProvisioning(&run) {
 			return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, "")
 		}
@@ -1206,7 +1203,7 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 		return model.Run{}, opErr
 	}
 	defer releaseOp()
-	run, claimed, _, err := d.claimUnlaunchedRun(runID, "cancelled", model.RunQueued, model.RunProvisioning)
+	run, claimed, _, _, err := d.claimUnlaunchedRun(runID, "cancelled", model.RunQueued, model.RunProvisioning)
 	if err != nil {
 		return model.Run{}, err
 	}
@@ -1312,6 +1309,7 @@ func (d *Daemon) CleanupRun(ctx context.Context, id string) (model.Run, error) {
 	run.WorktreePath = ""
 	run.PendingCleanup = false
 	run.PendingWorktreeCleanup = false
+	d.clearCleanupRetry(run.ID)
 	if run.Status == model.RunParked {
 		d.retireParkedRun(ctx, &run)
 	} else if run.StatusMsg == "" || !strings.Contains(run.StatusMsg, "cleaned up") {
@@ -1480,11 +1478,11 @@ func (d *Daemon) dispatchRPC(ctx context.Context, req ipc.Request) (ipc.Response
 		return okResponse(run), false
 
 	case "run.cleanup":
-		var params ipc.RunIDParams
+		var params ipc.CleanupRunParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			return errResponse(fmt.Errorf("invalid run.cleanup params: %w", err)), false
 		}
-		run, err := d.CleanupRun(ctx, params.ID)
+		run, err := d.CleanupRunWithOptions(ctx, params)
 		if err != nil {
 			return errResponse(err), false
 		}

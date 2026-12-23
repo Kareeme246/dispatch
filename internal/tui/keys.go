@@ -45,6 +45,7 @@ const (
 	actProxy        keyAction = "proxy"
 	actStartReview  keyAction = "start_review"
 	actClose        keyAction = "close"
+	actPrune        keyAction = "prune"
 	actToggleFilter keyAction = "toggle_filter"
 	actToggleDebug  keyAction = "toggle_debug"
 	actBack         keyAction = "back"
@@ -85,6 +86,7 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actProxy, "Open a remote run's board or server locally"},
 		{actStartReview, "Open the no-mistakes review pipeline in a split Rex block"},
 		{actClose, "Close a run and clean up its worktree"},
+		{actPrune, "Prune old runs, stale worktrees, pools, and logs"},
 		{actToggleFilter, "Show agents for this project or all projects"},
 		{actRefresh, "Refresh issues, hosts and daemon state"},
 		{actSettings, "Settings (project sources, harnesses, tools, connectors, workflow)"},
@@ -135,6 +137,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"p":      actProxy,
 		"R":      actStartReview,
 		"x":      actClose,
+		"P":      actPrune,
 		"f":      actToggleFilter,
 		"r":      actRefresh,
 		",":      actSettings,
@@ -345,6 +348,8 @@ func displayKey(key string) string {
 		return "Shift+I"
 	case "N":
 		return "Shift+N"
+	case "P":
+		return "Shift+P"
 	case "ctrl+c":
 		return "Ctrl+C"
 	case "ctrl+d":

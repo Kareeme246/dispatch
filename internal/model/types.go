@@ -381,10 +381,12 @@ type Run struct {
 	PendingCleanup         bool         `json:"pending_cleanup,omitempty"`
 	PendingWorktreeCleanup bool         `json:"pending_worktree_cleanup,omitempty"`
 	Branch                 string       `json:"branch,omitempty"`
+	SavedBranch            string       `json:"saved_branch,omitempty"`
 	PRNumber               int          `json:"pr_number,omitempty"`
 	PRURL                  string       `json:"pr_url,omitempty"`
 	PRState                string       `json:"pr_state,omitempty"`
 	WorktreePath           string       `json:"worktree_path,omitempty"`
+	WorktreeAcquiredAt     *time.Time   `json:"worktree_acquired_at,omitempty"`
 	RexHost                string       `json:"rex_host,omitempty"`
 	RexSessionID           string       `json:"rex_session_id,omitempty"`
 	RexWindowID            string       `json:"rex_window_id,omitempty"`

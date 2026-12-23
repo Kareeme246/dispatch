@@ -12,7 +12,7 @@ type deadlineRunner struct {
 	limits map[string]time.Duration
 }
 
-func (r *deadlineRunner) Run(ctx context.Context, dir string, name string, args ...string) ([]byte, []byte, error) {
+func (r *deadlineRunner) Run(ctx context.Context, _ string, _ string, args ...string) ([]byte, []byte, error) {
 	joined := strings.Join(args, " ")
 	for _, key := range []string{"treehouse get", "git clone", "treehouse return"} {
 		if deadline, ok := ctx.Deadline(); ok && strings.Contains(joined, key) {
