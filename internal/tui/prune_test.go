@@ -138,8 +138,16 @@ func TestTUIPruneModalPreviewToggleAndExecute(t *testing.T) {
 		t.Fatal("expected Shift+P to reopen prune modal")
 	}
 	_, saveToggleCmd := m.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
-	if !m.pruneModal.saveProgress || saveToggleCmd == nil {
-		t.Fatal("expected 's' to toggle saveProgress in prune modal")
+	if !m.pruneModal.saveProgress || m.pruneModal.force || saveToggleCmd == nil {
+		t.Fatal("expected 's' to enable saveProgress with force cleared in prune modal")
+	}
+	_, forceToggleCmd := m.Update(tea.KeyPressMsg{Code: 'f', Text: "f"})
+	if !m.pruneModal.force || m.pruneModal.saveProgress || forceToggleCmd == nil {
+		t.Fatal("expected 'f' to enable force and clear saveProgress in prune modal")
+	}
+	_, saveAgainCmd := m.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
+	if !m.pruneModal.saveProgress || m.pruneModal.force || saveAgainCmd == nil {
+		t.Fatal("expected 's' to enable saveProgress and clear force in prune modal")
 	}
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if m.pruneModal != nil {

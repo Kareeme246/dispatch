@@ -205,7 +205,7 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 			return ipc.CloseRunResult{}, err
 		}
 		if run.Status != model.RunProvisioning {
-			return d.closeNonProvisioningRun(ctx, run, false)
+			return d.closeNonProvisioningRun(ctx, run, false, false)
 		}
 		return ipc.CloseRunResult{Run: run, NeedsForce: true, KeepReason: provisioningKeepReason}, nil
 	}
@@ -214,7 +214,7 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 		return ipc.CloseRunResult{}, err
 	}
 	if !claimed {
-		return d.closeNonProvisioningRun(ctx, run, force)
+		return d.closeNonProvisioningRun(ctx, run, force, false)
 	}
 	preClaim := run
 	deferredCleanup := false
@@ -398,27 +398,10 @@ func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, ssh
 }
 
 func (d *Daemon) CloseRun(ctx context.Context, id string, force bool) (ipc.CloseRunResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	runID := strings.TrimSpace(id)
-	releaseOp, opErr := d.beginRunOp(ctx, runID, "closing")
-	if opErr != nil {
-		return ipc.CloseRunResult{}, opErr
-	}
-	defer releaseOp()
-
-	run, err := d.store.GetRun(runID)
-	if err != nil {
-		return ipc.CloseRunResult{}, err
-	}
-	if run.Status == model.RunProvisioning {
-		return d.closeProvisioningRun(ctx, run.ID, force)
-	}
-	return d.closeNonProvisioningRun(ctx, run, force)
+	return d.CloseRunWithOptions(ctx, ipc.CloseRunParams{ID: id, Force: force})
 }
 
-func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, force bool) (ipc.CloseRunResult, error) {
+func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, force bool, saveProgress bool) (ipc.CloseRunResult, error) {
 	var (
 		state    delivery.State
 		stateErr error
@@ -431,7 +414,7 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		hasState = true
 	}
 
-	if !force && run.Status == model.RunDisconnected {
+	if !force && !saveProgress && run.Status == model.RunDisconnected {
 		return ipc.CloseRunResult{
 			Run:        run,
 			NeedsForce: true,
@@ -439,7 +422,7 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		}, nil
 	}
 
-	if !force && wtPath != "" {
+	if !force && !saveProgress && wtPath != "" {
 		deliveredHead := ""
 		if hasState && stateErr == nil && state.Delivered() {
 			deliveredHead = state.PRHeadOID
@@ -457,7 +440,11 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 	if err != nil {
 		return ipc.CloseRunResult{Run: run}, err
 	}
-	if run.Status == model.RunProvisioning {
+	if saveProgress {
+		if verr := d.validateSaveProgressClose(run); verr != nil {
+			return ipc.CloseRunResult{Run: run}, verr
+		}
+	} else if run.Status == model.RunProvisioning {
 		return d.closeProvisioningRun(ctx, run.ID, force)
 	}
 	preClaim := run
@@ -479,16 +466,23 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 	}
 
 	returnedPath := strings.TrimSpace(run.WorktreePath)
+	savedBranch := ""
+	if saveProgress && !deferredCleanup && returnedPath != "" {
+		var serr error
+		savedBranch, serr = d.snapshotBeforeClose(ctx, run, returnedPath)
+		if serr != nil {
+			run = d.recoverCloseAfterPanesClosed(run, preClaim, claimed, claimedAt, "")
+			return ipc.CloseRunResult{Run: run}, serr
+		}
+	}
 	if !deferredCleanup && returnedPath != "" {
-		if rerr := d.returnWorktreeDirect(ctx, run, returnedPath, force); rerr != nil {
+		if rerr := d.returnWorktreeDirect(ctx, run, returnedPath, force || saveProgress); rerr != nil {
 			if force && d.canDeferOfflineClose(run, rerr) {
 				deferredCleanup = true
 				returnedPath = ""
 			} else {
-				if claimed {
-					run = d.rollbackClaimedRun(preClaim, claimedAt, true)
-				}
-				return ipc.CloseRunResult{Run: run}, rerr
+				run = d.recoverCloseAfterPanesClosed(run, preClaim, claimed, claimedAt, savedBranch)
+				return ipc.CloseRunResult{Run: run, SavedBranch: savedBranch}, rerr
 			}
 		}
 	} else if deferredCleanup {
@@ -517,6 +511,9 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		if returnedPath != "" {
 			run.WorktreePath = ""
 		}
+		if savedBranch != "" {
+			run.SavedBranch = savedBranch
+		}
 	}
 	now := time.Now().UTC()
 	evType := "closed"
@@ -543,12 +540,14 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 	}
 	if deferredCleanup {
 		run.StatusMsg = offlineClosedPendingMsg
+	} else if savedBranch != "" {
+		appendSavedBranchMsg(&run, savedBranch)
 	}
 
 	updated, uerr := d.store.UpdateRun(run)
 	d.pollMu.Unlock()
 	if uerr != nil {
-		return ipc.CloseRunResult{Run: run}, uerr
+		return ipc.CloseRunResult{Run: run, SavedBranch: savedBranch}, uerr
 	}
 	run = updated
 
@@ -590,7 +589,7 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 	})
 	d.broadcastEvent("run.updated", &run)
 	d.TriggerTick()
-	return ipc.CloseRunResult{Run: run}, nil
+	return ipc.CloseRunResult{Run: run, SavedBranch: savedBranch}, nil
 }
 
 func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc.FinishRunResult, error) {

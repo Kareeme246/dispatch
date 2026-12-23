@@ -130,9 +130,15 @@ func (m *Model) updatePruneModal(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.refreshPrunePreview(pm)
 	case "f":
 		pm.force = !pm.force
+		if pm.force {
+			pm.saveProgress = false
+		}
 		return m, m.refreshPrunePreview(pm)
 	case "s":
 		pm.saveProgress = !pm.saveProgress
+		if pm.saveProgress {
+			pm.force = false
+		}
 		return m, m.refreshPrunePreview(pm)
 	case "o":
 		pm.pruneOrphans = !pm.pruneOrphans

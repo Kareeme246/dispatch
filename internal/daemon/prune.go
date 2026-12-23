@@ -135,7 +135,7 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 			continue
 		}
 
-		item, skipped := d.pruneSingleRun(ctx, run, params)
+		item, skipped := d.pruneSingleRun(ctx, run, params, &res.Warnings)
 		if skipped != nil {
 			res.Skipped = append(res.Skipped, *skipped)
 			continue
@@ -202,7 +202,7 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 		}
 	}
 
-	if !params.SkipPools {
+	if !params.SkipPools && projectFilter == "" {
 		res.Pools = d.pruneTreehousePools(ctx, hostFilter, params.Apply, params.PruneOrphans)
 	}
 
@@ -239,7 +239,7 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 	return res, nil
 }
 
-func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.PruneParams) (*ipc.PrunedRunItem, *ipc.PruneSkippedItem) {
+func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.PruneParams, warnings *[]string) (*ipc.PrunedRunItem, *ipc.PruneSkippedItem) {
 	host := d.runHost(run)
 	skip := func(reason string) (*ipc.PrunedRunItem, *ipc.PruneSkippedItem) {
 		return nil, &ipc.PruneSkippedItem{
@@ -306,7 +306,7 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 			}
 			needsSnapshot := false
 			forceReturn := params.Force
-			if !params.Force {
+			if !params.Force || params.SaveProgress {
 				sshTarget, _ := d.hosts.ResolveTarget(host)
 				status, ierr := d.worktree.Inspect(ctx, host, sshTarget, wtPath, "")
 				if ierr != nil {
@@ -351,7 +351,12 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 		if derr := d.store.DeleteRuns([]string{run.ID}); derr != nil {
 			return skip("delete run record: " + derr.Error())
 		}
-		if removedBytes, rerr := d.store.RemoveRunDir(run.RunDir); rerr == nil {
+		if removedBytes, rerr := d.store.RemoveRunDir(run.RunDir); rerr != nil {
+			item.LocalBytes = 0
+			if warnings != nil {
+				*warnings = append(*warnings, fmt.Sprintf("remove run dir %s: %v", run.RunDir, rerr))
+			}
+		} else {
 			item.LocalBytes = removedBytes
 		}
 	}
@@ -545,10 +550,94 @@ func (d *Daemon) saveWorktreeProgress(ctx context.Context, run model.Run, wtPath
 	return snap, nil
 }
 
-func (d *Daemon) CloseRunWithOptions(ctx context.Context, params ipc.CloseRunParams) (ipc.CloseRunResult, error) {
-	if !params.SaveProgress {
-		return d.CloseRun(ctx, params.ID, params.Force)
+func (d *Daemon) validateSaveProgressClose(run model.Run) error {
+	if run.Status == model.RunProvisioning {
+		return fmt.Errorf("cannot save worktree progress while run %s is still provisioning", run.ID)
 	}
+	if run.Status == model.RunDisconnected {
+		return fmt.Errorf("cannot save worktree progress for run %s while host %s is unreachable", run.ID, d.runHost(run))
+	}
+	return nil
+}
+
+func (d *Daemon) snapshotBeforeClose(ctx context.Context, run model.Run, wtPath string) (string, error) {
+	ownerID, oerr := d.newerWorktreeOwner(run, d.runHost(run), wtPath)
+	if oerr != nil {
+		return "", oerr
+	}
+	if ownerID != "" {
+		return "", nil
+	}
+	snap, serr := d.saveWorktreeProgress(ctx, run, wtPath)
+	if serr != nil {
+		return "", serr
+	}
+	if snap.Existed {
+		return snap.Branch, nil
+	}
+	return "", nil
+}
+
+func (d *Daemon) recoverCloseAfterPanesClosed(run, preClaim model.Run, claimed bool, claimedAt time.Time, savedBranch string) model.Run {
+	if claimed {
+		if savedBranch != "" {
+			preClaim.SavedBranch = savedBranch
+		}
+		return d.rollbackClaimedRun(preClaim, claimedAt, true)
+	}
+	d.pollMu.Lock()
+	fresh, err := d.store.GetRun(run.ID)
+	if err != nil {
+		d.pollMu.Unlock()
+		return run
+	}
+	changed := fresh.RexBlockID != "" || fresh.RexWindowID != "" || fresh.ReviewBlockID != ""
+	fresh.RexBlockID = ""
+	fresh.RexWindowID = ""
+	fresh.ReviewBlockID = ""
+	if savedBranch != "" && fresh.SavedBranch != savedBranch {
+		fresh.SavedBranch = savedBranch
+		changed = true
+	}
+	wasActive := fresh.Status.IsActive()
+	if wasActive {
+		delete(d.unreachableCount, fresh.ID)
+		clearDisconnectFields(&fresh)
+		fresh.Status = model.RunParked
+		fresh.StopReason = model.StopReasonUserSuspend
+		fresh.StatusMsg = "agent stopped · worktree kept"
+		fresh.ErrorMsg = ""
+		fresh.FinishedAt = nil
+		changed = true
+	}
+	if !changed {
+		d.pollMu.Unlock()
+		return fresh
+	}
+	updated, uerr := d.store.UpdateRun(fresh)
+	d.pollMu.Unlock()
+	if uerr != nil {
+		return fresh
+	}
+	d.broadcastEvent("run.updated", &updated)
+	if wasActive {
+		d.TriggerTick()
+	}
+	return updated
+}
+
+func appendSavedBranchMsg(run *model.Run, savedBranch string) {
+	if savedBranch == "" || strings.Contains(run.StatusMsg, savedBranch) {
+		return
+	}
+	if run.StatusMsg == "" {
+		run.StatusMsg = "saved to " + savedBranch
+		return
+	}
+	run.StatusMsg += " · saved to " + savedBranch
+}
+
+func (d *Daemon) CloseRunWithOptions(ctx context.Context, params ipc.CloseRunParams) (ipc.CloseRunResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -563,90 +652,16 @@ func (d *Daemon) CloseRunWithOptions(ctx context.Context, params ipc.CloseRunPar
 	if err != nil {
 		return ipc.CloseRunResult{}, err
 	}
+	if params.SaveProgress {
+		if verr := d.validateSaveProgressClose(run); verr != nil {
+			return ipc.CloseRunResult{Run: run}, verr
+		}
+		return d.closeNonProvisioningRun(ctx, run, false, true)
+	}
 	if run.Status == model.RunProvisioning {
-		return ipc.CloseRunResult{Run: run}, fmt.Errorf("cannot save worktree progress while run %s is still provisioning", run.ID)
+		return d.closeProvisioningRun(ctx, run.ID, params.Force)
 	}
-	if run.Status == model.RunDisconnected {
-		return ipc.CloseRunResult{Run: run}, fmt.Errorf("cannot save worktree progress for run %s while host %s is unreachable", run.ID, d.runHost(run))
-	}
-
-	preClaim, claimed, _, claimedAt, cerr := d.claimUnlaunchedRun(run.ID, "closed by user", model.RunQueued)
-	if cerr != nil {
-		return ipc.CloseRunResult{Run: run}, cerr
-	}
-	if claimed {
-		run = preClaim
-	} else if preClaim.Status == model.RunProvisioning {
-		return ipc.CloseRunResult{Run: preClaim}, fmt.Errorf("cannot save worktree progress while run %s is still provisioning", preClaim.ID)
-	}
-
-	wtPath := strings.TrimSpace(run.WorktreePath)
-	savedBranch := ""
-	if wtPath != "" {
-		ownerID, oerr := d.newerWorktreeOwner(run, d.runHost(run), wtPath)
-		if oerr != nil {
-			if claimed {
-				run = d.rollbackClaimedRun(preClaim, claimedAt, false)
-			}
-			return ipc.CloseRunResult{Run: run}, oerr
-		}
-		if ownerID == "" {
-			if cerr := d.closeRunPanes(ctx, &run); cerr != nil {
-				if claimed {
-					run = d.rollbackClaimedRun(preClaim, claimedAt, false)
-				}
-				return ipc.CloseRunResult{Run: run}, cerr
-			}
-			run.RexBlockID = ""
-			run.RexWindowID = ""
-			run.ReviewBlockID = ""
-			snap, serr := d.saveWorktreeProgress(ctx, run, wtPath)
-			if serr != nil {
-				if claimed {
-					run = d.rollbackClaimedRun(preClaim, claimedAt, true)
-				}
-				return ipc.CloseRunResult{Run: run}, serr
-			}
-			if snap.Existed {
-				savedBranch = snap.Branch
-				run.SavedBranch = savedBranch
-				if !claimed {
-					if updated, uerr := d.commitRun(run); uerr == nil {
-						run = updated
-					}
-				}
-			}
-		}
-	}
-
-	res, err := d.closeNonProvisioningRun(ctx, run, true)
-	if err != nil {
-		if claimed {
-			res.Run = d.rollbackClaimedRun(preClaim, claimedAt, true)
-		}
-		return res, err
-	}
-	if savedBranch != "" {
-		d.pollMu.Lock()
-		fresh, gerr := d.store.GetRun(res.Run.ID)
-		if gerr == nil {
-			fresh.SavedBranch = savedBranch
-			if !strings.Contains(fresh.StatusMsg, savedBranch) {
-				if fresh.StatusMsg == "" {
-					fresh.StatusMsg = "saved to " + savedBranch
-				} else {
-					fresh.StatusMsg += " · saved to " + savedBranch
-				}
-			}
-			if updated, uerr := d.store.UpdateRun(fresh); uerr == nil {
-				res.Run = updated
-			}
-		}
-		d.pollMu.Unlock()
-		res.SavedBranch = savedBranch
-		d.broadcastEvent("run.updated", &res.Run)
-	}
-	return res, nil
+	return d.closeNonProvisioningRun(ctx, run, params.Force, false)
 }
 
 func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRunParams) (model.Run, error) {
@@ -708,12 +723,10 @@ func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRu
 	d.clearCleanupRetry(run.ID)
 	if run.Status == model.RunParked {
 		d.retireParkedRun(ctx, &run)
-	}
-	if savedBranch != "" {
-		run.StatusMsg = "worktree cleaned up · saved to " + savedBranch
 	} else if run.StatusMsg == "" || !strings.Contains(run.StatusMsg, "cleaned up") {
 		run.StatusMsg = "worktree cleaned up"
 	}
+	appendSavedBranchMsg(&run, savedBranch)
 
 	updated, err := d.commitRun(run)
 	if err != nil {

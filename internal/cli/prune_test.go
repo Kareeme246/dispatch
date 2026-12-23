@@ -74,6 +74,16 @@ func TestPruneCLIDryRunApplyAndFlagValidation(t *testing.T) {
 		t.Fatalf("expected usage error for invalid --older-than, got code=%d out=%q err=%q", code, out, errOut)
 	}
 
+	code, out, errOut = runCLI(t, baseDir, runner, nil, "prune", "--force", "--save-progress")
+	if code != 2 || !strings.Contains(out+errOut, "cannot combine --force with --save-progress") {
+		t.Fatalf("expected usage error for prune --force --save-progress, got code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	code, out, errOut = runCLI(t, baseDir, runner, nil, "run", "close", "run-old-cli", "--force", "--save-progress")
+	if code != 2 || !strings.Contains(out+errOut, "cannot combine --force with --save-progress") {
+		t.Fatalf("expected usage error for run close --force --save-progress, got code=%d out=%q err=%q", code, out, errOut)
+	}
+
 	code, out, errOut = runCLI(t, baseDir, runner, nil, "prune")
 	if code != 0 {
 		t.Fatalf("dispatch prune dry-run failed (%d): %s %s", code, out, errOut)

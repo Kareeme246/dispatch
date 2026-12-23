@@ -304,3 +304,333 @@ func TestSaveProgressSnapshotsBranchForPruneCloseAndCleanup(t *testing.T) {
 		t.Fatalf("expected 3 force returns after verified snapshots, got %v", returnedForce)
 	}
 }
+
+func TestPruneSaveProgressTakesPrecedenceOverForce(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		snapCalls   int
+		returnCalls []string
+	)
+	_, st, _, d := setupTestEnv(t, func(_ string, name string, args []string) ([]byte, []byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if name == "sh" && len(args) >= 2 && args[0] == "-c" {
+			if strings.Contains(args[1], "git commit-tree") {
+				snapCalls++
+				return []byte("branch=dispatch/saved/off-24-both\ncommit=def5678\ndirty=1\n"), nil, nil
+			}
+			if strings.Contains(args[1], "git rev-parse HEAD") {
+				return []byte("head=deadbeef\ndirty=1\nunpushed=0\ndelivered=0\n"), nil, nil
+			}
+		}
+		if name == "treehouse" && len(args) > 0 && args[0] == "return" {
+			returnCalls = append(returnCalls, strings.Join(args, " "))
+			return nil, nil, nil
+		}
+		return nil, nil, nil
+	})
+
+	now := time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC)
+	d.recovery.nowFn = func() time.Time { return now }
+	oldTime := now.Add(-10 * 24 * time.Hour)
+
+	r, err := st.CreateRun(model.Run{
+		ID:           "run-force-and-save",
+		Project:      "dispatch",
+		Source:       "linear",
+		IssueID:      "OFF-24",
+		Task:         model.TaskImplement,
+		Harness:      "claude",
+		AssignedHost: "local",
+		Status:       model.RunFinished,
+		Branch:       "dispatch/off-24-both",
+		WorktreePath: "/tmp/wt-force-and-save",
+		CreatedAt:    oldTime,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.FinishedAt = &oldTime
+	if _, err := st.UpdateRun(r); err != nil {
+		t.Fatal(err)
+	}
+
+	dry, err := d.Prune(context.Background(), ipc.PruneParams{
+		Apply:        false,
+		OlderThan:    "7d",
+		Force:        true,
+		SaveProgress: true,
+		SkipPools:    true,
+		SkipLogs:     true,
+	})
+	if err != nil {
+		t.Fatalf("dry-run Prune(Force+SaveProgress): %v", err)
+	}
+	if len(dry.Runs) != 1 || dry.Runs[0].SavedBranch != "dispatch/saved/off-24-both" || snapCalls != 0 {
+		t.Fatalf("expected dry-run to preview SavedBranch even when Force is set, got %+v snapCalls=%d", dry.Runs, snapCalls)
+	}
+
+	applied, err := d.Prune(context.Background(), ipc.PruneParams{
+		Apply:        true,
+		OlderThan:    "7d",
+		Force:        true,
+		SaveProgress: true,
+		SkipPools:    true,
+		SkipLogs:     true,
+	})
+	if err != nil {
+		t.Fatalf("apply Prune(Force+SaveProgress): %v", err)
+	}
+	if len(applied.Runs) != 1 || applied.Runs[0].SavedBranch != "dispatch/saved/off-24-both" || snapCalls != 1 {
+		t.Fatalf("expected snapshot created when Force and SaveProgress are both true, got %+v snapCalls=%d", applied.Runs, snapCalls)
+	}
+	if len(returnCalls) != 1 || !strings.Contains(returnCalls[0], "--force") {
+		t.Fatalf("expected force return after snapshot, got %v", returnCalls)
+	}
+}
+
+func TestCloseSaveProgressQueuedRunAndSnapshotFailureRecovery(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		failSnap bool
+	)
+	_, st, _, d := setupTestEnv(t, func(_ string, name string, args []string) ([]byte, []byte, error) {
+		mu.Lock()
+		shouldFail := failSnap
+		mu.Unlock()
+		if name == "sh" && len(args) >= 2 && args[0] == "-c" && strings.Contains(args[1], "git commit-tree") {
+			if shouldFail {
+				return nil, []byte("fatal: unable to write tree"), errors.New("exit status 128")
+			}
+			return []byte("branch=dispatch/saved/off-24-queued\ncommit=abc1234\ndirty=1\n"), nil, nil
+		}
+		return nil, nil, nil
+	})
+
+	queued := newLifecycleRun(t, st, "run-queued-save", model.RunQueued)
+	queued.RexBlockID = ""
+	queued.RexWindowID = ""
+	queued.Branch = "dispatch/off-24-queued"
+	queued.WorktreePath = "/tmp/wt-queued-save"
+	if _, err := st.UpdateRun(queued); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := d.CloseRunWithOptions(context.Background(), ipc.CloseRunParams{ID: queued.ID, SaveProgress: true})
+	if err != nil {
+		t.Fatalf("CloseRunWithOptions queued + SaveProgress: %v", err)
+	}
+	if res.Run.Status != model.RunCancelled {
+		t.Fatalf("expected Status=cancelled, got %s", res.Run.Status)
+	}
+	if res.SavedBranch != "dispatch/saved/off-24-queued" || res.Run.SavedBranch != "dispatch/saved/off-24-queued" {
+		t.Fatalf("expected SavedBranch recorded on result and run, got res=%q run=%q", res.SavedBranch, res.Run.SavedBranch)
+	}
+	if !strings.Contains(res.Run.StatusMsg, "closed by user") || !strings.Contains(res.Run.StatusMsg, "dispatch/saved/off-24-queued") {
+		t.Fatalf("expected StatusMsg to keep 'closed by user' and saved branch, got %q", res.Run.StatusMsg)
+	}
+	events, err := st.ReadEvents(res.Run.RunDir)
+	if err != nil {
+		t.Fatalf("ReadEvents: %v", err)
+	}
+	hasClosedEvent := false
+	for _, ev := range events {
+		if ev.Type == "closed" {
+			hasClosedEvent = true
+			break
+		}
+	}
+	if !hasClosedEvent {
+		t.Fatalf("expected 'closed' event for queued run (not misclassified as already terminal), got %+v", events)
+	}
+
+	mu.Lock()
+	failSnap = true
+	mu.Unlock()
+
+	working := newLifecycleRun(t, st, "run-working-snap-fail", model.RunWorking)
+	working.RexBlockID = "blk-live-1"
+	working.RexWindowID = "win-live-1"
+	working.ReviewBlockID = "rev-live-1"
+	working.WorktreePath = "/tmp/wt-working-snap-fail"
+	if _, err := st.UpdateRun(working); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := d.CloseRunWithOptions(context.Background(), ipc.CloseRunParams{ID: working.ID, SaveProgress: true}); err == nil {
+		t.Fatal("expected CloseRunWithOptions to fail when snapshot fails")
+	}
+	afterFail, err := st.GetRun(working.ID)
+	if err != nil {
+		t.Fatalf("GetRun after snapshot failure: %v", err)
+	}
+	if afterFail.RexBlockID != "" || afterFail.RexWindowID != "" || afterFail.ReviewBlockID != "" {
+		t.Fatalf("expected closed pane IDs cleared after snapshot failure, got block=%q window=%q review=%q", afterFail.RexBlockID, afterFail.RexWindowID, afterFail.ReviewBlockID)
+	}
+	if afterFail.Status != model.RunParked || afterFail.WorktreePath != "/tmp/wt-working-snap-fail" {
+		t.Fatalf("expected live run parked with preserved worktree after pane close + snapshot failure, got status=%s wt=%q", afterFail.Status, afterFail.WorktreePath)
+	}
+}
+
+func TestPruneWithProjectFilterSkipsGlobalPools(t *testing.T) {
+	var (
+		mu        sync.Mutex
+		poolCalls []string
+	)
+	_, st, _, d := setupTestEnv(t, func(_ string, name string, args []string) ([]byte, []byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if name == "treehouse" && len(args) > 0 && args[0] == "prune" {
+			poolCalls = append(poolCalls, joinedCall(name, args))
+			return []byte("🌳 Pruned 1 stale worktree across 4 pools and reclaimed 512 MiB.\n"), nil, nil
+		}
+		return nil, nil, nil
+	})
+
+	now := time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC)
+	d.recovery.nowFn = func() time.Time { return now }
+	oldTime := now.Add(-10 * 24 * time.Hour)
+
+	for _, pair := range [][2]string{{"run-proj-dispatch", "dispatch"}, {"run-proj-other", "other"}} {
+		r, err := st.CreateRun(model.Run{
+			ID:           pair[0],
+			Project:      pair[1],
+			Source:       "github",
+			IssueID:      "7",
+			Task:         model.TaskImplement,
+			Harness:      "claude",
+			AssignedHost: "local",
+			Status:       model.RunFinished,
+			CreatedAt:    oldTime,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.FinishedAt = &oldTime
+		if _, err := st.UpdateRun(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	res, err := d.Prune(context.Background(), ipc.PruneParams{
+		Apply:     true,
+		OlderThan: "7d",
+		Project:   "dispatch",
+	})
+	if err != nil {
+		t.Fatalf("Prune(Project=dispatch): %v", err)
+	}
+	if len(poolCalls) != 0 || len(res.Pools) != 0 {
+		t.Fatalf("expected global treehouse prune --all skipped when Project filter is set, got calls=%v pools=%+v", poolCalls, res.Pools)
+	}
+	if len(res.Runs) != 1 || res.Runs[0].ID != "run-proj-dispatch" {
+		t.Fatalf("expected only dispatch run pruned, got %+v", res.Runs)
+	}
+	if _, err := st.GetRun("run-proj-other"); err != nil {
+		t.Fatalf("expected unrelated project run preserved, got err=%v", err)
+	}
+}
+
+func TestCleanupSaveProgressPreservesDeliveredStatusOnParkedRun(t *testing.T) {
+	world := &lifecycleWorld{prs: mergedPR, issueState: "CLOSED", worktree: dirtyWorktree}
+	_, st, _, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
+		if name == "sh" && len(args) >= 2 && args[0] == "-c" && strings.Contains(args[1], "git commit-tree") {
+			return []byte("branch=dispatch/saved/off-24-delivered\ncommit=abc1234\ndirty=1\n"), nil, nil
+		}
+		return world.run(dir, name, args)
+	})
+
+	run := newLifecycleRun(t, st, "run-parked-delivered-save", model.RunParked)
+	run.RexBlockID = ""
+	run.RexWindowID = ""
+	run.Branch = "dispatch/off-24-delivered"
+	run.WorktreePath = "/tmp/wt-parked-delivered"
+	if _, err := st.UpdateRun(run); err != nil {
+		t.Fatal(err)
+	}
+
+	cleaned, err := d.CleanupRunWithOptions(context.Background(), ipc.CleanupRunParams{ID: run.ID, SaveProgress: true})
+	if err != nil {
+		t.Fatalf("CleanupRunWithOptions: %v", err)
+	}
+	if cleaned.Status != model.RunFinished {
+		t.Fatalf("expected parked run with merged PR to finish, got status=%s msg=%q", cleaned.Status, cleaned.StatusMsg)
+	}
+	if !strings.Contains(cleaned.StatusMsg, "delivered:") || !strings.Contains(cleaned.StatusMsg, "PR #232") || !strings.Contains(cleaned.StatusMsg, "dispatch/saved/off-24-delivered") {
+		t.Fatalf("expected delivered summary preserved alongside saved branch, got %q", cleaned.StatusMsg)
+	}
+}
+
+func TestPruneRecordsWarningAndZeroBytesWhenRemoveRunDirFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root bypasses directory write permission restrictions")
+	}
+	_, st, _, d := setupTestEnv(t, func(_ string, _ string, _ []string) ([]byte, []byte, error) {
+		return nil, nil, nil
+	})
+
+	now := time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC)
+	d.recovery.nowFn = func() time.Time { return now }
+	oldTime := now.Add(-10 * 24 * time.Hour)
+
+	r, err := st.CreateRun(model.Run{
+		ID:           "run-unremovable-dir",
+		Project:      "dispatch",
+		Source:       "github",
+		IssueID:      "88",
+		Task:         model.TaskImplement,
+		Harness:      "claude",
+		AssignedHost: "local",
+		Status:       model.RunFinished,
+		CreatedAt:    oldTime,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.FinishedAt = &oldTime
+	if err := os.WriteFile(filepath.Join(r.RunDir, "prompt.md"), []byte(strings.Repeat("x", 2048)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateRun(r); err != nil {
+		t.Fatal(err)
+	}
+
+	parentDir := filepath.Dir(r.RunDir)
+	if err := os.Chmod(r.RunDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parentDir, 0o555); err != nil {
+		_ = os.Chmod(r.RunDir, 0o755)
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(parentDir, 0o755)
+		_ = os.Chmod(r.RunDir, 0o755)
+	})
+
+	res, err := d.Prune(context.Background(), ipc.PruneParams{
+		Apply:     true,
+		OlderThan: "7d",
+		SkipPools: true,
+		SkipLogs:  true,
+	})
+	if err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if len(res.Runs) != 1 {
+		t.Fatalf("expected 1 pruned run record, got %+v", res.Runs)
+	}
+	if res.Runs[0].LocalBytes != 0 || res.ReclaimedBytes != 0 {
+		t.Fatalf("expected LocalBytes=0 and ReclaimedBytes=0 when RemoveRunDir fails, got item=%+v total=%d", res.Runs[0], res.ReclaimedBytes)
+	}
+	hasWarn := false
+	for _, w := range res.Warnings {
+		if strings.Contains(w, r.RunDir) {
+			hasWarn = true
+			break
+		}
+	}
+	if !hasWarn {
+		t.Fatalf("expected warning mentioning %s, got warnings=%v", r.RunDir, res.Warnings)
+	}
+}

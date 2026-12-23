@@ -58,6 +58,13 @@ func (a *app) newPruneCmd() *cobra.Command {
 					"Run 'dispatch prune --older-than 7d' to prune runs older than 7 days",
 				)
 			}
+			if force && saveProgress {
+				return usageError(
+					"cannot combine --force with --save-progress",
+					"Run 'dispatch prune --save-progress' to snapshot dirty or unpushed worktrees before returning them",
+					"Run 'dispatch prune --force' to discard dirty or unpushed worktrees without saving",
+				)
+			}
 			if !allRuns && strings.TrimSpace(olderThan) != "" {
 				if _, _, err := daemon.ParsePruneDuration(olderThan); err != nil {
 					return usageError(

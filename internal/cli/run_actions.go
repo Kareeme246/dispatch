@@ -83,6 +83,13 @@ func (a *app) newRunCloseCmd() *cobra.Command {
 				ctx = context.Background()
 			}
 			id := strings.TrimSpace(args[0])
+			if force && saveProgress {
+				return usageError(
+					"cannot combine --force with --save-progress",
+					fmt.Sprintf("Run 'dispatch run close %s --save-progress' to snapshot changes onto a dispatch/saved/... git branch before returning the worktree", id),
+					fmt.Sprintf("Run 'dispatch run close %s --force' to close and discard the worktree without saving", id),
+				)
+			}
 			params := ipc.CloseRunParams{ID: id, Force: force, SaveProgress: saveProgress}
 			var (
 				res ipc.CloseRunResult
