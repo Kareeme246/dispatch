@@ -43,6 +43,9 @@ func (r *OSRunner) RunWithoutEnv(ctx context.Context, dir string, unset []string
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("%s interrupted: %w: %w", name, ctxErr, err)
+		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("%s exited %d: %w", name, exitErr.ExitCode(), err)

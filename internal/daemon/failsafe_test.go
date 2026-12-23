@@ -17,7 +17,7 @@ func TestProvisionRetryReattachesAfterUncertainOpenWindow(t *testing.T) {
 		mu             sync.Mutex
 		openCalls      int
 		windowCreated  bool
-		existingWinTag = "55-claude"
+		existingWinTag string
 	)
 	_, st, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		mu.Lock()
@@ -39,6 +39,7 @@ func TestProvisionRetryReattachesAfterUncertainOpenWindow(t *testing.T) {
 			if len(args) >= 2 && args[0] == "window" && args[1] == "new" {
 				openCalls++
 				windowCreated = true
+				existingWinTag = args[2]
 				return nil, []byte("connection reset by peer"), errors.New("exit 1")
 			}
 			if len(args) >= 2 && args[0] == "window" && args[1] == "ls" {
@@ -100,7 +101,7 @@ func TestReconcileStartupReattachesSessionWindowAndEscalatesExpiredDisconnects(t
 				return nil, []byte("dial tcp 100.64.0.9:443: i/o timeout"), errors.New("exit 1")
 			}
 			if len(args) >= 2 && args[0] == "window" && args[1] == "ls" {
-				return []byte(`{"windows":[{"window_id":"win-rec","label":"off-24-claude","focused_block_id":"blk-rec"}]}`), nil, nil
+				return []byte(`{"windows":[{"window_id":"win-rec","label":"off-24-claude-live","focused_block_id":"blk-rec"}]}`), nil, nil
 			}
 			if len(args) >= 3 && args[0] == "block" && args[1] == "inspect" && args[2] == "blk-rec" {
 				return []byte(`{"block":{"block_id":"blk-rec"}}`), nil, nil
@@ -217,7 +218,7 @@ func TestResumeRejectsProvisioningAndQueuedAndReattachesLiveOrphan(t *testing.T)
 				return []byte(`{"sessions":[{"session_id":"sess-orph","label":"dispatch-dispatch"}]}`), nil, nil
 			}
 			if len(args) >= 2 && args[0] == "window" && args[1] == "ls" {
-				return []byte(`{"windows":[{"window_id":"win-orph","label":"42-claude","focused_block_id":"blk-orph"}]}`), nil, nil
+				return []byte(`{"windows":[{"window_id":"win-orph","label":"42-claude-orph","focused_block_id":"blk-orph"}]}`), nil, nil
 			}
 			if len(args) >= 3 && args[0] == "block" && args[1] == "inspect" && args[2] == "blk-orph" {
 				return []byte(`{"block":{"block_id":"blk-orph"}}`), nil, nil
@@ -291,6 +292,7 @@ func TestDeferredCleanupHandlesRebootedVanishedBlockAndIncrementalProgress(t *te
 	run.RexHost = "pro16"
 	run.RexBlockID = "blk-gone"
 	run.PendingCleanup = true
+	run.PendingWorktreeCleanup = true
 	_, _ = st.UpdateRun(run)
 
 	if err := d.PollStatuses(context.Background()); err != nil {

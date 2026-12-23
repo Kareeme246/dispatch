@@ -187,11 +187,11 @@ func TestDaemonMultiIssueDispatchPromptsBranchWindowAndEnv(t *testing.T) {
 	if got := buildBranchName(singleRun); !strings.HasPrefix(got, "dispatch/off-19-") || strings.Contains(got, "plus") {
 		t.Fatalf("expected single-issue branch naming unchanged, got %q", got)
 	}
-	if got := buildWindowName(run); got != "OFF-19+2" {
-		t.Fatalf("expected multi-issue window name OFF-19+2, got %q", got)
+	if got := buildWindowName(run); got != "OFF-19+2-"+run.ID[len(run.ID)-4:] {
+		t.Fatalf("expected run-unique multi-issue window name, got %q", got)
 	}
-	if got := buildWindowName(singleRun); got != "off-19-claude" {
-		t.Fatalf("expected single-issue window name unchanged, got %q", got)
+	if got := buildWindowName(singleRun); got != "off-19-claude-"+run.ID[len(run.ID)-4:] {
+		t.Fatalf("expected run-unique single-issue window name, got %q", got)
 	}
 
 	proj, err := st.GetProject("dispatch")
@@ -209,8 +209,8 @@ func TestDaemonMultiIssueDispatchPromptsBranchWindowAndEnv(t *testing.T) {
 	if err := d.TickScheduler(ctx); err != nil {
 		t.Fatalf("TickScheduler: %v", err)
 	}
-	if openedWindowName != "OFF-19+2" {
-		t.Fatalf("expected rex window name OFF-19+2, got %q", openedWindowName)
+	if openedWindowName != "OFF-19+2-"+run.ID[len(run.ID)-4:] {
+		t.Fatalf("expected run-unique rex window name, got %q", openedWindowName)
 	}
 	joinedCmd := strings.Join(openedCmd, " ")
 	if !strings.Contains(joinedCmd, "DISPATCH_ISSUES='OFF-19,OFF-20,#42'") {

@@ -135,7 +135,7 @@ dispatch run finish [RUN_ID] [--wait]   # verify clean worktree + merged PR/CI, 
 dispatch run resume RUN_ID              # restart a parked run's exact harness session (by stored harness_session_id) with recovery context
 dispatch run resume --interrupted       # resume all crashed/interrupted parked runs (or --all for every parked run)
 dispatch run cleanup RUN_ID             # return a kept worktree (discards a parked run's work)
-dispatch run cancel RUN_ID              # stop a queued or live run (leaves worktree leased)
+dispatch run cancel RUN_ID              # stop a queued or live run (leaves worktree leased; an offline remote agent is stopped on reconnect)
 dispatch run focus RUN_ID               # show the agent's terminal to the user in Rex
 dispatch run proxy RUN_ID               # open a remote run's Lavish board or dev server locally
 dispatch config show                    # inspect hooks.split_review_block and defaults

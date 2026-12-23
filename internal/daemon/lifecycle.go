@@ -73,16 +73,20 @@ func (d *Daemon) checkDeliveryFor(ctx context.Context, candidate model.Run) {
 	if cerr != nil && state.PRNumber == 0 {
 		return
 	}
-	d.pollMu.Lock()
-	defer d.pollMu.Unlock()
-	run, gerr := d.store.GetRun(candidate.ID)
-	if gerr == nil && awaitsDelivery(run.Status) {
-		if state.Delivered() && run.Status != model.RunWorking {
-			d.wrapUpDelivered(ctx, run, state, "delivered: "+state.Summary(), "daemon")
-		} else {
-			d.recordPR(run, state)
-		}
+	release, ok := d.tryBackgroundRunOp(candidate.ID)
+	if !ok {
+		return
 	}
+	defer release()
+	run, gerr := d.store.GetRun(candidate.ID)
+	if gerr != nil || !awaitsDelivery(run.Status) {
+		return
+	}
+	if state.Delivered() && run.Status != model.RunWorking {
+		d.wrapUpDelivered(ctx, run, state, "delivered: "+state.Summary(), "daemon")
+		return
+	}
+	d.recordPR(run, state)
 }
 
 func (d *Daemon) checkDelivery(ctx context.Context, run model.Run) (delivery.State, error) {
@@ -119,7 +123,7 @@ func (d *Daemon) recordPR(run model.Run, state delivery.State) {
 	if updated.PRNumber == run.PRNumber && updated.PRState == run.PRState {
 		return
 	}
-	saved, err := d.store.UpdateRun(updated)
+	saved, err := d.commitRun(updated)
 	if err != nil {
 		return
 	}
@@ -165,7 +169,7 @@ func (d *Daemon) wrapUpDelivered(ctx context.Context, run model.Run, state deliv
 	run.StatusMsg = msg
 	run.ErrorMsg = ""
 	run.FinishedAt = &now
-	if saved, err := d.store.UpdateRun(run); err == nil {
+	if saved, err := d.commitRun(run); err == nil {
 		run = saved
 	}
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
@@ -292,7 +296,7 @@ func (d *Daemon) settleStoppedRun(ctx context.Context, run model.Run, reason str
 			run.StopReason = model.StopReasonBlockVanished
 		}
 	}
-	if saved, uerr := d.store.UpdateRun(run); uerr == nil {
+	if saved, uerr := d.commitRun(run); uerr == nil {
 		run = saved
 	}
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{

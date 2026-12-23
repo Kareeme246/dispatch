@@ -3,7 +3,6 @@ package rex
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -64,6 +63,8 @@ func (c *Client) buildArgs(rexHost string, args ...string) []string {
 var ambientRexVars = []string{"REX_BLOCK"}
 
 func (c *Client) run(ctx context.Context, rexHost string, args ...string) ([]byte, error) {
+	ctx, cancel := withProbeTimeout(ctx, defaultLaunchTimeout)
+	defer cancel()
 	fullArgs := c.buildArgs(rexHost, args...)
 	var stdout, stderr []byte
 	var err error
@@ -690,7 +691,9 @@ func (c *Client) ForwardOpen(ctx context.Context, rexHost string, target string,
 		args = append(args, "--url-only")
 	}
 	args = append(args, target)
-	stdout, err := c.run(ctx, rexHost, args...)
+	actCtx, cancel := withProbeTimeout(ctx, defaultActionTimeout)
+	defer cancel()
+	stdout, err := c.run(actCtx, rexHost, args...)
 	if err != nil {
 		return "", err
 	}
@@ -727,9 +730,6 @@ func (c *Client) Capture(ctx context.Context, rexHost, blockID string) (string, 
 }
 
 func isBlockNotFound(err error, stdout []byte) bool {
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return false
-	}
 	if IsConnectivityError(err) {
 		return false
 	}

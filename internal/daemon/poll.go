@@ -14,16 +14,18 @@ import (
 )
 
 type runProbeOutcome struct {
-	runID               string
-	rexHost             string
-	skippedBackoff      bool
-	unreachable         bool
-	blockMissing        bool
-	probeErr            error
-	state               rex.BlockState
-	capturedFull        string
-	capturedTail        string
-	discoveredSessionID string
+	runID          string
+	blockID        string
+	skippedBackoff bool
+	unreachable    bool
+	blockMissing   bool
+	liveWindowID   string
+	liveBlockID    string
+	probeErr       error
+	state          rex.BlockState
+	capturedFull   string
+	capturedTail   string
+	session        sessionProbe
 }
 
 func (d *Daemon) PollStatuses(ctx context.Context) error {
@@ -46,7 +48,7 @@ func (d *Daemon) pollStatuses(ctx context.Context, forceAll bool) error {
 	byHost := make(map[string][]model.Run)
 	hostOrder := make([]string, 0)
 	for _, r := range runs {
-		if strings.TrimSpace(r.RexBlockID) == "" {
+		if strings.TrimSpace(r.RexBlockID) == "" && !awaitsWindowReattach(r) {
 			continue
 		}
 		rh := d.resolveRunRexHost(r)
@@ -59,7 +61,6 @@ func (d *Daemon) pollStatuses(ctx context.Context, forceAll bool) error {
 	var (
 		wg             sync.WaitGroup
 		resMu          sync.Mutex
-		outcomes       = make([]runProbeOutcome, 0, len(runs))
 		reachableHosts = make(map[string]bool)
 	)
 
@@ -70,21 +71,46 @@ func (d *Daemon) pollStatuses(ctx context.Context, forceAll bool) error {
 		go func() {
 			defer wg.Done()
 			if d.shouldSkipHostProbe(rexHost, now, forceAll) {
-				resMu.Lock()
+				skipped := make([]runProbeOutcome, 0, len(hostRuns))
 				for _, r := range hostRuns {
-					outcomes = append(outcomes, runProbeOutcome{
+					skipped = append(skipped, runProbeOutcome{
 						runID:          r.ID,
-						rexHost:        rexHost,
+						blockID:        r.RexBlockID,
 						skippedBackoff: true,
 					})
 				}
-				resMu.Unlock()
+				d.applyProbeOutcomes(ctx, skipped, now)
 				return
 			}
 
 			hostOutcomes := make([]runProbeOutcome, 0, len(hostRuns))
 			hostReachable := false
+			noteUnreachable := func(rest []model.Run, perr error) {
+				d.recordHostUnreachable(rexHost, now)
+				for _, rem := range rest {
+					hostOutcomes = append(hostOutcomes, runProbeOutcome{
+						runID:       rem.ID,
+						blockID:     rem.RexBlockID,
+						unreachable: true,
+						probeErr:    perr,
+					})
+				}
+			}
 			for i, r := range hostRuns {
+				if strings.TrimSpace(r.RexBlockID) == "" {
+					winID, blkID, _, unreachable := d.findLiveRunWindow(ctx, r, rexHost, r.RexSessionID, buildWindowName(r))
+					if unreachable {
+						noteUnreachable(hostRuns[i:], nil)
+						break
+					}
+					hostReachable = true
+					hostOutcomes = append(hostOutcomes, runProbeOutcome{
+						runID:        r.ID,
+						liveWindowID: winID,
+						liveBlockID:  blkID,
+					})
+					continue
+				}
 				state, perr := d.rex.InspectBlockState(ctx, rexHost, r.RexBlockID)
 				if perr != nil {
 					unreachable := rex.IsConnectivityError(perr)
@@ -93,28 +119,17 @@ func (d *Daemon) pollStatuses(ctx context.Context, forceAll bool) error {
 						exists, unreachable, _ = d.rex.BlockExists(ctx, rexHost, r.RexBlockID)
 					}
 					if unreachable {
-						d.recordHostUnreachable(rexHost, now)
-						for _, rem := range hostRuns[i:] {
-							hostOutcomes = append(hostOutcomes, runProbeOutcome{
-								runID:       rem.ID,
-								rexHost:     rexHost,
-								unreachable: true,
-								probeErr:    perr,
-							})
-						}
+						noteUnreachable(hostRuns[i:], perr)
 						break
 					}
 					hostReachable = true
 					if !exists {
-						out := runProbeOutcome{
+						hostOutcomes = append(hostOutcomes, runProbeOutcome{
 							runID:        r.ID,
-							rexHost:      rexHost,
+							blockID:      r.RexBlockID,
 							blockMissing: true,
-						}
-						if strings.TrimSpace(r.HarnessSessionID) == "" && d.harnesses.NeedsSessionDiscovery(r.Harness) {
-							out.discoveredSessionID = d.tryDiscoverSessionID(ctx, r, rexHost, now, true)
-						}
-						hostOutcomes = append(hostOutcomes, out)
+							session:      d.probeSessionID(ctx, r, rexHost, now, true),
+						})
 					}
 					continue
 				}
@@ -122,8 +137,9 @@ func (d *Daemon) pollStatuses(ctx context.Context, forceAll bool) error {
 				hostReachable = true
 				out := runProbeOutcome{
 					runID:   r.ID,
-					rexHost: rexHost,
+					blockID: r.RexBlockID,
 					state:   state,
+					session: d.probeSessionID(ctx, r, rexHost, now, state.ProcessExited),
 				}
 				if state.ProcessExited {
 					if full, tail, cerr := d.rex.CaptureTail(ctx, rexHost, r.RexBlockID, maxCapturedOutputLines, maxCapturedOutputBytes); cerr == nil {
@@ -131,120 +147,145 @@ func (d *Daemon) pollStatuses(ctx context.Context, forceAll bool) error {
 						out.capturedTail = tail
 					}
 				}
-				if strings.TrimSpace(r.HarnessSessionID) == "" && d.harnesses.NeedsSessionDiscovery(r.Harness) {
-					out.discoveredSessionID = d.tryDiscoverSessionID(ctx, r, rexHost, now, state.ProcessExited)
-				}
 				hostOutcomes = append(hostOutcomes, out)
 			}
 
+			if ctx.Err() != nil {
+				return
+			}
 			if hostReachable {
 				d.recordHostReachable(rexHost)
-			}
-			resMu.Lock()
-			outcomes = append(outcomes, hostOutcomes...)
-			if hostReachable {
+				resMu.Lock()
 				reachableHosts[rexHost] = true
+				resMu.Unlock()
 			}
-			resMu.Unlock()
+			d.applyProbeOutcomes(ctx, hostOutcomes, now)
 		}()
 	}
 
 	wg.Wait()
-
-	anySlotFreed := false
-	d.pollMu.Lock()
-	for _, out := range outcomes {
-		run, gerr := d.store.GetRun(out.runID)
-		if gerr != nil || !run.Status.IsActive() {
-			continue
-		}
-		if d.applyProbeOutcomeLocked(ctx, run, out, now) {
-			anySlotFreed = true
-		}
-	}
-	d.pollMu.Unlock()
-
-	if anySlotFreed {
-		d.TriggerTick()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 
 	d.drainPendingCleanups(ctx, reachableHosts, forceAll)
 	return nil
 }
 
-func (d *Daemon) applyProbeOutcomeLocked(ctx context.Context, run model.Run, out runProbeOutcome, now time.Time) bool {
-	if out.skippedBackoff {
-		if run.Status == model.RunDisconnected {
-			return d.refreshDisconnectedRunLocked(run, now)
+func awaitsWindowReattach(run model.Run) bool {
+	return run.Status == model.RunDisconnected && strings.TrimSpace(run.RexBlockID) == "" && strings.TrimSpace(run.RexSessionID) != ""
+}
+
+func (d *Daemon) applyProbeOutcomes(ctx context.Context, outcomes []runProbeOutcome, now time.Time) {
+	slotFreed := false
+	for _, out := range outcomes {
+		if d.applyProbeOutcome(ctx, out, now) {
+			slotFreed = true
 		}
+	}
+	if slotFreed {
+		d.TriggerTick()
+	}
+}
+
+func (d *Daemon) applyProbeOutcome(ctx context.Context, out runProbeOutcome, now time.Time) bool {
+	release, ok := d.tryBackgroundRunOp(out.runID)
+	if !ok {
+		return false
+	}
+	defer release()
+
+	d.pollMu.Lock()
+	run, err := d.store.GetRun(out.runID)
+	if err != nil || !run.Status.IsActive() || run.RexBlockID != out.blockID || (out.blockID == "" && !awaitsWindowReattach(run)) {
+		d.pollMu.Unlock()
 		return false
 	}
 
-	if out.unreachable {
+	switch {
+	case out.skippedBackoff:
+		defer d.pollMu.Unlock()
+		return run.Status == model.RunDisconnected && d.refreshDisconnectedRunLocked(run, now)
+
+	case out.unreachable:
+		defer d.pollMu.Unlock()
 		if d.inWakeGrace(now) && run.Status != model.RunDisconnected {
 			return false
 		}
 		return d.markRunDisconnectedLocked(run, out.probeErr, now)
-	}
 
-	if out.blockMissing {
+	case out.liveBlockID != "":
+		defer d.pollMu.Unlock()
+		d.attachLiveWindowLocked(run, out, now)
+		return false
+
+	case out.blockID == "":
+		defer d.pollMu.Unlock()
 		delete(d.unreachableCount, run.ID)
 		clearDisconnectFields(&run)
-		if out.discoveredSessionID != "" && strings.TrimSpace(run.HarnessSessionID) == "" {
-			run.HarnessSessionID = out.discoveredSessionID
-			d.logDiscoveredSessionID(run, now)
-		}
+		d.requeueInterruptedRun(run, d.resolveRunRexHost(run), "re-queued after host reconnected", now)
+		return true
+
+	case out.blockMissing || out.state.ProcessExited || out.state.Status.IsTerminal():
+		delete(d.unreachableCount, run.ID)
+		d.pollMu.Unlock()
+		d.settleProbedStop(ctx, run, out, now)
+		return true
+	}
+
+	run = d.applyLiveStateLocked(run, out, now)
+	d.pollMu.Unlock()
+	if isLavishDesignRun(run) {
+		d.checkLavishBoard(ctx, run)
+	}
+	return false
+}
+
+func (d *Daemon) settleProbedStop(ctx context.Context, run model.Run, out runProbeOutcome, now time.Time) {
+	clearDisconnectFields(&run)
+	d.bindSessionProbe(&run, out.session, now)
+	if out.blockMissing {
 		run.RexBlockID = ""
 		run.RexWindowID = ""
 		run.StopReason = model.StopReasonBlockVanished
 		d.settleStoppedRun(ctx, run, "Rex terminal closed", false)
-		return true
+		return
 	}
 
+	run.LastSeenAt = &now
+	if out.capturedFull != "" && strings.TrimSpace(run.RunDir) != "" {
+		_ = os.WriteFile(filepath.Join(run.RunDir, lastOutputFileName), []byte(out.capturedFull+"\n"), 0o644)
+	}
+	if out.capturedTail != "" {
+		run.LastOutputTail = out.capturedTail
+	}
+	if out.state.ExitCode != nil {
+		code := *out.state.ExitCode
+		run.ExitCode = &code
+	}
+	if out.state.ProcessExited {
+		_ = d.rex.CloseBlock(ctx, run.RexHost, run.RexBlockID)
+		run.RexBlockID = ""
+		run.RexWindowID = ""
+		if out.state.Crashed {
+			run.StopReason = model.StopReasonProcessCrashed
+		} else {
+			run.StopReason = model.StopReasonProcessExited
+		}
+		d.settleStoppedRun(ctx, run, stopReason(out.state.Status, out.state.Message), out.state.Crashed)
+		return
+	}
+	if out.state.Status == model.RunFailed {
+		run.StopReason = model.StopReasonProcessCrashed
+	}
+	d.handleStoppedStatus(ctx, run, out.state.Status, out.state.Message)
+}
+
+func (d *Daemon) applyLiveStateLocked(run model.Run, out runProbeOutcome, now time.Time) model.Run {
 	wasDisconnected := run.Status == model.RunDisconnected
 	prevUnreachCount := d.unreachableCount[run.ID]
 	delete(d.unreachableCount, run.ID)
-
-	sessionBound := false
-	if out.discoveredSessionID != "" && strings.TrimSpace(run.HarnessSessionID) == "" {
-		run.HarnessSessionID = out.discoveredSessionID
-		sessionBound = true
-		d.logDiscoveredSessionID(run, now)
-	}
-
-	if out.state.ProcessExited || out.state.Status.IsTerminal() {
-		clearDisconnectFields(&run)
-		run.LastSeenAt = &now
-		if out.capturedFull != "" && strings.TrimSpace(run.RunDir) != "" {
-			_ = os.WriteFile(filepath.Join(run.RunDir, lastOutputFileName), []byte(out.capturedFull+"\n"), 0o644)
-		}
-		if out.capturedTail != "" {
-			run.LastOutputTail = out.capturedTail
-		}
-		if out.state.ExitCode != nil {
-			code := *out.state.ExitCode
-			run.ExitCode = &code
-		}
-		if out.state.ProcessExited {
-			if strings.TrimSpace(run.RexBlockID) != "" {
-				_ = d.rex.CloseBlock(ctx, run.RexHost, run.RexBlockID)
-				run.RexBlockID = ""
-				run.RexWindowID = ""
-			}
-			if out.state.Crashed {
-				run.StopReason = model.StopReasonProcessCrashed
-			} else {
-				run.StopReason = model.StopReasonProcessExited
-			}
-			d.settleStoppedRun(ctx, run, stopReason(out.state.Status, out.state.Message), out.state.Crashed)
-			return true
-		}
-		if out.state.Status == model.RunFailed {
-			run.StopReason = model.StopReasonProcessCrashed
-		}
-		d.handleStoppedStatus(ctx, run, out.state.Status, out.state.Message)
-		return true
-	}
+	sessionBound := d.bindSessionProbe(&run, out.session, now)
 
 	if wasDisconnected {
 		run = d.restoreReconnectedRunLocked(run, prevUnreachCount, out.state.Status, out.state.Message, now)
@@ -318,10 +359,18 @@ func (d *Daemon) applyProbeOutcomeLocked(ctx context.Context, run model.Run, out
 		d.broadcastEvent("run.updated", &run)
 	}
 
-	if !run.Status.IsTerminal() && isLavishDesignRun(run) {
-		d.checkLavishBoardLocked(ctx, run)
+	return run
+}
+
+func (d *Daemon) attachLiveWindowLocked(run model.Run, out runProbeOutcome, now time.Time) {
+	attempts := d.unreachableCount[run.ID]
+	delete(d.unreachableCount, run.ID)
+	run.RexWindowID = out.liveWindowID
+	run.RexBlockID = out.liveBlockID
+	if run.StartedAt == nil {
+		run.StartedAt = &now
 	}
-	return false
+	d.restoreReconnectedRunLocked(run, attempts, "", "", now)
 }
 
 func (d *Daemon) markRunDisconnectedLocked(run model.Run, probeErr error, now time.Time) bool {
@@ -484,16 +533,19 @@ func (d *Daemon) restoreReconnectedRunLocked(run model.Run, attempts int, nextSt
 	return run
 }
 
-func (d *Daemon) checkLavishBoardLocked(ctx context.Context, run model.Run) {
+func (d *Daemon) checkLavishBoard(ctx context.Context, run model.Run) {
 	boardURL := d.detectLavishBoardURL(ctx, run)
 	if boardURL == "" {
 		return
 	}
 	key := run.ID + "|" + boardURL
-	if d.openedBoards[key] {
+	d.pollMu.Lock()
+	opened := d.openedBoards[key]
+	d.openedBoards[key] = true
+	d.pollMu.Unlock()
+	if opened {
 		return
 	}
-	d.openedBoards[key] = true
 	var (
 		fwdURL   string
 		fwdErr   error
@@ -529,7 +581,7 @@ func (d *Daemon) checkLavishBoardLocked(ctx context.Context, run model.Run) {
 	now := d.now()
 	run.Status = model.RunBlocked
 	run.StatusMsg = "awaiting Lavish review: " + boardURL
-	if updated, uerr := d.store.UpdateRun(run); uerr == nil {
+	if updated, uerr := d.commitRun(run); uerr == nil {
 		run = updated
 	}
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{

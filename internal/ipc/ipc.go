@@ -125,6 +125,8 @@ type ResumeAllResult struct {
 	Failed  []ResumeFailure `json:"failed,omitempty"`
 }
 
+const resumeTimeoutPerRun = 3 * time.Minute
+
 type Client struct {
 	socketPath string
 }
@@ -284,15 +286,33 @@ func (c *Client) CleanupRun(ctx context.Context, id string) (model.Run, error) {
 	return out, err
 }
 
+func withDefaultTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
 func (c *Client) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	var out model.Run
+	ctx, cancel := withDefaultTimeout(ctx, resumeTimeoutPerRun)
+	defer cancel()
 	err := c.call(ctx, "run.resume", RunIDParams{ID: id}, &out)
 	return out, err
 }
 
 func (c *Client) ResumeAllRuns(ctx context.Context, interruptedOnly bool) (ResumeAllResult, error) {
 	var out ResumeAllResult
-	err := c.call(ctx, "run.resume_all", ResumeAllParams{InterruptedOnly: interruptedOnly}, &out)
+	parked, err := c.ListRuns(ctx, "", model.RunParked)
+	if err != nil {
+		return out, err
+	}
+	ctx, cancel := withDefaultTimeout(ctx, resumeTimeoutPerRun*time.Duration(max(1, len(parked))))
+	defer cancel()
+	err = c.call(ctx, "run.resume_all", ResumeAllParams{InterruptedOnly: interruptedOnly}, &out)
 	if out.Resumed == nil && err == nil {
 		out.Resumed = []model.Run{}
 	}

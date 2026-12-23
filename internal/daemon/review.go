@@ -69,24 +69,25 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	d.pollMu.Lock()
-	run, err := d.store.GetRun(strings.TrimSpace(params.ID))
+	runID := strings.TrimSpace(params.ID)
+	releaseOp, opErr := d.beginRunOp(ctx, runID, "starting a review")
+	if opErr != nil {
+		return ipc.StartReviewResult{}, opErr
+	}
+	defer releaseOp()
+	run, err := d.store.GetRun(runID)
 	if err != nil {
-		d.pollMu.Unlock()
 		return ipc.StartReviewResult{}, err
 	}
 	if run.Status.IsTerminal() {
-		d.pollMu.Unlock()
 		return ipc.StartReviewResult{}, fmt.Errorf("cannot start review for run %s in terminal status %s", run.ID, run.Status)
 	}
 	anchor := strings.TrimSpace(run.RexBlockID)
 	if anchor == "" {
-		d.pollMu.Unlock()
 		return ipc.StartReviewResult{}, fmt.Errorf("run %s has no active rex block to split", run.ID)
 	}
 	cwd := strings.TrimSpace(run.WorktreePath)
 	if cwd == "" {
-		d.pollMu.Unlock()
 		return ipc.StartReviewResult{}, fmt.Errorf("run %s has no worktree path", run.ID)
 	}
 	rexHost := strings.TrimSpace(run.RexHost)
@@ -97,7 +98,6 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 	cmd := BuildReviewCommand(params.Intent, params.Skip, params.Yes)
 	if existing := strings.TrimSpace(run.ReviewBlockID); existing != "" {
 		if exists, _, _ := d.rex.BlockExists(ctx, rexHost, existing); exists {
-			d.pollMu.Unlock()
 			return ipc.StartReviewResult{
 				Run:         run,
 				BlockID:     existing,
@@ -120,7 +120,6 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 		Command:       cmd,
 	})
 	if err != nil {
-		d.pollMu.Unlock()
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
 			Level:      "error",
 			Component:  "rex",
@@ -140,8 +139,7 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 	}
 
 	run.ReviewBlockID = blockID
-	updated, uerr := d.store.UpdateRun(run)
-	d.pollMu.Unlock()
+	updated, uerr := d.commitRun(run)
 	if uerr != nil {
 		return ipc.StartReviewResult{}, uerr
 	}

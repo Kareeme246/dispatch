@@ -69,6 +69,7 @@ type Daemon struct {
 	stopCh           chan struct{}
 	tickCh           chan struct{}
 	pollCh           chan struct{}
+	eventCh          chan struct{}
 	deliveryCh       chan string
 }
 
@@ -106,6 +107,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		stopCh:           make(chan struct{}),
 		tickCh:           make(chan struct{}, 1),
 		pollCh:           make(chan struct{}, 1),
+		eventCh:          make(chan struct{}, 1),
 		deliveryCh:       make(chan string, 64),
 	}
 }
@@ -310,6 +312,8 @@ func (d *Daemon) statusLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			_ = d.pollStatuses(ctx, false)
+		case <-d.eventCh:
 			_ = d.pollStatuses(ctx, false)
 		case <-d.pollCh:
 			_ = d.pollStatuses(ctx, true)
@@ -1192,7 +1196,13 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	run, err := d.store.GetRun(strings.TrimSpace(id))
+	runID := strings.TrimSpace(id)
+	releaseOp, opErr := d.beginRunOp(ctx, runID, "cancelling")
+	if opErr != nil {
+		return model.Run{}, opErr
+	}
+	defer releaseOp()
+	run, err := d.store.GetRun(runID)
 	if err != nil {
 		return model.Run{}, err
 	}
@@ -1205,26 +1215,9 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 
 	wasActive := run.Status.IsActive()
 	deferredCleanup := false
-	if wasActive && strings.TrimSpace(run.RexBlockID) != "" {
-		closeStart := time.Now()
-		closeErr := d.rex.CloseBlock(ctx, run.RexHost, run.RexBlockID)
-		if closeErr != nil {
-			if d.canDeferOfflineClose(run, closeErr) {
-				deferredCleanup = true
-			}
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "warn",
-				Component:  "rex",
-				RunID:      run.ID,
-				Host:       run.AssignedHost,
-				Action:     "rex.close_block",
-				DurationMS: time.Since(closeStart).Milliseconds(),
-				Error:      closeErr.Error(),
-				Details: map[string]any{
-					"rex_host": run.RexHost,
-					"block_id": run.RexBlockID,
-				},
-			})
+	if wasActive {
+		if closeErr := d.closeRunBlock(ctx, run); closeErr != nil {
+			deferredCleanup = d.canDeferOfflineClose(run, closeErr)
 		}
 	}
 	if !deferredCleanup {
@@ -1238,13 +1231,15 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 	run.PendingCleanup = deferredCleanup
 	run.Status = model.RunCancelled
 	if deferredCleanup {
-		run.StatusMsg = "cancelled locally · remote stop pending"
+		run.StatusMsg = offlineCancelledPendingMsg
 	} else {
 		run.StatusMsg = "cancelled"
 	}
 	run.FinishedAt = &now
 
+	d.pollMu.Lock()
 	updated, err := d.store.UpdateRun(run)
+	d.pollMu.Unlock()
 	if err != nil {
 		return model.Run{}, err
 	}
@@ -1283,7 +1278,13 @@ func (d *Daemon) CleanupRun(ctx context.Context, id string) (model.Run, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	run, err := d.store.GetRun(strings.TrimSpace(id))
+	runID := strings.TrimSpace(id)
+	releaseOp, opErr := d.beginRunOp(ctx, runID, "cleaning up")
+	if opErr != nil {
+		return model.Run{}, opErr
+	}
+	defer releaseOp()
+	run, err := d.store.GetRun(runID)
 	if err != nil {
 		return model.Run{}, err
 	}
@@ -1715,20 +1716,6 @@ func buildBranchName(run model.Run) string {
 		return buildMultiBranchName(issueSlug, run.AdditionalIssueCount(), suffix)
 	}
 	return fmt.Sprintf("dispatch/%s-%s", issueSlug, suffix)
-}
-
-func buildWindowName(run model.Run) string {
-	if run.IsMultiIssue() {
-		return buildMultiWindowName(run)
-	}
-	issueSlug := sanitizeBranchToken(run.IssueID)
-	if issueSlug == "" {
-		issueSlug = "run"
-	}
-	if run.Harness != "" {
-		return fmt.Sprintf("%s-%s", issueSlug, run.Harness)
-	}
-	return issueSlug
 }
 
 func shortRunSuffix(runID string) string {

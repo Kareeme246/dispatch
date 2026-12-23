@@ -23,6 +23,7 @@ const (
 	sessionDiscoverCooldown   = 10 * time.Second
 	sessionDiscoverTimeout    = 5 * time.Second
 	sessionStartSkewAllowance = 2 * time.Minute
+	sessionRecheckSettle      = time.Minute
 	agySummarySQL             = "SELECT conversation_id, workspace_uris, last_modified_time FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 50;"
 )
 
@@ -100,43 +101,56 @@ func (d *Daemon) collectAssignedSessionIDs(excludeRunID string) map[string]bool 
 	return out
 }
 
-func (d *Daemon) tryDiscoverSessionID(ctx context.Context, run model.Run, rexHost string, now time.Time, force bool) string {
-	if strings.TrimSpace(run.HarnessSessionID) != "" || d.harnesses == nil || !d.harnesses.NeedsSessionDiscovery(run.Harness) {
-		return ""
+type sessionProbe struct {
+	ran bool
+	id  string
+}
+
+func (d *Daemon) probeSessionID(ctx context.Context, run model.Run, rexHost string, now time.Time, force bool) sessionProbe {
+	if d.harnesses == nil || !d.harnesses.NeedsSessionDiscovery(run.Harness) {
+		return sessionProbe{}
+	}
+	if strings.TrimSpace(run.HarnessSessionID) != "" && run.SessionRecheckFrom == nil {
+		return sessionProbe{}
 	}
 	if !d.shouldProbeSessionID(run.ID, now, force) {
-		return ""
+		return sessionProbe{}
 	}
 	exclude := d.collectAssignedSessionIDs(run.ID)
 	discovered := d.discoverHarnessSessionID(ctx, run, rexHost, exclude)
 	if discovered != "" {
 		d.clearSessionProbe(run.ID)
 	}
-	return discovered
+	return sessionProbe{ran: true, id: discovered}
 }
 
-func (d *Daemon) captureSessionIDIfMissing(ctx context.Context, run *model.Run) {
-	if run == nil || strings.TrimSpace(run.HarnessSessionID) != "" {
-		return
+func (d *Daemon) bindSessionProbe(run *model.Run, probe sessionProbe, now time.Time) bool {
+	if !probe.ran {
+		return false
 	}
-	rexHost := d.resolveRunRexHost(*run)
-	discovered := d.tryDiscoverSessionID(ctx, *run, rexHost, d.now(), true)
-	if discovered == "" {
-		return
+	if probe.id != "" && probe.id != run.HarnessSessionID {
+		run.HarnessSessionID = probe.id
+		run.SessionRecheckFrom = nil
+		d.logDiscoveredSessionID(*run, now)
+		return true
 	}
+	if run.SessionRecheckFrom != nil && !now.Before(run.SessionRecheckFrom.Add(sessionRecheckSettle)) {
+		run.SessionRecheckFrom = nil
+		return true
+	}
+	return false
+}
+
+func (d *Daemon) captureSessionID(ctx context.Context, run *model.Run) {
+	probe := d.probeSessionID(ctx, *run, d.resolveRunRexHost(*run), d.now(), true)
 	d.pollMu.Lock()
 	defer d.pollMu.Unlock()
-	latest, err := d.store.GetRun(run.ID)
-	if err != nil || strings.TrimSpace(latest.HarnessSessionID) != "" {
+	if !d.bindSessionProbe(run, probe, d.now()) {
 		return
 	}
-	latest.HarnessSessionID = discovered
-	if updated, uerr := d.store.UpdateRun(latest); uerr == nil {
+	if updated, err := d.store.UpdateRun(*run); err == nil {
 		*run = updated
-	} else {
-		run.HarnessSessionID = discovered
 	}
-	d.logDiscoveredSessionID(*run, d.now())
 }
 
 func (d *Daemon) logDiscoveredSessionID(run model.Run, now time.Time) {
@@ -174,6 +188,9 @@ func (d *Daemon) discoverHarnessSessionID(ctx context.Context, run model.Run, re
 	startedAt := run.CreatedAt
 	if run.StartedAt != nil && !run.StartedAt.IsZero() {
 		startedAt = *run.StartedAt
+	}
+	if run.SessionRecheckFrom != nil {
+		startedAt = *run.SessionRecheckFrom
 	}
 
 	adapter := d.harnesses.AdapterFor(run.Harness)
@@ -250,7 +267,7 @@ func (d *Daemon) discoverRemoteSessionID(ctx context.Context, adapter string, ru
 			remoteLog,
 			shellQuoteArg(agySummarySQL),
 		)
-		out, _, err := d.runner.Run(ctx, "", "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", sshTarget, "sh", "-lc", script)
+		out, err := d.runRemoteScript(ctx, sshTarget, script)
 		if err != nil || len(out) == 0 {
 			return ""
 		}
@@ -273,7 +290,7 @@ func (d *Daemon) discoverRemoteSessionID(ctx context.Context, adapter string, ru
 			`SDIR=%s"/sessions"; if [ -d "$SDIR" ]; then find "$SDIR" -type f -name 'rollout-*.jsonl' 2>/dev/null | sort -r | head -n 30 | while IFS= read -r f; do head -n 1 "$f" 2>/dev/null; done; fi`,
 			codexHomeExpr,
 		)
-		out, _, err := d.runner.Run(ctx, "", "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", sshTarget, "sh", "-lc", script)
+		out, err := d.runRemoteScript(ctx, sshTarget, script)
 		if err != nil || len(out) == 0 {
 			return ""
 		}
@@ -283,6 +300,11 @@ func (d *Daemon) discoverRemoteSessionID(ctx context.Context, adapter string, ru
 	default:
 		return ""
 	}
+}
+
+func (d *Daemon) runRemoteScript(ctx context.Context, sshTarget, script string) ([]byte, error) {
+	out, _, err := d.runner.Run(ctx, "", "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", sshTarget, "sh", "-lc", shellQuoteArg(script))
+	return out, err
 }
 
 func shellQuoteArg(s string) string {

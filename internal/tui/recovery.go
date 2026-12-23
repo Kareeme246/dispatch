@@ -131,8 +131,6 @@ func formatStopReasonLabel(reason string) string {
 		return "PROCESS CRASHED"
 	case model.StopReasonBlockVanished:
 		return "TERMINAL CLOSED / SERVER RESTARTED"
-	case model.StopReasonHostDisconnected:
-		return "HOST DISCONNECTED"
 	case model.StopReasonProcessExited:
 		return "PROCESS EXITED"
 	case model.StopReasonUserSuspend:
@@ -167,6 +165,9 @@ func renderRunDiagnosticSection(m *runDetailView, st styles, innerWidth int, now
 		heading = "▲ INTERRUPTED · " + formatStopReasonLabel(run.StopReason)
 	} else if run.PendingCleanup && m.extraErr == "" && strings.TrimSpace(run.ErrorMsg) == "" {
 		heading = "⊘ REMOTE CLEANUP PENDING"
+		if !run.PendingWorktreeCleanup {
+			heading = "⊘ REMOTE STOP PENDING"
+		}
 	}
 
 	barStyle := st.detailErrBoxBar
@@ -195,7 +196,11 @@ func renderRunDiagnosticSection(m *runDetailView, st styles, innerWidth int, now
 		addCallout("Status: " + statusMsg)
 	}
 	if run.PendingCleanup {
-		addCallout("Remote terminal/worktree cleanup will run automatically once the host reconnects.")
+		if run.PendingWorktreeCleanup {
+			addCallout("Remote terminal/worktree cleanup will run automatically once the host reconnects.")
+		} else {
+			addCallout("The remote terminal will be closed automatically once the host reconnects; the worktree is kept.")
+		}
 	}
 
 	if tail := strings.TrimSpace(run.LastOutputTail); tail != "" {

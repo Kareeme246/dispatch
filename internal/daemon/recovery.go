@@ -17,18 +17,20 @@ import (
 )
 
 const (
-	offlineKeepReason       = "remote host is unreachable"
-	maxProvisionRetries     = 2
-	sleepCheckInterval      = 5 * time.Second
-	sleepJumpThreshold      = 30 * time.Second
-	hostBackoffBase         = 3 * time.Second
-	hostBackoffMax          = 30 * time.Second
-	maxCapturedOutputLines  = 30
-	maxCapturedOutputBytes  = 600
-	lastOutputFileName      = "last_output.txt"
-	resumePromptFileName    = "resume_prompt.md"
-	offlineClosedPendingMsg = "closed locally while host offline · remote cleanup pending"
-	offlineClosedCleanedMsg = "closed locally while host offline · remote cleanup completed"
+	offlineKeepReason          = "remote host is unreachable"
+	maxProvisionRetries        = 2
+	sleepCheckInterval         = 5 * time.Second
+	sleepJumpThreshold         = 30 * time.Second
+	hostBackoffBase            = 3 * time.Second
+	hostBackoffMax             = 30 * time.Second
+	maxCapturedOutputLines     = 30
+	maxCapturedOutputBytes     = 600
+	lastOutputFileName         = "last_output.txt"
+	resumePromptFileName       = "resume_prompt.md"
+	offlineClosedPendingMsg    = "closed locally while host offline · remote cleanup pending"
+	offlineClosedCleanedMsg    = "closed locally while host offline · remote cleanup completed"
+	offlineCancelledPendingMsg = "cancelled locally · remote stop pending"
+	offlineCancelledStoppedMsg = "cancelled locally · remote stop completed"
 )
 
 type hostProbeState struct {
@@ -36,11 +38,17 @@ type hostProbeState struct {
 	nextProbeAt time.Time
 }
 
+type runOp struct {
+	name       string
+	background bool
+	done       chan struct{}
+}
+
 type recoveryState struct {
 	mu             sync.Mutex
 	hostBackoff    map[string]*hostProbeState
 	sessionProbeAt map[string]time.Time
-	inFlightOps    map[string]string
+	inFlightOps    map[string]*runOp
 	wakeGraceUntil time.Time
 	watchers       map[string]context.CancelFunc
 	watcherCtx     context.Context
@@ -52,32 +60,54 @@ func newRecoveryState() *recoveryState {
 	return &recoveryState{
 		hostBackoff:    make(map[string]*hostProbeState),
 		sessionProbeAt: make(map[string]time.Time),
-		inFlightOps:    make(map[string]string),
+		inFlightOps:    make(map[string]*runOp),
 		watchers:       make(map[string]context.CancelFunc),
 		nowFn:          time.Now,
 	}
 }
 
-func (d *Daemon) beginRunOp(runID, op string) (func(), error) {
-	id := strings.TrimSpace(runID)
-	if id == "" || d.recovery == nil {
-		return func() {}, nil
+func (d *Daemon) beginRunOp(ctx context.Context, runID, op string) (func(), error) {
+	for {
+		release, busy := d.claimRunOp(runID, &runOp{name: op, done: make(chan struct{})})
+		if busy == nil {
+			return release, nil
+		}
+		if !busy.background {
+			return nil, fmt.Errorf("run %s is already %s; wait for it to finish", runID, busy.name)
+		}
+		select {
+		case <-busy.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
+}
+
+func (d *Daemon) tryBackgroundRunOp(runID string) (func(), bool) {
+	release, busy := d.claimRunOp(runID, &runOp{name: "updating", background: true, done: make(chan struct{})})
+	return release, busy == nil
+}
+
+func (d *Daemon) claimRunOp(runID string, op *runOp) (func(), *runOp) {
 	d.recovery.mu.Lock()
-	if existing, busy := d.recovery.inFlightOps[id]; busy {
-		d.recovery.mu.Unlock()
-		return nil, fmt.Errorf("run %s is already %s; wait for it to finish", id, existing)
+	defer d.recovery.mu.Unlock()
+	if existing := d.recovery.inFlightOps[runID]; existing != nil {
+		return nil, existing
 	}
-	d.recovery.inFlightOps[id] = op
-	d.recovery.mu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			d.recovery.mu.Lock()
-			delete(d.recovery.inFlightOps, id)
-			d.recovery.mu.Unlock()
-		})
-	}, nil
+	d.recovery.inFlightOps[runID] = op
+	return sync.OnceFunc(func() {
+		d.recovery.mu.Lock()
+		delete(d.recovery.inFlightOps, runID)
+		d.recovery.mu.Unlock()
+		close(op.done)
+	}), nil
+}
+
+func (d *Daemon) triggerEventPoll() {
+	select {
+	case d.eventCh <- struct{}{}:
+	default:
+	}
 }
 
 func (d *Daemon) now() time.Time {
@@ -359,7 +389,7 @@ func (d *Daemon) watchRexEventsCtx(ctx context.Context, rexHost string) {
 							sawEvent = true
 							backoff = 2 * time.Second
 						}
-						d.TriggerPoll()
+						d.triggerEventPoll()
 					}
 				}
 				_ = cmd.Wait()
@@ -397,6 +427,7 @@ func clearRecoveryFields(run *model.Run) {
 	run.LastOutputTail = ""
 	run.NextRetryAt = nil
 	run.PendingCleanup = false
+	run.PendingWorktreeCleanup = false
 }
 
 func formatDisconnectStatusMsg(host string, elapsed time.Duration, escalated bool) string {
@@ -466,7 +497,7 @@ func (d *Daemon) drainPendingCleanups(ctx context.Context, reachableHosts map[st
 		go func() {
 			defer wg.Done()
 			for _, run := range hostRuns {
-				if connErr := d.attemptDeferredCleanup(ctx, run, rexHost); connErr {
+				if connErr := d.attemptDeferredCleanup(ctx, run.ID, rexHost); connErr {
 					break
 				}
 			}
@@ -475,55 +506,48 @@ func (d *Daemon) drainPendingCleanups(ctx context.Context, reachableHosts map[st
 	wg.Wait()
 }
 
-func (d *Daemon) attemptDeferredCleanup(ctx context.Context, run model.Run, rexHost string) bool {
-	closedBlockNow := false
-	if strings.TrimSpace(run.RexBlockID) != "" {
-		if blockErr := d.rex.CloseBlock(ctx, rexHost, run.RexBlockID); blockErr != nil {
-			d.recordHostUnreachable(rexHost, d.now())
-			return rex.IsConnectivityError(blockErr)
-		}
-		closedBlockNow = true
+func (d *Daemon) attemptDeferredCleanup(ctx context.Context, runID, rexHost string) bool {
+	release, ok := d.tryBackgroundRunOp(runID)
+	if !ok {
+		return false
+	}
+	defer release()
+	run, err := d.store.GetRun(runID)
+	if err != nil || !run.PendingCleanup || !run.Status.IsTerminal() {
+		return false
+	}
+
+	if blockErr := d.closeRunTerminal(ctx, run); blockErr != nil {
+		return d.noteCleanupFailure(rexHost, blockErr)
 	}
 	d.closeReviewBlock(ctx, &run)
+	run.RexBlockID = ""
+	run.RexWindowID = ""
 
-	wtPath := strings.TrimSpace(run.WorktreePath)
+	wtPath := ""
+	if run.PendingWorktreeCleanup {
+		wtPath = strings.TrimSpace(run.WorktreePath)
+	}
 	if wtPath != "" {
 		if rerr := d.returnWorktreeDirect(ctx, run, wtPath, true); rerr != nil {
-			if closedBlockNow {
-				d.pollMu.Lock()
-				if fresh, gerr := d.store.GetRun(run.ID); gerr == nil && fresh.PendingCleanup {
-					fresh.RexBlockID = ""
-					fresh.RexWindowID = ""
-					fresh.ReviewBlockID = ""
-					_, _ = d.store.UpdateRun(fresh)
-				}
-				d.pollMu.Unlock()
-			}
-			d.recordHostUnreachable(rexHost, d.now())
-			return rex.IsConnectivityError(rerr)
+			_, _ = d.commitRun(run)
+			return d.noteCleanupFailure(rexHost, rerr)
 		}
+		run.WorktreePath = ""
 	}
 
 	d.recordHostReachable(rexHost)
 
-	d.pollMu.Lock()
-	fresh, gerr := d.store.GetRun(run.ID)
-	if gerr != nil || !fresh.PendingCleanup {
-		d.pollMu.Unlock()
-		return false
+	run.StatusMsg = offlineCancelledStoppedMsg
+	if run.PendingWorktreeCleanup {
+		run.StatusMsg = offlineClosedCleanedMsg
 	}
-	fresh.PendingCleanup = false
-	fresh.RexBlockID = ""
-	fresh.RexWindowID = ""
-	fresh.ReviewBlockID = ""
-	fresh.WorktreePath = ""
-	fresh.StatusMsg = offlineClosedCleanedMsg
-	updated, uerr := d.store.UpdateRun(fresh)
-	d.pollMu.Unlock()
+	run.PendingCleanup = false
+	run.PendingWorktreeCleanup = false
+	fresh, uerr := d.commitRun(run)
 	if uerr != nil {
 		return false
 	}
-	fresh = updated
 	now := d.now()
 	_ = d.store.AppendEvent(fresh.RunDir, model.RunEvent{
 		Timestamp: now,
@@ -546,6 +570,33 @@ func (d *Daemon) attemptDeferredCleanup(ctx context.Context, run model.Run, rexH
 	})
 	d.broadcastEvent("run.updated", &fresh)
 	return false
+}
+
+func (d *Daemon) noteCleanupFailure(rexHost string, err error) bool {
+	if !rex.IsConnectivityError(err) {
+		return false
+	}
+	d.recordHostUnreachable(rexHost, d.now())
+	return true
+}
+
+func (d *Daemon) commitRun(run model.Run) (model.Run, error) {
+	d.pollMu.Lock()
+	defer d.pollMu.Unlock()
+	return d.store.UpdateRun(run)
+}
+
+func (d *Daemon) closeRunTerminal(ctx context.Context, run model.Run) error {
+	rexHost := d.resolveRunRexHost(run)
+	blockID := strings.TrimSpace(run.RexBlockID)
+	if blockID == "" && (run.Status == model.RunDisconnected || run.PendingCleanup) {
+		_, liveID, _, unreachable := d.findLiveRunWindow(ctx, run, rexHost, run.RexSessionID, buildWindowName(run))
+		if unreachable {
+			return fmt.Errorf("host %s is unreachable while looking for the agent terminal", d.runHost(run))
+		}
+		blockID = liveID
+	}
+	return d.rex.CloseBlock(ctx, rexHost, blockID)
 }
 
 func (d *Daemon) collectOwnedBlockIDs(excludeRunID string) map[string]bool {

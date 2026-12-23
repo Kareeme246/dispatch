@@ -239,6 +239,9 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 	if r.PendingCleanup {
 		fields = append(fields, [2]any{"pending_cleanup", true})
 	}
+	if r.PendingWorktreeCleanup {
+		fields = append(fields, [2]any{"pending_worktree_cleanup", true})
+	}
 	if strings.TrimSpace(r.LastOutputTail) != "" {
 		fields = append(fields, [2]any{"last_output_tail", r.LastOutputTail})
 	}

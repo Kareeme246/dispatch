@@ -178,33 +178,7 @@ func (d *Daemon) reconcileInterruptedRuns(ctx context.Context) error {
 			run.RexBlockID = ""
 			run.RexWindowID = ""
 		}
-		run.Status = model.RunQueued
-		run.StatusMsg = "re-queued after daemon restart"
-		if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-			run = updated
-		}
-		_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-			Timestamp: now,
-			RunID:     run.ID,
-			Type:      "requeued",
-			Status:    model.RunQueued,
-			Message:   run.StatusMsg,
-			Source:    "daemon",
-		})
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:     "info",
-			Component: "reconcile",
-			RunID:     run.ID,
-			Host:      run.AssignedHost,
-			Action:    "reconcile.requeued",
-			Details: map[string]any{
-				"worktree_path": run.WorktreePath,
-				"branch":        run.Branch,
-				"rex_host":      rexHost,
-				"session_id":    run.RexSessionID,
-			},
-		})
-		d.broadcastEvent("run.updated", &run)
+		d.requeueInterruptedRun(run, rexHost, "re-queued after daemon restart", now)
 	}
 
 	discRuns, derr := d.store.ListRuns(store.RunFilter{Status: model.RunDisconnected})
@@ -235,6 +209,36 @@ func (d *Daemon) reconcileInterruptedRuns(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (d *Daemon) requeueInterruptedRun(run model.Run, rexHost, msg string, now time.Time) {
+	run.Status = model.RunQueued
+	run.StatusMsg = msg
+	if updated, uerr := d.store.UpdateRun(run); uerr == nil {
+		run = updated
+	}
+	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
+		Timestamp: now,
+		RunID:     run.ID,
+		Type:      "requeued",
+		Status:    model.RunQueued,
+		Message:   run.StatusMsg,
+		Source:    "daemon",
+	})
+	d.logger.LogRun(run.RunDir, debuglog.Entry{
+		Level:     "info",
+		Component: "reconcile",
+		RunID:     run.ID,
+		Host:      run.AssignedHost,
+		Action:    "reconcile.requeued",
+		Details: map[string]any{
+			"worktree_path": run.WorktreePath,
+			"branch":        run.Branch,
+			"rex_host":      rexHost,
+			"session_id":    run.RexSessionID,
+		},
+	})
+	d.broadcastEvent("run.updated", &run)
 }
 
 func (d *Daemon) openOrAttachAgentWindow(ctx context.Context, run model.Run, rexHost, sessionID, windowName, wtPath string, cmd []string, cmdStr string, checkExisting bool) (string, string, bool, error) {
@@ -307,7 +311,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		ctx = context.Background()
 	}
 	runID := strings.TrimSpace(id)
-	releaseOp, opErr := d.beginRunOp(runID, "resuming")
+	releaseOp, opErr := d.beginRunOp(ctx, runID, "resuming")
 	if opErr != nil {
 		return model.Run{}, opErr
 	}
@@ -334,7 +338,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		}
 		if exists && alive {
 			now := d.now()
-			clearDisconnectFields(&run)
+			clearRecoveryFields(&run)
 			run.Status = model.RunWorking
 			run.StatusMsg = "already running in rex"
 			run.ErrorMsg = ""
@@ -399,12 +403,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		}
 	}
 
-	if strings.TrimSpace(run.HarnessSessionID) == "" && d.harnesses.NeedsSessionDiscovery(run.Harness) {
-		if sid := d.tryDiscoverSessionID(ctx, run, rexHost, d.now(), true); sid != "" {
-			run.HarnessSessionID = sid
-			d.logDiscoveredSessionID(run, d.now())
-		}
-	}
+	d.bindSessionProbe(&run, d.probeSessionID(ctx, run, rexHost, d.now(), true), d.now())
 
 	envArtifactDir := run.ArtifactDir
 	if isRemoteRexHost(rexHost) {
@@ -485,6 +484,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	})
 
 	windowName := buildWindowName(run)
+	launchedAt := d.now()
 	windowID, blockID, reattached, err := d.openOrAttachAgentWindow(ctx, run, rexHost, sessionID, windowName, run.WorktreePath, cmd, cmdStr, true)
 	if err != nil {
 		return run, fmt.Errorf("open rex resume window: %w", err)
@@ -501,6 +501,10 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		run.StatusMsg = "already running in rex"
 	} else {
 		run.StatusMsg = "resumed in preserved worktree"
+		run.SessionRecheckFrom = nil
+		if run.HarnessSessionID != "" && d.harnesses.NeedsSessionDiscovery(run.Harness) {
+			run.SessionRecheckFrom = &launchedAt
+		}
 	}
 	run.ErrorMsg = ""
 	run.FinishedAt = nil
@@ -664,8 +668,6 @@ func describeStopCause(run model.Run) string {
 		return "agent process crashed"
 	case model.StopReasonBlockVanished:
 		return "Rex terminal closed or server restarted"
-	case model.StopReasonHostDisconnected:
-		return "remote host disconnected"
 	case model.StopReasonUserSuspend:
 		return "run was previously suspended by the user"
 	case model.StopReasonProcessExited:
