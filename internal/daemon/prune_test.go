@@ -594,6 +594,9 @@ func TestPruneRecordsWarningAndZeroBytesWhenRemoveRunDirFails(t *testing.T) {
 	if _, err := st.UpdateRun(r); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chtimes(r.RunDir, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
 
 	parentDir := filepath.Dir(r.RunDir)
 	if err := os.Chmod(r.RunDir, 0o555); err != nil {
@@ -623,14 +626,282 @@ func TestPruneRecordsWarningAndZeroBytesWhenRemoveRunDirFails(t *testing.T) {
 	if res.Runs[0].LocalBytes != 0 || res.ReclaimedBytes != 0 {
 		t.Fatalf("expected LocalBytes=0 and ReclaimedBytes=0 when RemoveRunDir fails, got item=%+v total=%d", res.Runs[0], res.ReclaimedBytes)
 	}
-	hasWarn := false
-	for _, w := range res.Warnings {
-		if strings.Contains(w, r.RunDir) {
-			hasWarn = true
-			break
+	if len(res.OrphanDirs) != 0 {
+		t.Fatalf("expected failed run dir not reprocessed as orphan, got %+v", res.OrphanDirs)
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], r.RunDir) {
+		t.Fatalf("expected exactly 1 warning mentioning %s (no duplicate orphan retry), got warnings=%v", r.RunDir, res.Warnings)
+	}
+}
+
+func TestPruneInspectsBeforeClosingPanesAndClosesParkedOrphans(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		actions        []string
+		failReturnFor  = map[string]bool{"/tmp/wt-partial-prune": true, "/tmp/wt-partial-cleanup": true}
+		dirtyWorktrees = map[string]bool{
+			"/tmp/wt-dirty-review":    true,
+			"/tmp/wt-partial-prune":   true,
+			"/tmp/wt-partial-cleanup": true,
+		}
+	)
+	_, st, _, d := setupTestEnv(t, func(_ string, name string, args []string) ([]byte, []byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if name == "sh" && len(args) >= 2 && args[0] == "-c" {
+			if strings.Contains(args[1], "git commit-tree") {
+				actions = append(actions, "snapshot")
+				return []byte("branch=dispatch/saved/off-24-partial\ncommit=abc1234\ndirty=1\n"), nil, nil
+			}
+			if strings.Contains(args[1], "git rev-parse HEAD") {
+				for wt := range dirtyWorktrees {
+					if strings.Contains(args[1], wt) {
+						return []byte("head=deadbeef\ndirty=1\nunpushed=0\ndelivered=0\n"), nil, nil
+					}
+				}
+				return []byte("head=deadbeef\ndirty=0\nunpushed=0\ndelivered=0\n"), nil, nil
+			}
+		}
+		if name == "rex" {
+			if len(args) >= 2 && args[0] == "window" && args[1] == "ls" {
+				return []byte(`{"windows":[{"window_id":"win-orphan","name":"42-claude-ab12","layers":[{"blocks":[{"block_id":"blk-orphan","label":"agent"}]}]}]}`), nil, nil
+			}
+			if len(args) >= 2 && args[0] == "block" && args[1] == "call" {
+				return []byte(`{"running":true}`), nil, nil
+			}
+			if len(args) >= 2 && args[0] == "block" && args[1] == "info" {
+				return []byte(`{"block_id":"blk-orphan"}`), nil, nil
+			}
+			if len(args) >= 3 && args[0] == "block" && args[1] == "close" {
+				actions = append(actions, "close:"+args[2])
+				return nil, nil, nil
+			}
+		}
+		if name == "treehouse" && len(args) > 0 && args[0] == "return" {
+			wt := args[len(args)-1]
+			actions = append(actions, "return:"+wt)
+			if failReturnFor[wt] {
+				return nil, []byte("treehouse return failed"), errors.New("exit status 1")
+			}
+			return nil, nil, nil
+		}
+		return nil, nil, nil
+	})
+
+	now := time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC)
+	d.recovery.nowFn = func() time.Time { return now }
+	oldTime := now.Add(-10 * 24 * time.Hour)
+
+	dirtyReview, err := st.CreateRun(model.Run{
+		ID:            "run-dirty-review",
+		Project:       "dispatch",
+		Source:        "github",
+		IssueID:       "11",
+		Task:          model.TaskImplement,
+		Harness:       "claude",
+		AssignedHost:  "local",
+		Status:        model.RunFinished,
+		ReviewBlockID: "rev-keep",
+		WorktreePath:  "/tmp/wt-dirty-review",
+		CreatedAt:     oldTime,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirtyReview.FinishedAt = &oldTime
+	if _, err := st.UpdateRun(dirtyReview); err != nil {
+		t.Fatal(err)
+	}
+
+	orphanParked, err := st.CreateRun(model.Run{
+		ID:           "run-parked-ab12",
+		Project:      "dispatch",
+		Source:       "github",
+		IssueID:      "42",
+		Task:         model.TaskImplement,
+		Harness:      "claude",
+		AssignedHost: "local",
+		Status:       model.RunParked,
+		RexSessionID: "sess-orphan",
+		WorktreePath: "/tmp/wt-clean-orphan",
+		CreatedAt:    oldTime,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphanParked.UpdatedAt = oldTime
+	if _, err := st.UpdateRun(orphanParked); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := d.Prune(context.Background(), ipc.PruneParams{
+		Apply:         true,
+		All:           true,
+		IncludeParked: true,
+		SkipPools:     true,
+		SkipLogs:      true,
+	})
+	if err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if len(res.Skipped) != 1 || res.Skipped[0].ID != dirtyReview.ID {
+		t.Fatalf("expected dirtyReview skipped, got %+v", res.Skipped)
+	}
+	keptDirty, err := st.GetRun(dirtyReview.ID)
+	if err != nil || keptDirty.ReviewBlockID != "rev-keep" {
+		t.Fatalf("expected dirtyReview ReviewBlockID preserved, got run=%+v err=%v", keptDirty, err)
+	}
+	if len(res.Runs) != 1 || res.Runs[0].ID != orphanParked.ID {
+		t.Fatalf("expected orphanParked pruned, got %+v", res.Runs)
+	}
+
+	mu.Lock()
+	gotActions := append([]string(nil), actions...)
+	actions = nil
+	mu.Unlock()
+	closeIdx, returnIdx := -1, -1
+	for i, act := range gotActions {
+		if act == "close:rev-keep" {
+			t.Fatalf("expected review pane rev-keep NOT closed when dirty worktree is skipped, actions=%v", gotActions)
+		}
+		if act == "close:blk-orphan" {
+			closeIdx = i
+		}
+		if act == "return:/tmp/wt-clean-orphan" {
+			returnIdx = i
 		}
 	}
-	if !hasWarn {
-		t.Fatalf("expected warning mentioning %s, got warnings=%v", r.RunDir, res.Warnings)
+	if closeIdx == -1 || returnIdx == -1 || closeIdx >= returnIdx {
+		t.Fatalf("expected orphan block closed before returning worktree, got actions=%v", gotActions)
+	}
+
+	partialPrune, err := st.CreateRun(model.Run{
+		ID:            "run-partial-prune",
+		Project:       "dispatch",
+		Source:        "linear",
+		IssueID:       "OFF-24",
+		Task:          model.TaskImplement,
+		Harness:       "claude",
+		AssignedHost:  "local",
+		Status:        model.RunParked,
+		Branch:        "dispatch/off-24-partial",
+		ReviewBlockID: "rev-partial-prune",
+		WorktreePath:  "/tmp/wt-partial-prune",
+		CreatedAt:     oldTime,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	partialPrune.FinishedAt = &oldTime
+	if _, err := st.UpdateRun(partialPrune); err != nil {
+		t.Fatal(err)
+	}
+
+	partialRes, err := d.Prune(context.Background(), ipc.PruneParams{
+		Apply:         true,
+		All:           true,
+		IncludeParked: true,
+		SaveProgress:  true,
+		SkipPools:     true,
+		SkipLogs:      true,
+	})
+	if err != nil {
+		t.Fatalf("Prune partial: %v", err)
+	}
+	if len(partialRes.Skipped) == 0 {
+		t.Fatalf("expected partialPrune skipped on failed worktree return, got %+v", partialRes)
+	}
+	afterPrune, err := st.GetRun(partialPrune.ID)
+	if err != nil {
+		t.Fatalf("GetRun partialPrune: %v", err)
+	}
+	if afterPrune.ReviewBlockID != "" || afterPrune.SavedBranch != "dispatch/saved/off-24-partial" || !strings.Contains(afterPrune.StatusMsg, "dispatch/saved/off-24-partial") {
+		t.Fatalf("expected cleared pane ID and saved branch persisted on failed prune, got %+v", afterPrune)
+	}
+
+	partialCleanup := newLifecycleRun(t, st, "run-partial-cleanup", model.RunParked)
+	partialCleanup.RexBlockID = ""
+	partialCleanup.RexWindowID = ""
+	partialCleanup.ReviewBlockID = "rev-partial-cleanup"
+	partialCleanup.Branch = "dispatch/off-24-partial"
+	partialCleanup.WorktreePath = "/tmp/wt-partial-cleanup"
+	if _, err := st.UpdateRun(partialCleanup); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := d.CleanupRunWithOptions(context.Background(), ipc.CleanupRunParams{ID: partialCleanup.ID, SaveProgress: true}); err == nil {
+		t.Fatal("expected CleanupRunWithOptions to fail when treehouse return fails")
+	}
+	afterCleanup, err := st.GetRun(partialCleanup.ID)
+	if err != nil {
+		t.Fatalf("GetRun partialCleanup: %v", err)
+	}
+	if afterCleanup.ReviewBlockID != "" || afterCleanup.SavedBranch != "dispatch/saved/off-24-partial" || !strings.Contains(afterCleanup.StatusMsg, "dispatch/saved/off-24-partial") {
+		t.Fatalf("expected cleared pane ID and saved branch persisted on failed cleanup, got %+v", afterCleanup)
+	}
+}
+
+func TestPruneIgnoresYoungPendingRunsOutsideAgeWindow(t *testing.T) {
+	_, st, _, d := setupTestEnv(t, func(_ string, _ string, _ []string) ([]byte, []byte, error) {
+		return nil, nil, nil
+	})
+
+	now := time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC)
+	d.recovery.nowFn = func() time.Time { return now }
+	youngTime := now.Add(-1 * time.Minute)
+	oldTime := now.Add(-10 * 24 * time.Hour)
+
+	for _, tc := range []struct {
+		id  string
+		ref time.Time
+	}{
+		{id: "run-young-pending", ref: youngTime},
+		{id: "run-old-pending", ref: oldTime},
+	} {
+		r, err := st.CreateRun(model.Run{
+			ID:             tc.id,
+			Project:        "dispatch",
+			Source:         "github",
+			IssueID:        "77",
+			Task:           model.TaskImplement,
+			Harness:        "claude",
+			AssignedHost:   "pro16",
+			Status:         model.RunCancelled,
+			PendingCleanup: true,
+			CreatedAt:      tc.ref,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.FinishedAt = &tc.ref
+		if _, err := st.UpdateRun(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	aged, err := d.Prune(context.Background(), ipc.PruneParams{
+		Apply:     false,
+		OlderThan: "7d",
+		SkipPools: true,
+		SkipLogs:  true,
+	})
+	if err != nil {
+		t.Fatalf("Prune(7d): %v", err)
+	}
+	if len(aged.Skipped) != 1 || aged.Skipped[0].ID != "run-old-pending" {
+		t.Fatalf("expected only old pending run in Skipped for 7d window, got %+v", aged.Skipped)
+	}
+
+	all, err := d.Prune(context.Background(), ipc.PruneParams{
+		Apply:     false,
+		All:       true,
+		SkipPools: true,
+		SkipLogs:  true,
+	})
+	if err != nil {
+		t.Fatalf("Prune(All): %v", err)
+	}
+	if len(all.Skipped) != 2 {
+		t.Fatalf("expected both pending runs in Skipped for --all, got %+v", all.Skipped)
 	}
 }

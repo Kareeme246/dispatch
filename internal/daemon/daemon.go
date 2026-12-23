@@ -1275,64 +1275,7 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 }
 
 func (d *Daemon) CleanupRun(ctx context.Context, id string) (model.Run, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	runID := strings.TrimSpace(id)
-	releaseOp, opErr := d.beginRunOp(ctx, runID, "cleaning up")
-	if opErr != nil {
-		return model.Run{}, opErr
-	}
-	defer releaseOp()
-	run, err := d.store.GetRun(runID)
-	if err != nil {
-		return model.Run{}, err
-	}
-	if strings.TrimSpace(run.WorktreePath) == "" {
-		return run, nil
-	}
-	if run.Status.IsActive() || run.Status == model.RunQueued {
-		return run, fmt.Errorf("cannot clean up run %s while it is %s; suspend or close it first", run.ID, run.Status)
-	}
-
-	if err := d.closeRunPanes(ctx, &run); err != nil {
-		return run, err
-	}
-	run.RexBlockID = ""
-	run.RexWindowID = ""
-
-	returnedPath := run.WorktreePath
-	if err := d.returnWorktreeDirect(ctx, run, returnedPath, false); err != nil {
-		return run, err
-	}
-
-	run.WorktreePath = ""
-	run.PendingCleanup = false
-	run.PendingWorktreeCleanup = false
-	d.clearCleanupRetry(run.ID)
-	if run.Status == model.RunParked {
-		d.retireParkedRun(ctx, &run)
-	} else if run.StatusMsg == "" || !strings.Contains(run.StatusMsg, "cleaned up") {
-		run.StatusMsg = "worktree cleaned up"
-	}
-
-	updated, err := d.store.UpdateRun(run)
-	if err != nil {
-		return run, err
-	}
-	run = updated
-
-	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-		Timestamp: time.Now().UTC(),
-		RunID:     run.ID,
-		Type:      "cleanup",
-		Status:    run.Status,
-		Message:   "returned worktree " + returnedPath,
-		Source:    "daemon",
-	})
-
-	d.broadcastEvent("run.updated", &run)
-	return run, nil
+	return d.CleanupRunWithOptions(ctx, ipc.CleanupRunParams{ID: id})
 }
 
 func (d *Daemon) ReprioritizeRun(_ context.Context, id string, priority model.Priority) (model.Run, error) {

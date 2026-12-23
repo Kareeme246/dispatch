@@ -1,6 +1,6 @@
 internal/cli/cli_test.go	1953
 internal/cli/run.go	1252
-internal/daemon/daemon.go	1749
+internal/daemon/daemon.go	1692
 internal/daemon/daemon_test.go	1668
 internal/tui/app.go	1998
 internal/tui/app_test.go	2728

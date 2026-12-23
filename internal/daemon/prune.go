@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,6 +106,7 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 
 	remoteDirsByHost := make(map[string][]string)
 	remoteTargetByHost := make(map[string]string)
+	failedRunDirs := make(map[string]struct{})
 	prunedCount := 0
 
 	for _, run := range runs {
@@ -121,6 +123,9 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 		if run.Status == model.RunParked && !params.IncludeParked {
 			continue
 		}
+		if !params.All && now.Sub(runPruneRefTime(run)) < olderThan {
+			continue
+		}
 		if run.PendingCleanup || run.PendingWorktreeCleanup {
 			res.Skipped = append(res.Skipped, ipc.PruneSkippedItem{
 				ID:      run.ID,
@@ -131,11 +136,8 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 			})
 			continue
 		}
-		if !params.All && now.Sub(runPruneRefTime(run)) < olderThan {
-			continue
-		}
 
-		item, skipped := d.pruneSingleRun(ctx, run, params, &res.Warnings)
+		item, skipped := d.pruneSingleRun(ctx, run, params, &res.Warnings, failedRunDirs)
 		if skipped != nil {
 			res.Skipped = append(res.Skipped, *skipped)
 			continue
@@ -182,6 +184,9 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 			res.Warnings = append(res.Warnings, fmt.Sprintf("scan orphan run dirs: %v", oerr))
 		} else {
 			for _, orphan := range orphans {
+				if _, failed := failedRunDirs[filepath.Clean(orphan.Path)]; failed {
+					continue
+				}
 				bytes := orphan.Bytes
 				if params.Apply {
 					removedBytes, rerr := d.store.RemoveRunDir(orphan.Path)
@@ -239,9 +244,39 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 	return res, nil
 }
 
-func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.PruneParams, warnings *[]string) (*ipc.PrunedRunItem, *ipc.PruneSkippedItem) {
+func hasPaneIDs(run model.Run) bool {
+	return strings.TrimSpace(run.RexBlockID) != "" ||
+		strings.TrimSpace(run.RexWindowID) != "" ||
+		strings.TrimSpace(run.ReviewBlockID) != ""
+}
+
+func clearPaneIDs(run *model.Run) {
+	run.RexBlockID = ""
+	run.RexWindowID = ""
+	run.ReviewBlockID = ""
+}
+
+func shouldClosePrunePanes(run model.Run, includeParkedOrphan bool) bool {
+	if strings.TrimSpace(run.RexBlockID) != "" || strings.TrimSpace(run.ReviewBlockID) != "" {
+		return true
+	}
+	return includeParkedOrphan && run.Status == model.RunParked && strings.TrimSpace(run.RexSessionID) != ""
+}
+
+func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.PruneParams, warnings *[]string, failedRunDirs map[string]struct{}) (*ipc.PrunedRunItem, *ipc.PruneSkippedItem) {
 	host := d.runHost(run)
+	dirtyRun := false
+	persistPartial := func() {
+		if !params.Apply || !dirtyRun {
+			return
+		}
+		if updated, uerr := d.commitRun(run); uerr == nil {
+			run = updated
+			d.broadcastEvent("run.updated", &run)
+		}
+	}
 	skip := func(reason string) (*ipc.PrunedRunItem, *ipc.PruneSkippedItem) {
+		persistPartial()
 		return nil, &ipc.PruneSkippedItem{
 			ID:      run.ID,
 			Project: run.Project,
@@ -296,14 +331,17 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 		}
 		if ownerID != "" {
 			item.WorktreeNote = "slot reassigned to " + ownerID
-		} else {
-			if params.Apply {
-				if strings.TrimSpace(run.RexBlockID) != "" || strings.TrimSpace(run.ReviewBlockID) != "" {
-					if cerr := d.closeRunPanes(ctx, &run); cerr != nil {
-						return skip("close open pane: " + cerr.Error())
-					}
+			if params.Apply && shouldClosePrunePanes(run, false) {
+				hadPaneIDs := hasPaneIDs(run)
+				if cerr := d.closeRunPanes(ctx, &run); cerr != nil {
+					return skip("close open pane: " + cerr.Error())
+				}
+				clearPaneIDs(&run)
+				if hadPaneIDs {
+					dirtyRun = true
 				}
 			}
+		} else {
 			needsSnapshot := false
 			forceReturn := params.Force
 			if !params.Force || params.SaveProgress {
@@ -320,6 +358,16 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 					forceReturn = true
 				}
 			}
+			if params.Apply && shouldClosePrunePanes(run, true) {
+				hadPaneIDs := hasPaneIDs(run)
+				if cerr := d.closeRunPanes(ctx, &run); cerr != nil {
+					return skip("close open pane: " + cerr.Error())
+				}
+				clearPaneIDs(&run)
+				if hadPaneIDs {
+					dirtyRun = true
+				}
+			}
 			if needsSnapshot {
 				if !params.Apply {
 					item.SavedBranch = worktree.SavedBranchName(run.Branch, run.ID)
@@ -330,6 +378,9 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 					}
 					if snap.Existed {
 						item.SavedBranch = snap.Branch
+						run.SavedBranch = snap.Branch
+						appendSavedBranchMsg(&run, snap.Branch)
+						dirtyRun = true
 					}
 				}
 			}
@@ -337,12 +388,21 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 				if rerr := d.returnWorktreeDirect(ctx, run, wtPath, forceReturn); rerr != nil {
 					return skip("return worktree: " + rerr.Error())
 				}
+				run.WorktreePath = ""
+				run.PendingCleanup = false
+				run.PendingWorktreeCleanup = false
+				dirtyRun = true
 			}
 			item.WorktreeReturned = true
 		}
-	} else if params.Apply && (strings.TrimSpace(run.RexBlockID) != "" || strings.TrimSpace(run.ReviewBlockID) != "") {
+	} else if params.Apply && shouldClosePrunePanes(run, false) {
+		hadPaneIDs := hasPaneIDs(run)
 		if cerr := d.closeRunPanes(ctx, &run); cerr != nil {
 			return skip("close open pane: " + cerr.Error())
+		}
+		clearPaneIDs(&run)
+		if hadPaneIDs {
+			dirtyRun = true
 		}
 	}
 
@@ -353,6 +413,9 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 		}
 		if removedBytes, rerr := d.store.RemoveRunDir(run.RunDir); rerr != nil {
 			item.LocalBytes = 0
+			if cleanDir := filepath.Clean(strings.TrimSpace(run.RunDir)); cleanDir != "" && failedRunDirs != nil {
+				failedRunDirs[cleanDir] = struct{}{}
+			}
 			if warnings != nil {
 				*warnings = append(*warnings, fmt.Sprintf("remove run dir %s: %v", run.RunDir, rerr))
 			}
@@ -665,9 +728,6 @@ func (d *Daemon) CloseRunWithOptions(ctx context.Context, params ipc.CloseRunPar
 }
 
 func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRunParams) (model.Run, error) {
-	if !params.SaveProgress {
-		return d.CleanupRun(ctx, params.ID)
-	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -689,28 +749,51 @@ func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRu
 	if run.Status.IsActive() || run.Status == model.RunQueued {
 		return run, fmt.Errorf("cannot clean up run %s while it is %s; suspend or close it first", run.ID, run.Status)
 	}
+
+	dirtyRun := false
+	persistPartial := func() {
+		if !dirtyRun {
+			return
+		}
+		if updated, uerr := d.commitRun(run); uerr == nil {
+			run = updated
+			d.broadcastEvent("run.updated", &run)
+		}
+	}
+
+	hadPaneIDs := hasPaneIDs(run)
 	if err := d.closeRunPanes(ctx, &run); err != nil {
 		return run, err
 	}
-	run.RexBlockID = ""
-	run.RexWindowID = ""
-
-	ownerID, oerr := d.newerWorktreeOwner(run, d.runHost(run), wtPath)
-	if oerr != nil {
-		return run, oerr
+	clearPaneIDs(&run)
+	if hadPaneIDs {
+		dirtyRun = true
 	}
+
 	savedBranch := ""
-	if ownerID == "" {
-		snap, serr := d.saveWorktreeProgress(ctx, run, wtPath)
-		if serr != nil {
-			return run, serr
+	if params.SaveProgress {
+		ownerID, oerr := d.newerWorktreeOwner(run, d.runHost(run), wtPath)
+		if oerr != nil {
+			persistPartial()
+			return run, oerr
 		}
-		if snap.Existed {
-			savedBranch = snap.Branch
+		if ownerID == "" {
+			snap, serr := d.saveWorktreeProgress(ctx, run, wtPath)
+			if serr != nil {
+				persistPartial()
+				return run, serr
+			}
+			if snap.Existed {
+				savedBranch = snap.Branch
+				run.SavedBranch = savedBranch
+				appendSavedBranchMsg(&run, savedBranch)
+				dirtyRun = true
+			}
 		}
 	}
 
-	if err := d.returnWorktreeDirect(ctx, run, wtPath, true); err != nil {
+	if err := d.returnWorktreeDirect(ctx, run, wtPath, params.SaveProgress); err != nil {
+		persistPartial()
 		return run, err
 	}
 
