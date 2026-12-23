@@ -254,6 +254,14 @@ func buildMultiWindowName(run model.Run) string {
 }
 
 func buildWindowName(run model.Run) string {
+	name := baseWindowName(run)
+	if run.Launches > 0 {
+		return fmt.Sprintf("%s-%d", name, run.Launches+1)
+	}
+	return name
+}
+
+func baseWindowName(run model.Run) string {
 	if run.IsMultiIssue() {
 		return buildMultiWindowName(run)
 	}

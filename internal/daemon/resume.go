@@ -91,12 +91,11 @@ func (d *Daemon) reconcileInterruptedRuns(ctx context.Context) error {
 		if strings.TrimSpace(run.RexBlockID) != "" {
 			alive, blockExists, blockUnreachable, _ = d.rex.BlockProcessAlive(ctx, rexHost, run.RexBlockID)
 		} else if strings.TrimSpace(run.RexSessionID) != "" {
-			winID, blkID, found, unreach := d.findLiveRunWindow(ctx, run, rexHost, run.RexSessionID, buildWindowName(run))
-			if unreach {
+			winID, blkID, unreachErr := d.findLiveRunWindow(ctx, run, rexHost, run.RexSessionID)
+			if unreachErr != nil {
 				blockUnreachable = true
-			} else if found {
-				run.RexWindowID = winID
-				run.RexBlockID = blkID
+			} else if blkID != "" {
+				recordAgentBlock(&run, winID, blkID)
 				alive = true
 				blockExists = true
 			}
@@ -241,13 +240,14 @@ func (d *Daemon) requeueInterruptedRun(run model.Run, rexHost, msg string, now t
 	d.broadcastEvent("run.updated", &run)
 }
 
-func (d *Daemon) openOrAttachAgentWindow(ctx context.Context, run model.Run, rexHost, sessionID, windowName, wtPath string, cmd []string, cmdStr string, checkExisting bool) (string, string, bool, error) {
+func (d *Daemon) openOrAttachAgentWindow(ctx context.Context, run model.Run, rexHost, sessionID, wtPath string, cmd []string, cmdStr string, checkExisting bool) (string, string, bool, error) {
+	windowName := buildWindowName(run)
 	if checkExisting && strings.TrimSpace(sessionID) != "" {
-		winID, blkID, found, unreach := d.findLiveRunWindow(ctx, run, rexHost, sessionID, windowName)
-		if unreach {
-			return "", "", false, fmt.Errorf("host %s is unreachable while checking existing window %s", d.runHost(run), windowName)
+		winID, blkID, unreachErr := d.findLiveRunWindow(ctx, run, rexHost, sessionID)
+		if unreachErr != nil {
+			return "", "", false, fmt.Errorf("host %s is unreachable while checking existing window %s: %w", d.runHost(run), windowName, unreachErr)
 		}
-		if found {
+		if blkID != "" {
 			d.logger.LogRun(run.RunDir, debuglog.Entry{
 				Level:     "info",
 				Component: "rex",
@@ -328,7 +328,6 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	if run.Status == model.RunQueued {
 		return run, fmt.Errorf("cannot resume queued run %s (not started yet)", run.ID)
 	}
-	loadedAt := run.UpdatedAt
 	rexHost := d.resolveRunRexHost(run)
 
 	if strings.TrimSpace(run.RexBlockID) != "" {
@@ -483,19 +482,28 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		},
 	})
 
-	windowName := buildWindowName(run)
+	run.RexHost = rexHost
+	run.RexSessionID = sessionID
+	if run.Status.IsActive() {
+		clearDisconnectFields(&run)
+		run.Status = model.RunParked
+		run.StopReason = model.StopReasonBlockVanished
+		run.StatusMsg = "Rex terminal closed · worktree kept"
+	}
+	run, err = d.commitRun(run)
+	if err != nil {
+		return run, err
+	}
+	loadedAt := run.UpdatedAt
 	launchedAt := d.now()
-	windowID, blockID, reattached, err := d.openOrAttachAgentWindow(ctx, run, rexHost, sessionID, windowName, run.WorktreePath, cmd, cmdStr, true)
+	windowID, blockID, reattached, err := d.openOrAttachAgentWindow(ctx, run, rexHost, sessionID, run.WorktreePath, cmd, cmdStr, true)
 	if err != nil {
 		return run, fmt.Errorf("open rex resume window: %w", err)
 	}
 
 	now := d.now()
 	clearRecoveryFields(&run)
-	run.RexHost = rexHost
-	run.RexSessionID = sessionID
-	run.RexWindowID = windowID
-	run.RexBlockID = blockID
+	recordAgentBlock(&run, windowID, blockID)
 	run.Status = model.RunWorking
 	if reattached {
 		run.StatusMsg = "already running in rex"

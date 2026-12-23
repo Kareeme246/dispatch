@@ -22,6 +22,7 @@ type BlockState struct {
 	Status        model.RunStatus
 	Message       string
 	App           string
+	Reported      bool
 	ProcessExited bool
 	ExitCode      *int
 	ExitError     string
@@ -69,9 +70,10 @@ func (c *Client) InspectBlockState(ctx context.Context, rexHost, blockID string)
 			msg = fallbackMsg
 		}
 		state = BlockState{
-			Status:  st,
-			Message: msg,
-			App:     app,
+			Status:   st,
+			Message:  msg,
+			App:      app,
+			Reported: true,
 		}
 	}
 
@@ -164,7 +166,12 @@ func (c *Client) CaptureTail(ctx context.Context, rexHost, blockID string, maxLi
 
 type WindowMatch struct {
 	WindowID string
-	BlockID  string
+	Blocks   []WindowBlock
+}
+
+type WindowBlock struct {
+	ID    string
+	Label string
 }
 
 type windowListResponse struct {
@@ -187,6 +194,33 @@ type windowLayerInfo struct {
 type windowBlockInfo struct {
 	BlockID string `json:"block_id"`
 	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Name    string `json:"name"`
+}
+
+func (w windowListEntry) blocks() []WindowBlock {
+	var out []WindowBlock
+	for _, layer := range w.Layers {
+		for _, blk := range layer.Blocks {
+			id := firstNonBlank(blk.BlockID, blk.ID)
+			if id != "" {
+				out = append(out, WindowBlock{ID: id, Label: firstNonBlank(blk.Label, blk.Name)})
+			}
+		}
+	}
+	if focused := strings.TrimSpace(w.FocusedBlockID); len(out) == 0 && focused != "" {
+		out = append(out, WindowBlock{ID: focused})
+	}
+	return out
+}
+
+func firstNonBlank(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 func (c *Client) FindWindowsByName(ctx context.Context, rexHost, sessionID, windowName string) (matches []WindowMatch, unreachable bool, err error) {
@@ -218,40 +252,12 @@ func (c *Client) FindWindowsByName(ctx context.Context, rexHost, sessionID, wind
 		resp.Windows = direct
 	}
 	for _, w := range resp.Windows {
-		label := strings.TrimSpace(w.Label)
-		if label == "" {
-			label = strings.TrimSpace(w.Name)
-		}
-		if label != windowName {
+		if firstNonBlank(w.Label, w.Name) != windowName {
 			continue
 		}
-		winID := strings.TrimSpace(w.WindowID)
-		if winID == "" {
-			winID = strings.TrimSpace(w.ID)
-		}
-		blkID := strings.TrimSpace(w.FocusedBlockID)
-		if blkID == "" {
-			for _, layer := range w.Layers {
-				for _, blk := range layer.Blocks {
-					if id := strings.TrimSpace(blk.BlockID); id != "" {
-						blkID = id
-						break
-					}
-					if id := strings.TrimSpace(blk.ID); id != "" {
-						blkID = id
-						break
-					}
-				}
-				if blkID != "" {
-					break
-				}
-			}
-		}
-		if winID != "" && blkID != "" {
-			matches = append(matches, WindowMatch{
-				WindowID: winID,
-				BlockID:  blkID,
-			})
+		winID := firstNonBlank(w.WindowID, w.ID)
+		if blocks := w.blocks(); winID != "" && len(blocks) > 0 {
+			matches = append(matches, WindowMatch{WindowID: winID, Blocks: blocks})
 		}
 	}
 	return matches, false, nil

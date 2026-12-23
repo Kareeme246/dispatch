@@ -139,29 +139,16 @@ func (d *Daemon) recordPR(run model.Run, state delivery.State) {
 }
 
 func (d *Daemon) wrapUpDelivered(ctx context.Context, run model.Run, state delivery.State, msg, source string) model.Run {
-	closedBlock := false
-	if strings.TrimSpace(run.RexBlockID) != "" {
-		if exists, _, _ := d.rex.BlockExists(ctx, run.RexHost, run.RexBlockID); exists {
-			if err := d.rex.CloseBlock(ctx, run.RexHost, run.RexBlockID); err != nil {
-				d.logger.LogRun(run.RunDir, debuglog.Entry{
-					Level:     "warn",
-					Component: "rex",
-					RunID:     run.ID,
-					Host:      run.AssignedHost,
-					Action:    "rex.close_block",
-					Error:     err.Error(),
-					Details:   map[string]any{"rex_host": run.RexHost, "block_id": run.RexBlockID},
-				})
-			} else {
-				closedBlock = true
-			}
-		}
-	}
-
+	closeErr := d.closeRunBlock(ctx, run)
+	closedBlock := closeErr == nil && strings.TrimSpace(run.RexBlockID) != ""
 	d.closeReviewBlock(ctx, &run)
 
 	run = applyPR(run, state)
-	if kept := d.returnWorktreeIfSafe(ctx, &run, state.PRHeadOID); kept != "" {
+	kept := "agent terminal could not be closed"
+	if closeErr == nil {
+		kept = d.returnWorktreeIfSafe(ctx, &run, state.PRHeadOID)
+	}
+	if kept != "" {
 		msg += "; worktree kept (" + kept + ")"
 	}
 	now := time.Now().UTC()
@@ -268,6 +255,7 @@ func (d *Daemon) logWorktreeKept(run model.Run, host, reason string, err error) 
 }
 
 func (d *Daemon) settleStoppedRun(ctx context.Context, run model.Run, reason string, crashed bool) model.Run {
+	d.closeReviewBlock(ctx, &run)
 	state, err := d.checkDelivery(ctx, run)
 	run = applyPR(run, state)
 	if err == nil && state.Delivered() {

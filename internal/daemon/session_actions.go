@@ -324,12 +324,8 @@ func (d *Daemon) saveResumed(ctx context.Context, run model.Run, loaded time.Tim
 }
 
 func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, sshTarget, repoPath, wtPath, rexHost, blockID string) bool {
-	blockOpen := false
-	if blockID = strings.TrimSpace(blockID); blockID != "" {
-		blockRun := run
-		blockRun.RexHost, blockRun.RexBlockID = rexHost, blockID
-		blockOpen = d.closeRunBlock(ctx, blockRun) != nil
-	}
+	run.RexHost, run.RexBlockID = rexHost, strings.TrimSpace(blockID)
+	blockOpen := d.closeRunBlock(ctx, run) != nil
 	returned := true
 	if wtPath = strings.TrimSpace(wtPath); wtPath != "" && !blockOpen {
 		if err := d.worktree.ReturnForce(ctx, run.AssignedHost, sshTarget, repoPath, wtPath); err != nil && !isWorktreeAlreadyReturnedErr(err) {
@@ -341,7 +337,7 @@ func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, ssh
 	if err == nil {
 		changed := blockOpen
 		if blockOpen {
-			fresh.RexHost, fresh.RexBlockID = rexHost, blockID
+			fresh.RexHost, fresh.RexSessionID, fresh.RexBlockID = rexHost, run.RexSessionID, run.RexBlockID
 		}
 		switch {
 		case wtPath != "" && (blockOpen || !returned):

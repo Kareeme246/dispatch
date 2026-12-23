@@ -161,90 +161,47 @@ func TestOpenAgentWindow(t *testing.T) {
 	}
 }
 
-func TestProgramStatusMappingAndProcessFallback(t *testing.T) {
+func TestInspectBlockStateMappingAndProcessFallback(t *testing.T) {
+	alive := response{stdout: []byte(`{"running":true}`)}
+	record := func(fields string) response { return response{stdout: []byte(`{"records":[{` + fields + `}]}`)} }
+	noRecords := response{stdout: []byte(`{"records":[]}`)}
 	cases := []struct {
-		state string
-		want  model.RunStatus
+		name      string
+		responses []response
+		status    model.RunStatus
+		msg, app  string
+		exited    bool
 	}{
-		{"working", model.RunWorking},
-		{"blocked", model.RunBlocked},
-		{"idle", model.RunIdle},
-		{"done", model.RunIdle},
-		{"error", model.RunBlocked},
-		{"something-new", model.RunIdle},
-		{"finished", model.RunFinished},
-		{"failed", model.RunFailed},
+		{"working", []response{record(`"state":"working","app":"claude","msg":"step 1"`), alive}, model.RunWorking, "step 1", "claude", false},
+		{"blocked", []response{record(`"state":"blocked","app":"claude","msg":"step 1"`), alive}, model.RunBlocked, "step 1", "claude", false},
+		{"idle", []response{record(`"state":"idle","app":"claude","msg":"step 1"`), alive}, model.RunIdle, "step 1", "claude", false},
+		{"done", []response{record(`"state":"done","app":"claude-code"`), alive}, model.RunIdle, "done, waiting for you", "claude-code", false},
+		{"error", []response{record(`"state":"error","app":"claude","msg":"step 1"`), alive}, model.RunBlocked, "step 1", "claude", false},
+		{"unknown", []response{record(`"state":"something-new","app":"claude","msg":"step 1"`), alive}, model.RunIdle, "step 1", "claude", false},
+		{"finished", []response{record(`"state":"finished","app":"claude","msg":"step 1"`), alive}, model.RunFinished, "step 1", "claude", false},
+		{"failed", []response{record(`"state":"failed","app":"claude","msg":"step 1"`), alive}, model.RunFailed, "step 1", "claude", false},
+		{"question", []response{record(`"state":"blocked","blocked_on":"question","app":"claude"`), alive}, model.RunBlocked, "waiting for your answer", "claude", false},
+		{"clean exit", []response{noRecords, {stdout: []byte(`{"running":false,"last_exit":0}`)}}, model.RunFinished, "process exited", "", true},
+		{"failed exit", []response{noRecords, {stdout: []byte(`{"running":false,"last_exit":{"code":2}}`)}}, model.RunFailed, "process exited with code 2", "", true},
+		{"running without records", []response{noRecords, {stdout: []byte(`{"running":true,"last_exit":null,"foreground":{"name":"agy"}}`)}}, model.RunWorking, "", "agy", false},
 	}
-
 	for _, tc := range cases {
-		runner := &fakeRunner{
-			responses: []response{
-				{stdout: []byte(`{"records":[{"state":"` + tc.state + `","app":"claude","msg":"step 1"}]}`)},
-			},
-		}
-		client := NewClient(runner)
-		st, msg, app, err := client.ProgramStatus(context.Background(), "worker1", "block:1")
-		if err != nil {
-			t.Fatalf("ProgramStatus(%s) error: %v", tc.state, err)
-		}
-		if st != tc.want || msg != "step 1" || app != "claude" {
-			t.Fatalf("state %s: got (%v, %q, %q)", tc.state, st, msg, app)
-		}
-		wantArgs := []string{"-S", "worker1", "block", "call", "-b", "block:1", "program_status"}
-		if !reflect.DeepEqual(runner.calls[0].args, wantArgs) {
-			t.Fatalf("expected %v, got %v", wantArgs, runner.calls[0].args)
-		}
-	}
-
-	doneRunner := &fakeRunner{responses: []response{
-		{stdout: []byte(`{"records":[{"state":"done","app":"claude-code","updated_at":"2026-12-14T12:35:04-06:00"}]}`)},
-	}}
-	st, msg, _, err := NewClient(doneRunner).ProgramStatus(context.Background(), "pro16", "block:9")
-	if err != nil || st != model.RunIdle || msg != "done, waiting for you" || len(doneRunner.calls) != 1 {
-		t.Fatalf("expected a done agent with its terminal still open to read as idle without a process fallback, got st=%v msg=%q calls=%d err=%v", st, msg, len(doneRunner.calls), err)
-	}
-	questionRunner := &fakeRunner{responses: []response{
-		{stdout: []byte(`{"records":[{"state":"blocked","blocked_on":"question","app":"claude-code"}]}`)},
-	}}
-	if st, msg, _, _ := NewClient(questionRunner).ProgramStatus(context.Background(), "pro16", "block:9"); st != model.RunBlocked || msg != "waiting for your answer" {
-		t.Fatalf("expected a blocked question to explain what the agent waits for, got st=%v msg=%q", st, msg)
-	}
-
-	runnerFinished := &fakeRunner{
-		responses: []response{
-			{stdout: []byte(`{"records":[]}`)},
-			{stdout: []byte(`{"running":false,"last_exit":0}`)},
-		},
-	}
-	st, _, _, err = NewClient(runnerFinished).ProgramStatus(context.Background(), "", "block:2")
-	if err != nil || st != model.RunFinished {
-		t.Fatalf("expected RunFinished from process fallback, got st=%v err=%v", st, err)
-	}
-	wantProc := []string{"block", "call", "-b", "block:2", "process"}
-	if !reflect.DeepEqual(runnerFinished.calls[1].args, wantProc) {
-		t.Fatalf("expected %v, got %v", wantProc, runnerFinished.calls[1].args)
-	}
-
-	runnerFailed := &fakeRunner{
-		responses: []response{
-			{stdout: []byte(`{"records":[]}`)},
-			{stdout: []byte(`{"running":false,"last_exit":{"code":2}}`)},
-		},
-	}
-	st, _, _, err = NewClient(runnerFailed).ProgramStatus(context.Background(), "", "block:3")
-	if err != nil || st != model.RunFailed {
-		t.Fatalf("expected RunFailed for non-zero exit code, got st=%v err=%v", st, err)
-	}
-
-	runnerRunning := &fakeRunner{
-		responses: []response{
-			{stdout: []byte(`{"records":[]}`)},
-			{stdout: []byte(`{"running":true,"last_exit":null,"foreground":{"name":"agy"}}`)},
-		},
-	}
-	st, _, app, err := NewClient(runnerRunning).ProgramStatus(context.Background(), "", "block:4")
-	if err != nil || st != model.RunWorking || app != "agy" {
-		t.Fatalf("expected RunWorking with app agy, got st=%v app=%q err=%v", st, app, err)
+		t.Run(tc.name, func(t *testing.T) {
+			runner := &fakeRunner{responses: tc.responses}
+			got, err := NewClient(runner).InspectBlockState(context.Background(), "worker1", "block:1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != tc.status || got.Message != tc.msg || got.App != tc.app || got.ProcessExited != tc.exited {
+				t.Fatalf("unexpected state: %+v", got)
+			}
+			for i, method := range []string{"program_status", "process"} {
+				want := []string{"-S", "worker1", "block", "call", "-b", "block:1", method}
+				if !reflect.DeepEqual(runner.calls[i].args, want) {
+					t.Fatalf("expected %v, got %v", want, runner.calls[i].args)
+				}
+			}
+		})
 	}
 }
 

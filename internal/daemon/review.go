@@ -14,6 +14,8 @@ import (
 	"github.com/Kareeme246/dispatch/internal/rex"
 )
 
+const reviewBlockLabel = "review"
+
 func BuildReviewCommand(intent, skip string, yes bool) []string {
 	intent = strings.TrimSpace(intent)
 	skip = strings.TrimSpace(skip)
@@ -114,7 +116,7 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 		SessionID:     strings.TrimSpace(run.RexSessionID),
 		Direction:     "right",
 		Cwd:           cwd,
-		Label:         "review",
+		Label:         reviewBlockLabel,
 		KeepOpen:      true,
 		Focus:         false,
 		Command:       cmd,

@@ -759,7 +759,10 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		}
 		if leased && wtPath != "" {
 			rbStart := time.Now()
-			rbErr := d.worktree.Return(ctx, run.AssignedHost, sshTarget, repoPath, wtPath)
+			rbErr := d.closeRunBlock(ctx, run)
+			if rbErr == nil {
+				rbErr = d.worktree.Return(ctx, run.AssignedHost, sshTarget, repoPath, wtPath)
+			}
 			rbLevel := "info"
 			rbErrStr := ""
 			if rbErr != nil {
@@ -1108,8 +1111,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		}
 	}
 
-	windowName := buildWindowName(run)
-	windowID, blockID, _, err := d.openOrAttachAgentWindow(ctx, run, rexHost, sessionID, windowName, wtPath, cmd, cmdStr, run.ProvisionAttempts > 0)
+	windowID, blockID, _, err := d.openOrAttachAgentWindow(ctx, run, rexHost, sessionID, wtPath, cmd, cmdStr, run.ProvisionAttempts > 0)
 	if err != nil {
 		return failRun(fmt.Errorf("open rex agent window: %w", err), true, sshTarget, repoPath, wtPath)
 	}
@@ -1122,8 +1124,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	run.Branch = runBranch
 	run.RexHost = rexHost
 	run.RexSessionID = sessionID
-	run.RexWindowID = windowID
-	run.RexBlockID = blockID
+	recordAgentBlock(&run, windowID, blockID)
 	run.StatusMsg = "running on " + run.AssignedHost
 
 	if !d.saveProvisioning(&run) {
@@ -1214,14 +1215,12 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 	}
 
 	wasActive := run.Status.IsActive()
-	deferredCleanup := false
-	if wasActive {
-		if closeErr := d.closeRunBlock(ctx, run); closeErr != nil {
-			deferredCleanup = d.canDeferOfflineClose(run, closeErr)
-		}
-	}
+	closeErr := d.closeRunBlock(ctx, run)
+	deferredCleanup := closeErr != nil && d.canDeferOfflineClose(run, closeErr)
 	if !deferredCleanup {
 		d.closeReviewBlock(ctx, &run)
+	}
+	if closeErr == nil {
 		run.RexBlockID = ""
 		run.RexWindowID = ""
 	}
@@ -1291,6 +1290,9 @@ func (d *Daemon) CleanupRun(ctx context.Context, id string) (model.Run, error) {
 	if strings.TrimSpace(run.WorktreePath) == "" {
 		return run, nil
 	}
+	if run.Status.IsActive() {
+		return run, fmt.Errorf("cannot clean up run %s while it is %s; suspend or close it first", run.ID, run.Status)
+	}
 
 	project, err := d.store.GetProject(run.Project)
 	if err != nil {
@@ -1303,6 +1305,13 @@ func (d *Daemon) CleanupRun(ctx context.Context, id string) (model.Run, error) {
 	}
 	sshTarget, _ := d.hosts.ResolveTarget(host)
 	repoPath := worktree.ResolveRepoPath(project, host, d.cfg)
+
+	if err := d.closeRunBlock(ctx, run); err != nil {
+		return run, err
+	}
+	d.closeReviewBlock(ctx, &run)
+	run.RexBlockID = ""
+	run.RexWindowID = ""
 
 	returnedPath := run.WorktreePath
 	retStart := time.Now()

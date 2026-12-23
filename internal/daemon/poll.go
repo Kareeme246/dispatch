@@ -98,9 +98,9 @@ func (d *Daemon) pollStatuses(ctx context.Context, forceAll bool) error {
 			}
 			for i, r := range hostRuns {
 				if strings.TrimSpace(r.RexBlockID) == "" {
-					winID, blkID, _, unreachable := d.findLiveRunWindow(ctx, r, rexHost, r.RexSessionID, buildWindowName(r))
-					if unreachable {
-						noteUnreachable(hostRuns[i:], nil)
+					winID, blkID, unreachErr := d.findLiveRunWindow(ctx, r, rexHost, r.RexSessionID)
+					if unreachErr != nil {
+						noteUnreachable(hostRuns[i:], unreachErr)
 						break
 					}
 					hostReachable = true
@@ -243,6 +243,7 @@ func (d *Daemon) applyProbeOutcome(ctx context.Context, out runProbeOutcome, now
 
 func (d *Daemon) settleProbedStop(ctx context.Context, run model.Run, out runProbeOutcome, now time.Time) {
 	clearDisconnectFields(&run)
+	d.takeRunSeen(run.ID)
 	d.bindSessionProbe(&run, out.session, now)
 	if out.blockMissing {
 		run.RexBlockID = ""
@@ -285,6 +286,7 @@ func (d *Daemon) applyLiveStateLocked(run model.Run, out runProbeOutcome, now ti
 	wasDisconnected := run.Status == model.RunDisconnected
 	prevUnreachCount := d.unreachableCount[run.ID]
 	delete(d.unreachableCount, run.ID)
+	d.noteRunSeen(run.ID, now)
 	sessionBound := d.bindSessionProbe(&run, out.session, now)
 
 	if wasDisconnected {
@@ -365,8 +367,7 @@ func (d *Daemon) applyLiveStateLocked(run model.Run, out runProbeOutcome, now ti
 func (d *Daemon) attachLiveWindowLocked(run model.Run, out runProbeOutcome, now time.Time) {
 	attempts := d.unreachableCount[run.ID]
 	delete(d.unreachableCount, run.ID)
-	run.RexWindowID = out.liveWindowID
-	run.RexBlockID = out.liveBlockID
+	recordAgentBlock(&run, out.liveWindowID, out.liveBlockID)
 	if run.StartedAt == nil {
 		run.StartedAt = &now
 	}
@@ -381,13 +382,16 @@ func (d *Daemon) markRunDisconnectedLocked(run model.Run, probeErr error, now ti
 		run.Status = model.RunDisconnected
 		run.DisconnectedAt = &now
 		run.DisconnectEscalated = false
+		if seen, ok := d.takeRunSeen(run.ID); ok {
+			run.LastSeenAt = &seen
+		}
 	} else if run.DisconnectedAt == nil {
 		run.DisconnectedAt = &now
 	}
 
 	elapsed := now.Sub(*run.DisconnectedAt)
 	grace := d.cfg.Recovery.DisconnectTimeoutDuration()
-	escalatedNow := !run.DisconnectEscalated && elapsed >= grace
+	escalatedNow := !run.DisconnectEscalated && elapsed >= grace && !d.inWakeGrace(now)
 	if escalatedNow {
 		run.DisconnectEscalated = true
 	}
@@ -462,7 +466,7 @@ func (d *Daemon) refreshDisconnectedRunLocked(run model.Run, now time.Time) bool
 	}
 	elapsed := now.Sub(*run.DisconnectedAt)
 	grace := d.cfg.Recovery.DisconnectTimeoutDuration()
-	escalatedNow := !run.DisconnectEscalated && elapsed >= grace
+	escalatedNow := !run.DisconnectEscalated && elapsed >= grace && !d.inWakeGrace(now)
 	if escalatedNow {
 		run.DisconnectEscalated = true
 	}

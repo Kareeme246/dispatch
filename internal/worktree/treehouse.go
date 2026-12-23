@@ -20,7 +20,8 @@ import (
 const (
 	remotePathExport     = `export PATH="$HOME/.local/bin:$HOME/go/bin:/opt/homebrew/bin:$PATH"`
 	defaultRemoteTimeout = 30 * time.Second
-	remoteCloneTimeout   = 90 * time.Second
+	remoteAcquireTimeout = 5 * time.Minute
+	remoteCloneTimeout   = 10 * time.Minute
 )
 
 type LeaseResult struct {
@@ -87,7 +88,7 @@ func (m *Manager) Acquire(ctx context.Context, host string, sshTarget string, re
 			if strings.TrimSpace(repoPath) != "" {
 				innerCmd = fmt.Sprintf("cd %s && %s", shellQuotePath(repoPath), innerCmd)
 			}
-			stdout, stderr, err = m.runRemote(ctx, target, innerCmd)
+			stdout, stderr, err = m.runRemoteWithTimeout(ctx, remoteAcquireTimeout, target, innerCmd)
 		}
 
 		if err == nil {

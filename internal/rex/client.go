@@ -296,67 +296,6 @@ type processResponse struct {
 	Foreground *processInfo    `json:"foreground"`
 }
 
-func (c *Client) ProgramStatus(ctx context.Context, rexHost, blockID string) (model.RunStatus, string, string, error) {
-	stdout, err := c.run(ctx, rexHost, "block", "call", "-b", blockID, "program_status")
-	if err != nil {
-		return "", "", "", err
-	}
-	var resp programStatusResponse
-	if err := json.Unmarshal(stdout, &resp); err != nil {
-		return "", "", "", fmt.Errorf("parse rex program_status json: %w", err)
-	}
-	if len(resp.Records) > 0 {
-		rec := selectLatestRecord(resp.Records)
-		app := rec.App
-		if app == "" {
-			app = rec.EffectiveApp
-		}
-		blockedKind := strings.TrimSpace(rec.Kind)
-		if blockedKind == "" {
-			blockedKind = rec.BlockedOn
-		}
-		status, fallbackMsg := mapProgramState(rec.State, blockedKind)
-		msg := strings.TrimSpace(rec.Msg)
-		if msg == "" {
-			msg = fallbackMsg
-		}
-		return status, msg, app, nil
-	}
-
-	procOut, err := c.run(ctx, rexHost, "block", "call", "-b", blockID, "process")
-	if err != nil {
-		return "", "", "", err
-	}
-	var proc processResponse
-	if err := json.Unmarshal(procOut, &proc); err != nil {
-		return "", "", "", fmt.Errorf("parse rex process json: %w", err)
-	}
-	app := ""
-	if proc.Foreground != nil {
-		app = proc.Foreground.Name
-	}
-	exitCode, exitErr, hasExit := parseExitInfo(proc.LastExit)
-
-	if proc.Running != nil {
-		if !*proc.Running {
-			if hasExit && (exitCode != 0 || exitErr != "") {
-				return model.RunFailed, formatProcessExitMessage(exitCode, exitErr), app, nil
-			}
-			return model.RunFinished, "process exited", app, nil
-		}
-		return model.RunWorking, "", app, nil
-	}
-
-	if hasExit && isJSONNullOrEmpty(proc.Child) {
-		if exitCode != 0 || exitErr != "" {
-			return model.RunFailed, formatProcessExitMessage(exitCode, exitErr), app, nil
-		}
-		return model.RunFinished, "process exited", app, nil
-	}
-
-	return model.RunWorking, "", app, nil
-}
-
 func selectLatestRecord(records []programStatusRecord) programStatusRecord {
 	best := records[len(records)-1]
 	for _, r := range records {

@@ -389,6 +389,7 @@ type Run struct {
 	RexSessionID           string       `json:"rex_session_id,omitempty"`
 	RexWindowID            string       `json:"rex_window_id,omitempty"`
 	RexBlockID             string       `json:"rex_block_id,omitempty"`
+	Launches               int          `json:"launches,omitempty"`
 	ReviewBlockID          string       `json:"review_block_id,omitempty"`
 	RunDir                 string       `json:"run_dir,omitempty"`
 	ArtifactDir            string       `json:"artifact_dir,omitempty"`

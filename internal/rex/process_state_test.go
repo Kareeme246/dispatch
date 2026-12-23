@@ -142,7 +142,7 @@ func TestFindWindowsByNameParsesRexWindowListAndUnreachable(t *testing.T) {
       "window_id": "window:w1",
       "label": "off-24-claude",
       "focused_block_id": "block:b1",
-      "layers": [{"blocks": [{"block_id": "block:b1"}]}]
+      "layers": [{"blocks": [{"block_id": "block:b0", "label": "review"}, {"block_id": "block:b1"}]}]
     },
     {
       "window_id": "window:w2",
@@ -167,7 +167,7 @@ func TestFindWindowsByNameParsesRexWindowListAndUnreachable(t *testing.T) {
 	if err != nil || unreachable {
 		t.Fatalf("FindWindowsByName unexpected err=%v unreachable=%v", err, unreachable)
 	}
-	if len(matches) != 2 || matches[0].WindowID != "window:w1" || matches[0].BlockID != "block:b1" || matches[1].WindowID != "window:w2" || matches[1].BlockID != "block:b2" {
+	if len(matches) != 2 || matches[0].WindowID != "window:w1" || len(matches[0].Blocks) != 2 || matches[0].Blocks[0].Label != "review" || matches[0].Blocks[1].ID != "block:b1" || matches[1].WindowID != "window:w2" || len(matches[1].Blocks) != 1 || matches[1].Blocks[0].ID != "block:b2" {
 		t.Fatalf("unexpected matches: %+v", matches)
 	}
 

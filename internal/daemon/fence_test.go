@@ -276,8 +276,10 @@ func TestBlocklessDisconnectedRunRecovers(t *testing.T) {
 }
 
 func TestCleanupFailureOnReachableHostDoesNotBackOff(t *testing.T) {
+	sshCalls := 0
 	_, st, _, d := setupTestEnv(t, func(_, name string, _ []string) ([]byte, []byte, error) {
 		if name == "ssh" {
+			sshCalls++
 			return nil, []byte("treehouse: repo is corrupt"), errors.New("exit 1")
 		}
 		return nil, nil, nil
@@ -286,8 +288,14 @@ func TestCleanupFailureOnReachableHostDoesNotBackOff(t *testing.T) {
 	run.PendingCleanup, run.PendingWorktreeCleanup = true, true
 	_, _ = st.UpdateRun(run)
 	_ = d.PollStatuses(context.Background())
-	if got, _ := st.GetRun(run.ID); !got.PendingCleanup {
-		t.Fatal("expected cleanup still pending")
+	got, _ := st.GetRun(run.ID)
+	if got.PendingCleanup || got.PendingWorktreeCleanup || got.WorktreePath == "" || !strings.Contains(got.StatusMsg, "repo is corrupt") {
+		t.Fatalf("expected retries stopped with the error shown and the worktree kept, got %+v", got)
+	}
+	attempts := sshCalls
+	_ = d.PollStatuses(context.Background())
+	if sshCalls != attempts {
+		t.Fatalf("cleanup retried after a permanent failure")
 	}
 	if d.shouldSkipHostProbe("pro16", d.now(), false) {
 		t.Fatal("a non-connectivity failure put the host into backoff")
