@@ -180,16 +180,14 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 	}, nil
 }
 
-func (d *Daemon) closeReviewBlock(ctx context.Context, run *model.Run) {
-	if run == nil {
-		return
-	}
+func (d *Daemon) closeReviewBlock(ctx context.Context, run *model.Run) error {
 	reviewBlockID := strings.TrimSpace(run.ReviewBlockID)
 	if reviewBlockID == "" {
-		return
+		return nil
 	}
+	rexHost := d.resolveRunRexHost(*run)
 	closeStart := time.Now()
-	if err := d.rex.CloseBlock(ctx, run.RexHost, reviewBlockID); err != nil {
+	if err := d.rex.CloseBlock(ctx, rexHost, reviewBlockID); err != nil {
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
 			Level:      "warn",
 			Component:  "rex",
@@ -198,8 +196,18 @@ func (d *Daemon) closeReviewBlock(ctx context.Context, run *model.Run) {
 			Action:     "rex.close_review_block",
 			DurationMS: time.Since(closeStart).Milliseconds(),
 			Error:      err.Error(),
-			Details:    map[string]any{"rex_host": run.RexHost, "review_block_id": reviewBlockID},
+			Details:    map[string]any{"rex_host": rexHost, "review_block_id": reviewBlockID},
 		})
+		return fmt.Errorf("close review terminal %s for run %s: %w", reviewBlockID, run.ID, err)
 	}
 	run.ReviewBlockID = ""
+	return nil
+}
+
+func (d *Daemon) closeRunPanes(ctx context.Context, run *model.Run) error {
+	err := d.closeRunBlock(ctx, *run)
+	if reviewErr := d.closeReviewBlock(ctx, run); err == nil {
+		err = reviewErr
+	}
+	return err
 }

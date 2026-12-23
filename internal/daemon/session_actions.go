@@ -114,7 +114,8 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 	if err := d.closeRunBlock(ctx, run); err != nil {
 		return run, err
 	}
-	d.closeReviewBlock(ctx, &run)
+	_ = d.closeReviewBlock(ctx, &run)
+	reviewBlockID := run.ReviewBlockID
 
 	d.pollMu.Lock()
 	if fresh, gerr := d.store.GetRun(run.ID); gerr == nil {
@@ -129,7 +130,7 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 	clearDisconnectFields(&run)
 	run.RexBlockID = ""
 	run.RexWindowID = ""
-	run.ReviewBlockID = ""
+	run.ReviewBlockID = reviewBlockID
 	run.Status = model.RunParked
 	run.StopReason = model.StopReasonUserSuspend
 	run.StatusMsg = "suspended · worktree kept"
@@ -208,15 +209,12 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 		return ipc.CloseRunResult{Run: run, NeedsForce: true, KeepReason: provisioningKeepReason}, nil
 	}
 	deferredCleanup := false
-	if err := d.closeRunBlock(ctx, run); err != nil {
+	if err := d.closeRunPanes(ctx, &run); err != nil {
 		if d.canDeferOfflineClose(run, err) {
 			deferredCleanup = true
 		} else {
 			return ipc.CloseRunResult{Run: run}, err
 		}
-	}
-	if !deferredCleanup {
-		d.closeReviewBlock(ctx, &run)
 	}
 	returnedWT := false
 	if !deferredCleanup {
@@ -325,7 +323,8 @@ func (d *Daemon) saveResumed(ctx context.Context, run model.Run, loaded time.Tim
 
 func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, sshTarget, repoPath, wtPath, rexHost, blockID string) bool {
 	run.RexHost, run.RexBlockID = rexHost, strings.TrimSpace(blockID)
-	blockOpen := d.closeRunBlock(ctx, run) != nil
+	closeErr := d.closeRunPanes(ctx, &run)
+	blockOpen := closeErr != nil
 	returned := true
 	if wtPath = strings.TrimSpace(wtPath); wtPath != "" && !blockOpen {
 		if err := d.worktree.ReturnForce(ctx, run.AssignedHost, sshTarget, repoPath, wtPath); err != nil && !isWorktreeAlreadyReturnedErr(err) {
@@ -338,11 +337,12 @@ func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, ssh
 		changed := blockOpen
 		if blockOpen {
 			fresh.RexHost, fresh.RexSessionID, fresh.RexBlockID = rexHost, run.RexSessionID, run.RexBlockID
+			fresh.PendingCleanup = fresh.PendingCleanup || d.canDeferOfflineClose(run, closeErr)
 		}
 		switch {
 		case wtPath != "" && (blockOpen || !returned):
 			fresh.WorktreePath = wtPath
-			if !strings.Contains(fresh.StatusMsg, "worktree kept") {
+			if !fresh.PendingWorktreeCleanup && !strings.Contains(fresh.StatusMsg, "worktree kept") {
 				fresh.StatusMsg += "; worktree kept (could not return it)"
 			}
 			changed = true
@@ -439,16 +439,13 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 	wasActive := run.Status.IsActive()
 	closedBlock := strings.TrimSpace(run.RexBlockID) != ""
 	deferredCleanup := false
-	if err := d.closeRunBlock(ctx, run); err != nil {
+	if err := d.closeRunPanes(ctx, &run); err != nil {
 		if force && d.canDeferOfflineClose(run, err) {
 			deferredCleanup = true
 			closedBlock = false
 		} else {
 			return ipc.CloseRunResult{Run: run}, err
 		}
-	}
-	if !deferredCleanup {
-		d.closeReviewBlock(ctx, &run)
 	}
 
 	returnedPath := strings.TrimSpace(run.WorktreePath)
@@ -671,10 +668,13 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 				return ipc.FinishRunResult{Run: run}, err
 			}
 		}
-		d.closeReviewBlock(ctx, &run)
 		run.RexBlockID = ""
 		run.RexWindowID = ""
-		d.returnFinishedWorktree(ctx, &run, state.PRHeadOID, params.Force)
+		if err := d.closeReviewBlock(ctx, &run); err != nil {
+			d.keepWorktreeForOpenPane(&run, "review", err)
+		} else {
+			d.returnFinishedWorktree(ctx, &run, state.PRHeadOID, params.Force)
+		}
 	}
 
 	d.pollMu.Lock()
@@ -796,6 +796,13 @@ func (d *Daemon) returnFinishedWorktree(ctx context.Context, run *model.Run, del
 	}
 }
 
+func (d *Daemon) keepWorktreeForOpenPane(run *model.Run, pane string, err error) {
+	run.PendingCleanup = d.canDeferOfflineClose(*run, err)
+	if strings.TrimSpace(run.WorktreePath) != "" && !strings.Contains(run.StatusMsg, "worktree kept") {
+		run.StatusMsg += "; worktree kept (" + pane + " terminal could not be closed)"
+	}
+}
+
 func (d *Daemon) finishSelfCloseCleanup(runID, blockID, deliveredHead string, force bool) {
 	select {
 	case <-time.After(selfCloseGraceDelay):
@@ -814,11 +821,8 @@ func (d *Daemon) finishSelfCloseCleanup(runID, blockID, deliveredHead string, fo
 	if err != nil || run.Status != model.RunFinished || strings.TrimSpace(run.RexBlockID) != blockID {
 		return
 	}
-	d.closeReviewBlock(ctx, &run)
-	if err := d.closeRunBlock(ctx, run); err != nil {
-		if !strings.Contains(run.StatusMsg, "worktree kept") {
-			run.StatusMsg += "; worktree kept (agent terminal could not be closed)"
-		}
+	if err := d.closeRunPanes(ctx, &run); err != nil {
+		d.keepWorktreeForOpenPane(&run, "agent", err)
 	} else {
 		run.RexBlockID = ""
 		run.RexWindowID = ""

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -223,34 +224,35 @@ func firstNonBlank(values ...string) string {
 	return ""
 }
 
-func (c *Client) FindWindowsByName(ctx context.Context, rexHost, sessionID, windowName string) (matches []WindowMatch, unreachable bool, err error) {
+func (c *Client) FindWindowsByName(ctx context.Context, rexHost, sessionID, windowName string) ([]WindowMatch, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	windowName = strings.TrimSpace(windowName)
 	if sessionID == "" || windowName == "" {
-		return nil, false, nil
+		return nil, nil
 	}
 	probeCtx, cancel := withProbeTimeout(ctx, defaultProbeTimeout)
 	defer cancel()
 
 	stdout, runErr := c.run(probeCtx, rexHost, "window", "ls", "-s", sessionID, "--json", "--short=false")
 	if runErr != nil {
-		if IsConnectivityError(runErr) {
-			return nil, true, runErr
+		if isSessionNotFound(runErr, stdout) {
+			return nil, nil
 		}
-		return nil, false, runErr
+		return nil, Uncertain(runErr)
 	}
 	trimmed := strings.TrimSpace(string(stdout))
 	if trimmed == "" {
-		return nil, false, nil
+		return nil, nil
 	}
 	var resp windowListResponse
 	if jerr := json.Unmarshal([]byte(trimmed), &resp); jerr != nil {
 		var direct []windowListEntry
 		if derr := json.Unmarshal([]byte(trimmed), &direct); derr != nil {
-			return nil, false, nil
+			return nil, Uncertain(fmt.Errorf("parse rex window list: %w", jerr))
 		}
 		resp.Windows = direct
 	}
+	var matches []WindowMatch
 	for _, w := range resp.Windows {
 		if firstNonBlank(w.Label, w.Name) != windowName {
 			continue
@@ -260,7 +262,7 @@ func (c *Client) FindWindowsByName(ctx context.Context, rexHost, sessionID, wind
 			matches = append(matches, WindowMatch{WindowID: winID, Blocks: blocks})
 		}
 	}
-	return matches, false, nil
+	return matches, nil
 }
 
 type parsedProcessState struct {
@@ -359,16 +361,39 @@ func formatProcessExitMessage(code int, exitErr string) string {
 	}
 }
 
+type uncertainError struct{ error }
+
+func (e uncertainError) Unwrap() error { return e.error }
+
+func Uncertain(err error) error {
+	if err == nil {
+		return nil
+	}
+	return uncertainError{err}
+}
+
+func IsServerDown(err error) bool {
+	return err != nil && (errors.Is(err, exec.ErrNotFound) || hasConnectivityMarker(err.Error()))
+}
+
 func IsConnectivityError(err error) bool {
 	if err == nil {
 		return false
 	}
+	var uncertain uncertainError
+	if errors.As(err, &uncertain) {
+		return true
+	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return true
 	}
-	combined := strings.ToLower(err.Error())
+	return hasConnectivityMarker(err.Error())
+}
+
+func hasConnectivityMarker(text string) bool {
+	text = strings.ToLower(text)
 	for _, marker := range connectivityErrorMarkers {
-		if strings.Contains(combined, marker) {
+		if strings.Contains(text, marker) {
 			return true
 		}
 	}
@@ -398,4 +423,10 @@ var connectivityErrorMarkers = []string{
 	"kex_exchange_identification",
 	"ssh: connect to host",
 	"operation timed out",
+	"permission denied (",
+	"too many authentication failures",
+	"host key verification failed",
+	"remote host identification has changed",
+	"unexpected eof",
+	"exit status 255",
 }

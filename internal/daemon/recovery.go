@@ -537,9 +537,11 @@ func (d *Daemon) attemptDeferredCleanup(ctx context.Context, runID, rexHost stri
 	if blockErr := d.closeRunTerminal(ctx, run); blockErr != nil {
 		return d.noteCleanupFailure(run, rexHost, blockErr)
 	}
-	d.closeReviewBlock(ctx, &run)
 	run.RexBlockID = ""
 	run.RexWindowID = ""
+	if reviewErr := d.closeReviewBlock(ctx, &run); reviewErr != nil {
+		return d.noteCleanupFailure(run, rexHost, reviewErr)
+	}
 
 	wtPath := ""
 	if run.PendingWorktreeCleanup {
@@ -554,10 +556,10 @@ func (d *Daemon) attemptDeferredCleanup(ctx context.Context, runID, rexHost stri
 
 	d.recordHostReachable(rexHost)
 
-	run.StatusMsg = offlineCancelledStoppedMsg
-	if run.PendingWorktreeCleanup {
-		run.StatusMsg = offlineClosedCleanedMsg
-	}
+	run.StatusMsg = strings.NewReplacer(
+		offlineCancelledPendingMsg, offlineCancelledStoppedMsg,
+		offlineClosedPendingMsg, offlineClosedCleanedMsg,
+	).Replace(run.StatusMsg)
 	run.PendingCleanup = false
 	run.PendingWorktreeCleanup = false
 	fresh, uerr := d.commitRun(run)
@@ -636,7 +638,7 @@ func (d *Daemon) closeRunTerminal(ctx context.Context, run model.Run) error {
 		_, liveID, err := d.findLiveRunWindow(ctx, run, rexHost, run.RexSessionID)
 		if err != nil {
 			interrupted := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
-			if !isRemoteRexHost(rexHost) && !interrupted {
+			if !isRemoteRexHost(rexHost) && !interrupted && rex.IsServerDown(err) {
 				return nil
 			}
 			return fmt.Errorf("host %s is unreachable while looking for the agent terminal: %w", d.runHost(run), err)
@@ -670,8 +672,8 @@ func (d *Daemon) findLiveRunWindow(ctx context.Context, run model.Run, rexHost, 
 	if strings.TrimSpace(sessionID) == "" {
 		return "", "", nil
 	}
-	matches, unreach, err := d.rex.FindWindowsByName(ctx, rexHost, sessionID, buildWindowName(run))
-	if unreach {
+	matches, err := d.rex.FindWindowsByName(ctx, rexHost, sessionID, buildWindowName(run))
+	if err != nil {
 		return "", "", err
 	}
 	owned := d.collectOwnedBlockIDs(run.ID)
@@ -683,26 +685,40 @@ func (d *Daemon) findLiveRunWindow(ctx context.Context, run model.Run, rexHost, 
 			alive, exists, blockUnreach, berr := d.rex.BlockProcessAlive(ctx, rexHost, pane.ID)
 			switch {
 			case blockUnreach:
-				return "", "", berr
+				return "", "", rex.Uncertain(berr)
 			case !exists:
 			case !alive:
 				_ = d.rex.CloseBlock(ctx, rexHost, pane.ID)
-			case len(m.Blocks) == 1 || d.isAgentPane(ctx, run, rexHost, pane.ID):
+			case len(m.Blocks) == 1:
 				return m.WindowID, pane.ID, nil
+			default:
+				isAgent, perr := d.isAgentPane(ctx, run, rexHost, pane.ID)
+				if perr != nil {
+					return "", "", perr
+				}
+				if isAgent {
+					return m.WindowID, pane.ID, nil
+				}
 			}
 		}
 	}
 	return "", "", nil
 }
 
-func (d *Daemon) isAgentPane(ctx context.Context, run model.Run, rexHost, blockID string) bool {
+func (d *Daemon) isAgentPane(ctx context.Context, run model.Run, rexHost, blockID string) (bool, error) {
 	state, err := d.rex.InspectBlockState(ctx, rexHost, blockID)
-	return err == nil && (state.Reported || strings.EqualFold(state.App, run.Harness))
+	if err != nil {
+		if exists, _, existsErr := d.rex.BlockExists(ctx, rexHost, blockID); existsErr == nil && !exists {
+			return false, nil
+		}
+		return false, rex.Uncertain(err)
+	}
+	return state.Reported || strings.EqualFold(state.App, run.Harness), nil
 }
 
 func (d *Daemon) canDeferOfflineClose(run model.Run, err error) bool {
-	if !rex.IsConnectivityError(err) {
+	if err == nil {
 		return false
 	}
-	return isRemoteRexHost(run.RexHost) || run.Status == model.RunDisconnected
+	return run.Status == model.RunDisconnected || isRemoteRexHost(d.resolveRunRexHost(run)) && rex.IsConnectivityError(err)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/execx"
@@ -617,7 +618,7 @@ func (c *Client) CloseBlock(ctx context.Context, rexHost, blockID string) error 
 	if err != nil && isBlockNotFound(err, stdout) {
 		return nil
 	}
-	return err
+	return Uncertain(err)
 }
 
 func (c *Client) ForwardOpen(ctx context.Context, rexHost string, target string, urlOnly bool) (string, error) {
@@ -673,10 +674,8 @@ func isBlockNotFound(err error, stdout []byte) bool {
 		return false
 	}
 	combined := strings.ToLower(err.Error() + " " + string(stdout))
-	for _, marker := range connectivityErrorMarkers {
-		if strings.Contains(combined, marker) {
-			return false
-		}
+	if hasConnectivityMarker(combined) {
+		return false
 	}
 	for _, marker := range []string{
 		"not found",
@@ -690,4 +689,17 @@ func isBlockNotFound(err error, stdout []byte) bool {
 		}
 	}
 	return false
+}
+
+var sessionMissingPattern = regexp.MustCompile(`no such session|unknown session|\bsession\b.*\b(not found|does not exist)`)
+
+func isSessionNotFound(err error, stdout []byte) bool {
+	combined := strings.ToLower(err.Error() + " " + string(stdout))
+	if IsConnectivityError(err) || hasConnectivityMarker(combined) {
+		return false
+	}
+	if _, reason, ok := strings.Cut(combined, " failed: "); ok {
+		combined = reason
+	}
+	return sessionMissingPattern.MatchString(combined)
 }

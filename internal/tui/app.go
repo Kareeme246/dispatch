@@ -1122,9 +1122,7 @@ func (m *Model) resumeRun(run model.Run) tea.Cmd {
 	api := m.daemon
 	runID := run.ID
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		updated, err := api.ResumeRun(ctx, runID)
+		updated, err := api.ResumeRun(context.Background(), runID)
 		return runActionMsg{action: "Resumed", run: updated, err: err}
 	}
 }

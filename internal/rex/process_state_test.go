@@ -163,16 +163,44 @@ func TestFindWindowsByNameParsesRexWindowListAndUnreachable(t *testing.T) {
 		},
 	}
 	c := NewClient(runner)
-	matches, unreachable, err := c.FindWindowsByName(context.Background(), "", "session:s1", "off-24-claude")
-	if err != nil || unreachable {
-		t.Fatalf("FindWindowsByName unexpected err=%v unreachable=%v", err, unreachable)
+	matches, err := c.FindWindowsByName(context.Background(), "", "session:s1", "off-24-claude")
+	if err != nil {
+		t.Fatalf("FindWindowsByName: %v", err)
 	}
 	if len(matches) != 2 || matches[0].WindowID != "window:w1" || len(matches[0].Blocks) != 2 || matches[0].Blocks[0].Label != "review" || matches[0].Blocks[1].ID != "block:b1" || matches[1].WindowID != "window:w2" || len(matches[1].Blocks) != 1 || matches[1].Blocks[0].ID != "block:b2" {
 		t.Fatalf("unexpected matches: %+v", matches)
 	}
 
-	_, unreachable, err = c.FindWindowsByName(context.Background(), "offline-host", "session:s1", "off-24-claude")
-	if err == nil || !unreachable {
-		t.Fatalf("expected unreachable=true on timeout, got unreachable=%v err=%v", unreachable, err)
+	if _, err = c.FindWindowsByName(context.Background(), "offline-host", "session:s1", "off-24-claude"); !IsConnectivityError(err) {
+		t.Fatalf("expected an unreachable host on timeout, got %v", err)
+	}
+}
+
+func TestWindowLookupOnlyTrustsDefinitiveAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		name, stdout, stderr string
+		uncertain            bool
+	}{
+		{name: "missing session", stderr: "Error: session session:s1 not found"},
+		{name: "no such session", stderr: "Error: no such session"},
+		{name: "empty list", stdout: `{"windows":[]}`},
+		{name: "ssh auth", stderr: "pro16: Permission denied (publickey).", uncertain: true},
+		{name: "host key", stderr: "Host key verification failed.", uncertain: true},
+		{name: "dropped stream", stderr: "unexpected EOF", uncertain: true},
+		{name: "missing binary", stderr: "sh: rex: command not found", uncertain: true},
+		{name: "unknown failure", stderr: "internal error", uncertain: true},
+		{name: "truncated json", stdout: `{"windows":[{"window_id":`, uncertain: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := response{stdout: []byte(tc.stdout), stderr: []byte(tc.stderr)}
+			if tc.stderr != "" {
+				resp.err = errors.New("exit 1")
+			}
+			c := NewClient(&fakeRunner{responses: []response{resp}})
+			matches, err := c.FindWindowsByName(context.Background(), "pro16", "session:s1", "off-24-claude")
+			if len(matches) != 0 || (err != nil) != tc.uncertain || IsConnectivityError(err) != tc.uncertain {
+				t.Fatalf("uncertain=%v, got matches=%v err=%v", tc.uncertain, matches, err)
+			}
+		})
 	}
 }

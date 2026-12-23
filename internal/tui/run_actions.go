@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Kareeme246/dispatch/internal/model"
@@ -164,9 +163,7 @@ func (m *Model) suspendRun(run model.Run) tea.Cmd {
 	api := m.daemon
 	runID := run.ID
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		updated, err := api.SuspendRun(ctx, runID)
+		updated, err := api.SuspendRun(context.Background(), runID)
 		return runActionMsg{action: "Suspended", run: updated, err: err}
 	}
 }
@@ -191,9 +188,7 @@ func (m *Model) closeRun(run model.Run, force bool) tea.Cmd {
 	api := m.daemon
 	runID := run.ID
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		res, err := api.CloseRun(ctx, runID, force)
+		res, err := api.CloseRun(context.Background(), runID, force)
 		return runCloseMsg{
 			run:        res.Run,
 			needsForce: res.NeedsForce,
