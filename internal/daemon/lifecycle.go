@@ -285,6 +285,13 @@ func (d *Daemon) settleStoppedRun(ctx context.Context, run model.Run, reason str
 	if crashed {
 		run.ErrorMsg = reason
 	}
+	if strings.TrimSpace(run.StopReason) == "" {
+		if crashed {
+			run.StopReason = model.StopReasonProcessCrashed
+		} else {
+			run.StopReason = model.StopReasonBlockVanished
+		}
+	}
 	if saved, uerr := d.store.UpdateRun(run); uerr == nil {
 		run = saved
 	}
@@ -304,6 +311,7 @@ func (d *Daemon) settleStoppedRun(ctx context.Context, run model.Run, reason str
 		Action:    "lifecycle." + evType,
 		Details: map[string]any{
 			"reason":        reason,
+			"stop_reason":   run.StopReason,
 			"rex_host":      run.RexHost,
 			"block_id":      run.RexBlockID,
 			"worktree_path": run.WorktreePath,

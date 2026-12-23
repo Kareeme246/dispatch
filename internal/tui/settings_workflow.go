@@ -109,7 +109,7 @@ func (m *harnessSettingsModal) renderWorkflowTab(st styles, innerWidth int) ([]s
 }
 
 func (m *runDetailView) canStartReview() bool {
-	return m.run.Status.IsActive() && strings.TrimSpace(m.run.RexBlockID) != "" && strings.TrimSpace(m.run.WorktreePath) != ""
+	return m.run.Status.IsActive() && m.run.Status != model.RunDisconnected && strings.TrimSpace(m.run.RexBlockID) != "" && strings.TrimSpace(m.run.WorktreePath) != ""
 }
 
 func (m *Model) startReviewSelectedRun() tea.Cmd {
@@ -121,7 +121,7 @@ func (m *Model) startReviewSelectedRun() tea.Cmd {
 }
 
 func (m *Model) startReviewRun(run model.Run) tea.Cmd {
-	if !run.Status.IsActive() || strings.TrimSpace(run.RexBlockID) == "" {
+	if !run.Status.IsActive() || run.Status == model.RunDisconnected || strings.TrimSpace(run.RexBlockID) == "" {
 		m.setToast(fmt.Sprintf("Run %s has no active Rex block to split", run.ID), true)
 		return nil
 	}

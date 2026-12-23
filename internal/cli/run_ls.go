@@ -179,6 +179,11 @@ func runNextSteps(r model.Run) []string {
 			fmt.Sprintf("Run 'dispatch run focus %s' to jump to the agent's terminal", r.ID),
 			fmt.Sprintf("Run 'dispatch run close %s' to close and clean up the run", r.ID),
 		}
+	case model.RunDisconnected:
+		return []string{
+			fmt.Sprintf("Run 'dispatch run inspect %s' to inspect disconnect duration and host status", r.ID),
+			fmt.Sprintf("Run 'dispatch run close %s --force' to cancel locally and defer remote cleanup if the host is permanently down", r.ID),
+		}
 	case model.RunWorking:
 		return []string{
 			fmt.Sprintf("Run 'dispatch run wait %s' to block until it needs attention or ends", r.ID),
@@ -202,12 +207,15 @@ func runNextSteps(r model.Run) []string {
 	return hints
 }
 
-func needsAttention(s model.RunStatus) bool {
-	switch s {
-	case model.RunBlocked, model.RunIdle, model.RunParked:
-		return true
+func waitCondition(until string) (func(model.Run) bool, error) {
+	switch strings.ToLower(strings.TrimSpace(until)) {
+	case "", "attention":
+		return model.Run.NeedsAttention, nil
+	case "done":
+		return func(r model.Run) bool { return r.Status.IsTerminal() }, nil
 	default:
-		return s.IsTerminal()
+		return nil, usageError(fmt.Sprintf("invalid --until %q (valid: attention, done)", until),
+			"Run 'dispatch run wait <run-id> --until done'")
 	}
 }
 
@@ -231,14 +239,9 @@ func (a *app) newRunWaitCmd() *cobra.Command {
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			done := needsAttention
-			switch strings.ToLower(strings.TrimSpace(until)) {
-			case "", "attention":
-			case "done":
-				done = model.RunStatus.IsTerminal
-			default:
-				return usageError(fmt.Sprintf("invalid --until %q (valid: attention, done)", until),
-					"Run 'dispatch run wait <run-id> --until done'")
+			done, werr := waitCondition(until)
+			if werr != nil {
+				return werr
 			}
 			if interval <= 0 {
 				interval = 3 * time.Second
@@ -249,7 +252,7 @@ func (a *app) newRunWaitCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if done(run.Status) {
+				if done(run) {
 					if a.jsonOut {
 						return a.writeJSON(run)
 					}

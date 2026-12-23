@@ -102,13 +102,19 @@ func (a *app) newRunCloseCmd() *cobra.Command {
 					fmt.Sprintf("Run 'dispatch run close %s --force' to cancel provisioning and move it to History", res.Run.ID),
 				)
 			}
+			if res.NeedsForce && res.KeepReason == "remote host is unreachable" {
+				return runtimeError(
+					fmt.Errorf("refusing to close run %s without --force: remote host is unreachable", res.Run.ID),
+					fmt.Sprintf("Run 'dispatch run close %s --force' to cancel locally and defer remote cleanup until the host reconnects", res.Run.ID),
+				)
+			}
 			if res.NeedsForce {
 				reason := strings.TrimSpace(res.KeepReason)
 				if reason == "" {
 					reason = "unverified worktree changes"
 				}
 				hints := []string{fmt.Sprintf("Run 'dispatch run close %s --force' to close and discard the worktree", res.Run.ID)}
-				if res.Run.Status.IsActive() && res.Run.Status != model.RunProvisioning {
+				if res.Run.Status.IsActive() && res.Run.Status != model.RunProvisioning && res.Run.Status != model.RunDisconnected {
 					hints = append(hints, fmt.Sprintf("Run 'dispatch run suspend %s' to stop the agent while keeping its worktree", res.Run.ID))
 				}
 				return runtimeError(

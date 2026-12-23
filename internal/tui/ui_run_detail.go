@@ -50,7 +50,7 @@ func (m *runDetailView) canResume() bool {
 }
 
 func (m *runDetailView) canFocus() bool {
-	return strings.TrimSpace(m.run.RexSessionID) != "" && m.run.Status.IsActive()
+	return canFocusRun(m.run)
 }
 
 func (m *runDetailView) canOpenPR() bool {
@@ -98,7 +98,7 @@ func (m *Model) handleRunDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 }
 
 func (m *runDetailView) hasErrorSection() bool {
-	if m.extraErr != "" || strings.TrimSpace(m.run.ErrorMsg) != "" {
+	if m.extraErr != "" || strings.TrimSpace(m.run.ErrorMsg) != "" || m.run.WasInterrupted() || m.run.Status == model.RunDisconnected || m.run.PendingCleanup {
 		return true
 	}
 	return (m.run.Status == model.RunFailed || m.run.Status == model.RunCancelled) && strings.TrimSpace(m.run.StatusMsg) != ""
@@ -157,23 +157,7 @@ func (m *runDetailView) renderHeader(st styles, innerWidth int, spinnerFrame str
 }
 
 func (m *runDetailView) renderErrorSection(st styles, innerWidth int) []string {
-	lines := []string{st.detailErrBoxBar.Render("▲ ERROR")}
-	msgBudget := maxInt(10, innerWidth-2)
-	addCallout := func(text string) {
-		for _, line := range wrapText(text, msgBudget) {
-			lines = append(lines, st.detailErrBoxBar.Render("┃")+" "+st.errorLine.Render(line))
-		}
-	}
-	if m.extraErr != "" {
-		addCallout("Focus failed: " + m.extraErr)
-	}
-	if errMsg := strings.TrimSpace(m.run.ErrorMsg); errMsg != "" {
-		addCallout(errMsg)
-	}
-	if statusMsg := strings.TrimSpace(m.run.StatusMsg); statusMsg != "" && statusMsg != strings.TrimSpace(m.run.ErrorMsg) {
-		addCallout("Status: " + statusMsg)
-	}
-	return lines
+	return renderRunDiagnosticSection(m, st, innerWidth, time.Now())
 }
 
 func (m *runDetailView) renderIssuesSection(st styles, innerWidth int) []string {
@@ -337,6 +321,7 @@ func (m *runDetailView) renderDebugSection(st styles, km keyMap, innerWidth int)
 	}
 
 	appendDebug("Run ID", m.run.ID)
+	appendDebug("Session ID", m.run.HarnessSessionID)
 	if req := strings.TrimSpace(m.run.RequestedHost); req != "" {
 		appendDebug("Requested", model.HostDisplayName(req, m.hosts))
 	}
@@ -352,6 +337,13 @@ func (m *runDetailView) renderDebugSection(st styles, km keyMap, innerWidth int)
 	}
 	appendDebug("Rex", formatRexDebugSummary(m.run))
 	appendDebug("Review Block", m.run.ReviewBlockID)
+	appendDebug("Stop Reason", m.run.StopReason)
+	if m.run.PendingCleanup {
+		appendDebug("Cleanup", "deferred until host reconnects")
+	}
+	if outPath := runLastOutputPath(m.run.RunDir); outPath != "" {
+		appendDebug("Last Output", shortenHome(outPath))
+	}
 	appendDebug("Idempotency", m.run.IdempotencyKey)
 
 	return lines

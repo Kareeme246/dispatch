@@ -437,7 +437,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.quitting || m.subCh != nil || m.daemon == nil {
 			return m, nil
 		}
-		return m, m.connectSubCmd()
+		return m, m.reconnectDaemonCmd()
 
 	case issuesLoadedMsg:
 		msgKey := issuesCacheKey(msg.project, msg.source)
@@ -741,7 +741,7 @@ func (m *Model) jumpToSelectedRunBlock() tea.Cmd {
 		return nil
 	}
 	run := runs[m.agentCursor]
-	if !run.Status.IsActive() || strings.TrimSpace(run.RexSessionID) == "" {
+	if !canFocusRun(run) {
 		m.setToast(fmt.Sprintf("Run %s has no live Rex block (%s)", run.ID, run.Status), true)
 		return nil
 	}
@@ -1081,7 +1081,7 @@ func (m *Model) triggerEnter() tea.Cmd {
 			runs := m.visibleRuns()
 			if m.agentCursor >= 0 && m.agentCursor < len(runs) {
 				run := runs[m.agentCursor]
-				if !run.Status.IsActive() || strings.TrimSpace(run.RexSessionID) == "" {
+				if !canFocusRun(run) {
 					m.openRunDetail(run, "")
 					return nil
 				}
@@ -1107,7 +1107,7 @@ func (m *Model) resumeSelectedRun() tea.Cmd {
 }
 
 func (m *Model) resumeRun(run model.Run) tea.Cmd {
-	if run.Status == model.RunWorking || run.Status == model.RunProvisioning || run.Status == model.RunQueued {
+	if run.Status.IsActive() || run.Status == model.RunQueued {
 		m.setToast(fmt.Sprintf("Run %s is %s - cannot resume active run", run.ID, run.Status), true)
 		return nil
 	}
@@ -1200,38 +1200,6 @@ func (m *Model) fetchSnapshotCmd() tea.Cmd {
 		snap, err := api.Snapshot(ctx)
 		return snapshotLoadedMsg{snapshot: snap, err: err}
 	}
-}
-
-func (m *Model) connectSubCmd() tea.Cmd {
-	if m.daemon == nil {
-		return nil
-	}
-	api := m.daemon
-	return func() tea.Msg {
-		ctx, cancel := context.WithCancel(context.Background())
-		ch, err := api.Subscribe(ctx)
-		if err != nil {
-			cancel()
-			return subConnectedMsg{err: err}
-		}
-		return subConnectedMsg{ch: ch, cancel: cancel}
-	}
-}
-
-func waitSubEventCmd(ch <-chan ipc.Event) tea.Cmd {
-	return func() tea.Msg {
-		ev, ok := <-ch
-		if !ok {
-			return subEventMsg{closed: true}
-		}
-		return subEventMsg{ev: ev}
-	}
-}
-
-func (m *Model) scheduleReconnectCmd() tea.Cmd {
-	return tea.Tick(3*time.Second, func(time.Time) tea.Msg {
-		return subReconnectMsg{}
-	})
 }
 
 func (m *Model) snapshotCurrentIssuesSelection() {
@@ -1770,6 +1738,9 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 			tabLine += " " + badge
 		}
 	}
+	if offline := renderDaemonOfflineTag(m.styles, m.daemonOnline, m.daemon != nil); offline != "" {
+		tabLine += offline
+	}
 
 	if crumb := m.focusViewCrumb(); crumb != "" {
 		tabLine = tabs + " " + m.styles.syncTag.Render("›") + " " + m.styles.paneTitleAct.Render(crumb)
@@ -1835,6 +1806,9 @@ func (m *Model) renderOverviewPane(lay layoutMetrics, focused bool, divStyle lip
 		if room := lay.mainInnerW - lipgloss.Width(header) - 2; room > 0 {
 			header += "  " + m.styles.syncTag.Render(truncateText(summary, room))
 		}
+	}
+	if offline := renderDaemonOfflineTag(m.styles, m.daemonOnline, m.daemon != nil); offline != "" {
+		header += offline
 	}
 
 	lines := make([]string, 0, lay.paneInnerH)

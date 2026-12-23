@@ -105,11 +105,33 @@ func (c ConnectorConfig) TimeoutDuration() time.Duration {
 	return d
 }
 
+type RecoveryConfig struct {
+	DisconnectTimeout string `yaml:"disconnect_timeout,omitempty" json:"disconnect_timeout,omitempty"`
+	WakeGrace         string `yaml:"wake_grace,omitempty" json:"wake_grace,omitempty"`
+}
+
+func (r RecoveryConfig) DisconnectTimeoutDuration() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(r.DisconnectTimeout))
+	if err != nil || d <= 0 {
+		return 5 * time.Minute
+	}
+	return d
+}
+
+func (r RecoveryConfig) WakeGraceDuration() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(r.WakeGrace))
+	if err != nil || d <= 0 {
+		return 15 * time.Second
+	}
+	return d
+}
+
 type Config struct {
 	BaseDir             string                     `yaml:"-" json:"base_dir"`
 	Theme               string                     `yaml:"theme,omitempty" json:"theme,omitempty"`
 	OnboardingCompleted bool                       `yaml:"onboarding_completed,omitempty" json:"onboarding_completed,omitempty"`
 	Scheduler           SchedulerConfig            `yaml:"scheduler" json:"scheduler"`
+	Recovery            RecoveryConfig             `yaml:"recovery,omitempty" json:"recovery,omitempty"`
 	Hosts               []HostConfig               `yaml:"hosts,omitempty" json:"hosts,omitempty"`
 	Harnesses           map[string]HarnessConfig   `yaml:"harnesses,omitempty" json:"harnesses,omitempty"`
 	Hooks               HooksConfig                `yaml:"hooks" json:"hooks"`
@@ -151,6 +173,10 @@ func DefaultConfig(baseDir string) *Config {
 				MaxMemPct:          85,
 				DisallowedVerdicts: []string{"saturated", "unreachable"},
 			},
+		},
+		Recovery: RecoveryConfig{
+			DisconnectTimeout: "5m",
+			WakeGrace:         "15s",
 		},
 		Harnesses: map[string]HarnessConfig{
 			"claude": {
@@ -308,6 +334,12 @@ func mergeConfig(dst, src *Config) {
 	}
 	if len(src.Scheduler.Thresholds.DisallowedVerdicts) > 0 {
 		dst.Scheduler.Thresholds.DisallowedVerdicts = src.Scheduler.Thresholds.DisallowedVerdicts
+	}
+	if strings.TrimSpace(src.Recovery.DisconnectTimeout) != "" {
+		dst.Recovery.DisconnectTimeout = strings.TrimSpace(src.Recovery.DisconnectTimeout)
+	}
+	if strings.TrimSpace(src.Recovery.WakeGrace) != "" {
+		dst.Recovery.WakeGrace = strings.TrimSpace(src.Recovery.WakeGrace)
 	}
 	if len(src.Hosts) > 0 {
 		dst.Hosts = src.Hosts

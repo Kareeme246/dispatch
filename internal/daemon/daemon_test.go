@@ -790,7 +790,7 @@ func TestDaemonRexRestartRecoveryAndResumeRun(t *testing.T) {
 			}
 			if len(args) >= 2 && args[0] == "window" && args[1] == "new" {
 				joined := strings.Join(args, " ")
-				if strings.Contains(joined, "--continue") {
+				if strings.Contains(joined, "--resume") {
 					stateMu.Lock()
 					resumedCmd = joined
 					stateMu.Unlock()
@@ -844,8 +844,8 @@ func TestDaemonRexRestartRecoveryAndResumeRun(t *testing.T) {
 		t.Fatalf("poll unreachable: %v", err)
 	}
 	got, _ := st.GetRun(run.ID)
-	if got.Status != model.RunWorking || got.StatusMsg != "reconnecting to rex host..." {
-		t.Fatalf("expected run kept alive while unreachable, got status=%s msg=%q", got.Status, got.StatusMsg)
+	if got.Status != model.RunDisconnected || got.DisconnectedAt == nil || !strings.Contains(got.StatusMsg, "reconnecting") {
+		t.Fatalf("expected run marked disconnected while unreachable, got status=%s msg=%q", got.Status, got.StatusMsg)
 	}
 
 	stateMu.Lock()
@@ -874,8 +874,8 @@ func TestDaemonRexRestartRecoveryAndResumeRun(t *testing.T) {
 	stateMu.Lock()
 	gotCmd := resumedCmd
 	stateMu.Unlock()
-	if !strings.Contains(gotCmd, "--continue") || !strings.Contains(gotCmd, "DISPATCH_RUN_ID=") {
-		t.Fatalf("expected resume command with --continue and DISPATCH env, got: %s", gotCmd)
+	if !strings.Contains(gotCmd, "--resume '"+run.HarnessSessionID+"'") || !strings.Contains(gotCmd, "DISPATCH_RUN_ID=") {
+		t.Fatalf("expected resume command with --resume %s and DISPATCH env, got: %s", run.HarnessSessionID, gotCmd)
 	}
 
 	events, err := st.ReadEvents(resumed.RunDir)

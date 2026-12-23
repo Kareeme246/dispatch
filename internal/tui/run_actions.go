@@ -75,8 +75,11 @@ func (c *closeConfirmModal) view(st styles, maxWidth int) string {
 
 	description := worktree.DescribeKeepReason(c.reason)
 	title, warning, consequence, action := "worktree has unsaved work", strings.ToUpper(description[:1])+description[1:]+".", "Closing will discard this worktree and move the run to History.", "Close & discard worktree"
-	if c.run.Status == model.RunProvisioning {
+	switch {
+	case c.run.Status == model.RunProvisioning:
 		title, warning, consequence, action = "run is still provisioning", "Run is still provisioning.", "Closing will cancel provisioning and move the run to History.", "Cancel provisioning & close"
+	case c.reason == offlineCloseKeepReason || c.run.Status == model.RunDisconnected:
+		title, warning, consequence, action = "remote host is unreachable", "Cannot verify worktree or close remote terminal while host is offline.", "Closing cancels locally now and cleans up remotely once the host reconnects.", "Close locally & defer cleanup"
 	}
 	body := []string{
 		st.overlayWarn.Render(" " + truncateText(warning, innerWidth-1)),
@@ -117,7 +120,7 @@ func (c *closeConfirmModal) view(st styles, maxWidth int) string {
 }
 
 func runCanSuspend(run model.Run) bool {
-	return run.Status.IsActive() && run.Status != model.RunProvisioning
+	return run.Status.IsActive() && run.Status != model.RunProvisioning && run.Status != model.RunDisconnected
 }
 
 func (m *runDetailView) canSuspend() bool {

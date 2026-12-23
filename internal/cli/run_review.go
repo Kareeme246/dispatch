@@ -206,6 +206,9 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 	if r.Model != "" {
 		fields = append(fields, [2]any{"model", r.Model})
 	}
+	if r.HarnessSessionID != "" {
+		fields = append(fields, [2]any{"harness_session_id", r.HarnessSessionID})
+	}
 	if r.DesignHook != "" {
 		fields = append(fields, [2]any{"design_hook", r.DesignHook})
 	}
@@ -223,6 +226,21 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 	}
 	if r.ErrorMsg != "" {
 		fields = append(fields, [2]any{"error_msg", r.ErrorMsg})
+	}
+	if r.StopReason != "" {
+		fields = append(fields, [2]any{"stop_reason", r.StopReason})
+	}
+	if r.ExitCode != nil {
+		fields = append(fields, [2]any{"exit_code", *r.ExitCode})
+	}
+	if s := optTimeStr(r.DisconnectedAt); s != "" {
+		fields = append(fields, [2]any{"disconnected_at", s})
+	}
+	if r.PendingCleanup {
+		fields = append(fields, [2]any{"pending_cleanup", true})
+	}
+	if strings.TrimSpace(r.LastOutputTail) != "" {
+		fields = append(fields, [2]any{"last_output_tail", r.LastOutputTail})
 	}
 	if r.Branch != "" {
 		fields = append(fields, [2]any{"branch", r.Branch})

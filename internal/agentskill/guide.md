@@ -97,7 +97,8 @@ questions for the user.
 | `working` | The agent is working. |
 | `blocked` | The agent waits for an answer, a permission or a review. |
 | `idle` | The agent finished a turn and waits for the user. |
-| `parked` | The agent stopped before delivering (someone suspended it, its terminal closed or it exited). Its worktree is kept and it can be resumed. |
+| `disconnected` | The remote Rex host is unreachable. Dispatch probes with host-coalesced backoff and auto-reconciles on reconnect; after `recovery.disconnect_timeout` (default `5m`), `run wait` unblocks for attention. |
+| `parked` | The agent stopped before delivering (user suspended it, its harness crashed/exited, or its terminal closed). Its worktree is kept and it can be resumed manually. |
 | `finished` | Delivered: its PR merged, its issue closed, or the agent reported it finished. |
 | `failed` | It could not run, and nothing is left to resume. |
 | `cancelled` | Someone cancelled it, closed it before delivery or discarded its work. |
@@ -128,10 +129,11 @@ How a run finishes depends on its delivery method:
 
 ```sh
 dispatch run suspend RUN_ID             # stop the agent terminal, keep its worktree (parked)
-dispatch run close RUN_ID [--force]     # stop the agent, return its worktree, move to history
+dispatch run close RUN_ID [--force]     # stop the agent, return its worktree, move to history (offline --force defers remote cleanup)
 dispatch run review [RUN_ID] [--intent TEXT] [--yes]  # start no-mistakes in a right split Rex block
 dispatch run finish [RUN_ID] [--wait]   # verify clean worktree + merged PR/CI, then close out
-dispatch run resume RUN_ID              # restart a parked run's agent in its kept worktree
+dispatch run resume RUN_ID              # restart a parked run's exact harness session (by stored harness_session_id) with recovery context
+dispatch run resume --interrupted       # resume all crashed/interrupted parked runs (or --all for every parked run)
 dispatch run cleanup RUN_ID             # return a kept worktree (discards a parked run's work)
 dispatch run cancel RUN_ID              # stop a queued or live run (leaves worktree leased)
 dispatch run focus RUN_ID               # show the agent's terminal to the user in Rex
@@ -151,7 +153,7 @@ wants to see the agent.
 
 Each run keeps its prompts, `events.jsonl`, `debug.jsonl` and artifacts in
 `~/.dispatch/runs/PROJECT/RUN_ID/`; `dispatch run inspect` prints the paths.
-Agents inside a run see `$DISPATCH_RUN_ID`, `$DISPATCH_ISSUES`, `$DISPATCH_ARTIFACT_DIR` and
+Agents inside a run see `$DISPATCH_RUN_ID`, `$DISPATCH_HARNESS_SESSION_ID`, `$DISPATCH_ISSUES`, `$DISPATCH_ARTIFACT_DIR` and
 `$DISPATCH_BRANCH`, and should save files the user should see in the
 artifact directory.
 

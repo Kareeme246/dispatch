@@ -309,6 +309,9 @@ type styles struct {
 	detailDebugLabel  lipgloss.Style
 	detailDebugValue  lipgloss.Style
 	detailErrBoxBar   lipgloss.Style
+	detailWarnBoxBar  lipgloss.Style
+	detailTailLine    lipgloss.Style
+	daemonOfflineTag  lipgloss.Style
 	errorLine         lipgloss.Style
 	inputStyles       textinput.Styles
 	paneInputStyles   textinput.Styles
@@ -616,6 +619,14 @@ func stylesFromTheme(t Theme) styles {
 		detailErrBoxBar: lipgloss.NewStyle().
 			Foreground(red).
 			Bold(true),
+		detailWarnBoxBar: lipgloss.NewStyle().
+			Foreground(yellow).
+			Bold(true),
+		detailTailLine: lipgloss.NewStyle().
+			Foreground(subtext),
+		daemonOfflineTag: lipgloss.NewStyle().
+			Foreground(yellow).
+			Bold(true),
 		errorLine: lipgloss.NewStyle().
 			Foreground(red),
 		inputStyles:     overlayInput,
@@ -663,6 +674,8 @@ func (s styles) statusColorHex(status model.RunStatus) string {
 	case model.RunFinished:
 		return s.theme.Blue
 	case model.RunBlocked:
+		return s.theme.Yellow
+	case model.RunDisconnected:
 		return s.theme.Yellow
 	case model.RunFailed:
 		return s.theme.Red
@@ -721,6 +734,8 @@ func statusGlyph(status model.RunStatus, spinnerView string) string {
 		return "✓"
 	case model.RunBlocked:
 		return "●"
+	case model.RunDisconnected:
+		return "⊘"
 	case model.RunFailed:
 		return "✗"
 	case model.RunParked:
@@ -742,8 +757,15 @@ func renderStatusIconWith(st styles, status model.RunStatus, spinnerView string)
 	return st.statusStyle(status).Render(statusGlyph(status, spinnerView))
 }
 
+func renderRunStatusIconWith(st styles, run model.Run, spinnerView string) string {
+	if run.WasInterrupted() {
+		return st.statusStyle(model.RunFailed).Render("⚠")
+	}
+	return renderStatusIconWith(st, run.Status, spinnerView)
+}
+
 func renderRunStatusBadge(run model.Run, spinnerView string, st styles) string {
-	icon := renderStatusIconWith(st, run.Status, spinnerView)
+	icon := renderRunStatusIconWith(st, run, spinnerView)
 	if run.Status == model.RunQueued {
 		badge := run.Priority.Badge()
 		bStyle := st.badgePriority

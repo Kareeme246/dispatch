@@ -111,6 +111,20 @@ type StartReviewResult struct {
 	AlreadyOpen bool      `json:"already_open,omitempty"`
 }
 
+type ResumeAllParams struct {
+	InterruptedOnly bool `json:"interrupted_only,omitempty"`
+}
+
+type ResumeFailure struct {
+	RunID string `json:"run_id"`
+	Error string `json:"error"`
+}
+
+type ResumeAllResult struct {
+	Resumed []model.Run     `json:"resumed"`
+	Failed  []ResumeFailure `json:"failed,omitempty"`
+}
+
 type Client struct {
 	socketPath string
 }
@@ -273,6 +287,15 @@ func (c *Client) CleanupRun(ctx context.Context, id string) (model.Run, error) {
 func (c *Client) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	var out model.Run
 	err := c.call(ctx, "run.resume", RunIDParams{ID: id}, &out)
+	return out, err
+}
+
+func (c *Client) ResumeAllRuns(ctx context.Context, interruptedOnly bool) (ResumeAllResult, error) {
+	var out ResumeAllResult
+	err := c.call(ctx, "run.resume_all", ResumeAllParams{InterruptedOnly: interruptedOnly}, &out)
+	if out.Resumed == nil && err == nil {
+		out.Resumed = []model.Run{}
+	}
 	return out, err
 }
 
