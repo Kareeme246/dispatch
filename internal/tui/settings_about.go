@@ -5,7 +5,6 @@ import (
 	"runtime"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/axi"
 	"github.com/Kareeme246/dispatch/internal/tools"
@@ -13,7 +12,7 @@ import (
 
 const settingsTabAbout settingsTab = settingsTabWorkflow + 1
 
-func formatTopRightVersion(version string) string {
+func displayVersion(version string) string {
 	v := strings.TrimSpace(version)
 	if v == "" {
 		return ""
@@ -28,7 +27,7 @@ func formatTopRightVersion(version string) string {
 }
 
 func renderTopRightHeader(st styles, left string, width int, version string) string {
-	verLabel := formatTopRightVersion(version)
+	verLabel := displayVersion(tools.ShortVersion(version))
 	if verLabel == "" || width <= 0 {
 		return left
 	}
@@ -55,32 +54,17 @@ func (m *harnessSettingsModal) dispatchDate() string {
 	return "unknown"
 }
 
-func (m *harnessSettingsModal) updateAboutTab(keyMsg tea.KeyMsg) (bool, bool, bool, tea.Cmd) {
-	switch keyMsg.String() {
-	case "c":
-		m.busy = true
-		m.busyText = "Checking for dispatch updates..."
-		m.statusMsg = ""
-		return false, false, false, checkUpdateCmd("settings", m.toolMgr, m.dispatchCachePath(), m.dispatchVersion(), true)
-	case "enter", "u":
-		return false, false, false, m.triggerDispatchUpdate()
-	case "o":
-		return true, false, true, nil
-	}
-	return false, false, false, nil
-}
-
 func (m *harnessSettingsModal) renderAboutTab(st styles, innerWidth int) ([]string, string, string) {
 	info := m.dispatchInstallInfo()
 	ver := m.dispatchVersion()
-	verStyled := st.overlayLine.Render(ver)
-	if m.updateNotice != nil && m.updateNotice.LatestVersion != "" {
-		if m.updateNotice.UpdateAvail {
-			verStyled = st.overlayWarn.Render(fmt.Sprintf("%s → %s available", ver, m.updateNotice.LatestVersion))
-		} else {
-			verStyled = st.overlayDone.Render(fmt.Sprintf("%s (up to date)", ver))
-		}
+	verStyle := st.overlayLine
+	switch {
+	case m.dispatchUpdateAvailable():
+		verStyle = st.overlayWarn
+	case m.updateNotice != nil && tools.IsComparableVersion(ver):
+		verStyle = st.overlayDone
 	}
+	verStyled := verStyle.Render(truncateText(dispatchVersionSummary(ver, m.updateNotice), maxInt(10, innerWidth-14)))
 
 	binPath := strings.TrimSpace(info.BinaryPath)
 	if binPath == "" {
@@ -113,16 +97,15 @@ func (m *harnessSettingsModal) renderAboutTab(st styles, innerWidth int) ([]stri
 	if configDir != "" {
 		body = append(body, renderAboutRow(st, innerWidth, "config", st.overlayMuted.Render(truncateText(configDir, maxInt(10, innerWidth-14)))))
 	}
-	if cmd := strings.TrimSpace(info.UpdateCommand); cmd != "" {
-		body = append(body, renderAboutRow(st, innerWidth, "update", st.overlayAuto.Render(truncateText(cmd, maxInt(10, innerWidth-14)))))
-	}
 	body = append(body, renderAboutRow(st, innerWidth, "repo", st.overlayMuted.Render("https://github.com/"+tools.RepoSlug)))
-
-	primary := " ↵ update "
-	if !info.CanSelfUpdate {
-		primary = " ↵ command "
+	if lipgloss.Width(info.UpdateCommand) <= innerWidth-14 {
+		body = append(body, renderAboutRow(st, innerWidth, "update", st.overlayAuto.Render(info.UpdateCommand)))
+	} else {
+		body = append(body, renderAboutRow(st, innerWidth, "update", ""))
+		body = append(body, renderWrappedCommand(st, innerWidth, info.UpdateCommand)...)
 	}
-	return body, "q/e section  c check updates  u update  o setup", primary
+
+	return body, "q/e section", ""
 }
 
 func renderAboutRow(st styles, innerWidth int, label string, styledValue string) string {

@@ -128,6 +128,8 @@ type Model struct {
 	version      string
 	updateNotice *tools.UpdateNotice
 
+	installedUpdate string
+
 	styles  styles
 	spinner spinner.Model
 	width   int
@@ -582,9 +584,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleUpdateCheckDone(msg)
 
 	case toolActionDoneMsg:
-		if msg.selfUpdate != nil && msg.selfUpdate.Updated {
-			m.updateNotice = nil
-		}
+		m.noteSelfUpdate(msg.selfUpdate)
 		if msg.source != "settings" && m.onboardingModal != nil {
 			_, _, cmd := m.onboardingModal.update(msg)
 			return m, cmd

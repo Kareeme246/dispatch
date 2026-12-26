@@ -251,7 +251,7 @@ func (m *harnessSettingsModal) updateConnectorsTab(keyMsg tea.KeyMsg) (bool, boo
 	case "o":
 		oauth := issues.NewLinearOAuthClient(c.cfg)
 		if !oauth.Configured() {
-			m.errText = fmt.Sprintf("OAuth client ID not set — press c to save one (callback: %s) or a for an API key", oauth.RedirectURI)
+			m.errText = fmt.Sprintf("OAuth client ID not set - press c to save one (callback: %s) or a for an API key", oauth.RedirectURI)
 			return false, false, false, nil
 		}
 		pair, err := issues.NewPKCEPair()

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func TestSemverComparisonAndValidation(t *testing.T) {
 		t.Fatal("expected unparseable dev not reported as semver-older")
 	}
 
-	for _, dev := range []string{"", "dev", "0.1.0-dev", "v0.2.0-dirty", "v0.2.0-3-gabc1234", "(devel)"} {
+	for _, dev := range []string{"", "dev", "0.1.0-dev", "v0.2.0-dirty", "v0.2.0-3-gabc1234", "v0.2.0-3-gabc1234-dirty", "v0.2.0+dirty", "v0.2.1-0.20261222203608-a683850deeba", "v0.3.0-rc.1.0.20261222203608-a683850deeba+dirty", "abc1234", "(devel)"} {
 		if !IsDevVersion(dev) {
 			t.Errorf("expected IsDevVersion(%q) == true", dev)
 		}
@@ -206,7 +207,7 @@ func TestDetectInstallInfoMatrix(t *testing.T) {
 			},
 			wantMeth:  InstallMethodScript,
 			wantSelf:  false,
-			wantCmdIn: "sudo DISPATCH_INSTALL_DIR='/usr/local/bin' sh",
+			wantCmdIn: "sudo DISPATCH_INSTALL_DIR=/usr/local/bin sh",
 		},
 		{
 			name: "local repo checkout",
@@ -293,7 +294,11 @@ func TestSelfUpdateByInstallMethod(t *testing.T) {
 				switch name {
 				case "gh":
 					return []byte("v0.3.0\n"), nil, nil
-				case "go":
+				case "env":
+					want := []string{"GOBIN=/Users/alice/go/bin", "go", "install", "-v", "github.com/Kareeme246/dispatch/cmd/dispatch@v0.3.0"}
+					if !slices.Equal(args, want) {
+						t.Fatalf("env args = %q, want %q", args, want)
+					}
 					return []byte("installed via go\n"), nil, nil
 				default:
 					t.Fatalf("unexpected command %s %v for go-install", name, args)
@@ -323,22 +328,20 @@ func TestSelfUpdateByInstallMethod(t *testing.T) {
 	})
 
 	t.Run("script install targets running binary dir and does not fall back to go install", func(t *testing.T) {
-		var sawScript string
+		var sawEnv []string
 		runner := &fakeRunner{
 			installed: map[string]string{"gh": "/usr/local/bin/gh", "go": "/usr/local/bin/go"},
 			fn: func(name string, args []string) ([]byte, []byte, error) {
 				switch name {
 				case "gh":
 					return []byte("v0.3.0\n"), nil, nil
-				case "sh":
-					if len(args) >= 2 {
-						sawScript = args[1]
-					}
+				case "curl":
+					return []byte("#!/bin/sh\n"), nil, nil
+				case "env":
+					sawEnv = args
 					return []byte("installed\n"), nil, nil
-				case "go":
-					t.Fatalf("script install should not invoke go install")
-					return nil, nil, nil
 				}
+				t.Fatalf("unexpected command %q", name)
 				return nil, nil, nil
 			},
 		}
@@ -361,15 +364,19 @@ func TestSelfUpdateByInstallMethod(t *testing.T) {
 		if !res.Updated || res.Method != "release-installer" {
 			t.Fatalf("unexpected script result: %+v", res)
 		}
-		if !strings.Contains(sawScript, "DISPATCH_INSTALL_DIR='/opt/custom/bin'") || !strings.Contains(sawScript, "DISPATCH_VERSION=v0.3.0") {
-			t.Fatalf("expected custom install dir and version in script cmd, got %q", sawScript)
+		want := []string{"DISPATCH_INSTALL_DIR=/opt/custom/bin", "DISPATCH_VERSION=v0.3.0", "sh", "-c", "#!/bin/sh\n"}
+		if !slices.Equal(sawEnv, want) {
+			t.Fatalf("installer args = %q, want %q", sawEnv, want)
 		}
 
 		runner.fn = func(name string, _ []string) ([]byte, []byte, error) {
 			if name == "gh" {
 				return []byte("v0.3.0\n"), nil, nil
 			}
-			if name == "sh" {
+			if name == "curl" {
+				return []byte("#!/bin/sh\n"), nil, nil
+			}
+			if name == "env" {
 				return nil, []byte("download error"), errors.New("exit 1")
 			}
 			t.Fatalf("unexpected fallback command %q on script failure", name)
@@ -388,11 +395,11 @@ func TestSelfUpdateByInstallMethod(t *testing.T) {
 				if name == "gh" {
 					return []byte("v0.3.0\n"), nil, nil
 				}
-				if name == "sh" {
+				if name == "env" {
 					ranSh = true
 					return []byte("reinstalled\n"), nil, nil
 				}
-				return nil, nil, nil
+				return []byte("#!/bin/sh\n"), nil, nil
 			},
 		}
 		mgr := NewManager(runner)
@@ -465,19 +472,12 @@ func TestUpdateCacheAndNotice(t *testing.T) {
 		}
 	})
 
-	if !IsUpdateCacheStale(cachePath, time.Hour) {
-		t.Fatal("expected missing cache to be stale")
-	}
-
 	notice := mgr.CheckUpdateCached(context.Background(), cachePath, "0.4.0", time.Hour, false)
 	if notice == nil || !notice.UpdateAvail || notice.LatestVersion != "v0.5.0" || notice.UpdateCommand != HomebrewUpgradeCmd {
 		t.Fatalf("unexpected first check notice: %+v", notice)
 	}
 	if fetches != 1 {
 		t.Fatalf("expected 1 fetch, got %d", fetches)
-	}
-	if IsUpdateCacheStale(cachePath, time.Hour) {
-		t.Fatal("expected fresh cache not stale")
 	}
 
 	notice2 := mgr.CheckUpdateCached(context.Background(), cachePath, "0.4.0", time.Hour, false)

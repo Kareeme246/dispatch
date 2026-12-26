@@ -15,7 +15,8 @@ type Semver struct {
 
 var (
 	releaseTagPattern = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
-	gitDescribeSuffix = regexp.MustCompile(`-[0-9]+-g[0-9a-fA-F]+(-dirty)?$`)
+	gitDescribeSuffix = regexp.MustCompile(`-[0-9]+-g[0-9a-fA-F]+$`)
+	pseudoVersion     = regexp.MustCompile(`[-.][0-9]{14}-[0-9a-f]{12}$`)
 )
 
 func IsValidReleaseTag(tag string) bool {
@@ -82,15 +83,36 @@ func parseNonNegDecimal(s string) (int, bool) {
 
 func IsDevVersion(raw string) bool {
 	lower := strings.ToLower(strings.TrimSpace(raw))
+	core, buildMeta, _ := strings.Cut(lower, "+")
 	switch lower {
 	case "", "dev", "(devel)", "none", "unknown":
 		return true
 	}
-	if strings.HasSuffix(lower, "-dev") || strings.HasSuffix(lower, "-dirty") || gitDescribeSuffix.MatchString(lower) {
+	if strings.HasSuffix(core, "-dev") || buildMeta == "dirty" || pseudoVersion.MatchString(core) || releaseBase(core) != core {
 		return true
 	}
-	_, ok := ParseSemver(raw)
-	return !ok
+	return !IsComparableVersion(raw)
+}
+
+func ShortVersion(raw string) string {
+	version, buildMeta, _ := strings.Cut(strings.TrimSpace(raw), "+")
+	if !pseudoVersion.MatchString(version) {
+		return strings.TrimSpace(raw)
+	}
+	short := "dev " + version[len(version)-12:len(version)-5]
+	if buildMeta == "dirty" {
+		short += "-dirty"
+	}
+	return short
+}
+
+func releaseBase(version string) string {
+	return gitDescribeSuffix.ReplaceAllString(strings.TrimSuffix(strings.TrimSpace(version), "-dirty"), "")
+}
+
+func IsComparableVersion(raw string) bool {
+	_, ok := ParseSemver(releaseBase(raw))
+	return ok
 }
 
 func CompareSemver(a, b Semver) int {
@@ -157,17 +179,6 @@ func IsNewerVersion(current, latest string) bool {
 	if !ok {
 		return false
 	}
-	curTrim := strings.TrimSpace(current)
-	if gitDescribeSuffix.MatchString(curTrim) {
-		baseStr := gitDescribeSuffix.ReplaceAllString(curTrim, "")
-		if baseV, baseOK := ParseSemver(baseStr); baseOK {
-			return CompareSemver(latestV, baseV) > 0
-		}
-		return false
-	}
-	curV, ok := ParseSemver(curTrim)
-	if !ok {
-		return false
-	}
-	return CompareSemver(latestV, curV) > 0
+	currentV, ok := ParseSemver(releaseBase(current))
+	return ok && CompareSemver(latestV, currentV) > 0
 }

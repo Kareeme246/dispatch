@@ -3,15 +3,11 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/axi"
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/tools"
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 )
 
 func (a *app) newUpdateCmd() *cobra.Command {
@@ -53,8 +49,9 @@ func (a *app) newUpdateCmd() *cobra.Command {
 				})
 			})
 			if err != nil {
-				hints := []string{
-					"Run 'dispatch update --check' to check release availability",
+				var hints []string
+				if !checkOnly {
+					hints = append(hints, "Run 'dispatch update --check' to check release availability")
 				}
 				if res.UpdateCommand != "" {
 					hints = append(hints, fmt.Sprintf("Run '%s' to update manually", res.UpdateCommand))
@@ -112,7 +109,7 @@ func (a *app) updateHints(ctx context.Context, res tools.SelfUpdateResult, check
 			"Run 'dispatch tools update --all' to update companion tools",
 		)
 	case checkOnly:
-		if res.UpdateAvail {
+		if res.UpdateAvail || !tools.IsComparableVersion(res.CurrentVersion) {
 			if res.CanSelfUpdate {
 				hints = append(hints, "Run 'dispatch update' to install the latest dispatch release")
 			} else if res.UpdateCommand != "" {
@@ -159,7 +156,7 @@ func formatUpdateHint(n *tools.UpdateNotice) string {
 	if n == nil || !n.UpdateAvail {
 		return ""
 	}
-	if n.CanSelfUpdate && n.InstallMethod != tools.InstallMethodHomebrew && n.InstallMethod != tools.InstallMethodDev {
+	if n.CanSelfUpdate {
 		if n.UpdateCommand != "" {
 			return fmt.Sprintf("Update available: dispatch %s (current %s) - run 'dispatch update' or '%s'", n.LatestVersion, n.CurrentVersion, n.UpdateCommand)
 		}
@@ -178,8 +175,8 @@ func (a *app) runVersion() error {
 		mgr = a.newToolManager()
 	}
 	info := mgr.DetectInstall(a.opts.Version)
-	cachePath := filepath.Join(a.baseDir, "update-check.json")
-	notice := mgr.CachedUpdateNotice(cachePath, a.opts.Version, updatesCheckEnabledFromDir(a.baseDir))
+	base := config.Config{BaseDir: a.baseDir}
+	notice := mgr.CachedUpdateNotice(base.UpdateCheckPath(), a.opts.Version, config.UpdateChecksEnabled(a.baseDir))
 
 	if a.jsonOut {
 		payload := map[string]any{
@@ -218,24 +215,4 @@ func (a *app) runVersion() error {
 		doc.Help(formatUpdateHint(notice))
 	}
 	return a.writeDoc(doc)
-}
-
-func updatesCheckEnabledFromDir(baseDir string) bool {
-	if env := strings.ToLower(strings.TrimSpace(os.Getenv(config.NoUpdateCheckEnv))); env == "1" || env == "true" || env == "yes" {
-		return false
-	}
-	if strings.TrimSpace(baseDir) == "" {
-		return true
-	}
-	data, err := os.ReadFile(filepath.Join(baseDir, "config.yaml"))
-	if err != nil {
-		return true
-	}
-	var partial struct {
-		Updates config.UpdatesConfig `yaml:"updates"`
-	}
-	if err := yaml.Unmarshal(data, &partial); err != nil {
-		return true
-	}
-	return partial.Updates.CheckEnabled()
 }

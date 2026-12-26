@@ -68,37 +68,3 @@ func TestCheckInstallAndUpdateTools(t *testing.T) {
 		t.Fatalf("unexpected update result: %+v", updRes)
 	}
 }
-
-func TestSelfUpdateCheckAndGoInstallFallback(t *testing.T) {
-	runner := &fakeRunner{
-		installed: map[string]string{
-			"gh": "/opt/homebrew/bin/gh",
-			"go": "/opt/homebrew/bin/go",
-		},
-		fn: func(name string, _ []string) ([]byte, []byte, error) {
-			if name == "gh" {
-				return []byte("v0.2.0\n"), nil, nil
-			}
-			if name == "sh" {
-				return nil, []byte("404"), errors.New("exit 1")
-			}
-			return []byte("installed\n"), nil, nil
-		},
-	}
-	mgr := NewManager(runner)
-	check, err := mgr.SelfUpdate(context.Background(), "0.1.0", true)
-	if err != nil {
-		t.Fatalf("SelfUpdate check failed: %v", err)
-	}
-	if !check.UpdateAvail || check.LatestVersion != "v0.2.0" || check.Updated {
-		t.Fatalf("unexpected check result: %+v", check)
-	}
-
-	applied, err := mgr.SelfUpdate(context.Background(), "0.1.0", false)
-	if err != nil {
-		t.Fatalf("SelfUpdate apply failed: %v", err)
-	}
-	if !applied.Updated || applied.Method != "go-install" {
-		t.Fatalf("expected go-install fallback, got %+v", applied)
-	}
-}

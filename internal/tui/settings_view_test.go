@@ -11,7 +11,8 @@ import (
 func TestHerdrStyleSettingsNavigationAndActionButtons(t *testing.T) {
 	t.Setenv(config.LinearAPIKeyEnv, "")
 	t.Setenv(config.LinearOAuthClientIDEnv, "")
-	m, _, _, _ := newTestHarnessModel(t)
+	m, _, runner, _ := newTestHarnessModel(t)
+	useScriptInstall(m, runner, "v0.4.0")
 
 	sendKey(m, ",")
 	if m.settingsModal == nil {

@@ -3,8 +3,6 @@ package tui
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,16 +17,8 @@ type updateCheckDoneMsg struct {
 	forced bool
 }
 
-func isTUITestBinary() bool {
-	exe, err := os.Executable()
-	if err != nil {
-		return false
-	}
-	return strings.HasSuffix(filepath.Base(exe), ".test")
-}
-
 func (m *Model) checkUpdateOnInitCmd() tea.Cmd {
-	if m.toolMgr == nil || m.cfg == nil || !m.cfg.Updates.CheckEnabled() || isTUITestBinary() || tools.IsDevVersion(m.version) {
+	if m.toolMgr == nil || m.cfg == nil || !m.cfg.Updates.CheckEnabled() || tools.IsDevVersion(m.version) {
 		return nil
 	}
 	return checkUpdateCmd("init", m.toolMgr, m.cfg.UpdateCheckPath(), m.version, false)
@@ -61,56 +51,71 @@ func selfUpdateWithVersionCmd(source string, mgr *tools.Manager, version, cacheP
 	}
 }
 
-func (m *Model) handleUpdateCheckDone(msg updateCheckDoneMsg) (tea.Model, tea.Cmd) {
-	if msg.notice != nil {
-		m.updateNotice = msg.notice
+func (m *Model) noteSelfUpdate(res *tools.SelfUpdateResult) {
+	if res == nil || !res.Updated {
+		return
 	}
+	m.installedUpdate = res.LatestVersion
+	m.updateNotice = nil
 	if m.settingsModal != nil {
-		if msg.notice != nil {
-			m.settingsModal.updateNotice = msg.notice
+		m.settingsModal.updateNotice = nil
+	}
+}
+
+func (m *Model) handleUpdateCheckDone(msg updateCheckDoneMsg) (tea.Model, tea.Cmd) {
+	notice := msg.notice
+	installed := notice != nil && m.installedUpdate != "" && !tools.IsNewerVersion(m.installedUpdate, notice.LatestVersion)
+	if notice != nil && !installed {
+		if !tools.IsDevVersion(m.version) {
+			m.updateNotice = notice
 		}
-		if msg.source == "settings" {
-			m.settingsModal.busy = false
-			m.settingsModal.busyText = ""
-			m.settingsModal.errText = ""
-			switch {
-			case msg.notice == nil:
-				m.settingsModal.errText = "Could not check latest dispatch release"
-			case msg.notice.UpdateAvail:
-				m.settingsModal.statusMsg = fmt.Sprintf("Update available: %s — run: %s", msg.notice.LatestVersion, msg.notice.UpdateCommand)
-			default:
-				m.settingsModal.statusMsg = fmt.Sprintf("dispatch is up to date (%s)", msg.notice.LatestVersion)
-			}
+		if m.settingsModal != nil {
+			m.settingsModal.updateNotice = notice
 		}
+	}
+	if m.settingsModal == nil || msg.source != "settings" {
+		return m, nil
+	}
+	s := m.settingsModal
+	s.busy = false
+	s.busyText = ""
+	s.errText = ""
+	switch {
+	case notice == nil:
+		s.errText = "Could not check latest dispatch release"
+	case installed:
+		s.statusMsg = fmt.Sprintf("dispatch %s is installed - restart to use it", m.installedUpdate)
+	case notice.UpdateAvail && notice.CanSelfUpdate:
+		s.statusMsg = fmt.Sprintf("Update available: %s - press u to update", notice.LatestVersion)
+	case notice.UpdateAvail:
+		s.statusMsg = fmt.Sprintf("Update available: %s - use the command above", notice.LatestVersion)
+	case !tools.IsComparableVersion(notice.CurrentVersion):
+		s.statusMsg = fmt.Sprintf("Latest release is %s - this build has no release version", notice.LatestVersion)
+	default:
+		s.statusMsg = fmt.Sprintf("dispatch is up to date (latest release %s)", notice.LatestVersion)
 	}
 	return m, nil
 }
 
 func (m *Model) renderFooter(width int) string {
 	avail := maxInt(16, width-2)
-	bar := " " + renderFooterWithUpdate(m.styles, avail, m.footerHints(), m.toastText, m.toastErr, m.toastCLI, m.updateNotice)
-	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(bar)
+	bar := renderFooterBar(m.styles, avail, m.footerHints(), m.toastText, m.toastErr, m.toastCLI)
+	if m.toastText == "" && m.updateNotice != nil && m.updateNotice.UpdateAvail {
+		bar = joinFooterPill(m.styles, avail, m.footerHints(), m.styles.selectionPill, m.updatePillLabel())
+	}
+	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(" " + bar)
 }
 
-func renderFooterWithUpdate(st styles, width int, hints string, toastText string, toastErr bool, toastCLI string, notice *tools.UpdateNotice) string {
-	if width <= 0 {
-		return ""
+func (m *Model) updatePillLabel() string {
+	ctx := ctxMain
+	if m.hasFocusView() {
+		ctx = ctxDetail
 	}
-	if toastText != "" || notice == nil || !notice.UpdateAvail {
-		return renderFooterBar(st, width, hints, toastText, toastErr, toastCLI)
+	label := "↑ " + m.updateNotice.LatestVersion
+	if hint := m.keys.hint(ctx, actSettings, "settings"); hint != "" {
+		label += " (" + hint + ")"
 	}
-	pill := st.selectionPill.Render("↑ " + notice.LatestVersion + " (, tools)")
-	pillW := lipgloss.Width(pill)
-	if pillW >= width-8 {
-		return st.selectionPill.Width(width).MaxHeight(1).Render(truncateText("↑ "+notice.LatestVersion+" (, tools)", maxInt(8, width-4)))
-	}
-	hintBudget := width - pillW - 2
-	left := st.footerKeys.Render(truncateText(hints, hintBudget))
-	gap := width - lipgloss.Width(left) - pillW
-	if gap < 1 {
-		gap = 1
-	}
-	return left + strings.Repeat(" ", gap) + pill
+	return label
 }
 
 func (m *harnessSettingsModal) dispatchCachePath() string {
@@ -132,7 +137,7 @@ func (m *harnessSettingsModal) dispatchInstallInfo() tools.InstallInfo {
 		return m.installInfo
 	}
 	if m.toolMgr == nil {
-		return tools.InstallInfo{Method: tools.InstallMethodUnknown, CanSelfUpdate: true}
+		return tools.InstallInfo{Method: tools.InstallMethodUnknown}
 	}
 	return m.toolMgr.DetectInstall(m.dispatchVersion())
 }
@@ -143,6 +148,7 @@ func (m *harnessSettingsModal) dispatchUpdateAvailable() bool {
 
 func (m *harnessSettingsModal) handleDispatchUpdateKey(key string) (tea.Cmd, bool) {
 	if key == "c" {
+		m.toolCursor = 0
 		m.busy = true
 		m.busyText = "Checking for dispatch updates..."
 		m.statusMsg = ""
@@ -157,15 +163,7 @@ func (m *harnessSettingsModal) handleDispatchUpdateKey(key string) (tea.Cmd, boo
 func (m *harnessSettingsModal) triggerDispatchUpdate() tea.Cmd {
 	info := m.dispatchInstallInfo()
 	if !info.CanSelfUpdate {
-		reason := info.Reason
-		if reason == "" {
-			reason = "manual update required"
-		}
-		if info.UpdateCommand != "" {
-			m.statusMsg = fmt.Sprintf("%s — run: %s", reason, info.UpdateCommand)
-		} else {
-			m.statusMsg = reason
-		}
+		m.statusMsg = "dispatch does not update this install itself - use the command above"
 		return nil
 	}
 	m.busy = true
@@ -180,9 +178,9 @@ func formatSelfUpdateResult(res *tools.SelfUpdateResult, err error) (string, str
 	}
 	if res.Updated {
 		if res.LatestVersion != "" {
-			return fmt.Sprintf("Updated dispatch to %s (%s) — restart TUI/daemon", res.LatestVersion, res.Method), ""
+			return fmt.Sprintf("Updated dispatch to %s (%s) - restart TUI/daemon", res.LatestVersion, res.Method), ""
 		}
-		return fmt.Sprintf("Updated dispatch (%s) — restart TUI/daemon", res.Method), ""
+		return fmt.Sprintf("Updated dispatch (%s) - restart TUI/daemon", res.Method), ""
 	}
 	if !res.CanSelfUpdate && res.UpdateCommand != "" {
 		return fmt.Sprintf("Run: %s", res.UpdateCommand), ""
@@ -200,27 +198,11 @@ func renderDispatchToolRow(st styles, innerWidth int, selected bool, version str
 	}
 	state := checkEnabledState
 	tagStyle := st.overlayAuto
-	desc := "· Dispatch CLI & TUI"
-	switch {
-	case notice != nil && notice.UpdateAvail:
+	if notice != nil && notice.UpdateAvail {
 		state = checkWarnState
 		tagStyle = st.overlayWarn
-		if strings.TrimSpace(version) != "" && version != "dev" {
-			desc = fmt.Sprintf("· %s → %s available", version, notice.LatestVersion)
-		} else {
-			desc = fmt.Sprintf("· %s available", notice.LatestVersion)
-		}
-	case notice != nil && notice.LatestVersion != "":
-		if strings.TrimSpace(version) != "" && version != "dev" {
-			desc = fmt.Sprintf("· %s (up to date)", version)
-		} else {
-			desc = fmt.Sprintf("· latest %s", notice.LatestVersion)
-		}
-	case strings.TrimSpace(version) != "" && version != "dev":
-		desc = fmt.Sprintf("· %s · Dispatch CLI & TUI", version)
 	}
-	descBudget := maxInt(8, innerWidth-len(tag)-20)
-	descText := truncateText(desc, descBudget)
+	descText := truncateText("· "+dispatchVersionSummary(version, notice), maxInt(8, innerWidth-len(tag)-20))
 	return renderOverlayCheckRow(
 		st,
 		innerWidth,
@@ -233,29 +215,40 @@ func renderDispatchToolRow(st styles, innerWidth int, selected bool, version str
 	)
 }
 
-func renderDispatchUpdateDetail(st styles, innerWidth int, version string, info tools.InstallInfo, notice *tools.UpdateNotice) []string {
-	method := string(info.Method)
-	if method == "" {
-		method = string(tools.InstallMethodUnknown)
+func dispatchVersionSummary(version string, notice *tools.UpdateNotice) string {
+	version = displayVersion(version)
+	switch {
+	case notice == nil:
+		return version
+	case notice.UpdateAvail:
+		return fmt.Sprintf("%s → %s available", version, notice.LatestVersion)
+	case tools.IsComparableVersion(version):
+		return version + " (up to date)"
+	default:
+		return fmt.Sprintf("%s (latest release %s)", version, notice.LatestVersion)
 	}
-	verSummary := "version: " + version
-	if strings.TrimSpace(version) == "" {
-		verSummary = "version: dev"
+}
+
+func renderDispatchUpdateDetail(st styles, innerWidth int, info tools.InstallInfo) []string {
+	heading := st.overlaySection.Render(" dispatch update")
+	if info.Reason != "" {
+		heading += st.overlayMuted.Render(truncateText(" · "+info.Reason, maxInt(10, innerWidth-lipgloss.Width(heading))))
 	}
-	if notice != nil && notice.LatestVersion != "" {
-		if notice.UpdateAvail {
-			verSummary += " → " + notice.LatestVersion + " (update available)"
-		} else {
-			verSummary += " (up to date)"
+	lines := []string{"", heading}
+	return append(lines, renderWrappedCommand(st, innerWidth, "run: "+info.UpdateCommand)...)
+}
+
+func renderWrappedCommand(st styles, innerWidth int, command string) []string {
+	width := maxInt(10, innerWidth-2)
+	parts := []string{command}
+	if lipgloss.Width(command) > width {
+		parts = strings.Split(strings.ReplaceAll(command, " | ", "\n| "), "\n")
+	}
+	var lines []string
+	for _, part := range parts {
+		for _, line := range wrapText(part, width) {
+			lines = append(lines, st.overlayAuto.Render(" "+line))
 		}
-	}
-	lines := []string{
-		"",
-		st.overlaySection.Render(" dispatch update"),
-		st.overlayMuted.Render(truncateText(" "+verSummary+" · method: "+method, innerWidth)),
-	}
-	if cmd := strings.TrimSpace(info.UpdateCommand); cmd != "" {
-		lines = append(lines, st.overlayAuto.Render(truncateText(" run: "+cmd, innerWidth)))
 	}
 	return lines
 }

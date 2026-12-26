@@ -20,27 +20,21 @@ func renderFooterBar(st styles, width int, hints string, toastText string, toast
 		return st.footerKeys.Width(width).MaxHeight(1).Render(truncateText(hints, width))
 	}
 
-	var pill string
 	if toastErr {
-		pill = st.toastErrPill.Render("✗ " + toastText)
-	} else {
-		label := "✓ " + toastText
-		if toastCLI != "" {
-			label += " · " + toastCLI
-		}
-		pill = st.toastInfoPill.Render(label)
+		return joinFooterPill(st, width, hints, st.toastErrPill, "✗ "+toastText)
 	}
+	label := "✓ " + toastText
+	if toastCLI != "" {
+		label += " · " + toastCLI
+	}
+	return joinFooterPill(st, width, hints, st.toastInfoPill, label)
+}
+
+func joinFooterPill(st styles, width int, hints string, style lipgloss.Style, label string) string {
+	pill := style.Render(label)
 	pillW := lipgloss.Width(pill)
 	if pillW >= width-8 {
-		maxMsg := maxInt(8, width-4)
-		if toastErr {
-			return st.toastErrPill.Width(width).MaxHeight(1).Render(truncateText("✗ "+toastText, maxMsg))
-		}
-		label := "✓ " + toastText
-		if toastCLI != "" {
-			label += " · " + toastCLI
-		}
-		return st.toastInfoPill.Width(width).MaxHeight(1).Render(truncateText(label, maxMsg))
+		return style.Width(width).MaxHeight(1).Render(truncateText(label, maxInt(8, width-4)))
 	}
 
 	hintBudget := width - pillW - 2

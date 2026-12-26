@@ -2,13 +2,18 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Kareeme246/dispatch/internal/config"
+	"github.com/Kareeme246/dispatch/internal/daemon"
+	"github.com/Kareeme246/dispatch/internal/ipc"
+	"github.com/Kareeme246/dispatch/internal/store"
 	"github.com/Kareeme246/dispatch/internal/tools"
 )
 
@@ -89,7 +94,7 @@ func TestUpdateCommandInstallMethods(t *testing.T) {
 			if name == "gh" && len(args) >= 2 && args[0] == "api" {
 				return []byte("v0.4.0\n"), nil, nil
 			}
-			if name == "go" && len(args) >= 2 && args[0] == "install" {
+			if name == "env" && slices.Contains(args, "GOBIN=/Users/alice/go/bin") && slices.Contains(args, "install") {
 				return []byte("go install ok\n"), nil, nil
 			}
 			return runner.defaultHandle(dir, name, args)
@@ -219,5 +224,136 @@ func TestPassiveCachedUpdateNoticesAndConfigToggle(t *testing.T) {
 	code, out, _ = runUpdateCLI(t, Options{BaseDir: baseDir, Runner: runner, Version: "0.2.0", DetectInstall: detect}, "version")
 	if code != 0 || strings.Contains(out, "update_available") {
 		t.Fatalf("expected DISPATCH_NO_UPDATE_CHECK=1 to suppress notice:\n%s", out)
+	}
+}
+
+func TestSelfUpdateCommand(t *testing.T) {
+	baseDir := t.TempDir()
+	runner := newFakeRunner()
+	runner.bins["gh"] = "/usr/local/bin/gh"
+	runner.handlers = func(dir, name string, args []string) ([]byte, []byte, error) {
+		if name == "gh" && len(args) >= 2 && args[0] == "api" {
+			return []byte("v0.2.0\n"), nil, nil
+		}
+		if name == "curl" {
+			return []byte("#!/bin/sh\n"), nil, nil
+		}
+		if name == "env" && slices.Contains(args, "DISPATCH_VERSION=v0.2.0") {
+			return []byte("installed dispatch v0.2.0\n"), nil, nil
+		}
+		return runner.defaultHandle(dir, name, args)
+	}
+
+	opts := Options{BaseDir: baseDir, Runner: runner, Version: "0.1.0-test", DetectInstall: func(ver string) tools.DetectOptions {
+		return tools.DetectOptions{
+			ExePath:        "/Users/alice/.local/bin/dispatch",
+			HomeDir:        "/Users/alice",
+			CurrentVersion: ver,
+			DirWritable:    func(string) bool { return true },
+			PathExists:     func(string) bool { return false },
+		}
+	}}
+
+	code, out, _ := runUpdateCLI(t, opts, "update", "--check")
+	if code != 0 {
+		t.Fatalf("update --check failed (%d): %s", code, out)
+	}
+	for _, want := range []string{
+		"current_version: 0.1.0-test",
+		"latest_version: v0.2.0",
+		"update_available: true",
+		"updated: false",
+		"help[",
+		"Run 'dispatch update' to install the latest dispatch release",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("update --check output missing %q\nfull output:\n%s", want, out)
+		}
+	}
+
+	code, out, _ = runUpdateCLI(t, opts, "update", "--check", "--json")
+	if code != 0 {
+		t.Fatalf("update --check --json failed (%d): %s", code, out)
+	}
+	var checkRes tools.SelfUpdateResult
+	if err := json.Unmarshal([]byte(out), &checkRes); err != nil {
+		t.Fatalf("unmarshal update --check json: %v\nout=%s", err, out)
+	}
+	if checkRes.CurrentVersion != "0.1.0-test" || checkRes.LatestVersion != "v0.2.0" || !checkRes.UpdateAvail || checkRes.Updated {
+		t.Fatalf("unexpected update --check json: %+v", checkRes)
+	}
+
+	cfg, err := config.Load(baseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(cfg.DBPath(), cfg.RunsDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	d := daemon.New(cfg, st, runner)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	doneCh := make(chan error, 1)
+	go func() {
+		doneCh <- d.Start(ctx)
+	}()
+
+	client := ipc.NewClient(cfg.SocketPath())
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if client.Ping(ctx) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !client.Ping(ctx) {
+		t.Fatalf("in-process daemon did not start listening")
+	}
+
+	code, out, _ = runUpdateCLI(t, opts, "update")
+	if code != 0 {
+		t.Fatalf("update failed (%d): %s", code, out)
+	}
+	for _, want := range []string{
+		"current_version: 0.1.0-test",
+		"latest_version: v0.2.0",
+		"update_available: true",
+		"updated: true",
+		"method: release-installer",
+		"output: installed dispatch v0.2.0",
+		"help[",
+		"Run 'dispatch daemon stop && dispatch daemon start' to restart the daemon with the new binary",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("update output missing %q\nfull output:\n%s", want, out)
+		}
+	}
+
+	code, out, _ = runUpdateCLI(t, opts, "update", "--json")
+	if code != 0 {
+		t.Fatalf("update --json failed (%d): %s", code, out)
+	}
+	var updRes tools.SelfUpdateResult
+	if err := json.Unmarshal([]byte(out), &updRes); err != nil {
+		t.Fatalf("unmarshal update json: %v\nout=%s", err, out)
+	}
+	if !updRes.Updated || updRes.Method != "release-installer" || updRes.LatestVersion != "v0.2.0" {
+		t.Fatalf("unexpected update json: %+v", updRes)
+	}
+
+	code, out, _ = runUpdateCLI(t, opts, "daemon", "stop")
+	if code != 0 {
+		t.Fatalf("daemon stop failed (%d): %s", code, out)
+	}
+	select {
+	case err := <-doneCh:
+		if err != nil {
+			t.Fatalf("daemon exited with error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for daemon stop")
 	}
 }

@@ -247,7 +247,7 @@ func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]stri
 	}
 	primaryLabel := " ↵ update "
 	if m.toolCursor == 0 {
-		body = append(body, renderDispatchUpdateDetail(st, innerWidth, m.dispatchVersion(), info, m.updateNotice)...)
+		body = append(body, renderDispatchUpdateDetail(st, innerWidth, info)...)
 		if !info.CanSelfUpdate {
 			primaryLabel = " ↵ command "
 		}

@@ -88,18 +88,36 @@ func (m *Manager) CachedUpdateNotice(cachePath, currentVersion string, enabled b
 		return nil
 	}
 	cache, ok := ReadUpdateCache(cachePath)
-	if !ok {
+	if !ok || !IsNewerVersion(currentVersion, cache.LatestVersion) {
 		return nil
 	}
-	if !IsNewerVersion(currentVersion, cache.LatestVersion) {
-		return nil
+	return m.noticeFromCache(currentVersion, cache)
+}
+
+func (m *Manager) CheckUpdateCached(ctx context.Context, cachePath, currentVersion string, ttl time.Duration, force bool) *UpdateNotice {
+	cache, cached := ReadUpdateCache(cachePath)
+	if !force && cached && !cache.isStale(ttl) {
+		return m.noticeFromCache(currentVersion, cache)
 	}
+	latest, releaseURL := m.FetchLatestRelease(ctx)
+	if latest == "" {
+		if force || !cached {
+			return nil
+		}
+		return m.noticeFromCache(currentVersion, cache)
+	}
+	cache = UpdateCache{CheckedAt: time.Now().UTC(), LatestVersion: latest, ReleaseURL: releaseURL}
+	_ = WriteUpdateCache(cachePath, cache)
+	return m.noticeFromCache(currentVersion, cache)
+}
+
+func (m *Manager) noticeFromCache(currentVersion string, cache UpdateCache) *UpdateNotice {
 	info := m.DetectInstall(currentVersion)
 	return &UpdateNotice{
 		CurrentVersion: strings.TrimSpace(currentVersion),
 		LatestVersion:  cache.LatestVersion,
 		ReleaseURL:     cache.ReleaseURL,
-		UpdateAvail:    true,
+		UpdateAvail:    IsNewerVersion(currentVersion, cache.LatestVersion),
 		InstallMethod:  info.Method,
 		CanSelfUpdate:  info.CanSelfUpdate,
 		UpdateCommand:  info.UpdateCommand,
@@ -107,57 +125,10 @@ func (m *Manager) CachedUpdateNotice(cachePath, currentVersion string, enabled b
 	}
 }
 
-func (m *Manager) CheckUpdateCached(ctx context.Context, cachePath, currentVersion string, ttl time.Duration, force bool) *UpdateNotice {
+func (c UpdateCache) isStale(ttl time.Duration) bool {
 	if ttl <= 0 {
 		ttl = DefaultUpdateCheckTTL
 	}
-	var (
-		latest     string
-		releaseURL string
-		checkedAt  time.Time
-	)
-	if !force {
-		if cache, ok := ReadUpdateCache(cachePath); ok && time.Since(cache.CheckedAt) < ttl {
-			latest = cache.LatestVersion
-			releaseURL = cache.ReleaseURL
-			checkedAt = cache.CheckedAt
-		}
-	}
-	if latest == "" {
-		latest, releaseURL = m.FetchLatestRelease(ctx)
-		if latest == "" {
-			return nil
-		}
-		checkedAt = time.Now().UTC()
-		if cachePath != "" {
-			_ = WriteUpdateCache(cachePath, UpdateCache{
-				CheckedAt:     checkedAt,
-				LatestVersion: latest,
-				ReleaseURL:    releaseURL,
-			})
-		}
-	}
-	info := m.DetectInstall(currentVersion)
-	avail := IsNewerVersion(currentVersion, latest)
-	return &UpdateNotice{
-		CurrentVersion: strings.TrimSpace(currentVersion),
-		LatestVersion:  latest,
-		ReleaseURL:     releaseURL,
-		UpdateAvail:    avail,
-		InstallMethod:  info.Method,
-		CanSelfUpdate:  info.CanSelfUpdate,
-		UpdateCommand:  info.UpdateCommand,
-		CheckedAt:      checkedAt,
-	}
-}
-
-func IsUpdateCacheStale(path string, ttl time.Duration) bool {
-	if ttl <= 0 {
-		ttl = DefaultUpdateCheckTTL
-	}
-	cache, ok := ReadUpdateCache(path)
-	if !ok {
-		return true
-	}
-	return time.Since(cache.CheckedAt) >= ttl
+	age := time.Since(c.CheckedAt)
+	return age < 0 || age >= ttl
 }

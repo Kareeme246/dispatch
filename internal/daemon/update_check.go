@@ -2,22 +2,20 @@ package daemon
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/tools"
 )
 
 const (
-	daemonUpdateCheckInterval = 24 * time.Hour
-	daemonUpdateCheckTimeout  = 6 * time.Second
+	updateCheckPollInterval = time.Hour
+	updateCheckTimeout      = 6 * time.Second
 )
 
 func (d *Daemon) startUpdateCheckLoop(ctx context.Context, wg *sync.WaitGroup) {
-	if d.cfg == nil || !d.cfg.Updates.CheckEnabled() || isDaemonTestBinary() {
+	if tools.IsDevVersion(d.cfg.AppVersion) {
 		return
 	}
 	wg.Add(1)
@@ -28,37 +26,23 @@ func (d *Daemon) startUpdateCheckLoop(ctx context.Context, wg *sync.WaitGroup) {
 }
 
 func (d *Daemon) updateCheckLoop(ctx context.Context) {
-	d.refreshUpdateCacheIfStale(ctx, tools.DefaultUpdateCheckTTL)
-	ticker := time.NewTicker(daemonUpdateCheckInterval)
+	ticker := time.NewTicker(updateCheckPollInterval)
 	defer ticker.Stop()
 	for {
+		d.refreshUpdateCacheIfStale(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			d.refreshUpdateCacheIfStale(ctx, tools.DefaultUpdateCheckTTL)
 		}
 	}
 }
 
-func (d *Daemon) refreshUpdateCacheIfStale(ctx context.Context, ttl time.Duration) {
-	if d.cfg == nil || !d.cfg.Updates.CheckEnabled() {
+func (d *Daemon) refreshUpdateCacheIfStale(ctx context.Context) {
+	if !config.UpdateChecksEnabled(d.cfg.BaseDir) {
 		return
 	}
-	cachePath := d.cfg.UpdateCheckPath()
-	if !tools.IsUpdateCacheStale(cachePath, ttl) {
-		return
-	}
-	checkCtx, cancel := context.WithTimeout(ctx, daemonUpdateCheckTimeout)
+	checkCtx, cancel := context.WithTimeout(ctx, updateCheckTimeout)
 	defer cancel()
-	mgr := tools.NewManager(d.runner)
-	_ = mgr.CheckUpdateCached(checkCtx, cachePath, d.cfg.AppVersion, ttl, true)
-}
-
-func isDaemonTestBinary() bool {
-	exe, err := os.Executable()
-	if err != nil {
-		return false
-	}
-	return strings.HasSuffix(filepath.Base(exe), ".test")
+	_ = tools.NewManager(d.runner).CheckUpdateCached(checkCtx, d.cfg.UpdateCheckPath(), d.cfg.AppVersion, tools.DefaultUpdateCheckTTL, false)
 }
