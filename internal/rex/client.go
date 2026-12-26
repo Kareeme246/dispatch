@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/execx"
@@ -268,6 +269,7 @@ func (c *Client) OpenAgentWindow(ctx context.Context, rexHost, sessionID, window
 }
 
 type programStatusRecord struct {
+	ID           string `json:"id"`
 	State        string `json:"state"`
 	Kind         string `json:"kind"`
 	BlockedOn    string `json:"blocked_on"`
@@ -300,7 +302,12 @@ type processResponse struct {
 	Foreground *processInfo    `json:"foreground"`
 }
 
-func selectLatestRecord(records []programStatusRecord) programStatusRecord {
+func selectRecord(records []programStatusRecord) programStatusRecord {
+	if blocked := slices.DeleteFunc(slices.Clone(records), func(r programStatusRecord) bool {
+		return !strings.EqualFold(strings.TrimSpace(r.State), "blocked")
+	}); len(blocked) > 0 {
+		records = blocked
+	}
 	best := records[len(records)-1]
 	for _, r := range records {
 		if r.UpdatedAt != "" && best.UpdatedAt != "" && r.UpdatedAt > best.UpdatedAt {
@@ -308,6 +315,13 @@ func selectLatestRecord(records []programStatusRecord) programStatusRecord {
 		}
 	}
 	return best
+}
+
+func (r programStatusRecord) blockedKind() string {
+	if kind := strings.TrimSpace(r.Kind); kind != "" {
+		return strings.ToLower(kind)
+	}
+	return strings.ToLower(strings.TrimSpace(r.BlockedOn))
 }
 
 func mapProgramState(state string, blockedOn string) (model.RunStatus, string) {
@@ -622,25 +636,6 @@ func (c *Client) CloseBlock(ctx context.Context, rexHost, blockID string) error 
 		return nil
 	}
 	return Uncertain(err)
-}
-
-func (c *Client) ForwardOpen(ctx context.Context, rexHost string, target string, urlOnly bool) (string, error) {
-	target = strings.TrimSpace(target)
-	if target == "" {
-		return "", fmt.Errorf("forward target is required")
-	}
-	args := []string{"forward", "open"}
-	if urlOnly {
-		args = append(args, "--url-only")
-	}
-	args = append(args, target)
-	actCtx, cancel := withProbeTimeout(ctx, defaultActionTimeout)
-	defer cancel()
-	stdout, err := c.run(actCtx, rexHost, args...)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(stdout)), nil
 }
 
 func (c *Client) BlockExists(ctx context.Context, rexHost, blockID string) (exists bool, unreachable bool, err error) {

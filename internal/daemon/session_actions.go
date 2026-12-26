@@ -60,6 +60,9 @@ func (d *Daemon) dispatchSessionRPC(ctx context.Context, req ipc.Request) (ipc.R
 	case "run.review":
 		return d.handleStartReviewRPC(ctx, req), false
 
+	case "run.act", "run.forward":
+		return d.handleActionRPC(ctx, req), false
+
 	case "storage.prune":
 		return d.handlePruneRPC(ctx, req), false
 

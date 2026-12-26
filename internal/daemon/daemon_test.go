@@ -761,7 +761,7 @@ func TestDaemonRemoteLavishAutoOpenAndStatus(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("expected exactly 1 deduplicated rex forward open call, got %d", calls)
 	}
-	if len(firstCall) != 5 || firstCall[4] != boardURL {
+	if len(firstCall) != 7 || firstCall[5] != "sess-rem" || firstCall[6] != boardURL {
 		t.Fatalf("unexpected forward open args: %v", firstCall)
 	}
 }

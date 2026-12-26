@@ -602,6 +602,7 @@ func cloneHarnessConfig(hc config.HarnessConfig) config.HarnessConfig {
 		Efforts:      cloneStrings(hc.Efforts),
 		ExtraArgs:    cloneStrings(hc.ExtraArgs),
 		Env:          cloneEnvMap(hc.Env),
+		Approval:     hc.Approval,
 		Disabled:     hc.Disabled,
 	}
 }
@@ -634,6 +635,7 @@ func mergeHarnessOverride(base, override config.HarnessConfig) config.HarnessCon
 			out.Env[k] = v
 		}
 	}
+	out.Approval = out.Approval.Merge(override.Approval)
 	out.Disabled = override.Disabled
 	return out
 }
@@ -652,6 +654,7 @@ func inheritAdapterDefaults(base, profile config.HarnessConfig) config.HarnessCo
 	if len(out.Efforts) == 0 {
 		out.Efforts = cloneStrings(base.Efforts)
 	}
+	out.Approval = base.Approval.Merge(out.Approval)
 	return out
 }
 

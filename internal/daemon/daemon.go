@@ -12,7 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,8 +31,6 @@ import (
 	"github.com/Kareeme246/dispatch/internal/store"
 	"github.com/Kareeme246/dispatch/internal/worktree"
 )
-
-var lavishSessionURLPattern = regexp.MustCompile(`https?://[^\s"'<>]+/session/[a-zA-Z0-9_-]+`)
 
 type Daemon struct {
 	cfg       *config.Config
@@ -64,6 +62,7 @@ type Daemon struct {
 	unreachableCount map[string]int
 	provisioning     map[string]bool
 	openedBoards     map[string]bool
+	actions          *actionState
 	recovery         *recoveryState
 	stopOnce         sync.Once
 	stopCh           chan struct{}
@@ -103,6 +102,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		subscribers:      make(map[chan ipc.Event]struct{}),
 		unreachableCount: make(map[string]int),
 		openedBoards:     make(map[string]bool),
+		actions:          newActionState(),
 		recovery:         newRecoveryState(),
 		stopCh:           make(chan struct{}),
 		tickCh:           make(chan struct{}, 1),
@@ -230,6 +230,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		d.sleepWatchLoop(runCtx)
 	}()
 
+	defer d.closeForwards()
 	d.initWatchers(runCtx, &wg)
 
 	d.TriggerTick()
@@ -1119,38 +1120,6 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 
 	d.broadcastEvent("run.updated", &run)
 	return true
-}
-
-func (d *Daemon) detectLavishBoardURL(ctx context.Context, run model.Run) string {
-	if strings.TrimSpace(run.ArtifactDir) != "" {
-		if raw, err := os.ReadFile(filepath.Join(run.ArtifactDir, "board-url.txt")); err == nil {
-			if match := lavishSessionURLPattern.FindString(strings.TrimSpace(string(raw))); match != "" {
-				return match
-			}
-		}
-	}
-	if strings.TrimSpace(run.RexBlockID) != "" {
-		if captured, err := d.rex.Capture(ctx, run.RexHost, run.RexBlockID); err == nil {
-			matches := lavishSessionURLPattern.FindAllString(captured, -1)
-			if len(matches) > 0 {
-				return matches[len(matches)-1]
-			}
-		}
-	}
-	return ""
-}
-
-func isLavishDesignRun(run model.Run) bool {
-	if run.Task != model.TaskDesign && run.Task != model.TaskDesignImplement {
-		return false
-	}
-	hook := strings.TrimSpace(run.DesignHook)
-	return hook == "" || hook == "lavish-axi"
-}
-
-func isRemoteRexHost(rexHost string) bool {
-	h := strings.TrimSpace(rexHost)
-	return h != "" && !strings.EqualFold(h, "local")
 }
 
 func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {

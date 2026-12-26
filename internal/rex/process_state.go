@@ -25,6 +25,8 @@ type BlockState struct {
 	Message       string
 	App           string
 	Reported      bool
+	BlockedOn     string
+	RequestID     string
 	ProcessExited bool
 	ExitCode      *int
 	ExitError     string
@@ -57,25 +59,25 @@ func (c *Client) InspectBlockState(ctx context.Context, rexHost, blockID string)
 	var state BlockState
 	hasOSC := len(resp.Records) > 0
 	if hasOSC {
-		rec := selectLatestRecord(resp.Records)
+		rec := selectRecord(resp.Records)
 		app := rec.App
 		if app == "" {
 			app = rec.EffectiveApp
 		}
-		blockedKind := strings.TrimSpace(rec.Kind)
-		if blockedKind == "" {
-			blockedKind = rec.BlockedOn
-		}
-		st, fallbackMsg := mapProgramState(rec.State, blockedKind)
+		st, fallbackMsg := mapProgramState(rec.State, rec.blockedKind())
 		msg := strings.TrimSpace(rec.Msg)
 		if msg == "" {
 			msg = fallbackMsg
 		}
 		state = BlockState{
-			Status:   st,
-			Message:  msg,
-			App:      app,
-			Reported: true,
+			Status:    st,
+			Message:   msg,
+			App:       app,
+			Reported:  true,
+			RequestID: rec.ID + "@" + rec.UpdatedAt,
+		}
+		if strings.EqualFold(strings.TrimSpace(rec.State), "blocked") {
+			state.BlockedOn = rec.blockedKind()
 		}
 	}
 
