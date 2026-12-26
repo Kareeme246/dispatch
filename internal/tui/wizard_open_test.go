@@ -87,9 +87,9 @@ func TestNewAgentWizardCollectsIssueContextAndDispatches(t *testing.T) {
 	for _, k := range []string{"1", "1", "3", "1", "1", "2", "1"} {
 		sendKey(m, k)
 	}
-	finalCmd := sendKey(m, "1")
+	finalCmd := approveDispatch(t, m, "1")
 	if m.wizard != nil {
-		t.Fatalf("expected the wizard closed after the merge step")
+		t.Fatalf("expected the wizard closed after approval")
 	}
 	pumpCmd(m, finalCmd)
 

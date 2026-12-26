@@ -236,6 +236,7 @@ const paneGutter = 1
 type styles struct {
 	theme             Theme
 	cfg               *config.Config
+	tintBackground    bool
 	paneTitleAct      lipgloss.Style
 	paneTitleInact    lipgloss.Style
 	dividerMuted      lipgloss.Style
