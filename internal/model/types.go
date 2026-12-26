@@ -408,6 +408,8 @@ type Run struct {
 	StopReason             string       `json:"stop_reason,omitempty"`
 	ExitCode               *int         `json:"exit_code,omitempty"`
 	LastOutputTail         string       `json:"last_output_tail,omitempty"`
+	BlockedOn              string       `json:"blocked_on,omitempty"`
+	Actions                []RunAction  `json:"actions,omitempty"`
 	DisconnectedAt         *time.Time   `json:"disconnected_at,omitempty"`
 	LastSeenAt             *time.Time   `json:"last_seen_at,omitempty"`
 	PreDisconnectStatus    RunStatus    `json:"pre_disconnect_status,omitempty"`

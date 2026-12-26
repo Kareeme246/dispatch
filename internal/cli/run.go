@@ -463,7 +463,7 @@ func (a *app) newRunCmd() *cobra.Command {
 				)
 			}
 
-			url, err := a.rex.ForwardOpen(ctx, run.RexHost, target, proxyURLOnly)
+			url, hold, err := a.forwardRun(ctx, run, target, proxyURLOnly)
 			if err != nil {
 				return runtimeError(err,
 					fmt.Sprintf("Run 'dispatch run inspect %s' to inspect the run's Rex session", run.ID),
@@ -495,7 +495,7 @@ func (a *app) newRunCmd() *cobra.Command {
 					fmt.Sprintf("Run 'dispatch run inspect %s' to view run metadata", run.ID),
 					fmt.Sprintf("Run 'dispatch run focus %s' to focus the agent terminal", run.ID),
 				)
-			return a.writeOutput(payload, doc)
+			return errors.Join(a.writeOutput(payload, doc), hold(ctx))
 		},
 	}
 	proxyCmd.Flags().StringVar(&proxyTarget, "target", "", "Port, remote localhost URL, or Rex block ID to forward (default=run's Rex block ID)")
@@ -569,7 +569,7 @@ func (a *app) newRunCmd() *cobra.Command {
 	logsCmd.Flags().IntVar(&logsLines, "lines", 50, "Number of most recent log entries to show (0 for all)")
 	logsCmd.Flags().BoolVar(&logsFull, "full", false, "Include full command, stdout, stderr, and details columns")
 
-	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), logsCmd, focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), cancelCmd, cleanupCmd)
+	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), logsCmd, focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), cancelCmd, cleanupCmd)
 	return cmd
 }
 

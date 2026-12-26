@@ -506,7 +506,9 @@ func (d *Daemon) watchRexEventsCtx(ctx context.Context, rexHost string) {
 					sawEvent = true
 					backoff = 2 * time.Second
 				}
-				d.triggerEventPoll()
+				if changesRunState(line) {
+					d.triggerEventPoll()
+				}
 			}
 		})
 		if ctx.Err() != nil {

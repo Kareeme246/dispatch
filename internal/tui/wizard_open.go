@@ -74,7 +74,7 @@ func (m *Model) closeSelectedDispatchIssue() tea.Cmd {
 			m.toggleCurrentIssueSelection()
 		}
 		m.setToast("Closed "+closed.ID, false)
-		m.toastCLI = fmt.Sprintf("dispatch issue close %s --project %s", closed.ID, cliQuote(proj.Name))
+		m.setToastCLI(fmt.Sprintf("dispatch issue close %s --project %s", closed.ID, cliQuote(proj.Name)))
 	}
 	return m.refreshDispatchIssuesCmd(proj.Name)
 }

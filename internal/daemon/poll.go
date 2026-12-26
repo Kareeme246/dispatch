@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Kareeme246/dispatch/internal/approval"
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/rex"
@@ -26,6 +27,8 @@ type runProbeOutcome struct {
 	capturedFull   string
 	capturedTail   string
 	session        sessionProbe
+	boardURL       string
+	actions        []model.RunAction
 }
 
 func (d *Daemon) PollStatuses(ctx context.Context) error {
@@ -137,11 +140,15 @@ func (d *Daemon) pollStatuses(ctx context.Context, forceAll bool) error {
 				}
 
 				hostReachable = true
+				state.Message = singleLine(state.Message)
 				out := runProbeOutcome{
 					runID:   r.ID,
 					blockID: r.RexBlockID,
 					state:   state,
 					session: d.probeSessionID(ctx, r, rexHost, now, state.ProcessExited),
+				}
+				if !state.ProcessExited && !state.Status.IsTerminal() {
+					out.boardURL, out.actions = d.probeActions(ctx, r, rexHost, state)
 				}
 				if state.ProcessExited {
 					if full, tail, cerr := d.rex.CaptureTail(ctx, rexHost, r.RexBlockID, maxCapturedOutputLines, maxCapturedOutputBytes); cerr == nil {
@@ -171,6 +178,7 @@ func (d *Daemon) pollStatuses(ctx context.Context, forceAll bool) error {
 	}
 
 	d.drainPendingCleanups(ctx, reachableHosts, forceAll)
+	d.pruneRunActions()
 	return nil
 }
 
@@ -237,8 +245,8 @@ func (d *Daemon) applyProbeOutcome(ctx context.Context, out runProbeOutcome, now
 
 	run = d.applyLiveStateLocked(run, out, now)
 	d.pollMu.Unlock()
-	if isLavishDesignRun(run) {
-		d.checkLavishBoard(ctx, run)
+	if out.boardURL != "" {
+		d.checkLavishBoard(ctx, run, out.boardURL)
 	}
 	return false
 }
@@ -260,7 +268,7 @@ func (d *Daemon) settleProbedStop(ctx context.Context, run model.Run, out runPro
 		_ = os.WriteFile(filepath.Join(run.RunDir, lastOutputFileName), []byte(out.capturedFull+"\n"), 0o644)
 	}
 	if out.capturedTail != "" {
-		run.LastOutputTail = out.capturedTail
+		run.LastOutputTail = approval.Sanitize(out.capturedTail)
 	}
 	if out.state.ExitCode != nil {
 		code := *out.state.ExitCode
@@ -284,6 +292,7 @@ func (d *Daemon) applyLiveStateLocked(run model.Run, out runProbeOutcome, now ti
 	delete(d.unreachableCount, run.ID)
 	d.noteRunSeen(run.ID, now)
 	sessionBound := d.bindSessionProbe(&run, out.session, now)
+	actionsChanged := setRunActions(&run, out, now)
 
 	if wasDisconnected {
 		run = d.restoreReconnectedRunLocked(run, prevUnreachCount, out.state.Status, out.state.Message, now)
@@ -297,7 +306,7 @@ func (d *Daemon) applyLiveStateLocked(run model.Run, out runProbeOutcome, now ti
 
 	statusChanged := status != "" && status != run.Status
 	msgChanged := statusMsg != "" && statusMsg != run.StatusMsg
-	if statusChanged || msgChanged || sessionBound {
+	if statusChanged || msgChanged || sessionBound || actionsChanged {
 		prevStatus := run.Status
 		if status != "" {
 			run.Status = status
@@ -531,67 +540,4 @@ func (d *Daemon) restoreReconnectedRunLocked(run model.Run, attempts int, nextSt
 	d.broadcastEvent("run.updated", &run)
 	d.TriggerDeliveryCheck(run.ID)
 	return run
-}
-
-func (d *Daemon) checkLavishBoard(ctx context.Context, run model.Run) {
-	boardURL := d.detectLavishBoardURL(ctx, run)
-	if boardURL == "" {
-		return
-	}
-	key := run.ID + "|" + boardURL
-	d.pollMu.Lock()
-	opened := d.openedBoards[key]
-	d.openedBoards[key] = true
-	d.pollMu.Unlock()
-	if opened {
-		return
-	}
-	var (
-		fwdURL   string
-		fwdErr   error
-		fwdDurMS int64
-	)
-	remote := isRemoteRexHost(run.RexHost)
-	if remote {
-		fwdStart := time.Now()
-		fwdURL, fwdErr = d.rex.ForwardOpen(ctx, run.RexHost, boardURL, false)
-		fwdDurMS = time.Since(fwdStart).Milliseconds()
-	}
-	lavishLevel := "info"
-	lavishErr := ""
-	if fwdErr != nil {
-		lavishLevel = "warn"
-		lavishErr = fwdErr.Error()
-	}
-	d.logger.LogRun(run.RunDir, debuglog.Entry{
-		Level:      lavishLevel,
-		Component:  "lavish",
-		RunID:      run.ID,
-		Host:       run.AssignedHost,
-		Action:     "lavish.board_opened",
-		DurationMS: fwdDurMS,
-		Error:      lavishErr,
-		Details: map[string]any{
-			"board_url":     boardURL,
-			"forwarded_url": fwdURL,
-			"rex_host":      run.RexHost,
-			"remote":        remote,
-		},
-	})
-	now := d.now()
-	run.Status = model.RunBlocked
-	run.StatusMsg = "awaiting Lavish review: " + boardURL
-	if updated, uerr := d.commitRun(run); uerr == nil {
-		run = updated
-	}
-	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-		Timestamp: now,
-		RunID:     run.ID,
-		Type:      "lavish.board",
-		Status:    model.RunBlocked,
-		Message:   run.StatusMsg,
-		Source:    "daemon",
-	})
-	_, _ = d.store.SyncRunArtifacts(run)
-	d.broadcastEvent("run.updated", &run)
 }

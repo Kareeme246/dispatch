@@ -99,9 +99,9 @@ func (m *Model) handleUpdateCheckDone(msg updateCheckDoneMsg) (tea.Model, tea.Cm
 
 func (m *Model) renderFooter(width int) string {
 	avail := maxInt(16, width-2)
-	bar := renderFooterBar(m.styles, avail, m.footerHints(), m.toastText, m.toastErr, m.toastCLI)
+	bar := renderFooterBar(m.styles, avail, m.footerHints(), m.toastText, m.toastErr, m.toastCLI, m.keys.hint(ctxMain, actMessages, "details"))
 	if m.toastText == "" && m.updateNotice != nil && m.updateNotice.UpdateAvail {
-		bar = joinFooterPill(m.styles, avail, m.footerHints(), m.styles.selectionPill, m.updatePillLabel())
+		bar = joinFooterPill(m.styles, avail, m.footerHints(), m.styles.selectionPill, m.updatePillLabel(), "", false)
 	}
 	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(" " + bar)
 }

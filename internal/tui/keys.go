@@ -15,6 +15,7 @@ type keyContext string
 const (
 	ctxMain   keyContext = "main"
 	ctxDetail keyContext = "detail"
+	ctxInbox  keyContext = "inbox"
 )
 
 type keyAction string
@@ -57,6 +58,12 @@ const (
 	actPageUp       keyAction = "page_up"
 	actScrollTop    keyAction = "scroll_top"
 	actScrollBottom keyAction = "scroll_bottom"
+	actMessages     keyAction = "messages"
+	actInbox        keyAction = "inbox"
+	actFocusInbox   keyAction = "focus_inbox"
+	actApprove      keyAction = "approve"
+	actDeny         keyAction = "deny"
+	actCopyError    keyAction = "copy_error"
 )
 
 type keyBindingDoc struct {
@@ -93,6 +100,9 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actRefresh, "Refresh issues, hosts and daemon state"},
 		{actSettings, "Settings (project sources, harnesses, tools, connectors, workflow, about)"},
 		{actAddHost, "Add a host"},
+		{actInbox, "Jump to the agents that need you"},
+		{actFocusInbox, "Move focus to the needs-you inbox"},
+		{actMessages, "Open this session's message log"},
 		{actHelp, "Show key bindings"},
 		{actQuit, "Quit"},
 	},
@@ -112,7 +122,26 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actToggleDebug, "Run view: toggle debug details"},
 		{actDispatch, "Issue view: dispatch this issue"},
 		{actOpenBrowser, "Issue view: open original GitHub or Linear URL in browser"},
+		{actOpen, "Run view: do what the agent is waiting for"},
+		{actCopyError, "Run view: copy the error"},
+		{actMessages, "Open this session's message log"},
 		{actSettings, "Open settings"},
+	},
+	ctxInbox: {
+		{actBack, "Back to the agent list"},
+		{actMoveDown, "Next card"},
+		{actMoveUp, "Previous card"},
+		{actScrollDown, "Scroll a long prompt down"},
+		{actScrollUp, "Scroll a long prompt up"},
+		{actPageDown, "Page a long prompt down"},
+		{actPageUp, "Page a long prompt up"},
+		{actApprove, "Approve the permission prompt or the design"},
+		{actDeny, "Deny the permission prompt"},
+		{actOpen, "Open the board or review, or jump to the agent"},
+		{actJumpToBlock, "Jump to the agent's Rex block"},
+		{actInfo, "Show run details"},
+		{actResume, "Resume a stopped run"},
+		{actClose, "Close a run and clean up its worktree"},
 	},
 }
 
@@ -145,6 +174,9 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"r":      actRefresh,
 		",":      actSettings,
 		"n":      actAddHost,
+		"!":      actInbox,
+		"tab":    actFocusInbox,
+		"m":      actMessages,
 		"?":      actHelp,
 		"ctrl+c": actQuit,
 	},
@@ -157,14 +189,28 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"g": actScrollTop,
 		"G": actScrollBottom,
 		"b": actJumpToBlock, "f": actJumpToBlock,
-		"R": actStartReview,
-		"s": actSuspend,
-		"u": actResume,
-		"x": actClose,
-		"v": actToggleDebug,
-		"d": actDispatch,
-		"o": actOpenBrowser,
-		",": actSettings,
+		"R":     actStartReview,
+		"s":     actSuspend,
+		"u":     actResume,
+		"x":     actClose,
+		"v":     actToggleDebug,
+		"d":     actDispatch,
+		"o":     actOpenBrowser,
+		",":     actSettings,
+		"enter": actOpen,
+		"y":     actCopyError,
+		"m":     actMessages,
+	},
+	ctxInbox: {
+		"tab": actBack, "esc": actBack, "h": actBack, "left": actBack,
+		"j": actMoveDown, "down": actMoveDown,
+		"k": actMoveUp, "up": actMoveUp,
+		"J": actScrollDown, "K": actScrollUp,
+		"pgdown": actPageDown, "ctrl+d": actPageDown,
+		"pgup": actPageUp, "ctrl+u": actPageUp,
+		"a": actApprove, "n": actDeny,
+		"enter": actOpen, "b": actJumpToBlock,
+		"i": actInfo, "u": actResume, "x": actClose,
 	},
 }
 
@@ -205,7 +251,7 @@ func loadKeyMap(path string) (keyMap, []string) {
 		ctx := keyContext(ctxName)
 		known, ok := km.bindings[ctx]
 		if !ok {
-			warnings = append(warnings, fmt.Sprintf("%s: unknown section [keys.%s] (use [keys.main] or [keys.detail])", path, ctxName))
+			warnings = append(warnings, fmt.Sprintf("%s: unknown section [keys.%s] (use [keys.main], [keys.detail] or [keys.inbox])", path, ctxName))
 			continue
 		}
 		for key, actionName := range binds {

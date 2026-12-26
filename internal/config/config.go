@@ -57,7 +57,25 @@ type HarnessConfig struct {
 	Efforts      []string          `yaml:"efforts,omitempty" json:"efforts,omitempty"`
 	ExtraArgs    []string          `yaml:"extra_args,omitempty" json:"extra_args,omitempty"`
 	Env          map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
+	Approval     ApprovalConfig    `yaml:"approval,omitempty" json:"approval,omitzero"`
 	Disabled     bool              `yaml:"disabled,omitempty" json:"disabled,omitempty"`
+}
+
+type ApprovalConfig struct {
+	Approve  []string `yaml:"approve,omitempty" json:"approve,omitempty"`
+	Deny     []string `yaml:"deny,omitempty" json:"deny,omitempty"`
+	Disabled bool     `yaml:"disabled,omitempty" json:"disabled,omitempty"`
+}
+
+func (a ApprovalConfig) Merge(over ApprovalConfig) ApprovalConfig {
+	if len(over.Approve) > 0 {
+		a.Approve = over.Approve
+	}
+	if len(over.Deny) > 0 {
+		a.Deny = over.Deny
+	}
+	a.Disabled = a.Disabled || over.Disabled
+	return a
 }
 
 type HookConfig struct {
@@ -398,6 +416,7 @@ func mergeConfig(dst, src *Config) {
 				existing.Env[ek] = ev
 			}
 		}
+		existing.Approval = existing.Approval.Merge(v.Approval)
 		existing.Disabled = v.Disabled
 		dst.Harnesses[k] = existing
 	}
