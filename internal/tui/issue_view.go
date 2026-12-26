@@ -242,15 +242,17 @@ func buildMultiIssueContextLinesWithState(st styles, list []model.Issue, details
 			body = strings.TrimSpace(detail.Body)
 		}
 		if body == "" {
-			state := issueDetailFetchState{}
-			if states != nil {
-				state = states[key]
+			if detail == nil {
+				state := issueDetailFetchState{}
+				if states != nil {
+					state = states[key]
+				}
+				if status := issueDetailStatusLines(st, state, "", spinnerFrame, retryHint, width); len(status) > 0 {
+					lines = append(lines, status...)
+					continue
+				}
 			}
-			if status := issueDetailStatusLines(st, state, "", spinnerFrame, retryHint, width); len(status) > 0 {
-				lines = append(lines, status...)
-			} else {
-				lines = append(lines, st.rowMuted.Render("(no description)"))
-			}
+			lines = append(lines, st.rowMuted.Render("(no description)"))
 		} else {
 			lines = append(lines, renderMarkdownWith(st, body, width)...)
 		}

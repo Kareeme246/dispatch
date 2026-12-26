@@ -49,8 +49,7 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.wizard != nil {
 		if keyMsg, ok := msg.(tea.KeyPressMsg); ok {
-			w := m.wizard
-			if w.hasFailedIssueDetails() && w.currentStep() != stepIssue && w.currentStep() != stepContext && !w.editingCustomModel &&
+			if m.wizard.canRetryIssueDetails() &&
 				m.keys.action(ctxMain, keyMsg.String()) == actRefresh {
 				if retryCmd := m.retryWizardIssueDetailsCmd(); retryCmd != nil {
 					return m, retryCmd

@@ -202,3 +202,132 @@ func TestFocusedRunThatDisappearsClosesDetailWithToast(t *testing.T) {
 		t.Fatalf("expected disappearance toast, got %q", m.toastText)
 	}
 }
+
+func TestZeroExitCodeDoesNotTriggerRunDetailErrorSection(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
+
+	zero := 0
+	for _, tc := range []struct {
+		name   string
+		status model.RunStatus
+		msg    string
+	}{
+		{name: "finished", status: model.RunFinished, msg: "delivered: PR #12 merged"},
+		{name: "cancelled", status: model.RunCancelled, msg: "cancelled by user"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := model.Run{
+				ID: "run-zero-" + tc.name, Project: "alpha", Source: "github", IssueID: "12",
+				IssueTitle: "Clean exit", Status: tc.status, StatusMsg: tc.msg, ExitCode: &zero,
+			}
+			m.openRunDetail(run, "")
+			if m.runDetail == nil || m.runDetail.hasErrorSection() || m.runDetail.errorText() != "" {
+				t.Fatalf("%s with exit code 0 must not have error section (hasErr=%v errText=%q)", tc.name, m.runDetail.hasErrorSection(), m.runDetail.errorText())
+			}
+			flat := mainPaneFlat(m)
+			for _, unwanted := range []string{"▲ ERROR", "Exit code: 0", "error below", "copy error"} {
+				if strings.Contains(flat, unwanted) {
+					t.Fatalf("%s with exit code 0 must not render %q:\n%s", tc.name, unwanted, flat)
+				}
+			}
+		})
+	}
+
+	failedWithZero := model.Run{
+		ID: "run-failed-zero", Project: "alpha", Source: "github", IssueID: "13",
+		IssueTitle: "Failed with zero code", Status: model.RunFailed, ErrorMsg: "hook failed", ExitCode: &zero,
+	}
+	m.openRunDetail(failedWithZero, "")
+	if m.runDetail == nil || !m.runDetail.hasErrorSection() {
+		t.Fatal("failed run with ErrorMsg must still show error section")
+	}
+	if strings.Contains(m.runDetail.errorText(), "Exit code: 0") || strings.Contains(mainPaneFlat(m), "Exit code: 0") {
+		t.Fatalf("zero exit code must not be formatted as diagnostic error: errText=%q view=%q", m.runDetail.errorText(), mainPaneFlat(m))
+	}
+}
+
+func TestEmptyRunsCopyMatchesAllProjectsFilter(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m.activePane = paneMain
+	m.runs = nil
+	m.filterAgentsByProject = false
+
+	m.mainTab = tabHistory
+	historyFlat := mainPaneFlat(m)
+	if !strings.Contains(historyFlat, "No past runs yet.") || strings.Contains(historyFlat, "for alpha") {
+		t.Fatalf("all-projects empty History must not claim project scope, got %q", historyFlat)
+	}
+
+	m.mainTab = tabAgents
+	agentsFlat := mainPaneFlat(m)
+	if !strings.Contains(agentsFlat, "No agents running.") || strings.Contains(agentsFlat, "for alpha") {
+		t.Fatalf("all-projects empty Agents must not claim project scope, got %q", agentsFlat)
+	}
+}
+
+func TestRunTransitionToastLabelsActualStatus(t *testing.T) {
+	cases := []struct {
+		name      string
+		next      model.Run
+		wantToast string
+		wantErr   bool
+	}{
+		{
+			name:      "finished with message",
+			next:      model.Run{ID: "r1", Project: "alpha", Source: "github", IssueID: "7", Status: model.RunFinished, StatusMsg: "delivered: PR #8 merged"},
+			wantToast: "gh#7 finished: delivered: PR #8 merged - also in History",
+			wantErr:   false,
+		},
+		{
+			name:      "finished without message",
+			next:      model.Run{ID: "r1", Project: "alpha", Source: "github", IssueID: "7", Status: model.RunFinished},
+			wantToast: "gh#7 finished - also in History",
+			wantErr:   false,
+		},
+		{
+			name:      "failed with status message",
+			next:      model.Run{ID: "r1", Project: "alpha", Source: "github", IssueID: "7", Status: model.RunFailed, StatusMsg: "build failed"},
+			wantToast: "gh#7 failed: build failed - also in History",
+			wantErr:   true,
+		},
+		{
+			name:      "failed falling back to error message",
+			next:      model.Run{ID: "r1", Project: "alpha", Source: "github", IssueID: "7", Status: model.RunFailed, ErrorMsg: "exit status 1"},
+			wantToast: "gh#7 failed: exit status 1 - also in History",
+			wantErr:   true,
+		},
+		{
+			name:      "failed without messages",
+			next:      model.Run{ID: "r1", Project: "alpha", Source: "github", IssueID: "7", Status: model.RunFailed},
+			wantToast: "gh#7 failed - also in History",
+			wantErr:   true,
+		},
+		{
+			name:      "cancelled with message",
+			next:      model.Run{ID: "r1", Project: "alpha", Source: "github", IssueID: "7", Status: model.RunCancelled, StatusMsg: "cancelled by user"},
+			wantToast: "gh#7 cancelled: cancelled by user - also in History",
+			wantErr:   false,
+		},
+		{
+			name:      "cancelled without message",
+			next:      model.Run{ID: "r1", Project: "alpha", Source: "github", IssueID: "7", Status: model.RunCancelled},
+			wantToast: "gh#7 cancelled - also in History",
+			wantErr:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _, _, _ := newTestHarnessModel(t)
+			m.runs = []model.Run{{ID: "r1", Project: "alpha", Source: "github", IssueID: "7", Status: model.RunWorking}}
+			m.toastText = ""
+			m.toastErr = false
+			m.upsertRun(tc.next)
+			if m.toastText != tc.wantToast || m.toastErr != tc.wantErr {
+				t.Fatalf("got toast=(%q, err=%v), want (%q, err=%v)", m.toastText, m.toastErr, tc.wantToast, tc.wantErr)
+			}
+		})
+	}
+}

@@ -133,7 +133,7 @@ func (m *Model) handleRunDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 }
 
 func (m *runDetailView) hasErrorSection() bool {
-	if m.extraErr != "" || strings.TrimSpace(m.run.ErrorMsg) != "" || m.run.WasInterrupted() || m.run.Status == model.RunDisconnected || m.run.PendingCleanup || m.run.ExitCode != nil {
+	if m.extraErr != "" || strings.TrimSpace(m.run.ErrorMsg) != "" || m.run.WasInterrupted() || m.run.Status == model.RunDisconnected || m.run.PendingCleanup || hasNonZeroExitCode(m.run) {
 		return true
 	}
 	return m.run.Status == model.RunFailed && strings.TrimSpace(m.run.StatusMsg) != ""

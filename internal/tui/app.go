@@ -420,6 +420,8 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.daemonTried = true
 			m.daemonOnline = false
 			m.resourceErr = msg.err.Error()
+			m.clampAgentCursor()
+			m.clampIssueCursor()
 			return m, nil
 		}
 		m.applySnapshot(&msg.snapshot)
@@ -1367,6 +1369,7 @@ func (m *Model) applySnapshot(snap *ipc.StateSnapshot) {
 	m.runs = snap.Runs
 	m.syncRunDetail()
 	m.clampAgentCursor()
+	m.clampIssueCursor()
 }
 
 func (m *Model) upsertRun(run model.Run) {
@@ -1455,7 +1458,7 @@ func (m *Model) clampIssueCursor() {
 	if m.issueCursor >= total {
 		m.issueCursor = total - 1
 	}
-	rows := m.computeLayout().issuesListRows
+	rows := m.issuesViewportRows(m.computeLayout())
 	m.issueOffset = adjustOffset(m.issueCursor, m.issueOffset, rows, total)
 }
 
@@ -1637,7 +1640,7 @@ func (m *Model) renderProjectsPane(lay layoutMetrics) string {
 func (m *Model) renderMainPane(lay layoutMetrics) string {
 	if m.wizard != nil {
 		retryHint := ""
-		if m.wizard.hasFailedIssueDetails() {
+		if m.wizard.canRetryIssueDetails() {
 			retryHint = m.issueDetailRetryHint()
 		}
 		lines := m.wizard.renderMainWorkspace(m.styles, lay.mainInnerW, lay.paneInnerH, m.spinner.View(), retryHint)
@@ -1664,11 +1667,7 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 	lines := make([]string, 0, lay.paneInnerH)
 	lines = append(lines, header)
 	lines = append(lines, divStyle.Render(strings.Repeat("─", lay.mainInnerW)))
-	if warning := strings.TrimSpace(m.resourceErr); warning != "" {
-		for _, l := range wrapText("▲ "+warning, lay.mainInnerW) {
-			lines = append(lines, m.styles.errorLine.Render(l))
-		}
-	}
+	lines = append(lines, m.resourceErrLines(lay.mainInnerW)...)
 	bodyRows := maxInt(1, lay.paneInnerH-len(lines))
 
 	if view := m.renderFocusView(lay.mainInnerW, lay.paneInnerH-len(lines)); view != nil {
@@ -1694,12 +1693,14 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 		if !hasRow {
 			lines = append(lines, wrapEmptyStateLines(m.issueStateEntries(), lay.mainInnerW, lay.paneInnerH-len(lines))...)
 		} else {
-			end := minInt(len(m.issues), m.issueOffset+lay.issuesListRows)
+			headerCount := len(lines)
+			listRows := m.issuesViewportRows(lay)
+			end := minInt(len(m.issues), m.issueOffset+listRows)
 			for i := m.issueOffset; i < end; i++ {
 				isCursor := i == m.issueCursor
 				lines = append(lines, m.renderIssueRow(m.issues[i], lay.mainInnerW, focused && isCursor, !focused && isCursor))
 			}
-			for len(lines) < 2+lay.issuesListRows {
+			for len(lines) < headerCount+listRows {
 				lines = append(lines, "")
 			}
 			previewLines := m.renderIssuePreview(lay.mainInnerW, lay.paneInnerH-len(lines)-1)

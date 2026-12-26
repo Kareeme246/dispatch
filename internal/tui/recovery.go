@@ -131,13 +131,17 @@ func formatDisconnectedRunMessage(run model.Run, now time.Time) string {
 	return "disconnected · reconnecting to " + host
 }
 
+func hasNonZeroExitCode(run model.Run) bool {
+	return run.ExitCode != nil && *run.ExitCode != 0
+}
+
 func formatInterruptedRunMessage(run model.Run) string {
 	switch run.StopReason {
 	case model.StopReasonProcessCrashed:
 		if run.ExitCode != nil && *run.ExitCode < 0 && strings.TrimSpace(run.ErrorMsg) != "" {
 			return strings.TrimSpace(run.ErrorMsg) + " · worktree kept"
 		}
-		if run.ExitCode != nil {
+		if hasNonZeroExitCode(run) {
 			return fmt.Sprintf("crashed (exit %d) · worktree kept", *run.ExitCode)
 		}
 		if msg := strings.TrimSpace(run.ErrorMsg); msg != "" {
@@ -218,7 +222,7 @@ func renderRunDiagnosticSection(m *runDetailView, st styles, innerWidth int, now
 	if errMsg := strings.TrimSpace(run.ErrorMsg); errMsg != "" {
 		addCallout(errMsg)
 	}
-	if run.ExitCode != nil {
+	if hasNonZeroExitCode(run) {
 		addCallout(fmt.Sprintf("Exit code: %d", *run.ExitCode))
 	}
 	if statusMsg := strings.TrimSpace(run.StatusMsg); statusMsg != "" && statusMsg != strings.TrimSpace(run.ErrorMsg) {

@@ -171,7 +171,7 @@ func (m *Model) emptyRunsText() string {
 	}
 	switch {
 	case m.isHistoryTab():
-		if proj, ok := m.selectedProject(); ok {
+		if proj, ok := m.selectedProject(); ok && m.filterAgentsByProject {
 			return "No past runs for " + proj.Name + "." + filterHint + " Delivered, failed and cancelled runs land here."
 		}
 		return "No past runs yet. Delivered, failed and cancelled runs land here."
@@ -179,7 +179,7 @@ func (m *Model) emptyRunsText() string {
 		return "No agents running. Select a project to browse its issues and dispatch one."
 	default:
 		base := "No agents running."
-		if proj, ok := m.selectedProject(); ok {
+		if proj, ok := m.selectedProject(); ok && m.filterAgentsByProject {
 			base = "No agents running for " + proj.Name + "."
 		}
 		if hint := strings.TrimSpace(m.keys.hint(ctxMain, actNewAgent, "")); hint != "" {
@@ -233,11 +233,18 @@ func (m *Model) noteRunTransition(run model.Run) {
 	if !ok || !prev.Status.IsLive() || run.Status.IsLive() {
 		return
 	}
-	detail := strings.TrimSpace(run.StatusMsg)
-	if detail == "" {
-		detail = string(run.Status)
+	status := strings.TrimSpace(run.Status.Label())
+	if status == "" {
+		status = "finished"
 	}
-	note := fmt.Sprintf("%s finished: %s - also in History", formatRunIssueBadge(run), detail)
+	detail := strings.TrimSpace(run.StatusMsg)
+	if detail == "" && run.Status == model.RunFailed {
+		detail = strings.TrimSpace(run.ErrorMsg)
+	}
+	note := fmt.Sprintf("%s %s - also in History", formatRunIssueBadge(run), status)
+	if detail != "" && !strings.EqualFold(detail, status) {
+		note = fmt.Sprintf("%s %s: %s - also in History", formatRunIssueBadge(run), status, detail)
+	}
 	m.setToast(note, run.Status == model.RunFailed)
 }
 

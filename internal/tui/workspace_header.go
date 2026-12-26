@@ -74,18 +74,20 @@ func (m *Model) renderMainHeader(lay layoutMetrics, focused bool, sources int) s
 	offline := m.daemonStatusTag(lay.mainInnerW)
 	return fitWorkspaceHeader(m.styles, lay.mainInnerW, offline, true, m.version, func(leftBudget int) string {
 		base := m.renderTabs(focused)
-		if !m.hasFocusView() && m.isRunsTab() {
-			base = m.appendFilterHeaderTags(base, leftBudget)
-		}
-		if m.isIssuesTab() {
-			switch {
-			case sources > 0 && m.issuesLoading() && len(m.issues) > 0:
-				base += " " + m.styles.syncTag.Render("· syncing")
-			case m.issueSourceWarning() != "":
-				base += " " + m.styles.errorLine.Render("· "+m.issueSourceWarning())
+		if !m.hasFocusView() {
+			if m.isRunsTab() {
+				base = m.appendFilterHeaderTags(base, leftBudget)
 			}
-			if badge := m.issuesSelectionHeaderBadge(); badge != "" {
-				base += " " + badge
+			if m.isIssuesTab() {
+				switch {
+				case sources > 0 && m.issuesLoading() && len(m.issues) > 0:
+					base += " " + m.styles.syncTag.Render("· syncing")
+				case m.issueSourceWarning() != "":
+					base += " " + m.styles.errorLine.Render("· "+m.issueSourceWarning())
+				}
+				if badge := m.issuesSelectionHeaderBadge(); badge != "" {
+					base += " " + badge
+				}
 			}
 		}
 		if crumb := m.focusViewCrumb(); crumb != "" {

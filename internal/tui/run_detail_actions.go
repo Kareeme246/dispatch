@@ -143,7 +143,7 @@ func (m *runDetailView) errorText() string {
 		add("Focus failed: " + m.extraErr)
 	}
 	add(m.run.ErrorMsg)
-	if m.run.ExitCode != nil {
+	if hasNonZeroExitCode(m.run) {
 		add(fmt.Sprintf("Exit code: %d", *m.run.ExitCode))
 	}
 	if msg := strings.TrimSpace(m.run.StatusMsg); msg != "" && msg != strings.TrimSpace(m.run.ErrorMsg) {

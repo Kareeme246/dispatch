@@ -361,3 +361,135 @@ func TestWizardContextShowsDetailLoadingFailureAndUnavailableNote(t *testing.T) 
 		t.Fatalf("expected provider StatusNote in wizard context, got %q", contextFlat2)
 	}
 }
+
+func TestWizardDetailStateIgnoresForeignKeysClearsNilAndGatesRetryHint(t *testing.T) {
+	issue1 := model.Issue{Source: "github", ID: "41", Title: "Unrelated hovered issue", State: "open"}
+	issue2 := model.Issue{Source: "github", ID: "42", Title: "Selected wizard issue", State: "open"}
+	prov := &scriptedDetailProvider{fakeIssueProvider: &fakeIssueProvider{
+		name:      "github",
+		available: true,
+		items:     []model.Issue{issue1, issue2},
+	}}
+	m := newIssueStateModel(t, prov)
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	m.issuesCache[issuesCacheKey("alpha", "github")] = []model.Issue{issue1, issue2}
+	m.rebuildIssueList()
+
+	m.openDispatchWizardForIssue(issue2)
+	if m.wizard == nil {
+		t.Fatal("expected wizard open")
+	}
+
+	foreignKey := issueDetailKey("alpha", "github", "41")
+	ownKey := issueDetailKey("alpha", "github", "42")
+	m.Update(issueDetailLoadedMsg{key: foreignKey, err: errors.New("stale hover error")})
+	if m.wizard.hasFailedIssueDetails() {
+		t.Fatal("foreign issue detail failure must not mark wizard as failed")
+	}
+	if state := m.wizard.issueDetailStateFor(foreignKey); state.err != "" {
+		t.Fatalf("foreign key must not be recorded in wizard states: %+v", state)
+	}
+
+	m.Update(issueDetailLoadedMsg{key: ownKey, detail: nil, err: nil})
+	if state := m.wizard.issueDetailStateFor(ownKey); state.loading || state.err != "" {
+		t.Fatalf("(nil, nil) response must clear wizard loading state, got %+v", state)
+	}
+
+	m.Update(issueDetailLoadedMsg{key: ownKey, err: errors.New("boom")})
+	if !m.wizard.canRetryIssueDetails() {
+		t.Fatal("expected retry enabled on stepTask")
+	}
+	if flat := mainPaneFlat(m); !strings.Contains(flat, "r retry") {
+		t.Fatalf("expected retry hint on stepTask:\n%s", flat)
+	}
+
+	for i, step := range m.wizard.steps {
+		if step == stepContext {
+			m.wizard.stepIdx = i
+			m.wizard.syncCursorForCurrentStep()
+			break
+		}
+	}
+	if m.wizard.canRetryIssueDetails() {
+		t.Fatal("retry must be disabled while typing in stepContext")
+	}
+	if flat := mainPaneFlat(m); strings.Contains(flat, "r retry") {
+		t.Fatalf("stepContext must not advertise r retry:\n%s", flat)
+	}
+	sendKey(m, "r")
+	if got := m.wizard.typedContext(); got != "r" {
+		t.Fatalf("pressing r on stepContext must type into context input, got %q", got)
+	}
+
+	for i, step := range m.wizard.steps {
+		if step == stepModel {
+			m.wizard.stepIdx = i
+			m.wizard.syncCursorForCurrentStep()
+			m.wizard.editingCustomModel = true
+			break
+		}
+	}
+	if m.wizard.canRetryIssueDetails() {
+		t.Fatal("retry must be disabled while editingCustomModel")
+	}
+	if flat := mainPaneFlat(m); strings.Contains(flat, "r retry") {
+		t.Fatalf("editingCustomModel must not advertise r retry:\n%s", flat)
+	}
+
+	multiLines := buildMultiIssueContextLinesWithState(
+		m.styles,
+		[]model.Issue{issue1, issue2},
+		map[string]*model.IssueDetail{
+			ownKey: {Issue: issue2, Body: ""},
+		},
+		map[string]issueDetailFetchState{
+			ownKey: {err: "stale error"},
+		},
+		"alpha",
+		"",
+		"r retry",
+		60,
+	)
+	multiFlat := flatText(strings.Join(multiLines, "\n"))
+	if strings.Contains(multiFlat, "stale error") || !strings.Contains(multiFlat, "(no description)") {
+		t.Fatalf("loaded empty-body detail in multi-issue context must render (no description) without stale error, got %q", multiFlat)
+	}
+}
+
+func TestIssueExploreHeaderHidesListBadgesForCrumb(t *testing.T) {
+	gh := &fakeIssueProvider{
+		name:      "github",
+		available: true,
+		items:     []model.Issue{{Source: "github", ID: "42", Title: "Issue title", State: "open"}},
+	}
+	lin := &fakeIssueProvider{
+		name:      "linear",
+		available: false,
+		note:      "missing LINEAR_API_KEY",
+	}
+	m := newIssueStateModel(t, gh)
+	m.issueProviders = []issues.Provider{gh, lin}
+	m.projects[0].Sources = map[string]string{"github": "acme/alpha", "linear": "ENG"}
+	m.Update(tea.WindowSizeMsg{Width: 96, Height: 28})
+	m.issuesCache[issuesCacheKey("alpha", "github")] = gh.items
+	m.rebuildIssueList()
+	m.toggleCurrentIssueSelection()
+
+	listHeader := xansi.Strip(m.renderMainHeader(m.computeLayout(), true, 1))
+	for _, want := range []string{"Linear unavailable", "1 selected"} {
+		if !strings.Contains(listHeader, want) {
+			t.Fatalf("expected list badge %q before opening explore, got %q", want, listHeader)
+		}
+	}
+
+	m.openSelectedIssueDetail()
+	focusHeader := xansi.Strip(m.renderMainHeader(m.computeLayout(), true, 1))
+	if !strings.Contains(focusHeader, "› Issue #42") {
+		t.Fatalf("expected focus breadcrumb in header, got %q", focusHeader)
+	}
+	for _, unwanted := range []string{"1 selected", "Linear unavailable", "syncing"} {
+		if strings.Contains(focusHeader, unwanted) {
+			t.Fatalf("focus view header must not include list badge %q: %q", unwanted, focusHeader)
+		}
+	}
+}

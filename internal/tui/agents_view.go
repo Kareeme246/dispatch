@@ -130,6 +130,35 @@ func (m *Model) agentListRows(paneRows int) ([]agentListRow, int) {
 	return rows, line
 }
 
+func (m *Model) resourceErrLines(width int) []string {
+	warning := strings.TrimSpace(m.resourceErr)
+	if warning == "" || width <= 0 {
+		return nil
+	}
+	wrapped := wrapText("▲ "+warning, width)
+	out := make([]string, 0, len(wrapped))
+	for _, l := range wrapped {
+		out = append(out, m.styles.errorLine.Render(l))
+	}
+	return out
+}
+
+func (m *Model) runsPaneListWidth(lay layoutMetrics) int {
+	width := lay.mainInnerW
+	if m.inboxVisible() && lay.width >= inboxMinTerminalWidth {
+		width -= m.inboxWidth(width) + 3
+	}
+	return width
+}
+
+func (m *Model) runsViewportRows(lay layoutMetrics) int {
+	return maxInt(1, lay.paneInnerH-2-len(m.resourceErrLines(m.runsPaneListWidth(lay))))
+}
+
+func (m *Model) issuesViewportRows(lay layoutMetrics) int {
+	return maxInt(1, lay.issuesListRows-len(m.resourceErrLines(lay.mainInnerW)))
+}
+
 func (m *Model) clampAgentCursor() {
 	total := len(m.visibleRuns())
 	if total == 0 {
@@ -139,15 +168,14 @@ func (m *Model) clampAgentCursor() {
 	}
 	m.agentCursor = maxInt(0, minInt(m.agentCursor, total-1))
 	lay := m.computeLayout()
+	visible := m.runsViewportRows(lay)
 	if !m.isAgentsTab() {
-		visible := lay.agentsListRows
 		if m.isHistoryTab() {
 			visible = maxInt(1, visible/2)
 		}
 		m.agentOffset = adjustOffset(m.agentCursor, m.agentOffset, visible, total)
 		return
 	}
-	visible := lay.paneInnerH - 2
 	rows, lines := m.agentListRows(visible)
 	for i, row := range rows {
 		if row.run != m.agentCursor {
@@ -509,11 +537,7 @@ func (m *Model) renderRunsPane(lay layoutMetrics, focused bool, divStyle lipglos
 	}
 	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
 	lines := []string{clamp.Render(header), listDiv.Render(strings.Repeat("─", width))}
-	if warning := strings.TrimSpace(m.resourceErr); warning != "" {
-		for _, l := range wrapText("▲ "+warning, width) {
-			lines = append(lines, m.styles.errorLine.Render(l))
-		}
-	}
+	lines = append(lines, m.resourceErrLines(width)...)
 	rows := maxInt(1, lay.paneInnerH-len(lines))
 	switch {
 	case inboxOnly:

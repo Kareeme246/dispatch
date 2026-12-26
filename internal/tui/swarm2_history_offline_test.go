@@ -196,3 +196,112 @@ func TestTabFromOtherTabsJumpsToNeededAgentWithoutFalseToast(t *testing.T) {
 		t.Fatalf("expected empty inbox toast when no agent needs you, got %q", m.toastText)
 	}
 }
+
+func TestResourceErrAdjustsListViewportAndScrollClamping(t *testing.T) {
+	t.Run("history tab scrolls 11th run into view at height 25 with resourceErr", func(t *testing.T) {
+		m, _, _, _ := newTestHarnessModel(t)
+		m.Update(tea.WindowSizeMsg{Width: 120, Height: 25})
+		m.activePane = paneMain
+		m.mainTab = tabHistory
+		m.resourceErr = "daemon snapshot failed"
+
+		var runs []model.Run
+		for i := 0; i < 12; i++ {
+			at := time.Now().Add(-time.Duration(i+1) * time.Minute)
+			runs = append(runs, model.Run{
+				ID:         "run-hist-" + string(rune('a'+i)),
+				Project:    "alpha",
+				Source:     "github",
+				IssueID:    "1" + string(rune('0'+i)),
+				IssueTitle: "History run " + string(rune('A'+i)),
+				Status:     model.RunFinished,
+				StatusMsg:  "done",
+				FinishedAt: &at,
+			})
+		}
+		m.runs = runs
+		m.agentCursor = 10
+		m.agentOffset = 0
+		m.clampAgentCursor()
+
+		if m.agentOffset == 0 {
+			t.Fatalf("expected agentOffset > 0 when selecting 11th run with 10 visible history rows")
+		}
+		if flat := mainPaneFlat(m); !strings.Contains(flat, "History run K") {
+			t.Fatalf("expected selected 11th history run visible in main pane:\n%s", flat)
+		}
+
+		m.clearProjectSelection()
+		m.agentCursor = 10
+		m.agentOffset = 0
+		m.clampAgentCursor()
+		if flat := mainPaneFlat(m); !strings.Contains(flat, "History run K") {
+			t.Fatalf("expected selected 11th overview history run visible in main pane:\n%s", flat)
+		}
+	})
+
+	t.Run("agents tab scrolls bottom run into view with resourceErr", func(t *testing.T) {
+		m, _, _, _ := newTestHarnessModel(t)
+		m.Update(tea.WindowSizeMsg{Width: 120, Height: 25})
+		m.activePane = paneMain
+		m.mainTab = tabAgents
+		m.resourceErr = "resource monitor unreachable"
+
+		var runs []model.Run
+		for i := 0; i < 12; i++ {
+			runs = append(runs, model.Run{
+				ID:         "run-work-" + string(rune('a'+i)),
+				Project:    "alpha",
+				Source:     "github",
+				IssueID:    "2" + string(rune('0'+i)),
+				IssueTitle: "Working agent " + string(rune('A'+i)),
+				Status:     model.RunWorking,
+				StatusMsg:  "implementing",
+			})
+		}
+		m.runs = runs
+		m.agentCursor = len(runs) - 1
+		m.agentOffset = 0
+		m.clampAgentCursor()
+
+		if flat := mainPaneFlat(m); !strings.Contains(flat, "Working agent L") {
+			t.Fatalf("expected bottom agent visible with resourceErr banner:\n%s", flat)
+		}
+	})
+
+	t.Run("issues tab keeps selected row and preview unclipped with resourceErr", func(t *testing.T) {
+		var items []model.Issue
+		for i := 0; i < 18; i++ {
+			items = append(items, model.Issue{
+				Source: "github",
+				ID:     string(rune('A' + i)),
+				Title:  "Issue item " + string(rune('A'+i)),
+				State:  "open",
+			})
+		}
+		gh := &fakeIssueProvider{name: "github", available: true, items: items}
+		m := newIssueStateModel(t, gh)
+		m.Update(tea.WindowSizeMsg{Width: 100, Height: 25})
+		m.issuesCache[issuesCacheKey("alpha", "github")] = items
+		m.rebuildIssueList()
+		m.resourceErr = "resource monitor failed on remote host"
+
+		m.issueCursor = 13
+		m.issueOffset = 0
+		m.clampIssueCursor()
+		key := issueDetailKey("alpha", "github", "N")
+		m.issueDetailCache[key] = &model.IssueDetail{
+			Issue: items[13],
+			Body:  "Unique preview sentinel body",
+		}
+
+		main := xansi.Strip(m.renderMainPane(m.computeLayout()))
+		flat := flatText(main)
+		if !strings.Contains(flat, "Issue item N") {
+			t.Fatalf("expected selected issue visible in list with resourceErr:\n%s", main)
+		}
+		if !strings.Contains(flat, "Unique preview sentinel body") {
+			t.Fatalf("expected issue preview unclipped with resourceErr:\n%s", main)
+		}
+	})
+}

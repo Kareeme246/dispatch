@@ -153,7 +153,14 @@ func (w *dispatchWizard) setIssueDetailUnavailable(key, reason string) {
 	w.issueDetailStates[key] = issueDetailFetchState{err: strings.TrimSpace(reason), unavailable: true}
 }
 
+func (w *dispatchWizard) clearIssueDetailState(key string) {
+	delete(w.issueDetailStates, key)
+}
+
 func (w *dispatchWizard) wizardIssues() []model.Issue {
+	if w.newIssue {
+		return nil
+	}
 	if len(w.issues) > 0 {
 		return w.issues
 	}
@@ -163,13 +170,34 @@ func (w *dispatchWizard) wizardIssues() []model.Issue {
 	return nil
 }
 
+func (w *dispatchWizard) ownsIssueDetailKey(key string) bool {
+	if w == nil || w.newIssue {
+		return false
+	}
+	for _, issue := range w.wizardIssues() {
+		if issueDetailKey(w.req.Project, issue.Source, issue.ID) == key {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *dispatchWizard) hasFailedIssueDetails() bool {
-	for _, state := range w.issueDetailStates {
+	if w == nil {
+		return false
+	}
+	for _, issue := range w.wizardIssues() {
+		state := w.issueDetailStateFor(issueDetailKey(w.req.Project, issue.Source, issue.ID))
 		if state.err != "" && !state.unavailable {
 			return true
 		}
 	}
 	return false
+}
+
+func (w *dispatchWizard) canRetryIssueDetails() bool {
+	return w != nil && w.hasFailedIssueDetails() &&
+		w.currentStep() != stepIssue && w.currentStep() != stepContext && !w.editingCustomModel
 }
 
 func (m *Model) retryWizardIssueDetailsCmd() tea.Cmd {
@@ -227,14 +255,18 @@ func (m *Model) handleIssueDetailLoadedMsg(msg issueDetailLoadedMsg) tea.Cmd {
 		case msg.detail != nil:
 			m.issueDetail.detail = msg.detail
 			m.issueDetail.errText = ""
+		default:
+			m.issueDetail.errText = ""
 		}
 	}
-	if m.wizard != nil {
+	if m.wizard != nil && m.wizard.ownsIssueDetailKey(msg.key) {
 		switch {
 		case msg.err != nil:
 			m.wizard.setIssueDetailError(msg.key, msg.err.Error())
 		case msg.detail != nil:
 			m.wizard.setIssueDetail(msg.key, msg.detail)
+		default:
+			m.wizard.clearIssueDetailState(msg.key)
 		}
 	}
 	return nil
