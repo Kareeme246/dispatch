@@ -14,6 +14,24 @@ Or with Go:
 go install github.com/Kareeme246/dispatch/cmd/dispatch@latest
 ```
 
+### Updating
+
+```sh
+dispatch update --check        # Check for a newer release and show the command for your install method
+dispatch update                # Update in place, or print the command to run when dispatch must not do it itself
+```
+
+Dispatch displays the current version in the top-right of the TUI (with full build metadata in Settings → **about**), checks for newer releases in the background (cached for 24 hours in `~/.dispatch/update-check.json`), and surfaces a subtle notice in the TUI footer, Settings → **tools**, and `dispatch status` / `dispatch version` / `dispatch doctor`. It detects how `dispatch` was installed so updates never shadow an existing binary:
+
+- **Shell script (`install.sh`)**: updates the running binary's directory (`DISPATCH_INSTALL_DIR`) with the verified release archive (or prints the exact command if the directory is not writable).
+- **Go install (`go install`)**: runs `go install` for the latest release into the running binary's directory when `go` is on `PATH`, instead of dropping a second binary in `~/.local/bin`.
+- **Homebrew**: never overwrites Homebrew-managed Cellar files; reports the available version and prints `brew upgrade dispatch`.
+- **Anything else** (a source checkout, `go run`, a renamed binary): prints the command to run and changes nothing.
+
+Development builds never show update notices on their own; `dispatch update --check` still reports the latest release.
+
+To disable automatic background update checks, set `DISPATCH_NO_UPDATE_CHECK=1` or run `dispatch config set updates.check false`.
+
 ## Quick Start
 
 ```sh
@@ -24,16 +42,32 @@ dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor
 
 ## Issue Sources
 
-Dispatch reads issues from GitHub and Linear, and from any tracker you connect through an external connector.
+Dispatch reads and creates issues across GitHub, Linear, and any tracker you connect through an external connector.
 
 ```sh
 export LINEAR_API_KEY=lin_api_...                 # or linear.api_key in ~/.dispatch/config.yaml
 dispatch project set my-repo --source linear=ENG  # use Linear team ENG for this project
-dispatch issue ls --project my-repo               # GitHub and Linear issues together
+dispatch issue ls --project my-repo               # GitHub, Linear and dispatch issues together
+dispatch issue create --project my-repo --source linear --title "Add search" --priority high
+dispatch issue create --project my-repo --source linear --schema
 dispatch run start --project my-repo --issue ENG-42
+dispatch run start --project my-repo --issue ENG-42 --issue ENG-43
+dispatch run start --project my-repo --issue linear:ENG-42,github:12
 ```
 
-GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. Dispatch infers the source from the issue ID (`42` or `ENG-42`); pass `--source` to choose. `dispatch connector ls` shows which sources are ready.
+In the TUI, press `Space` on the **Issues** tab to toggle multiple issues into a selection (`Esc` clears the selection), then press `d` or `Enter` to dispatch all selected issues together to a single agent run. Press `Shift+N` on the **Issues** tab to open the internal issue editor with source tabs, markdown description editing, dynamic source-specific fields (GitHub labels/assignees/milestone/type, Linear priority/labels/assignee, or custom connector schema fields), `Ctrl+S` to create, and `Ctrl+D` to create and dispatch immediately.
+
+Issue rows show the state, source, ID, title, first label and assignee, and `Shift+I` opens the full issue. State, priority and labels render as filled badges by default. Switch to colored text under Settings > workflow, or set `ui.issue_meta_style: label` in `config.yaml`. GitHub assignees and label colors are read with `gh`.
+
+No issue yet? Describe the work and dispatch creates one for you:
+
+```sh
+dispatch run start --project my-repo --title "Bump lipgloss" --body "Fix sidebar widths"
+```
+
+In the TUI, press `c` in a project and the dispatch wizard asks for a title and description first. To file one without starting an agent, pick the **Dispatch** tab in the issue editor (`Shift+N`) or run `dispatch issue create --source dispatch`. These issues belong to dispatch itself: they show as `(dispatch) D-1` alongside GitHub and Linear issues, can be selected together with them (`--issue D-1,github:12`), go through the same run lifecycle, and close when their PR merges (or with `x` on the Issues tab, or `dispatch issue close D-1 --project my-repo`).
+
+GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. Dispatch infers the source from the issue ID (`42`, `ENG-42` or `D-1`); pass `--source` to choose. `dispatch connector ls` shows which sources are ready.
 
 To add another tracker, write a small executable that speaks the [connector protocol](docs/connectors.md) and register it with `dispatch connector add`. Connectors run without a shell, with a minimal environment, a timeout and capped output, and everything they return is validated and stripped of terminal escape sequences. The [security model](docs/connectors.md#security-model) has the details.
 
@@ -41,10 +75,10 @@ To add another tracker, write a small executable that speaks the [connector prot
 
 Every run gets four layers of context:
 
-1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_DELIVERY_HOOK`, `$DISPATCH_BRANCH`, plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
-2. **Workflow contract**: a thin system prompt that points the agent at the skills and CLIs it can use (`lavish-axi`, `no-mistakes`, `gh-axi`) and its sub-agent budget.
+1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ISSUES`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_DELIVERY_HOOK`, `$DISPATCH_BRANCH`, `$DISPATCH_REPO`, `$DISPATCH_FINISH_SCRIPT`, `$DISPATCH_HARNESS_SESSION_ID` (when set), and `$DISPATCH_SPLIT_REVIEW_BLOCK` (when enabled), plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
+2. **Workflow contract**: a thin system prompt that points the agent at the skills and CLIs it can use (`lavish-axi`, `no-mistakes`, `gh-axi`) and its sub-agent budget, plus any extra context you typed in the wizard or passed with `--context`.
 3. **Task**: a clean, issue-only `prompt.md`.
-4. **Telemetry and artifacts**: live status through `rex events`, remote Lavish boards opened with `rex -S <host> forward open`, and outputs indexed from `$DISPATCH_ARTIFACT_DIR/`.
+4. **Telemetry and artifacts**: live status through `rex events`, Lavish boards on any host opened with `dispatch run act <run-id> open-board`, and outputs indexed from `$DISPATCH_ARTIFACT_DIR/`.
 
 Each run's prompts, events and artifacts are kept in `~/.dispatch/runs/<project>/<run-id>/`.
 
@@ -52,13 +86,28 @@ Each run's prompts, events and artifacts are kept in `~/.dispatch/runs/<project>
 
 | Status | Meaning |
 | --- | --- |
-| `queued`, `provisioning` | Waiting for a host slot, then leasing a worktree and opening a Rex terminal. |
+| `queued`, `provisioning` | Waiting for a host slot, then leasing a worktree and opening a Rex terminal (transient connection errors retry up to 2 times). |
 | `working`, `blocked`, `idle` | The agent is live: working, waiting on you, or done with its turn. |
-| `parked` | The agent stopped before delivering (its terminal closed or it exited). The worktree is kept: resume it or clean it up. |
+| `disconnected` | The run's remote Rex host is unreachable. Dispatch probes with per-host backoff and auto-reconciles when it returns; after `recovery.disconnect_timeout` (default `5m`), it escalates for attention and frees concurrency accounting. |
+| `parked` | The agent stopped before delivering (you suspended it, its harness crashed/exited, or its terminal closed). Crash output and exit code are captured, the dead terminal is cleared, and the worktree is kept for manual resume or close. |
 | `finished` | Delivered: its PR merged, its issue closed, or the agent reported it finished. |
-| `failed`, `cancelled` | It could not run, or someone cancelled it or discarded its work. |
+| `failed`, `cancelled` | It could not run, or someone cancelled it, closed it before delivery or discarded its work. |
 
-Dispatch watches each run's pull request. Once it merges (or the issue closes with no PR open) and the agent isn't working, dispatch closes the agent's Rex terminal, returns the worktree when nothing would be lost, and moves the run to the **History** tab (`dispatch run ls --history`). Worktrees with uncommitted or unpushed work are kept, and the run says why.
+Dispatch watches each run's pull request. Once it merges (or the issue closes with no PR open) and the agent isn't working, dispatch closes the agent's Rex terminal, returns the worktree when nothing would be lost, and moves the run to the **History** tab (`dispatch run ls --history`). Worktrees with uncommitted or unpushed work are kept, and the run says why. Agents that merge their own PR can close out sooner with `dispatch run finish --wait`, which waits for CI and the merge and checks that the worktree is clean first.
+
+## Folder Trust
+
+Agents ask whether you trust a folder the first time they open it, which would leave a dispatched run waiting. Before each start and resume, dispatch checks the leased worktree and trusts it for that agent, on the machine that runs it. Permission prompts and sandboxing are unchanged.
+
+| Agent | How the worktree is trusted |
+| --- | --- |
+| Claude Code | An entry for the worktree in the profile's `.claude.json`. If the repository commits its own allow rules or extra directories, Claude still asks about those until you trust the main checkout. |
+| Antigravity | An entry in `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`. |
+| Codex | A `-c projects={...}` override for that session only. |
+| Pi | `--approve` for that session only. |
+| OpenCode | Nothing to do: it has no folder trust prompt. |
+
+The path must resolve to a linked worktree of the registered project's repository, and can't be your home directory or a parent of it. If a check fails, or you marked the project as untrusted, the agent launches normally and `dispatch run inspect <run-id>` says why.
 
 ## Use Dispatch from Coding Agents
 
@@ -85,25 +134,52 @@ dispatch run start \
   --issue 42 \
   --task design+implement \
   --design-hook lavish-axi \
+  --context "Reuse the existing settings modal" \
   --harness claude-work \
   --model opus \
   --effort high \
   --subagents 2-5 \
   --host auto \
   --priority high \
-  --delivery adversarial
+  --delivery adversarial \
+  --split-review
 ```
 
+To launch adversarial (`no-mistakes`) review pipelines in a split-screen Rex block on the right of the agent's terminal by default, enable `hooks.split_review_block`:
+
+```sh
+dispatch config set hooks.split_review_block true
+```
+
+You can also toggle it in the TUI Settings modal (`,` -> `workflow`), override per run with `--split-review` / `--no-split-review`, or open the split review block for any active run at any time with `dispatch run review [run-id]` (or `R` in the TUI).
+
 Run `dispatch --headless` or `dispatch status` for a text dashboard instead of the TUI.
+
+## Answering Agents
+
+The **Agents** tab groups runs by what needs you. Everything that waits for you (a permission prompt, a design to approve, a Lavish board, a review gate, a crashed or unreachable agent) also shows as a card in the **Needs you** inbox with its full prompt. Press `!` from any tab to go there, `a` to approve, `n` to deny, `Enter` to open the board or review, and `b` to jump to the agent. On terminals under 110 columns the inbox is a count in the header, and `!` opens it full width. Press `m` for the message log of this session, and `y` there or on a failed run to copy the text.
+
+```sh
+dispatch run actions                              # agents waiting for you and what each accepts
+dispatch run actions <run-id>                     # read a permission prompt in full, with its hash
+dispatch run act <run-id> approve --prompt <hash> # or deny
+dispatch run act <run-id> open-board              # also: approve-design, open-review, jump
+```
+
+Approve and deny send a key only when the agent reports that it is blocked on a permission. Dispatch reads the terminal again just before it sends, and sends nothing if the prompt changed, is cut off or cannot be read. They work for Claude Code and for Codex command prompts; for other harnesses, jump to the terminal. Change the keys with `harnesses.<name>.approval.approve` and `.deny` in `~/.dispatch/config.yaml`, or turn them off with `harnesses.<name>.approval.disabled: true`.
 
 ## Daemon and Recovery Lifecycle
 
 - **Auto-start**: `dispatch` and `dispatch run start` start `dispatch daemon` in the background (logs in `~/.dispatch/daemon.log`).
 - **Inspect**: `dispatch daemon status`
 - **Stop**: `dispatch daemon stop`
-- **Resume a parked run**: `dispatch run resume <run-id>` (its worktree is kept on disk)
-- **Proxy a remote board or server**: `dispatch run proxy <run-id>`
-- **Clean up a worktree**: `dispatch run cleanup <run-id>` (discards a parked run's work)
+- **Suspend a run**: `dispatch run suspend <run-id>`, or `s` in the TUI (stops the agent, frees its host slot and keeps the worktree)
+- **Close a run**: `dispatch run close <run-id>`, or `x` in the TUI (stops the agent, returns the worktree and moves the run to History; asks for `--force` or confirmation if work would be lost, provisioning is active, or a remote host is offline — offline `--force` cancels locally and defers remote cleanup until the host reconnects)
+- **Resume parked runs**: `dispatch run resume <run-id>` (or `--interrupted` / `--all` to bulk-resume after a crash or sleep/reboot; stores a per-run `harness_session_id` so resume targets the exact run session deterministically with recovery context, falling back to `--continue` / original prompt when no saved session exists)
+- **Configure disconnect / wake grace**: `dispatch config set recovery.disconnect_timeout 5m` and `dispatch config set recovery.wake_grace 15s`
+- **Proxy a remote board or server**: `dispatch run proxy <run-id>`, or `p` in the TUI (the daemon keeps the forward open; without a daemon the command holds it until `Ctrl+C`)
+- **Clean up a worktree**: `dispatch run cleanup <run-id>` (discards a parked run's work, or pass `--save-progress` to snapshot uncommitted/unpushed changes onto a `dispatch/saved/...` git branch before returning the worktree; also supported by `dispatch run close <run-id> --save-progress` and `b` in the TUI close modal)
+- **Prune old storage & worktrees**: `dispatch prune` (dry-run by default; pass `--yes` to remove old terminal runs and local/remote run dirs, return safe retained worktrees, prune unused `treehouse` pools locally and on reachable remote hosts, and trim `~/.dispatch/daemon.log`; pass `--save-progress` to snapshot dirty/unpushed worktrees to `dispatch/saved/...` branches instead of skipping or discarding them; also available in the TUI via `Shift+P`)
 
 ## Build from Source
 

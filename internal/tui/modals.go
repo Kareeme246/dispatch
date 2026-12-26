@@ -13,7 +13,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
-	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/execx"
 	"github.com/Kareeme246/dispatch/internal/gitinfo"
 	"github.com/Kareeme246/dispatch/internal/harness"
@@ -506,30 +505,9 @@ func updateInstalledToolsCmd(source string, mgr *tools.Manager) tea.Cmd {
 	}
 }
 
-func selfUpdateCmd(source string, mgr *tools.Manager) tea.Cmd {
-	return func() tea.Msg {
-		if mgr == nil {
-			return toolActionDoneMsg{source: source, action: "self-update", err: fmt.Errorf("tool manager unavailable")}
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		res, err := mgr.SelfUpdate(ctx, "dev", false)
-		return toolActionDoneMsg{source: source, action: "self-update", selfUpdate: &res, err: err}
-	}
-}
-
 func formatToolActionResult(msg toolActionDoneMsg) (string, string) {
 	if msg.selfUpdate != nil {
-		if msg.err != nil {
-			return "", fmt.Sprintf("dispatch update failed: %v", msg.err)
-		}
-		if msg.selfUpdate.Updated {
-			if msg.selfUpdate.LatestVersion != "" {
-				return fmt.Sprintf("Updated dispatch to %s (%s)", msg.selfUpdate.LatestVersion, msg.selfUpdate.Method), ""
-			}
-			return fmt.Sprintf("Updated dispatch (%s)", msg.selfUpdate.Method), ""
-		}
-		return "dispatch is up to date", ""
+		return formatSelfUpdateResult(msg.selfUpdate, msg.err)
 	}
 	if msg.err != nil {
 		return "", msg.err.Error()
@@ -861,10 +839,15 @@ func (m *onboardingModal) view(st styles, maxWidth int, spinnerFrame string) str
 }
 
 type harnessSettingsModal struct {
+	cfg                          *config.Config
 	reg                          *harness.Registry
 	toolMgr                      *tools.Manager
+	version                      string
+	installInfo                  tools.InstallInfo
+	updateNotice                 *tools.UpdateNotice
 	connectors                   *connectorSettingsState
 	project                      *projectSettingsState
+	workflow                     *workflowSettingsState
 	tab                          settingsTab
 	items                        []harness.HarnessInfo
 	cursor                       int
@@ -923,6 +906,7 @@ func (m *harnessSettingsModal) reloadTools() {
 		return
 	}
 	m.tools = m.toolMgr.CheckAll()
+	m.installInfo = m.toolMgr.DetectInstall(m.dispatchVersion())
 	if m.toolCursor > len(m.tools) {
 		m.toolCursor = len(m.tools)
 	}
@@ -1052,26 +1036,19 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 		return false, false, false, nil
 	}
 
-	if m.tab == settingsTabProject {
-		return m.updateProjectTab(keyMsg)
-	}
-
-	if m.tab == settingsTabConnectors {
-		return m.updateConnectorsTab(keyMsg)
+	if closed, changed, launch, cmd, handled := m.dispatchSettingsTab(keyMsg); handled {
+		return closed, changed, launch, cmd
 	}
 
 	if m.tab == settingsTabTools {
 		if handleListNavKey(keyMsg.String(), &m.toolCursor, len(m.tools)+1) {
 			return false, false, false, nil
 		}
+		if cmd, handled := m.handleDispatchUpdateKey(keyMsg.String()); handled {
+			return false, false, false, cmd
+		}
 		switch keyMsg.String() {
 		case "enter":
-			if m.toolCursor == 0 {
-				m.busy = true
-				m.busyText = "Updating dispatch..."
-				m.statusMsg = ""
-				return false, false, false, selfUpdateCmd("settings", m.toolMgr)
-			}
 			idx := m.toolCursor - 1
 			if idx < 0 || idx >= len(m.tools) {
 				return false, false, false, nil
@@ -1092,7 +1069,7 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 			return false, false, false, updateToolCmd("settings", m.toolMgr, t.Name)
 		case "i":
 			if m.toolCursor == 0 {
-				m.statusMsg = "dispatch is already installed - press u to self-update"
+				m.statusMsg = "dispatch is already installed - press u to update or c to check"
 				return false, false, false, nil
 			}
 			idx := m.toolCursor - 1
@@ -1109,12 +1086,6 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 			m.statusMsg = ""
 			return false, false, false, installToolCmd("settings", m.toolMgr, t.Name)
 		case "u":
-			if m.toolCursor == 0 {
-				m.busy = true
-				m.busyText = "Updating dispatch..."
-				m.statusMsg = ""
-				return false, false, false, selfUpdateCmd("settings", m.toolMgr)
-			}
 			idx := m.toolCursor - 1
 			if idx < 0 || idx >= len(m.tools) {
 				return false, false, false, nil
@@ -1541,125 +1512,6 @@ func appendDetailField(body *[]string, st styles, width int, label string, val s
 	}
 }
 
-type runDetailView struct {
-	hosts    []model.HostMetrics
-	run      model.Run
-	extraErr string
-	scroll   int
-}
-
-func newRunDetailView(run model.Run, _ *store.Store, extraErr string) *runDetailView {
-	return &runDetailView{
-		run:      run,
-		extraErr: strings.TrimSpace(extraErr),
-	}
-}
-
-func (m *runDetailView) canResume() bool {
-	return strings.TrimSpace(m.run.WorktreePath) != "" && !m.run.Status.IsActive() && m.run.Status != model.RunQueued
-}
-
-func (m *runDetailView) canFocus() bool {
-	return strings.TrimSpace(m.run.RexSessionID) != "" && m.run.Status.IsActive()
-}
-
-func (m *runDetailView) render(st styles, _ keyMap, innerWidth int, height int, spinnerFrame string) []string {
-	titleText := formatIssueBadge(m.run.Source, m.run.IssueID)
-	if m.run.Project != "" {
-		titleText += " · " + m.run.Project
-	}
-	statusBadge := renderStatusIconWith(st, m.run.Status, spinnerFrame) + " " + st.statusStyle(m.run.Status).Bold(true).Render(string(m.run.Status))
-	headerLine := st.paneTitleAct.Render(truncateText(titleText, maxInt(16, innerWidth-16))) + "   " + statusBadge
-
-	headerLines := []string{headerLine}
-	if strings.TrimSpace(m.run.IssueTitle) != "" {
-		headerLines = append(headerLines, st.previewMeta.Render(truncateText(m.run.IssueTitle, innerWidth)))
-	}
-	headerLines = append(headerLines, st.dividerMuted.Render(strings.Repeat("─", innerWidth)))
-
-	body := make([]string, 0, 24)
-	appendDetailField(&body, st, innerWidth, "Run ID", m.run.ID, false)
-
-	taskStr := string(m.run.Task)
-	if m.run.DesignHook != "" {
-		taskStr += " · design:" + m.run.DesignHook
-	}
-	if m.run.DeliveryMethod != "" {
-		taskStr += " · delivery:" + m.run.DeliveryMethod
-	}
-	appendDetailField(&body, st, innerWidth, "Task", taskStr, false)
-
-	modelName := strings.TrimSpace(m.run.Model)
-	if modelName == "" {
-		modelName = "default"
-	}
-	harnessParts := []string{m.run.Harness, modelName}
-	if m.run.Effort != "" {
-		harnessParts = append(harnessParts, "effort:"+m.run.Effort)
-	}
-	appendDetailField(&body, st, innerWidth, "Harness", strings.Join(harnessParts, " / "), false)
-
-	hostParts := make([]string, 0, 2)
-	if m.run.RequestedHost != "" {
-		hostParts = append(hostParts, "requested:"+model.HostDisplayName(m.run.RequestedHost, m.hosts))
-	}
-	if m.run.AssignedHost != "" {
-		hostParts = append(hostParts, "assigned:"+model.HostDisplayName(m.run.AssignedHost, m.hosts))
-	}
-	if len(hostParts) > 0 {
-		appendDetailField(&body, st, innerWidth, "Host", strings.Join(hostParts, " · "), false)
-	}
-
-	appendDetailField(&body, st, innerWidth, "Branch", m.run.Branch, false)
-	appendDetailField(&body, st, innerWidth, "PR", prSummary(m.run), false)
-	if m.run.WorktreePath != "" {
-		appendDetailField(&body, st, innerWidth, "Worktree", shortenHome(m.run.WorktreePath), false)
-	}
-	if strings.TrimSpace(m.run.RunDir) != "" {
-		appendDetailField(&body, st, innerWidth, "Debug Log", shortenHome(debuglog.RunLogPath(m.run.RunDir)), false)
-	}
-
-	rexParts := make([]string, 0, 3)
-	if m.run.RexSessionID != "" {
-		rexParts = append(rexParts, m.run.RexSessionID)
-	}
-	if m.run.RexBlockID != "" {
-		rexParts = append(rexParts, m.run.RexBlockID)
-	}
-	if m.run.RexHost != "" {
-		rexParts = append(rexParts, "host:"+m.run.RexHost)
-	}
-	if len(rexParts) > 0 {
-		appendDetailField(&body, st, innerWidth, "Rex", strings.Join(rexParts, " · "), false)
-	} else {
-		appendDetailField(&body, st, innerWidth, "Rex", "(no active Rex session)", false)
-	}
-
-	hasErrSection := m.extraErr != "" || strings.TrimSpace(m.run.ErrorMsg) != "" || ((m.run.Status == model.RunFailed || m.run.Status == model.RunCancelled) && strings.TrimSpace(m.run.StatusMsg) != "")
-	if hasErrSection {
-		body = append(body, "", st.errorLine.Bold(true).Render("ERROR"))
-		if m.extraErr != "" {
-			for _, line := range wrapText("Focus failed: "+m.extraErr, innerWidth) {
-				body = append(body, st.errorLine.Render(line))
-			}
-		}
-		if errMsg := strings.TrimSpace(m.run.ErrorMsg); errMsg != "" {
-			for _, line := range wrapText(errMsg, innerWidth) {
-				body = append(body, st.errorLine.Render(line))
-			}
-		}
-		if statusMsg := strings.TrimSpace(m.run.StatusMsg); statusMsg != "" && statusMsg != strings.TrimSpace(m.run.ErrorMsg) {
-			for _, line := range wrapText("Status: "+statusMsg, innerWidth) {
-				body = append(body, st.errorLine.Render(line))
-			}
-		}
-	} else if statusMsg := strings.TrimSpace(m.run.StatusMsg); statusMsg != "" {
-		appendDetailField(&body, st, innerWidth, "Status", statusMsg, false)
-	}
-
-	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
-}
-
 type issueDetailView struct {
 	project, source, sourceName, cacheKey string
 	issue                                 model.Issue
@@ -1686,127 +1538,6 @@ func (m *issueDetailView) resolvedURL() string {
 		return strings.TrimSpace(m.detail.URL)
 	}
 	return strings.TrimSpace(m.issue.URL)
-}
-
-func (m *issueDetailView) render(st styles, _ keyMap, innerWidth int, height int, spinnerFrame string) []string {
-	issue := m.issue
-	title := issue.Title
-	state := issue.State
-	author := issue.Author
-	created := issue.Created
-	url := issue.URL
-	labels := issue.Labels
-	if m.detail != nil {
-		if strings.TrimSpace(m.detail.Title) != "" {
-			title = m.detail.Title
-		}
-		if strings.TrimSpace(m.detail.State) != "" {
-			state = m.detail.State
-		}
-		if strings.TrimSpace(m.detail.Author) != "" {
-			author = m.detail.Author
-		}
-		if strings.TrimSpace(m.detail.Created) != "" {
-			created = m.detail.Created
-		}
-		if strings.TrimSpace(m.detail.URL) != "" {
-			url = m.detail.URL
-		}
-		if len(m.detail.Labels) > 0 {
-			labels = m.detail.Labels
-		}
-	}
-
-	idStr := model.IssueRef(m.source, issue.ID)
-	srcName := issueDetailSourceName(m.source, m.sourceName)
-	headerTitle := fmt.Sprintf("%s · %s", idStr, srcName)
-	if m.project != "" {
-		headerTitle += " · " + m.project
-	}
-	headerLine := st.paneTitleAct.Render(truncateText(headerTitle, maxInt(16, innerWidth-14)))
-	if state != "" {
-		stateStyle := st.badgeAuto
-		if strings.EqualFold(state, "open") {
-			stateStyle = st.hostFree
-		} else if strings.EqualFold(state, "closed") {
-			stateStyle = st.rowMuted
-		}
-		headerLine += "   " + stateStyle.Render("["+state+"]")
-	}
-
-	headerLines := []string{headerLine}
-	for _, tl := range wrapText(title, innerWidth) {
-		headerLines = append(headerLines, st.previewTitle.Render(tl))
-	}
-	if strings.TrimSpace(url) != "" {
-		linkLabel := "↗ " + truncateText(shortDisplayURL(url), maxInt(12, innerWidth-2))
-		headerLines = append(headerLines, renderHyperlink(st, url, linkLabel))
-	}
-	headerLines = append(headerLines, st.dividerMuted.Render(strings.Repeat("─", innerWidth)))
-
-	body := make([]string, 0, 40)
-	if author != "" {
-		appendDetailField(&body, st, innerWidth, "Author", "@"+strings.TrimPrefix(author, "@"), false)
-	}
-	appendDetailField(&body, st, innerWidth, "Created", created, false)
-	if len(labels) > 0 {
-		appendDetailField(&body, st, innerWidth, "Labels", strings.Join(labels, ", "), false)
-	}
-	if strings.TrimSpace(url) != "" {
-		prefix := st.detailLabel.Render(fmt.Sprintf("%-*s", detailLabelWidth, "Link"))
-		valBudget := maxInt(10, innerWidth-detailLabelWidth-1)
-		body = append(body, prefix+" "+renderHyperlink(st, url, truncateText(url, valBudget)))
-	}
-
-	if m.errText != "" {
-		body = append(body, "", st.errorLine.Render(truncateText("Detail fetch failed: "+m.errText, innerWidth)))
-	}
-
-	body = append(body, "", st.dividerMuted.Render(strings.Repeat("─", innerWidth)), st.sectionLabel.Render("description"))
-	switch {
-	case m.detail == nil && m.loading:
-		body = append(body, renderStatusIconWith(st, model.RunWorking, spinnerFrame)+" "+st.rowMuted.Render("Loading full issue details..."))
-	case m.detail != nil && strings.TrimSpace(m.detail.Body) != "":
-		body = append(body, renderMarkdownWith(st, m.detail.Body, innerWidth)...)
-	case m.detail != nil:
-		body = append(body, st.rowMuted.Render("(No description)"))
-	default:
-		body = append(body, st.rowMuted.Render("(Full description unavailable)"))
-	}
-
-	if m.detail != nil {
-		body = append(body, "", st.dividerMuted.Render(strings.Repeat("─", innerWidth)), st.sectionLabel.Render(fmt.Sprintf("comments (%d)", len(m.detail.Comments))))
-		if len(m.detail.Comments) == 0 {
-			body = append(body, st.rowMuted.Render("No comments."))
-		} else {
-			for idx, c := range m.detail.Comments {
-				if idx > 0 {
-					body = append(body, "")
-				}
-				cAuthor := strings.TrimSpace(c.Author)
-				if cAuthor == "" {
-					cAuthor = "unknown"
-				} else {
-					cAuthor = "@" + strings.TrimPrefix(cAuthor, "@")
-				}
-				cHeader := st.badgeAuto.Render(cAuthor)
-				if strings.TrimSpace(c.Created) != "" {
-					cHeader += " " + st.rowMuted.Render("· "+strings.TrimSpace(c.Created))
-				}
-				body = append(body, cHeader)
-				cBody := strings.TrimSpace(c.Body)
-				if cBody == "" {
-					body = append(body, "  "+st.rowMuted.Render("(empty comment)"))
-				} else {
-					for _, line := range renderMarkdownWith(st, cBody, maxInt(10, innerWidth-2)) {
-						body = append(body, "  "+line)
-					}
-				}
-			}
-		}
-	}
-
-	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
 }
 
 type projectInfoView struct {

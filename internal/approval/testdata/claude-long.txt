@@ -1,0 +1,48 @@
+      1 # Notes
+      2
+      3 hello from the lab
+
+❯ do fetch
+
+⏺ Done.
+
+✻ Sautéed for 0s · done 7:43 PM
+
+❯ do long
+
+  Creating many files
+  ⎿  $ touch lab-0.txt && \
+     touch lab-1.txt && \
+     touch lab-2.txt && \
+     touch lab-3.txt && \
+     touch lab-4.txt && \…
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Create many files
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ touch lab-0.txt && \
+ │   touch lab-1.txt && \
+ │   touch lab-2.txt && \
+ │   touch lab-3.txt && \
+ │   touch lab-4.txt && \
+ │   touch lab-5.txt && \
+ │   touch lab-6.txt && \
+ │   touch lab-7.txt && \
+ │   touch lab-8.txt && \
+ │   touch lab-9.txt && \
+ │   touch lab-10.txt && \
+ │   touch lab-11.txt && \
+ │   touch lab-12.txt && \
+ │   touch lab-13.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for touch lab-0.txt, touch lab-1.txt, touch lab-2.txt, touch lab-3.txt, and touch lab-4.txt commands in
+      /Users/dev/repo
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · esc to cancel

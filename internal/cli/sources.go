@@ -31,6 +31,11 @@ func (a *app) applySourceFlags(ctx context.Context, proj model.Project, set []st
 		name, scope, _ := strings.Cut(raw, "=")
 		name = strings.ToLower(strings.TrimSpace(name))
 		scope = strings.TrimSpace(scope)
+		if issues.IsInternal(name) {
+			return proj, nil, usageError("dispatch issues are always on for every project and take no source setting",
+				fmt.Sprintf("Run 'dispatch run start --project %s --title \"...\"' to dispatch an agent with a new dispatch issue", proj.Name),
+			)
+		}
 		prov, ok := a.issues.Get(name)
 		if !ok {
 			return proj, nil, usageError(fmt.Sprintf("unknown issue source %q (valid: %s)", name, strings.Join(a.issues.Names(), ", ")),
@@ -176,8 +181,9 @@ type connectorStatus struct {
 }
 
 func (a *app) connectorReadiness() []connectorStatus {
-	out := make([]connectorStatus, 0, len(a.issues.Names()))
-	for _, p := range a.issues.All() {
+	connectors := a.issues.Connectors()
+	out := make([]connectorStatus, 0, len(connectors))
+	for _, p := range connectors {
 		st := connectorStatus{Name: p.Name(), DisplayName: p.DisplayName(), Kind: "builtin", Status: "ready", Note: p.StatusNote()}
 		if !issues.IsBuiltin(p.Name()) {
 			st.Kind = "external"

@@ -15,41 +15,55 @@ type keyContext string
 const (
 	ctxMain   keyContext = "main"
 	ctxDetail keyContext = "detail"
+	ctxInbox  keyContext = "inbox"
 )
 
 type keyAction string
 
 const (
-	actNoOp            keyAction = "no_op"
-	actQuit            keyAction = "quit"
-	actHelp            keyAction = "help"
-	actRefresh         keyAction = "refresh"
-	actSettings        keyAction = "settings"
-	actAddHost         keyAction = "add_host"
-	actPrevTab         keyAction = "prev_tab"
-	actNextTab         keyAction = "next_tab"
-	actMoveDown        keyAction = "move_down"
-	actMoveUp          keyAction = "move_up"
-	actTop             keyAction = "top"
-	actBottom          keyAction = "bottom"
-	actOpen            keyAction = "open"
-	actExploreIssue    keyAction = "explore_issue"
-	actOpenBrowser     keyAction = "open_browser"
-	actInfo            keyAction = "info"
-	actDispatch        keyAction = "dispatch"
-	actJumpToBlock     keyAction = "jump_to_block"
-	actResume          keyAction = "resume"
-	actProxy           keyAction = "proxy"
-	actCancelOrCleanup keyAction = "cancel_or_cleanup"
-	actToggleFilter    keyAction = "toggle_filter"
-	actBack            keyAction = "back"
-	actFocusList       keyAction = "focus_list"
-	actScrollDown      keyAction = "scroll_down"
-	actScrollUp        keyAction = "scroll_up"
-	actPageDown        keyAction = "page_down"
-	actPageUp          keyAction = "page_up"
-	actScrollTop       keyAction = "scroll_top"
-	actScrollBottom    keyAction = "scroll_bottom"
+	actNoOp         keyAction = "no_op"
+	actQuit         keyAction = "quit"
+	actHelp         keyAction = "help"
+	actRefresh      keyAction = "refresh"
+	actSettings     keyAction = "settings"
+	actAddHost      keyAction = "add_host"
+	actPrevTab      keyAction = "prev_tab"
+	actNextTab      keyAction = "next_tab"
+	actMoveDown     keyAction = "move_down"
+	actMoveUp       keyAction = "move_up"
+	actTop          keyAction = "top"
+	actBottom       keyAction = "bottom"
+	actOpen         keyAction = "open"
+	actSelectIssue  keyAction = "select_issue"
+	actCreateIssue  keyAction = "create_issue"
+	actExploreIssue keyAction = "explore_issue"
+	actOpenBrowser  keyAction = "open_browser"
+	actInfo         keyAction = "info"
+	actDispatch     keyAction = "dispatch"
+	actNewAgent     keyAction = "new_agent"
+	actJumpToBlock  keyAction = "jump_to_block"
+	actSuspend      keyAction = "suspend"
+	actResume       keyAction = "resume"
+	actProxy        keyAction = "proxy"
+	actStartReview  keyAction = "start_review"
+	actClose        keyAction = "close"
+	actPrune        keyAction = "prune"
+	actToggleFilter keyAction = "toggle_filter"
+	actToggleDebug  keyAction = "toggle_debug"
+	actBack         keyAction = "back"
+	actFocusList    keyAction = "focus_list"
+	actScrollDown   keyAction = "scroll_down"
+	actScrollUp     keyAction = "scroll_up"
+	actPageDown     keyAction = "page_down"
+	actPageUp       keyAction = "page_up"
+	actScrollTop    keyAction = "scroll_top"
+	actScrollBottom keyAction = "scroll_bottom"
+	actMessages     keyAction = "messages"
+	actInbox        keyAction = "inbox"
+	actFocusInbox   keyAction = "focus_inbox"
+	actApprove      keyAction = "approve"
+	actDeny         keyAction = "deny"
+	actCopyError    keyAction = "copy_error"
 )
 
 type keyBindingDoc struct {
@@ -68,18 +82,27 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actTop, "Jump to the top"},
 		{actBottom, "Jump to the bottom"},
 		{actOpen, "Open selection"},
+		{actSelectIssue, "Toggle issue selection for multi-issue dispatch"},
+		{actCreateIssue, "Create a new issue in a configured source"},
 		{actExploreIssue, "Explore the selected issue in the full workspace"},
 		{actOpenBrowser, "Open the original GitHub or Linear issue in your browser"},
 		{actInfo, "Show details of the selection"},
 		{actDispatch, "Dispatch the selected issue"},
+		{actNewAgent, "Start an agent without an issue (creates a dispatch issue)"},
 		{actJumpToBlock, "Jump to the agent's Rex block"},
+		{actSuspend, "Suspend an active run and keep its worktree"},
 		{actResume, "Resume a parked run in its kept worktree"},
 		{actProxy, "Open a remote run's board or server locally"},
-		{actCancelOrCleanup, "Cancel a live run, or clean up a parked or past run's worktree"},
+		{actStartReview, "Open the no-mistakes review pipeline in a split Rex block"},
+		{actClose, "Close a run and clean up its worktree, or close a dispatch issue"},
+		{actPrune, "Prune old runs, stale worktrees, pools, and logs"},
 		{actToggleFilter, "Show agents for this project or all projects"},
 		{actRefresh, "Refresh issues, hosts and daemon state"},
-		{actSettings, "Settings (current project sources, harnesses, tools, connectors)"},
+		{actSettings, "Settings (project sources, harnesses, tools, connectors, workflow, about)"},
 		{actAddHost, "Add a host"},
+		{actInbox, "Jump to the agents that need you"},
+		{actFocusInbox, "Move focus to the needs-you inbox"},
+		{actMessages, "Open this session's message log"},
 		{actHelp, "Show key bindings"},
 		{actQuit, "Quit"},
 	},
@@ -92,11 +115,33 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actScrollTop, "Scroll to the top"},
 		{actScrollBottom, "Scroll to the bottom"},
 		{actJumpToBlock, "Run view: jump to the agent's Rex block"},
+		{actStartReview, "Run view: open no-mistakes review in a split Rex block"},
+		{actSuspend, "Run view: suspend and keep worktree"},
 		{actResume, "Run view: resume"},
-		{actCancelOrCleanup, "Run view: cancel or clean up"},
+		{actClose, "Run view: close or clean up worktree"},
+		{actToggleDebug, "Run view: toggle debug details"},
 		{actDispatch, "Issue view: dispatch this issue"},
 		{actOpenBrowser, "Issue view: open original GitHub or Linear URL in browser"},
+		{actOpen, "Run view: do what the agent is waiting for"},
+		{actCopyError, "Run view: copy the error"},
+		{actMessages, "Open this session's message log"},
 		{actSettings, "Open settings"},
+	},
+	ctxInbox: {
+		{actBack, "Back to the agent list"},
+		{actMoveDown, "Next card"},
+		{actMoveUp, "Previous card"},
+		{actScrollDown, "Scroll a long prompt down"},
+		{actScrollUp, "Scroll a long prompt up"},
+		{actPageDown, "Page a long prompt down"},
+		{actPageUp, "Page a long prompt up"},
+		{actApprove, "Approve the permission prompt or the design"},
+		{actDeny, "Deny the permission prompt"},
+		{actOpen, "Open the board or review, or jump to the agent"},
+		{actJumpToBlock, "Jump to the agent's Rex block"},
+		{actInfo, "Show run details"},
+		{actResume, "Resume a stopped run"},
+		{actClose, "Close a run and clean up its worktree"},
 	},
 }
 
@@ -111,18 +156,27 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"g":      actTop,
 		"G":      actBottom,
 		"enter":  actOpen,
+		"space":  actSelectIssue,
+		"N":      actCreateIssue,
 		"I":      actExploreIssue,
 		"o":      actOpenBrowser,
 		"i":      actInfo,
 		"d":      actDispatch,
+		"c":      actNewAgent,
 		"b":      actJumpToBlock,
+		"s":      actSuspend,
 		"u":      actResume,
 		"p":      actProxy,
-		"x":      actCancelOrCleanup,
+		"R":      actStartReview,
+		"x":      actClose,
+		"P":      actPrune,
 		"f":      actToggleFilter,
 		"r":      actRefresh,
 		",":      actSettings,
 		"n":      actAddHost,
+		"!":      actInbox,
+		"tab":    actFocusInbox,
+		"m":      actMessages,
 		"?":      actHelp,
 		"ctrl+c": actQuit,
 	},
@@ -135,11 +189,28 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"g": actScrollTop,
 		"G": actScrollBottom,
 		"b": actJumpToBlock, "f": actJumpToBlock,
-		"u": actResume,
-		"x": actCancelOrCleanup,
-		"d": actDispatch,
-		"o": actOpenBrowser,
-		",": actSettings,
+		"R":     actStartReview,
+		"s":     actSuspend,
+		"u":     actResume,
+		"x":     actClose,
+		"v":     actToggleDebug,
+		"d":     actDispatch,
+		"o":     actOpenBrowser,
+		",":     actSettings,
+		"enter": actOpen,
+		"y":     actCopyError,
+		"m":     actMessages,
+	},
+	ctxInbox: {
+		"tab": actBack, "esc": actBack, "h": actBack, "left": actBack,
+		"j": actMoveDown, "down": actMoveDown,
+		"k": actMoveUp, "up": actMoveUp,
+		"J": actScrollDown, "K": actScrollUp,
+		"pgdown": actPageDown, "ctrl+d": actPageDown,
+		"pgup": actPageUp, "ctrl+u": actPageUp,
+		"a": actApprove, "n": actDeny,
+		"enter": actOpen, "b": actJumpToBlock,
+		"i": actInfo, "u": actResume, "x": actClose,
 	},
 }
 
@@ -180,11 +251,14 @@ func loadKeyMap(path string) (keyMap, []string) {
 		ctx := keyContext(ctxName)
 		known, ok := km.bindings[ctx]
 		if !ok {
-			warnings = append(warnings, fmt.Sprintf("%s: unknown section [keys.%s] (use [keys.main] or [keys.detail])", path, ctxName))
+			warnings = append(warnings, fmt.Sprintf("%s: unknown section [keys.%s] (use [keys.main], [keys.detail] or [keys.inbox])", path, ctxName))
 			continue
 		}
 		for key, actionName := range binds {
 			action := keyAction(strings.TrimSpace(actionName))
+			if action == "cancel_or_cleanup" {
+				action = actClose
+			}
 			if action == actNoOp {
 				delete(known, key)
 				continue
@@ -210,7 +284,13 @@ func actionAllowed(ctx keyContext, action keyAction) bool {
 }
 
 func (k keyMap) action(ctx keyContext, key string) keyAction {
-	return k.bindings[ctx][key]
+	if act, ok := k.bindings[ctx][key]; ok {
+		return act
+	}
+	if key == " " {
+		return k.bindings[ctx]["space"]
+	}
+	return ""
 }
 
 func (k keyMap) keysFor(ctx keyContext, action keyAction) []string {
@@ -315,6 +395,10 @@ func displayKey(key string) string {
 		return "Space"
 	case "I":
 		return "Shift+I"
+	case "N":
+		return "Shift+N"
+	case "P":
+		return "Shift+P"
 	case "ctrl+c":
 		return "Ctrl+C"
 	case "ctrl+d":

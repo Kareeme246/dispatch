@@ -30,11 +30,29 @@ case "$mode" in
     printf '{"protocol":2,"name":"tracker","capabilities":["list","get"]}'
     exit 0
     ;;
+  readonly)
+    if [ "$op" = "describe" ]; then
+      printf '{"protocol":1,"name":"tracker","display_name":"Tracker","id_pattern":"T-[0-9]+","capabilities":["list","get"]}'
+      exit 0
+    fi
+    ;;
+  bad_schema)
+    if [ "$op" = "create_schema" ]; then
+      printf '{"schema_version":99,"fields":[]}'
+      exit 0
+    fi
+    ;;
+  bad_create)
+    if [ "$op" = "create" ]; then
+      printf '{"issue":{"id":"--flag-inject","title":"Bad"}}'
+      exit 0
+    fi
+    ;;
 esac
 case "$op" in
   describe)
     cat <<'EOF'
-{"protocol":1,"name":"tracker","display_name":"Tracker \u001b[2J","id_pattern":"T-[0-9]+","capabilities":["list","get","state","scope"]}
+{"protocol":1,"name":"tracker","display_name":"Tracker \u001b[2J","id_pattern":"T-[0-9]+","capabilities":["list","get","state","scope","create_schema","create"]}
 EOF
     ;;
   list)
@@ -57,6 +75,21 @@ EOF
     ;;
   scope)
     printf '{"scope":"PROJ"}'
+    ;;
+  create_schema)
+    cat <<'EOF'
+{"schema_version":1,"fields":[
+  {"key":"severity","label":"Severity \u001b[31m!","type":"select","required":true,"default":"normal","options":[{"value":"critical","label":"Critical"},{"value":"normal","label":"Normal"},{"value":"low","label":"Low"}]},
+  {"key":"component","label":"Component","type":"text","placeholder":"api, web"},
+  {"key":"labels","label":"Labels","type":"labels","placeholder":"bug, ops"},
+  {"key":"BAD KEY","label":"Dropped","type":"text"}
+]}
+EOF
+    ;;
+  create)
+    cat <<'EOF'
+{"issue":{"id":"T-42","title":"Created \u001b[31mIssue\u001b[0m","state":"open","author":"ana","created":"just now","labels":["bug","\u202ehidden"],"url":"https://tracker.example/T-42","body":"Line 1\nLine 2\u0000","source":"github","project":"other"}}
+EOF
     ;;
   *)
     printf '{"error":"unknown operation"}'

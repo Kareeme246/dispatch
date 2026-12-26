@@ -60,6 +60,7 @@ type fakeDaemon struct {
 	cancelledIDs []string
 	cleanedIDs   []string
 	resumedIDs   []string
+	session      *fakeSessionState
 	subCh        chan ipc.Event
 	startErr     error
 	focusErr     error
@@ -90,7 +91,7 @@ func (d *fakeDaemon) StartRun(_ context.Context, req model.DispatchRequest) (mod
 		Model:          req.Model,
 		Effort:         req.Effort,
 		Subagents:      req.Subagents,
-		SubagentsNote:  req.SubagentsNote,
+		Context:        req.Context,
 		RequestedHost:  req.TargetHost,
 		AssignedHost:   "local",
 		Priority:       req.Priority,
@@ -457,6 +458,7 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 	if !strings.Contains(viewRaw(m), "· all projects") {
 		t.Fatalf("expected the header to say when agents from all projects are shown")
 	}
+	selectAgentByID(t, m, "run-1")
 	pumpCmd(m, sendKey(m, "enter"))
 	if len(daemon.focusedIDs) != 1 || daemon.focusedIDs[0] != "run-1" {
 		t.Fatalf("expected FocusRun called for run-1, got %v", daemon.focusedIDs)
@@ -487,6 +489,7 @@ func TestDispatchWizardDesignNativePlan(t *testing.T) {
 		t.Fatalf("expected stepDesignHook for design task, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "2")
+	sendKey(m, "enter")
 	if m.wizard.currentStep() != stepHarness {
 		t.Fatalf("expected stepHarness, got %v", m.wizard.currentStep())
 	}
@@ -535,7 +538,7 @@ func TestDispatchWizardDesignNativePlan(t *testing.T) {
 	if strings.Contains(m.toastCLI, "--model") {
 		t.Fatalf("expected default model to omit --model from CLI, got %q", m.toastCLI)
 	}
-	if got.Subagents != model.SubagentsNone || got.SubagentsNote != "" {
+	if got.Subagents != model.SubagentsNone || got.Context != "" {
 		t.Fatalf("unexpected subagents: %+v", got)
 	}
 	if got.TargetHost != "auto" || got.Priority != model.PriorityHigh {
@@ -554,9 +557,10 @@ func TestDispatchWizardImplementAdversarial(t *testing.T) {
 
 	sendKey(m, "d")
 	sendKey(m, "2")
-	if m.wizard.currentStep() != stepHarness {
-		t.Fatalf("expected implement task to skip design hook and go to stepHarness, got %v", m.wizard.currentStep())
+	if m.wizard.currentStep() != stepContext {
+		t.Fatalf("expected implement task to skip design hook and go to stepContext, got %v", m.wizard.currentStep())
 	}
+	sendKey(m, "enter")
 	discCmd := sendKey(m, "3")
 	pumpCmd(m, discCmd)
 	sendKey(m, "2")
@@ -569,12 +573,8 @@ func TestDispatchWizardImplementAdversarial(t *testing.T) {
 	sendKey(m, "enter")
 	sendKey(m, "4")
 	sendKey(m, "2")
-	if !m.wizard.editingSubagentNote {
-		t.Fatalf("expected selecting 2-5 sub-agents to open inline note input")
-	}
-	sendKey(m, "enter")
 	if m.wizard.currentStep() != stepTargetHost {
-		t.Fatalf("expected enter on inline subagent note to advance to stepTargetHost, got %v", m.wizard.currentStep())
+		t.Fatalf("expected selecting 2-5 sub-agents to advance to stepTargetHost, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "2")
 	sendKey(m, "1")
@@ -611,11 +611,11 @@ func TestDispatchWizardImplementAdversarial(t *testing.T) {
 	}
 }
 
-func TestDispatchWizardDesignImplementLavishHumanReviewAndNote(t *testing.T) {
+func TestDispatchWizardDesignImplementLavishHumanReviewAndContext(t *testing.T) {
 	m, daemon, runner, _ := newTestHarnessModel(t)
 	runner.runFn = func(_ context.Context, _ string, name string, args ...string) ([]byte, []byte, error) {
 		if name == "agy" && len(args) == 1 && args[0] == "models" {
-			return []byte("gemini-3-pro\ngemini-3-flash\n"), nil, nil
+			return []byte("gemini-4-neon-xhigh\ngemini-4-neon-low\n"), nil, nil
 		}
 		return nil, nil, nil
 	}
@@ -629,20 +629,15 @@ func TestDispatchWizardDesignImplementLavishHumanReviewAndNote(t *testing.T) {
 		t.Fatalf("expected stepDesignHook for design+implement, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "1")
+	for _, key := range []string{"q", "u", "i", "ctrl+j", "1", "enter"} {
+		sendKey(m, key)
+	}
 	discCmd := sendKey(m, "2")
 	pumpCmd(m, discCmd)
 	sendKey(m, "2")
-	sendKey(m, "5")
 	sendKey(m, "3")
-	if !m.wizard.editingSubagentNote {
-		t.Fatalf("expected inline sub-agent note input open for 5-10 tier")
-	}
-	for _, ch := range "Split backend and UI" {
-		sendKey(m, string(ch))
-	}
-	sendKey(m, "enter")
 	if m.wizard.currentStep() != stepTargetHost {
-		t.Fatalf("expected stepTargetHost after note, got %v", m.wizard.currentStep())
+		t.Fatalf("expected stepTargetHost after sub-agents, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "3")
 	sendKey(m, "3")
@@ -665,14 +660,14 @@ func TestDispatchWizardDesignImplementLavishHumanReviewAndNote(t *testing.T) {
 	if got.DesignHook != "lavish-axi" {
 		t.Fatalf("expected lavish-axi design hook, got %q", got.DesignHook)
 	}
-	if got.Harness != "agy" || got.Model != "gemini-3-pro" || got.Effort != "xhigh" {
+	if got.Harness != "agy" || got.Model != "gemini-4-neon-xhigh" || got.Effort != "" {
 		t.Fatalf("unexpected harness/model/effort: %+v", got)
 	}
 	if got.Subagents != model.SubagentsMedium {
 		t.Fatalf("expected subagents 5-10, got %q", got.Subagents)
 	}
-	if got.SubagentsNote != "Split backend and UI" {
-		t.Fatalf("expected custom subagents note, got %q", got.SubagentsNote)
+	if got.Context != "qui\n1" {
+		t.Fatalf("expected multi-line context, got %q", got.Context)
 	}
 	if got.TargetHost != "mac-studio" || got.Priority != model.PriorityNormal {
 		t.Fatalf("unexpected host/priority: %+v", got)
@@ -867,34 +862,33 @@ func TestCancelAndCleanupShortcut(t *testing.T) {
 	m, daemon, _, _ := newTestHarnessModel(t)
 	m.activePane = paneMain
 	m.mainTab = tabAgents
-	m.agentCursor = 0
+	selectAgentByID(t, m, "run-1")
 
 	cmd := sendKey(m, "x")
 	pumpCmd(m, cmd)
-	if len(daemon.cancelledIDs) != 1 || daemon.cancelledIDs[0] != "run-1" {
-		t.Fatalf("expected CancelRun for active run-1, got %v", daemon.cancelledIDs)
+	if len(daemon.closedCalls()) != 1 || daemon.closedCalls()[0].id != "run-1" {
+		t.Fatalf("expected CloseRun for active run-1, got %+v", daemon.closedCalls())
 	}
 
 	for _, r := range m.visibleRuns() {
 		if r.ID == "run-1" {
-			t.Fatalf("expected a run the user cancelled to leave the live Agents list")
+			t.Fatalf("expected a run the user closed to leave the live Agents list")
 		}
 	}
-
 	m.runs[1].Status = model.RunFinished
 	m.runs[1].WorktreePath = "/tmp/wt-2"
 	m.selectMainTab(tabHistory)
 	selectAgentByID(t, m, "run-2")
 	cmd = sendKey(m, "x")
 	pumpCmd(m, cmd)
-	if len(daemon.cleanedIDs) != 1 || daemon.cleanedIDs[0] != "run-2" {
-		t.Fatalf("expected CleanupRun for the finished run-2 with a kept worktree, got %v", daemon.cleanedIDs)
+	if len(daemon.closedCalls()) != 2 || daemon.closedCalls()[1].id != "run-2" {
+		t.Fatalf("expected CloseRun for finished run-2 with a kept worktree, got %+v", daemon.closedCalls())
 	}
 
 	m.runs[1].WorktreePath = ""
 	sendKey(m, "x")
-	if len(daemon.cleanedIDs) != 1 || !m.toastErr || !strings.Contains(m.toastText, "no worktree left") {
-		t.Fatalf("expected no CleanupRun once the worktree is gone, got %v toast=%q", daemon.cleanedIDs, m.toastText)
+	if len(daemon.closedCalls()) != 2 || !m.toastErr || !strings.Contains(m.toastText, "no worktree left") {
+		t.Fatalf("expected no CloseRun once worktree is gone, got %+v toast=%q", daemon.closedCalls(), m.toastText)
 	}
 }
 
@@ -911,14 +905,15 @@ func TestWizardBackNavigationAndDynamicModels(t *testing.T) {
 	m.mainTab = tabIssues
 	sendKey(m, "d")
 	sendKey(m, "2")
+	sendKey(m, "enter")
 	if m.wizard.currentStep() != stepHarness {
 		t.Fatalf("expected stepHarness, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "backspace")
-	if m.wizard.currentStep() != stepTask {
-		t.Fatalf("expected backspace to go back to stepTask, got %v", m.wizard.currentStep())
+	if m.wizard.currentStep() != stepContext {
+		t.Fatalf("expected backspace to go back to stepContext, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "2")
+	sendKey(m, "enter")
 	discCmd := sendKey(m, "2")
 	pumpCmd(m, discCmd)
 
@@ -1180,13 +1175,7 @@ func TestHarnessSettingsModalToggleAndPersist(t *testing.T) {
 }
 
 func TestResumeAndProxyShortcuts(t *testing.T) {
-	m, daemon, runner, _ := newTestHarnessModel(t)
-	runner.runFn = func(_ context.Context, _ string, name string, args ...string) ([]byte, []byte, error) {
-		if name == "rex" && strings.Contains(strings.Join(args, " "), "forward open") {
-			return []byte("http://127.0.0.1:41234\n"), nil, nil
-		}
-		return nil, nil, nil
-	}
+	m, daemon, _, _ := newTestHarnessModel(t)
 
 	m.runs = []model.Run{
 		{
@@ -1220,20 +1209,11 @@ func TestResumeAndProxyShortcuts(t *testing.T) {
 
 	proxyCmd := sendKey(m, "p")
 	pumpCmd(m, proxyCmd)
-	if m.toastErr || !strings.Contains(m.toastText, "Proxied remote run run-interrupted") {
+	if m.toastErr || !strings.Contains(m.toastText, "Proxied run run-interrupted") {
 		t.Fatalf("expected proxy success toast, got err=%v text=%q", m.toastErr, m.toastText)
 	}
-	foundForward := false
-	runner.mu.Lock()
-	for _, cmdStr := range runner.commands {
-		if cmdStr == "rex -S mac-studio forward open blk-99" {
-			foundForward = true
-			break
-		}
-	}
-	runner.mu.Unlock()
-	if !foundForward {
-		t.Fatalf("expected rex -S mac-studio forward open blk-99 command, got %v", runner.commands)
+	if calls := daemon.actions().forwards; len(calls) != 1 || calls[0].ID != "run-interrupted" {
+		t.Fatalf("expected p to ask the daemon for a forward, got %+v", calls)
 	}
 
 	resumeCmd := sendKey(m, "u")
@@ -1499,21 +1479,6 @@ func TestSettingsModalToolsAndUpdatesTab(t *testing.T) {
 	if m.settingsModal.toolCursor != 0 {
 		t.Fatalf("expected initial toolCursor 0 (dispatch), got %d", m.settingsModal.toolCursor)
 	}
-	selfCmd := sendKey(m, "u")
-	if selfCmd == nil || !m.settingsModal.busy {
-		t.Fatalf("expected u on dispatch row to start async self-update")
-	}
-	if !strings.Contains(viewRaw(m), "Updating dispatch...") {
-		t.Fatalf("expected 'Updating dispatch...' busy line in view")
-	}
-	pumpCmd(m, selfCmd)
-	if m.settingsModal.busy {
-		t.Fatalf("expected busy cleared after self-update")
-	}
-	if !strings.Contains(m.settingsModal.statusMsg, "Updated dispatch") {
-		t.Fatalf("expected Updated dispatch status message, got %q (err=%q)", m.settingsModal.statusMsg, m.settingsModal.errText)
-	}
-
 	ghRow := -1
 	for i, tool := range m.settingsModal.tools {
 		if tool.Name == "gh-axi" {
@@ -1849,24 +1814,20 @@ func TestRunDetailInspectorModal(t *testing.T) {
 	}
 
 	view := viewText(m)
-	for _, want := range []string{
-		"gh#509 · alpha",
-		"run-fail",
-		"feature/gh-509",
-		"/tmp/wt-509",
-		"debug.jsonl",
-		"ERROR",
-		"worktree setup failed",
-		"checked out cleanly",
-		"u resume",
-	} {
+	for _, want := range []string{"gh#509", "alpha", "feature/gh-509", "ERROR", "worktree setup failed", "checked out cleanly", "u resume", "v debug"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q in runDetailView view:\n%s", want, view)
 		}
 	}
-	if strings.Contains(view, "EVENTS (events.jsonl)") {
-		t.Fatalf("expected no dead events section:\n%s", view)
+	if strings.Contains(view, "run-fail") || strings.Contains(view, "/tmp/wt-509") || strings.Contains(view, "debug.jsonl") || strings.Contains(view, "EVENTS (events.jsonl)") {
+		t.Fatalf("expected debug fields hidden by default in runDetailView:\n%s", view)
 	}
+	sendKey(m, "v")
+	debugView := viewText(m)
+	if !strings.Contains(debugView, "run-fail") || !strings.Contains(debugView, "/tmp/wt-509") || !strings.Contains(debugView, "debug.jsonl") {
+		t.Fatalf("expected debug fields visible after pressing v in runDetailView:\n%s", debugView)
+	}
+	sendKey(m, "v")
 
 	sendKey(m, "j")
 	sendKey(m, "k")
@@ -1888,8 +1849,8 @@ func TestRunDetailInspectorModal(t *testing.T) {
 		t.Fatalf("expected x inside runDetailView to close modal and trigger cleanup")
 	}
 	pumpCmd(m, cleanCmd)
-	if len(daemon.cleanedIDs) != 1 || daemon.cleanedIDs[0] != "run-fail" {
-		t.Fatalf("expected CleanupRun called for run-fail from modal, got %v", daemon.cleanedIDs)
+	if len(daemon.closedCalls()) != 1 || daemon.closedCalls()[0].id != "run-fail" {
+		t.Fatalf("expected CloseRun called for run-fail from modal, got %+v", daemon.closedCalls())
 	}
 
 	for _, r := range m.liveRuns() {
@@ -1962,6 +1923,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 	}
 
 	sendKey(m, "2")
+	sendKey(m, "enter")
 	discCmd := sendKey(m, "1")
 	pumpCmd(m, discCmd)
 
@@ -1969,8 +1931,8 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 		t.Fatalf("expected stepModel, got %v", m.wizard.currentStep())
 	}
 	modelOpts := m.wizard.optionsForStep(stepModel)
-	if len(modelOpts) != 2 || modelOpts[0].Label != "default" || modelOpts[0].Value != "" || modelOpts[1].Value != customModelOption {
-		t.Fatalf("expected ONLY default and Custom model... when no models configured/discovered, got %+v", modelOpts)
+	if len(modelOpts) != 2 || modelOpts[0].Label != "harness default" || modelOpts[0].Value != "" || modelOpts[1].Value != customModelOption {
+		t.Fatalf("expected ONLY harness default and Custom model... when no models configured/discovered, got %+v", modelOpts)
 	}
 
 	chainView := viewText(m)
@@ -1980,7 +1942,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 		"implement",
 		"claude",
 		"▾  model",
-		"default",
+		"harness default",
 		"Custom model...",
 		"dispatch run start",
 	} {
@@ -2028,8 +1990,8 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 	}
 
 	agyOpts := m.wizard.optionsForStep(stepModel)
-	if agyOpts[0].Label != "default" || agyOpts[len(agyOpts)-1].Value != customModelOption {
-		t.Fatalf("expected default first and Custom model... last, got %+v", agyOpts)
+	if agyOpts[0].Label != "harness default" || agyOpts[len(agyOpts)-1].Value != customModelOption {
+		t.Fatalf("expected harness default first and Custom model... last, got %+v", agyOpts)
 	}
 	foundLive := false
 	for _, opt := range agyOpts {
@@ -2049,7 +2011,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 	}
 	sendKey(m, "1")
 	if m.wizard.currentStep() != stepTargetHost {
-		t.Fatalf("expected picking 0 sub-agents to skip note and go straight to stepTargetHost, got %v", m.wizard.currentStep())
+		t.Fatalf("expected picking 0 sub-agents to go to stepTargetHost, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "1")
 	sendKey(m, "3")
@@ -2111,8 +2073,8 @@ func TestAgentRowWorkingSelectedDoesNotWrapOrClipHeader(t *testing.T) {
 			t.Fatalf("cursor=%d: expected top line to retain projects/agents/issues, got %q", cursor, topLine)
 		}
 		if cursor == 0 {
-			workingRow := lines[2]
-			if !strings.Contains(workingRow, "gh#509") {
+			workingRow := lines[3]
+			if !strings.Contains(workingRow, "⠋ ◇ gh#509") {
 				t.Fatalf("expected working agent icon and gh#509 on the same line, got line2=%q line3=%q", lines[2], lines[3])
 			}
 		}
@@ -2170,8 +2132,8 @@ func TestSingleFocusHighlightInvariant(t *testing.T) {
 				bgLines++
 			}
 		}
-		if bgLines != 1 {
-			t.Fatalf("tab=%d paneMain: expected exactly 1 highlighted row across entire screen, got %d", tabIdx, bgLines)
+		if want := 2 - tabIdx; bgLines != want {
+			t.Fatalf("tab=%d paneMain: expected one highlighted item of %d lines across entire screen, got %d", tabIdx, want, bgLines)
 		}
 	}
 }
@@ -2250,16 +2212,16 @@ func TestIssueDetailModalAndDispatchShortcut(t *testing.T) {
 		"#42 · GitHub",
 		"Implement TUI dashboard",
 		"open",
-		"@alice",
-		"2h ago",
-		"ui, p1",
-		"https://github.com/acme/alpha/issues/42",
-		"description",
+		"alice · 2h ago",
+		" ui ",
+		" p1 ",
+		"github.com/acme/alpha/issues/42",
+		"◆ DESCRIPTION",
 		"2-column workspace TUI",
-		"comments (2)",
-		"@bob",
+		"◆ COMMENTS (2)",
+		"◉ bob",
 		"keep Agents and Issues on separate tabs",
-		"@carol",
+		"◉ carol",
 		"pressing d launches",
 		"d dispatch",
 	} {
@@ -2335,14 +2297,18 @@ func TestInfoShortcutOnProjectAgentAndIssue(t *testing.T) {
 
 	m.activePane = paneMain
 	m.mainTab = tabAgents
-	m.agentCursor = 0
+	selectAgentByID(t, m, "run-1")
 	sendKey(m, "i")
 	if m.runDetail == nil || m.runDetail.run.ID != "run-1" {
 		t.Fatalf("expected i on highlighted agent to open runDetailView")
 	}
 	runView := viewText(m)
-	if !strings.Contains(runView, "debug.jsonl") || strings.Contains(runView, "EVENTS (events.jsonl)") {
-		t.Fatalf("expected debug.jsonl shown and the events section hidden in runDetailView:\n%s", runView)
+	if strings.Contains(runView, "debug.jsonl") || strings.Contains(runView, "EVENTS (events.jsonl)") {
+		t.Fatalf("expected debug.jsonl hidden by default and no events section in runDetailView:\n%s", runView)
+	}
+	sendKey(m, "v")
+	if !strings.Contains(viewText(m), "debug.jsonl") {
+		t.Fatalf("expected debug.jsonl visible after pressing v in runDetailView:\n%s", viewText(m))
 	}
 	sendKey(m, "esc")
 	if m.runDetail != nil {
@@ -2392,7 +2358,7 @@ func TestFocusViewsRenderInWorkspaceTabWithoutMouseCapture(t *testing.T) {
 			t.Fatalf("expected focus view inside the two-column layout with %q on the tab line, got %q", want, top)
 		}
 	}
-	if !strings.Contains(view, "alpha") || !strings.Contains(view, "description") {
+	if !strings.Contains(view, "alpha") || !strings.Contains(view, "◆ DESCRIPTION") {
 		t.Fatalf("expected projects sidebar and issue body side by side:\n%s", view)
 	}
 
@@ -2576,7 +2542,7 @@ func TestReboundKeysDriveTheTUIAndHelp(t *testing.T) {
 		t.Fatalf("expected o to jump to the agent block after rebinding")
 	}
 	m.toastText, m.toastCLI = "", ""
-	if !strings.Contains(viewText(m), "o jump to block") {
+	if !strings.Contains(viewText(m), "o jump") {
 		t.Fatalf("expected the footer hint to follow the rebinding:\n%s", viewText(m))
 	}
 	m.width = 140
@@ -2666,7 +2632,7 @@ func TestOverviewListsEveryAgentWhenNoProjectIsSelected(t *testing.T) {
 	}
 
 	view := viewText(m)
-	for _, want := range []string{"agents 3", "history", "3 agents running on 2 projects", "gh#42", "alpha · Editing app.go", "beta · Queued"} {
+	for _, want := range []string{"agents 3", "history", "● 1 needs you  ● 1 working", "gh#42", "alpha · Editing app.go", "beta · Queued"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected overview to contain %q, got:\n%s", want, view)
 		}
@@ -2698,6 +2664,7 @@ func TestOverviewListsEveryAgentWhenNoProjectIsSelected(t *testing.T) {
 	if m.agentCursor != 1 {
 		t.Fatalf("expected j to select the second agent, got cursor %d", m.agentCursor)
 	}
+	selectAgentByID(t, m, "run-2")
 	pumpCmd(m, sendKey(m, "enter"))
 	if len(daemon.focusedIDs) != 1 || daemon.focusedIDs[0] != "run-2" {
 		t.Fatalf("expected enter in the overview to jump to run-2, got %v", daemon.focusedIDs)
@@ -2719,10 +2686,10 @@ func TestStartupShowsTheOverview(t *testing.T) {
 	}
 }
 
-func TestJumpToastSaysWhenTheTabWasBroughtHere(t *testing.T) {
+func TestJumpToastConfirmsJumpingToAgentBlock(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
-	_, _ = m.Update(runFocusedMsg{runID: "run-1", broughtHere: true})
-	if !strings.Contains(m.toastText, "in this session") || m.toastErr {
-		t.Fatalf("expected a toast saying the tab moved here, got %q err=%v", m.toastText, m.toastErr)
+	_, _ = m.Update(runFocusedMsg{runID: "run-1"})
+	if !strings.Contains(m.toastText, "Jumped to the agent's Rex block for run run-1") || m.toastErr {
+		t.Fatalf("expected a jump confirmation toast, got %q err=%v", m.toastText, m.toastErr)
 	}
 }

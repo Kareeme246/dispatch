@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -39,16 +38,22 @@ type ActionResult struct {
 }
 
 type SelfUpdateResult struct {
-	CurrentVersion string `json:"current_version"`
-	LatestVersion  string `json:"latest_version,omitempty"`
-	UpdateAvail    bool   `json:"update_available"`
-	Updated        bool   `json:"updated"`
-	Method         string `json:"method,omitempty"`
-	Output         string `json:"output,omitempty"`
+	CurrentVersion string        `json:"current_version"`
+	LatestVersion  string        `json:"latest_version,omitempty"`
+	ReleaseURL     string        `json:"release_url,omitempty"`
+	UpdateAvail    bool          `json:"update_available"`
+	Updated        bool          `json:"updated"`
+	InstallMethod  InstallMethod `json:"install_method,omitempty"`
+	CanSelfUpdate  bool          `json:"can_self_update"`
+	UpdateCommand  string        `json:"update_command,omitempty"`
+	Method         string        `json:"method,omitempty"`
+	Output         string        `json:"output,omitempty"`
+	BinaryPath     string        `json:"binary_path,omitempty"`
 }
 
 type Manager struct {
-	runner execx.Runner
+	runner       execx.Runner
+	detectOptsFn func(currentVersion string) DetectOptions
 }
 
 func NewManager(runner execx.Runner) *Manager {
@@ -224,63 +229,6 @@ func (m *Manager) UpdateInstalled(ctx context.Context) []ActionResult {
 		results = append(results, m.Update(ctx, st.Name))
 	}
 	return results
-}
-
-func (m *Manager) SelfUpdate(ctx context.Context, currentVersion string, checkOnly bool) (SelfUpdateResult, error) {
-	res := SelfUpdateResult{
-		CurrentVersion: strings.TrimSpace(currentVersion),
-	}
-	latest := m.fetchLatestReleaseTag(ctx)
-	res.LatestVersion = latest
-	if latest != "" && normalizeVersion(latest) != normalizeVersion(res.CurrentVersion) {
-		res.UpdateAvail = true
-	}
-	if checkOnly {
-		return res, nil
-	}
-	if latest != "" {
-		stdout, stderr, err := m.runner.Run(ctx, "", "sh", "-c", fmt.Sprintf("curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | DISPATCH_VERSION=%s sh", RepoSlug, latest))
-		if err == nil {
-			res.Updated = true
-			res.Method = "release-installer"
-			res.Output = compactOutput(stdout, stderr)
-			return res, nil
-		}
-	}
-	if _, err := m.runner.LookPath("go"); err == nil {
-		stdout, stderr, goErr := m.runner.Run(ctx, "", "go", "install", "-v", fmt.Sprintf("github.com/%s/cmd/dispatch@latest", RepoSlug))
-		if goErr != nil {
-			return res, fmt.Errorf("go install update failed: %s", compactError(stderr, goErr))
-		}
-		res.Updated = true
-		res.Method = "go-install"
-		res.Output = compactOutput(stdout, stderr)
-		return res, nil
-	}
-	return res, fmt.Errorf("could not download release and 'go' is not installed on PATH")
-}
-
-func (m *Manager) fetchLatestReleaseTag(ctx context.Context) string {
-	if _, err := m.runner.LookPath("gh"); err == nil {
-		out, _, err := m.runner.Run(ctx, "", "gh", "api", fmt.Sprintf("repos/%s/releases/latest", RepoSlug), "--jq", ".tag_name")
-		if err == nil {
-			tag := strings.TrimSpace(string(out))
-			if tag != "" && !strings.Contains(tag, "Not Found") {
-				return tag
-			}
-		}
-	}
-	out, _, err := m.runner.Run(ctx, "", "curl", "-fsSL", fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", RepoSlug))
-	if err != nil {
-		return ""
-	}
-	var payload struct {
-		TagName string `json:"tag_name"`
-	}
-	if err := json.Unmarshal(out, &payload); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(payload.TagName)
 }
 
 func (m *Manager) runToolCmd(ctx context.Context, name string, action string, argv []string) ActionResult {

@@ -16,7 +16,6 @@ import (
 	"github.com/Kareeme246/dispatch/internal/daemon"
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/harness"
-	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/store"
 	"github.com/spf13/cobra"
@@ -36,9 +35,7 @@ func (a *app) newRunCmd() *cobra.Command {
 
 	var (
 		startProject        string
-		startIssue          string
-		startSource         string
-		startTitle          string
+		startIssue          startIssueFlags
 		startTask           string
 		startDesignHook     string
 		startHarness        string
@@ -46,19 +43,25 @@ func (a *app) newRunCmd() *cobra.Command {
 		startEffort         string
 		startSubagents      string
 		startSubagentsNote  string
+		startContext        string
 		startHost           string
 		startPriority       string
 		startDelivery       string
+		startSplitReview    bool
+		startNoSplitReview  bool
 		startIdempotencyKey string
 		startForce          bool
 		startNoDaemon       bool
 	)
 	startCmd := &cobra.Command{
 		Use:   "start",
-		Short: "Queue and dispatch a coding agent run for an issue",
+		Short: "Queue and dispatch a coding agent run for an issue, or for a new dispatch issue",
 		Example: strings.Join([]string{
 			"dispatch run start --project app --issue 42 --task design --design-hook native-plan --harness claude",
 			"dispatch run start --project app --issue 42 --task implement --delivery adversarial --subagents 2-5 --harness claude",
+			"dispatch run start --project app --issue OFF-19 --issue OFF-20 --harness claude",
+			"dispatch run start --project app --issue linear:OFF-19,github:42 --harness claude",
+			"dispatch run start --project app --title \"Bump lipgloss\" --body \"Fix sidebar widths\" --harness claude",
 		}, "\n"),
 		Args: exactArgs(0, "dispatch run start accepts flags only, no positional arguments",
 			"Run 'dispatch run start --project <name> --issue <id> --harness claude'",
@@ -79,31 +82,10 @@ func (a *app) newRunCmd() *cobra.Command {
 					"Run 'dispatch run start --project <name> --issue <id> --harness claude'",
 				)
 			}
-			issueID := strings.TrimSpace(startIssue)
-			if issueID == "" {
-				return usageError("missing required flag --issue",
-					fmt.Sprintf("Run 'dispatch issue ls --project %s' to browse open issues", projectName),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue <id> --harness claude'", projectName),
-				)
-			}
-
-			proj, err := a.store.GetProject(projectName)
-			if err != nil {
-				if errors.Is(err, store.ErrNotFound) {
-					return runtimeError(fmt.Errorf("project %q not found", projectName),
-						"Run 'dispatch project ls' to view registered projects",
-						"Run 'dispatch project add /path/to/repo' to register a project",
-					)
-				}
-				return runtimeError(err, "Run 'dispatch project ls' to view registered projects")
-			}
-
-			prov, err := a.resolveIssueSource(proj, startSource, issueID,
-				fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --source %%s --harness claude'", projectName, issueID))
+			target, err := a.prepareStartTarget(cmd, projectName, startIssue)
 			if err != nil {
 				return err
 			}
-			source := prov.Name()
 
 			task := model.TaskType(strings.ToLower(strings.TrimSpace(startTask)))
 			if task == "" {
@@ -112,8 +94,8 @@ func (a *app) newRunCmd() *cobra.Command {
 			if !model.ValidTaskType(task) {
 				return usageError(
 					fmt.Sprintf("invalid --task %q (valid: design, implement, design+implement)", startTask),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --task design --harness claude'", projectName, issueID),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --task implement --harness claude'", projectName, issueID),
+					fmt.Sprintf("Run 'dispatch run start --project %s %s --task design --harness claude'", projectName, target.flags),
+					fmt.Sprintf("Run 'dispatch run start --project %s %s --task implement --harness claude'", projectName, target.flags),
 				)
 			}
 
@@ -124,7 +106,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			if !model.ValidPriority(priority) {
 				return usageError(
 					fmt.Sprintf("invalid --priority %q (valid: critical, high, normal, low)", startPriority),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --priority high --harness claude'", projectName, issueID),
+					fmt.Sprintf("Run 'dispatch run start --project %s %s --priority high --harness claude'", projectName, target.flags),
 				)
 			}
 
@@ -135,7 +117,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			if !model.ValidSubagentTier(subagents) {
 				return usageError(
 					fmt.Sprintf("invalid --subagents %q (valid: 0, 2-5, 5-10, 10+)", startSubagents),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --subagents 2-5 --harness claude'", projectName, issueID),
+					fmt.Sprintf("Run 'dispatch run start --project %s %s --subagents 2-5 --harness claude'", projectName, target.flags),
 				)
 			}
 
@@ -149,16 +131,13 @@ func (a *app) newRunCmd() *cobra.Command {
 				return usageError(
 					fmt.Sprintf("invalid --harness %q (valid: %s)", harnessName, strings.Join(validHarnesses, ", ")),
 					"Run 'dispatch harness ls' to inspect available harnesses",
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --harness %s'", projectName, issueID, a.defaultHarnessName(ctx)),
+					fmt.Sprintf("Run 'dispatch run start --project %s %s --harness %s'", projectName, target.flags, a.defaultHarnessName(ctx)),
 				)
 			}
 
-			effort := strings.TrimSpace(startEffort)
-			if effort != "" && len(hc.Efforts) > 0 && !containsString(hc.Efforts, effort) {
-				return usageError(
-					fmt.Sprintf("invalid --effort %q for harness %q (valid: %s)", effort, harnessName, strings.Join(hc.Efforts, ", ")),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --harness %s --effort %s'", projectName, issueID, harnessName, hc.Efforts[0]),
-				)
+			effort, err := a.validateStartEffort(projectName, target.flags, harnessName, hc, startModel, startEffort)
+			if err != nil {
+				return err
 			}
 
 			designHook := strings.TrimSpace(startDesignHook)
@@ -167,7 +146,7 @@ func (a *app) newRunCmd() *cobra.Command {
 					validHooks := a.designHookNames()
 					return usageError(
 						fmt.Sprintf("invalid --design-hook %q (valid: %s)", designHook, strings.Join(validHooks, ", ")),
-						fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --task design --design-hook %s --harness %s'", projectName, issueID, a.cfg.Hooks.DefaultDesign, harnessName),
+						fmt.Sprintf("Run 'dispatch run start --project %s %s --task design --design-hook %s --harness %s'", projectName, target.flags, a.cfg.Hooks.DefaultDesign, harnessName),
 					)
 				}
 			}
@@ -180,7 +159,7 @@ func (a *app) newRunCmd() *cobra.Command {
 					validHooks := a.deliveryHookNames()
 					return usageError(
 						fmt.Sprintf("invalid --delivery %q (valid: %s)", delivery, strings.Join(validHooks, ", ")),
-						fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --delivery %s --harness %s'", projectName, issueID, a.cfg.Hooks.DefaultDelivery, harnessName),
+						fmt.Sprintf("Run 'dispatch run start --project %s %s --delivery %s --harness %s'", projectName, target.flags, a.cfg.Hooks.DefaultDelivery, harnessName),
 					)
 				}
 			}
@@ -190,23 +169,32 @@ func (a *app) newRunCmd() *cobra.Command {
 				host = "auto"
 			}
 
+			splitReview, err := resolveSplitReviewFlag(startSplitReview, startNoSplitReview, a.cfg.Hooks.SplitReviewBlock)
+			if err != nil {
+				return err
+			}
+
 			req := model.DispatchRequest{
-				Project:        projectName,
-				Source:         source,
-				IssueID:        issueID,
-				IssueTitle:     strings.TrimSpace(startTitle),
-				Task:           task,
-				DesignHook:     designHook,
-				Harness:        harnessName,
-				Model:          strings.TrimSpace(startModel),
-				Effort:         effort,
-				Subagents:      subagents,
-				SubagentsNote:  strings.TrimSpace(startSubagentsNote),
-				TargetHost:     host,
-				Priority:       priority,
-				DeliveryMethod: delivery,
-				IdempotencyKey: strings.TrimSpace(startIdempotencyKey),
-				Force:          startForce,
+				Project:          projectName,
+				Source:           target.source,
+				IssueID:          target.issueID,
+				IssueTitle:       target.title,
+				Issues:           target.issues,
+				NewIssue:         target.draft,
+				Task:             task,
+				DesignHook:       designHook,
+				Harness:          harnessName,
+				Model:            strings.TrimSpace(startModel),
+				Effort:           effort,
+				Subagents:        subagents,
+				SubagentsNote:    startSubagentsNote,
+				Context:          startContext,
+				TargetHost:       host,
+				Priority:         priority,
+				DeliveryMethod:   delivery,
+				SplitReviewBlock: splitReview,
+				IdempotencyKey:   strings.TrimSpace(startIdempotencyKey),
+				Force:            startForce,
 			}
 
 			var run model.Run
@@ -223,7 +211,7 @@ func (a *app) newRunCmd() *cobra.Command {
 				if err := a.ensureDaemon(ctx); err != nil {
 					return runtimeError(err,
 						"Run 'dispatch daemon start' to start the background scheduler",
-						fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --harness %s --no-daemon' to queue directly in SQLite", projectName, issueID, harnessName),
+						fmt.Sprintf("Run 'dispatch run start --project %s %s --harness %s --no-daemon' to queue directly in SQLite", projectName, target.flags, harnessName),
 					)
 				}
 				run, err = a.client.StartRun(ctx, req)
@@ -244,19 +232,19 @@ func (a *app) newRunCmd() *cobra.Command {
 		},
 	}
 	startCmd.Flags().StringVar(&startProject, "project", "", "Registered project name (required)")
-	startCmd.Flags().StringVar(&startIssue, "issue", "", "Issue ID or number (required)")
-	startCmd.Flags().StringVar(&startSource, "source", "", "Issue source such as github or linear (default: inferred from the ID)")
-	startCmd.Flags().StringVar(&startTitle, "title", "", "Optional override for issue title")
+	startIssue.register(startCmd)
 	startCmd.Flags().StringVar(&startTask, "task", string(model.TaskImplement), "Task type (design|implement|design+implement, default=implement)")
 	startCmd.Flags().StringVar(&startDesignHook, "design-hook", "", "Design workflow hook (lavish-axi|native-plan)")
 	startCmd.Flags().StringVar(&startHarness, "harness", "", "Agent harness or profile name (e.g. claude, claude-work, codex, default=claude)")
 	startCmd.Flags().StringVar(&startModel, "model", "", "Optional model override for the selected harness (omit to use harness default)")
 	startCmd.Flags().StringVar(&startEffort, "effort", "", "Reasoning effort level for the selected harness")
 	startCmd.Flags().StringVar(&startSubagents, "subagents", string(model.SubagentsNone), "Sub-agent tier (0|2-5|5-10|10+, default=0)")
-	startCmd.Flags().StringVar(&startSubagentsNote, "subagents-note", "", "Special workflow guidance for sub-agents")
+	addContextFlags(startCmd, &startContext, &startSubagentsNote)
 	startCmd.Flags().StringVar(&startHost, "host", "auto", "Target host alias or auto (default=auto)")
 	startCmd.Flags().StringVar(&startPriority, "priority", string(model.PriorityNormal), "Queue priority (critical|high|normal|low, default=normal)")
 	startCmd.Flags().StringVar(&startDelivery, "delivery", "", "Delivery hook (adversarial|human-review|direct-pr)")
+	startCmd.Flags().BoolVar(&startSplitReview, "split-review", false, "Start adversarial review pipelines in a split-screen Rex block on the right")
+	startCmd.Flags().BoolVar(&startNoSplitReview, "no-split-review", false, "Run adversarial review inline instead of splitting a Rex block (overrides config)")
 	startCmd.Flags().StringVar(&startIdempotencyKey, "idempotency-key", "", "Client-supplied idempotency key for safe retries")
 	startCmd.Flags().BoolVar(&startForce, "force", false, "Force creating a new run even if a non-terminal run already exists for the same issue and task")
 	startCmd.Flags().BoolVar(&startNoDaemon, "no-daemon", false, "Queue directly in the local state store without contacting or starting the daemon")
@@ -328,11 +316,14 @@ func (a *app) newRunCmd() *cobra.Command {
 			if run.Status == model.RunFailed {
 				hints = append(hints, logsHint)
 			}
-			if run.RexSessionID != "" && run.Status.IsActive() {
+			if run.RexSessionID != "" && run.Status.IsActive() && run.Status != model.RunDisconnected {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run focus %s' to focus the agent session", run.ID))
 			}
-			if run.RexHost != "" && run.Status.IsActive() {
+			if run.RexHost != "" && run.Status.IsActive() && run.Status != model.RunDisconnected {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run proxy %s' to forward and open a remote board or dev server", run.ID))
+			}
+			if run.Status == model.RunDisconnected {
+				hints = append(hints, fmt.Sprintf("Run 'dispatch run close %s --force' to cancel locally and defer remote cleanup if the host is permanently down", run.ID))
 			}
 			if (run.Status == model.RunFailed || run.Status == model.RunParked) && run.WorktreePath != "" {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run resume %s' to resume in the preserved worktree", run.ID))
@@ -340,7 +331,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			if !run.Status.IsTerminal() {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run cancel %s' to cancel this run", run.ID))
 			}
-			if run.WorktreePath != "" {
+			if run.WorktreePath != "" && !run.Status.IsActive() && run.Status != model.RunQueued {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run cleanup %s' to return the leased worktree", run.ID))
 			}
 			if len(artifacts) > 0 {
@@ -372,13 +363,12 @@ func (a *app) newRunCmd() *cobra.Command {
 			}
 			id := strings.TrimSpace(args[0])
 			viewerBlock := os.Getenv("REX_BLOCK")
-			var res ipc.FocusRunResult
 			var err error
 			if a.client.Ping(ctx) {
-				res, err = a.client.FocusRun(ctx, id, viewerBlock)
+				_, err = a.client.FocusRun(ctx, id, viewerBlock)
 			} else {
 				d := daemon.New(a.cfg, a.store, a.runner)
-				res, err = d.FocusRun(ctx, id, viewerBlock)
+				_, err = d.FocusRun(ctx, id, viewerBlock)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -386,13 +376,9 @@ func (a *app) newRunCmd() *cobra.Command {
 					"Run 'dispatch run ls' to view active runs",
 				)
 			}
-			payload := map[string]any{"focused": id, "brought_here": res.BroughtToViewer}
+			payload := map[string]any{"focused": id}
 			doc := axi.NewDoc().
-				KV("focused", id)
-			if res.BroughtToViewer {
-				doc = doc.KV("brought_here", "Rex.app Remote Control is off, so the agent's tab is shown in this session")
-			}
-			doc = doc.
+				KV("focused", id).
 				Help(fmt.Sprintf("Run 'dispatch run inspect %s' to inspect run details", id))
 			return a.writeOutput(payload, doc)
 		},
@@ -439,42 +425,7 @@ func (a *app) newRunCmd() *cobra.Command {
 		},
 	}
 
-	cleanupCmd := &cobra.Command{
-		Use:     "cleanup <run-id>",
-		Short:   "Return the leased treehouse worktree for a run",
-		Example: "dispatch run cleanup 20261211-120000-github42-ab12",
-		Args: exactArgs(1, "missing required argument <run-id>",
-			"Run 'dispatch run ls' to find a run ID",
-			"Run 'dispatch run cleanup <run-id>'",
-		),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.initRuntime(); err != nil {
-				return err
-			}
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			id := strings.TrimSpace(args[0])
-			var run model.Run
-			var err error
-			if a.client.Ping(ctx) {
-				run, err = a.client.CleanupRun(ctx, id)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				run, err = d.CleanupRun(ctx, id)
-			}
-			if err != nil {
-				return runtimeError(err,
-					fmt.Sprintf("Run 'dispatch run inspect %s' to inspect worktree state", id),
-				)
-			}
-			doc := runDetailDoc(run,
-				"Run 'dispatch run ls' to list runs",
-			)
-			return a.writeOutput(run, doc)
-		},
-	}
+	cleanupCmd := a.newRunCleanupCmd()
 
 	var (
 		proxyTarget  string
@@ -512,7 +463,7 @@ func (a *app) newRunCmd() *cobra.Command {
 				)
 			}
 
-			url, err := a.rex.ForwardOpen(ctx, run.RexHost, target, proxyURLOnly)
+			url, hold, err := a.forwardRun(ctx, run, target, proxyURLOnly)
 			if err != nil {
 				return runtimeError(err,
 					fmt.Sprintf("Run 'dispatch run inspect %s' to inspect the run's Rex session", run.ID),
@@ -544,49 +495,13 @@ func (a *app) newRunCmd() *cobra.Command {
 					fmt.Sprintf("Run 'dispatch run inspect %s' to view run metadata", run.ID),
 					fmt.Sprintf("Run 'dispatch run focus %s' to focus the agent terminal", run.ID),
 				)
-			return a.writeOutput(payload, doc)
+			return errors.Join(a.writeOutput(payload, doc), hold(ctx))
 		},
 	}
 	proxyCmd.Flags().StringVar(&proxyTarget, "target", "", "Port, remote localhost URL, or Rex block ID to forward (default=run's Rex block ID)")
 	proxyCmd.Flags().BoolVar(&proxyURLOnly, "url-only", false, "Print the forwarded local URL without opening a browser")
 
-	resumeCmd := &cobra.Command{
-		Use:     "resume <run-id>",
-		Short:   "Resume a parked run's agent in its preserved worktree",
-		Example: "dispatch run resume 20261211-120000-github42-ab12\ndispatch run resume <run-id> --json",
-		Args: exactArgs(1, "missing required argument <run-id>",
-			"Run 'dispatch run ls' to find a failed run ID",
-			"Run 'dispatch run resume <run-id>'",
-		),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.initRuntime(); err != nil {
-				return err
-			}
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			id := strings.TrimSpace(args[0])
-			if err := a.ensureDaemon(ctx); err != nil {
-				return runtimeError(err,
-					"Run 'dispatch daemon start' to start the background scheduler",
-					fmt.Sprintf("Run 'dispatch run inspect %s' to inspect run state", id),
-				)
-			}
-			run, err := a.client.ResumeRun(ctx, id)
-			if err != nil {
-				return runtimeError(err,
-					fmt.Sprintf("Run 'dispatch run inspect %s' to inspect run status and worktree", id),
-					"Run 'dispatch run ls' to list all runs",
-				)
-			}
-			doc := runDetailDoc(run,
-				fmt.Sprintf("Run 'dispatch run focus %s' to focus the resumed agent terminal", run.ID),
-				fmt.Sprintf("Run 'dispatch run inspect %s' to view transitions and artifacts", run.ID),
-			)
-			return a.writeOutput(run, doc)
-		},
-	}
+	resumeCmd := a.newRunResumeCmd()
 
 	var (
 		logsLines int
@@ -654,7 +569,7 @@ func (a *app) newRunCmd() *cobra.Command {
 	logsCmd.Flags().IntVar(&logsLines, "lines", 50, "Number of most recent log entries to show (0 for all)")
 	logsCmd.Flags().BoolVar(&logsFull, "full", false, "Include full command, stdout, stderr, and details columns")
 
-	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), logsCmd, focusCmd, resumeCmd, proxyCmd, cancelCmd, cleanupCmd)
+	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), logsCmd, focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), cancelCmd, cleanupCmd)
 	return cmd
 }
 
@@ -1331,84 +1246,4 @@ func selectArtifactPath(artifacts []model.Artifact, artifactDir string, requeste
 		return artifacts[0].Path
 	}
 	return ""
-}
-
-func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
-	fields := [][2]any{
-		{"id", r.ID},
-		{"project", r.Project},
-		{"source", r.Source},
-		{"issue", r.IssueID},
-		{"title", r.IssueTitle},
-		{"task", string(r.Task)},
-		{"harness", r.Harness},
-		{"subagents", string(r.Subagents)},
-		{"requested_host", r.RequestedHost},
-		{"priority", string(r.Priority)},
-		{"delivery", r.DeliveryMethod},
-		{"status", string(r.Status)},
-	}
-	if r.IdempotencyKey != "" {
-		fields = append(fields, [2]any{"idempotency_key", r.IdempotencyKey})
-	}
-	if r.Model != "" {
-		fields = append(fields, [2]any{"model", r.Model})
-	}
-	if r.DesignHook != "" {
-		fields = append(fields, [2]any{"design_hook", r.DesignHook})
-	}
-	if r.Effort != "" {
-		fields = append(fields, [2]any{"effort", r.Effort})
-	}
-	if r.SubagentsNote != "" {
-		fields = append(fields, [2]any{"subagents_note", r.SubagentsNote})
-	}
-	if r.AssignedHost != "" {
-		fields = append(fields, [2]any{"assigned_host", r.AssignedHost})
-	}
-	if r.StatusMsg != "" {
-		fields = append(fields, [2]any{"status_msg", r.StatusMsg})
-	}
-	if r.ErrorMsg != "" {
-		fields = append(fields, [2]any{"error_msg", r.ErrorMsg})
-	}
-	if r.Branch != "" {
-		fields = append(fields, [2]any{"branch", r.Branch})
-	}
-	if r.PRNumber != 0 {
-		fields = append(fields, [2]any{"pr", strings.TrimSpace(prLabel(r) + " " + r.PRURL)})
-	}
-	if r.WorktreePath != "" {
-		fields = append(fields, [2]any{"worktree", axi.CollapseHome(r.WorktreePath)})
-	}
-	if r.RexHost != "" {
-		fields = append(fields, [2]any{"rex_host", r.RexHost})
-	}
-	if r.RexSessionID != "" {
-		fields = append(fields, [2]any{"rex_session", r.RexSessionID})
-	}
-	if r.RexBlockID != "" {
-		fields = append(fields, [2]any{"rex_block", r.RexBlockID})
-	}
-	if r.RunDir != "" {
-		fields = append(fields, [2]any{"run_dir", axi.CollapseHome(r.RunDir)})
-		fields = append(fields, [2]any{"debug_log", axi.CollapseHome(debuglog.RunLogPath(r.RunDir))})
-	}
-	if r.ArtifactDir != "" {
-		fields = append(fields, [2]any{"artifact_dir", axi.CollapseHome(r.ArtifactDir)})
-	}
-	if !r.CreatedAt.IsZero() {
-		fields = append(fields, [2]any{"created_at", shortTime(r.CreatedAt)})
-	}
-	if s := optTimeStr(r.StartedAt); s != "" {
-		fields = append(fields, [2]any{"started_at", s})
-	}
-	if f := optTimeStr(r.FinishedAt); f != "" {
-		fields = append(fields, [2]any{"finished_at", f})
-	}
-	doc := axi.NewDoc().Object("run", fields)
-	if len(hints) > 0 {
-		doc.Help(hints...)
-	}
-	return doc
 }

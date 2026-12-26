@@ -75,54 +75,86 @@ func (c *Checker) Track(source string, tracker IssueTracker) {
 }
 
 func (c *Checker) Check(ctx context.Context, project model.Project, run model.Run) (State, error) {
-	repo := repoArg(project)
-	issueClosed := c.issueClosedFunc(normalizeSource(run.Source), project, repo)
-	if repo == "" && issueClosed == nil {
+	repo := RepoArg(project)
+	allIssues := run.AllIssues()
+	hasTracker := false
+	for _, it := range allIssues {
+		if c.hasIssueTracker(normalizeSource(it.Source), repo) {
+			hasTracker = true
+			break
+		}
+	}
+	if !hasTracker && len(allIssues) == 0 {
+		hasTracker = c.hasIssueTracker(normalizeSource(run.Source), repo)
+	}
+	if repo == "" && !hasTracker {
 		return State{}, ErrUnsupported
 	}
 	var st State
 	if branch := strings.TrimSpace(run.Branch); branch != "" && repo != "" {
-		pr, err := c.pullRequest(ctx, repo, branch)
+		pr, err := c.FindPR(ctx, repo, branch)
 		if err != nil {
 			return State{}, err
 		}
 		st = pr
 	}
-	issueID := strings.TrimPrefix(strings.TrimSpace(run.IssueID), "#")
-	if st.PRState == PRMerged || issueClosed == nil || issueID == "" {
+	if st.PRState == PRMerged || len(allIssues) == 0 {
 		return st, nil
 	}
-	closed, err := issueClosed(ctx, issueID)
-	if err != nil {
-		return st, err
+	tracked := 0
+	allClosed := true
+	for _, it := range allIssues {
+		issueID := model.NormalizeIssueID(it.ID)
+		if issueID == "" {
+			continue
+		}
+		closed, trackable, err := c.checkIssueClosed(ctx, normalizeSource(it.Source), project, repo, issueID)
+		if err != nil {
+			return st, err
+		}
+		if !trackable {
+			continue
+		}
+		tracked++
+		if !closed {
+			allClosed = false
+			break
+		}
 	}
-	st.IssueClosed = closed
+	if tracked > 0 && allClosed {
+		st.IssueClosed = true
+	}
 	return st, nil
 }
 
-func (c *Checker) issueClosedFunc(source string, project model.Project, repo string) func(context.Context, string) (bool, error) {
+func (c *Checker) hasIssueTracker(source string, repo string) bool {
 	if source == model.SourceGitHub {
-		if repo == "" {
-			return nil
+		return repo != ""
+	}
+	_, ok := c.trackers[source]
+	return ok
+}
+
+func (c *Checker) checkIssueClosed(ctx context.Context, source string, project model.Project, repo string, id string) (bool, bool, error) {
+	if source == model.SourceGitHub {
+		if repo == "" || !isIssueNumber(id) {
+			return false, false, nil
 		}
-		return func(ctx context.Context, id string) (bool, error) {
-			if !isIssueNumber(id) {
-				return false, nil
-			}
-			return c.issueClosed(ctx, repo, id)
-		}
+		closed, err := c.issueClosed(ctx, repo, id)
+		return closed, true, err
 	}
 	tracker, ok := c.trackers[source]
 	if !ok {
-		return nil
+		return false, false, nil
 	}
-	return func(ctx context.Context, id string) (bool, error) {
-		closed, err := tracker.IssueClosed(ctx, project, id)
-		if errors.Is(err, issues.ErrUnsupported) {
-			return false, nil
-		}
-		return closed, err
+	closed, err := tracker.IssueClosed(ctx, project, id)
+	if errors.Is(err, issues.ErrUnsupported) {
+		return false, false, nil
 	}
+	if err != nil {
+		return false, true, err
+	}
+	return closed, true, nil
 }
 
 func normalizeSource(source string) string {
@@ -140,9 +172,9 @@ type prRecord struct {
 	HeadRefOid string `json:"headRefOid"`
 }
 
-func (c *Checker) pullRequest(ctx context.Context, repo, branch string) (State, error) {
-	out, err := c.gh(ctx, "pr", "list", "-R", repo, "--head", branch, "--state", "all", "--limit", "10",
-		"--json", "number,url,state,headRefOid")
+func (c *Checker) FindPR(ctx context.Context, repo, branch string) (State, error) {
+	out, err := c.gh(ctx, withRepo([]string{"pr", "list"}, repo, "--head", branch, "--state", "all", "--limit", "10",
+		"--json", "number,url,state,headRefOid")...)
 	if err != nil {
 		return State{}, err
 	}
@@ -196,7 +228,7 @@ func isIssueNumber(id string) bool {
 	return err == nil && n > 0
 }
 
-func repoArg(project model.Project) string {
+func RepoArg(project model.Project) string {
 	owner, repo := strings.TrimSpace(project.Owner), strings.TrimSpace(project.Repo)
 	if owner == "" || repo == "" {
 		return ""
@@ -206,4 +238,11 @@ func repoArg(project model.Project) string {
 		return owner + "/" + repo
 	}
 	return host + "/" + owner + "/" + repo
+}
+
+func withRepo(head []string, repo string, rest ...string) []string {
+	if repo != "" {
+		head = append(head, "-R", repo)
+	}
+	return append(head, rest...)
 }

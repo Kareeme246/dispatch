@@ -1,0 +1,46 @@
+❯ go
+
+⏺ Write(notes.md)
+  ⎿  Rejected write to notes.md
+      1 # Notes
+      2
+      3 hello
+
+❯ go
+
+  Did not run 1 call
+  ⎿  $ echo start && \
+     ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     ─────…
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ go
+
+⏺ Done.
+
+✻ Worked for 0s · done 7:45 PM
+
+❯ go
+
+⏺ Wrapped
+  ⎿  $ touch abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt
+     abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt
+     abcdefghij.txt abcdef…
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Wrapped
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ touch abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt
+ │  abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt
+ │  abcdefghij.txt abcdefghij.txt abcdefghij.txt abcdefghij.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to /Users/dev/repo from this project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · esc to cancel

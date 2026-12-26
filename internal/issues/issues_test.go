@@ -40,11 +40,11 @@ func (f *fakeRunner) LookPath(file string) (string, error) {
 
 func TestRegistryOrderAndLookup(t *testing.T) {
 	runner := &fakeRunner{lookPath: map[string]string{"gh-axi": "/usr/local/bin/gh-axi"}}
-	reg := NewDefaultRegistry(runner, config.DefaultConfig(""))
+	reg := NewDefaultRegistry(runner, config.DefaultConfig(""), nil)
 
 	all := reg.All()
-	if len(all) != 2 || all[0].Name() != "github" || all[1].Name() != "linear" {
-		t.Fatalf("expected the built-in github and linear connectors in order, got %v", reg.Names())
+	if len(all) != 3 || all[0].Name() != "github" || all[1].Name() != "linear" || all[2].Name() != "dispatch" {
+		t.Fatalf("expected the built-in github, linear and dispatch sources in order, got %v", reg.Names())
 	}
 
 	gh, ok := reg.Get("github")

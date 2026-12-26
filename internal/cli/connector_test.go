@@ -146,7 +146,7 @@ func TestExternalConnectorLifecycleFromTheCLI(t *testing.T) {
 	}
 
 	code, out, errOut := runCLI(t, baseDir, runner, nil, "connector", "add", "tracker", "--command", fixture, "--pass-env", "TRACKER_TOKEN")
-	if code != 0 || !strings.Contains(out, "capabilities: get,list,scope,state") {
+	if code != 0 || !strings.Contains(out, "capabilities: create,create_schema,get,list,scope,state") {
 		t.Fatalf("connector add failed (%d):\n%s%s", code, out, errOut)
 	}
 	cfgPath := filepath.Join(baseDir, "config.yaml")

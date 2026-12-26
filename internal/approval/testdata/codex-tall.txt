@@ -1,0 +1,23 @@
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Check that example.com responds?
+
+  $ touch tall-0.txt && \
+  touch tall-1.txt && \
+  touch tall-2.txt && \
+  touch tall-3.txt && \
+  touch tall-4.txt && \
+  touch tall-5.txt && \
+  touch tall-6.txt && \
+  touch tall-7.txt && \
+  touch tall-8.txt && \
+  touch tall-9.txt && \
+  touch tall-10.txt && \
+  touch tall-11.txt && \
+  [… 76 lines] ⌃a view all
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `touch tall-0.txt`
+     (p)
+  Press enter to confirm or esc to cancel

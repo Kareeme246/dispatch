@@ -148,3 +148,86 @@ func TestGhFailureIsReported(t *testing.T) {
 		t.Fatalf("expected gh's stderr in the error, got %v", err)
 	}
 }
+
+type perIssueTracker struct {
+	closedByID map[string]bool
+	errByID    map[string]error
+	seen       []string
+}
+
+func (f *perIssueTracker) IssueClosed(_ context.Context, _ model.Project, id string) (bool, error) {
+	f.seen = append(f.seen, id)
+	if err := f.errByID[id]; err != nil {
+		return false, err
+	}
+	return f.closedByID[id], nil
+}
+
+func TestMultiIssueDeliveryRequiresAllTrackedIssuesClosedOrMergedPR(t *testing.T) {
+	run := model.Run{
+		Source:  "linear",
+		IssueID: "OFF-19",
+		Branch:  "dispatch/off-19-plus-1-ab12",
+		Issues: []model.RunIssue{
+			{Source: "linear", ID: "OFF-19"},
+			{Source: "github", ID: "42"},
+		},
+	}
+
+	mergedRunner := &scriptedRunner{out: map[string]string{
+		"pr": `[{"number":12,"state":"MERGED","url":"u12","headRefOid":"abc"}]`,
+	}}
+	linearOpen := &perIssueTracker{closedByID: map[string]bool{"OFF-19": false}}
+	c := NewChecker(mergedRunner)
+	c.Track("linear", linearOpen)
+	st, err := c.Check(context.Background(), project, run)
+	if err != nil || !st.Delivered() || st.PRNumber != 12 {
+		t.Fatalf("expected merged PR to deliver multi-issue run immediately, got %+v err=%v", st, err)
+	}
+	if len(linearOpen.seen) != 0 {
+		t.Fatalf("expected merged PR to skip issue checks, got %v", linearOpen.seen)
+	}
+
+	partialRunner := &scriptedRunner{out: map[string]string{
+		"pr":    "[]",
+		"issue": `{"state":"OPEN"}`,
+	}}
+	linearClosed := &perIssueTracker{closedByID: map[string]bool{"OFF-19": true}}
+	c = NewChecker(partialRunner)
+	c.Track("linear", linearClosed)
+	st, err = c.Check(context.Background(), project, run)
+	if err != nil {
+		t.Fatalf("partial check err: %v", err)
+	}
+	if st.Delivered() || st.IssueClosed {
+		t.Fatalf("expected run not delivered when only one of two issues is closed, got %+v", st)
+	}
+
+	allClosedRunner := &scriptedRunner{out: map[string]string{
+		"pr":    "[]",
+		"issue": `{"state":"CLOSED"}`,
+	}}
+	c = NewChecker(allClosedRunner)
+	c.Track("linear", &perIssueTracker{closedByID: map[string]bool{"OFF-19": true}})
+	st, err = c.Check(context.Background(), project, run)
+	if err != nil || !st.Delivered() || !st.IssueClosed {
+		t.Fatalf("expected run delivered when all mixed-source issues are closed, got %+v err=%v", st, err)
+	}
+
+	unsupportedRun := model.Run{
+		Source:  "linear",
+		IssueID: "OFF-19",
+		Branch:  "dispatch/off-19-plus-1-ab12",
+		Issues: []model.RunIssue{
+			{Source: "linear", ID: "OFF-19"},
+			{Source: "tracker", ID: "T-1"},
+		},
+	}
+	c = NewChecker(&scriptedRunner{out: map[string]string{"pr": "[]"}})
+	c.Track("linear", &perIssueTracker{closedByID: map[string]bool{"OFF-19": true}})
+	c.Track("tracker", &fakeTracker{err: issues.ErrUnsupported})
+	st, err = c.Check(context.Background(), project, unsupportedRun)
+	if err != nil || !st.Delivered() || !st.IssueClosed {
+		t.Fatalf("expected delivery when all trackable issues are closed, got %+v err=%v", st, err)
+	}
+}

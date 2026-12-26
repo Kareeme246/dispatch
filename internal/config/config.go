@@ -57,7 +57,25 @@ type HarnessConfig struct {
 	Efforts      []string          `yaml:"efforts,omitempty" json:"efforts,omitempty"`
 	ExtraArgs    []string          `yaml:"extra_args,omitempty" json:"extra_args,omitempty"`
 	Env          map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
+	Approval     ApprovalConfig    `yaml:"approval,omitempty" json:"approval,omitzero"`
 	Disabled     bool              `yaml:"disabled,omitempty" json:"disabled,omitempty"`
+}
+
+type ApprovalConfig struct {
+	Approve  []string `yaml:"approve,omitempty" json:"approve,omitempty"`
+	Deny     []string `yaml:"deny,omitempty" json:"deny,omitempty"`
+	Disabled bool     `yaml:"disabled,omitempty" json:"disabled,omitempty"`
+}
+
+func (a ApprovalConfig) Merge(over ApprovalConfig) ApprovalConfig {
+	if len(over.Approve) > 0 {
+		a.Approve = over.Approve
+	}
+	if len(over.Deny) > 0 {
+		a.Deny = over.Deny
+	}
+	a.Disabled = a.Disabled || over.Disabled
+	return a
 }
 
 type HookConfig struct {
@@ -69,10 +87,11 @@ type HookConfig struct {
 }
 
 type HooksConfig struct {
-	DefaultDesign   string       `yaml:"default_design" json:"default_design"`
-	DefaultDelivery string       `yaml:"default_delivery" json:"default_delivery"`
-	Design          []HookConfig `yaml:"design,omitempty" json:"design,omitempty"`
-	Delivery        []HookConfig `yaml:"delivery,omitempty" json:"delivery,omitempty"`
+	DefaultDesign    string       `yaml:"default_design" json:"default_design"`
+	DefaultDelivery  string       `yaml:"default_delivery" json:"default_delivery"`
+	SplitReviewBlock bool         `yaml:"split_review_block,omitempty" json:"split_review_block,omitempty"`
+	Design           []HookConfig `yaml:"design,omitempty" json:"design,omitempty"`
+	Delivery         []HookConfig `yaml:"delivery,omitempty" json:"delivery,omitempty"`
 }
 
 const (
@@ -104,15 +123,51 @@ func (c ConnectorConfig) TimeoutDuration() time.Duration {
 	return d
 }
 
+type RecoveryConfig struct {
+	DisconnectTimeout string `yaml:"disconnect_timeout,omitempty" json:"disconnect_timeout,omitempty"`
+	WakeGrace         string `yaml:"wake_grace,omitempty" json:"wake_grace,omitempty"`
+}
+
+func (r RecoveryConfig) DisconnectTimeoutDuration() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(r.DisconnectTimeout))
+	if err != nil || d <= 0 {
+		return 5 * time.Minute
+	}
+	return d
+}
+
+func (r RecoveryConfig) WakeGraceDuration() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(r.WakeGrace))
+	if err != nil || d <= 0 {
+		return 15 * time.Second
+	}
+	return d
+}
+
+const (
+	IssueMetaBadge = "badge"
+	IssueMetaLabel = "label"
+)
+
+type UIConfig struct {
+	IssueMetaStyle string `yaml:"issue_meta_style,omitempty" json:"issue_meta_style,omitempty"`
+}
+
 type Config struct {
 	BaseDir             string                     `yaml:"-" json:"base_dir"`
+	AppVersion          string                     `yaml:"-" json:"-"`
+	AppCommit           string                     `yaml:"-" json:"-"`
+	AppDate             string                     `yaml:"-" json:"-"`
 	Theme               string                     `yaml:"theme,omitempty" json:"theme,omitempty"`
 	OnboardingCompleted bool                       `yaml:"onboarding_completed,omitempty" json:"onboarding_completed,omitempty"`
+	Updates             UpdatesConfig              `yaml:"updates,omitempty" json:"updates,omitempty"`
 	Scheduler           SchedulerConfig            `yaml:"scheduler" json:"scheduler"`
+	Recovery            RecoveryConfig             `yaml:"recovery,omitempty" json:"recovery,omitempty"`
 	Hosts               []HostConfig               `yaml:"hosts,omitempty" json:"hosts,omitempty"`
 	Harnesses           map[string]HarnessConfig   `yaml:"harnesses,omitempty" json:"harnesses,omitempty"`
 	Hooks               HooksConfig                `yaml:"hooks" json:"hooks"`
 	Linear              LinearConfig               `yaml:"linear,omitempty" json:"linear,omitempty"`
+	UI                  UIConfig                   `yaml:"ui,omitempty" json:"ui,omitempty"`
 	Connectors          map[string]ConnectorConfig `yaml:"connectors,omitempty" json:"connectors,omitempty"`
 }
 
@@ -150,6 +205,10 @@ func DefaultConfig(baseDir string) *Config {
 				MaxMemPct:          85,
 				DisallowedVerdicts: []string{"saturated", "unreachable"},
 			},
+		},
+		Recovery: RecoveryConfig{
+			DisconnectTimeout: "5m",
+			WakeGrace:         "15s",
 		},
 		Harnesses: map[string]HarnessConfig{
 			"claude": {
@@ -234,8 +293,16 @@ func (c *Config) PIDPath() string {
 	return filepath.Join(c.BaseDir, "daemon.pid")
 }
 
+func (c *Config) LockPath() string {
+	return filepath.Join(c.BaseDir, "daemon.lock")
+}
+
 func (c *Config) RunsDir() string {
 	return filepath.Join(c.BaseDir, "runs")
+}
+
+func (c *Config) ModelCachePath() string {
+	return filepath.Join(c.BaseDir, "cache", "models.json")
 }
 
 func (c *Config) LinearOAuthTokenPath() string {
@@ -290,6 +357,10 @@ func mergeConfig(dst, src *Config) {
 	if src.OnboardingCompleted {
 		dst.OnboardingCompleted = true
 	}
+	if src.Updates.Check != nil {
+		v := *src.Updates.Check
+		dst.Updates.Check = &v
+	}
 	if src.Scheduler.PollInterval != "" {
 		dst.Scheduler.PollInterval = src.Scheduler.PollInterval
 	}
@@ -307,6 +378,12 @@ func mergeConfig(dst, src *Config) {
 	}
 	if len(src.Scheduler.Thresholds.DisallowedVerdicts) > 0 {
 		dst.Scheduler.Thresholds.DisallowedVerdicts = src.Scheduler.Thresholds.DisallowedVerdicts
+	}
+	if strings.TrimSpace(src.Recovery.DisconnectTimeout) != "" {
+		dst.Recovery.DisconnectTimeout = strings.TrimSpace(src.Recovery.DisconnectTimeout)
+	}
+	if strings.TrimSpace(src.Recovery.WakeGrace) != "" {
+		dst.Recovery.WakeGrace = strings.TrimSpace(src.Recovery.WakeGrace)
 	}
 	if len(src.Hosts) > 0 {
 		dst.Hosts = src.Hosts
@@ -339,6 +416,7 @@ func mergeConfig(dst, src *Config) {
 				existing.Env[ek] = ev
 			}
 		}
+		existing.Approval = existing.Approval.Merge(v.Approval)
 		existing.Disabled = v.Disabled
 		dst.Harnesses[k] = existing
 	}
@@ -347,6 +425,9 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.Hooks.DefaultDelivery != "" {
 		dst.Hooks.DefaultDelivery = src.Hooks.DefaultDelivery
+	}
+	if src.Hooks.SplitReviewBlock {
+		dst.Hooks.SplitReviewBlock = true
 	}
 	if len(src.Hooks.Design) > 0 {
 		dst.Hooks.Design = mergeHooks(dst.Hooks.Design, src.Hooks.Design)
@@ -365,6 +446,12 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.Linear.OAuthRedirectURI != "" {
 		dst.Linear.OAuthRedirectURI = src.Linear.OAuthRedirectURI
+	}
+	if src.UI.IssueMetaStyle != "" {
+		dst.UI.IssueMetaStyle = src.UI.IssueMetaStyle
+	}
+	if src.Theme != "" {
+		dst.Theme = src.Theme
 	}
 	if len(src.Connectors) > 0 {
 		dst.Connectors = make(map[string]ConnectorConfig, len(src.Connectors))

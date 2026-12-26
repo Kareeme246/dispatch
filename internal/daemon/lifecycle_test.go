@@ -337,16 +337,16 @@ func TestReconnectClearsStaleReconnectingMessage(t *testing.T) {
 	if err := d.PollStatuses(context.Background()); err != nil {
 		t.Fatalf("poll: %v", err)
 	}
-	if got, _ := st.GetRun(run.ID); got.StatusMsg != reconnectingMsg || got.Status != model.RunWorking {
-		t.Fatalf("expected a reconnecting run kept alive, got status=%s msg=%q", got.Status, got.StatusMsg)
+	if got, _ := st.GetRun(run.ID); got.Status != model.RunDisconnected || got.DisconnectedAt == nil || !strings.Contains(got.StatusMsg, "reconnecting") {
+		t.Fatalf("expected a disconnected run kept live while unreachable, got status=%s msg=%q", got.Status, got.StatusMsg)
 	}
 
 	world.set(func(w *lifecycleWorld) { w.offline = false })
 	if err := d.PollStatuses(context.Background()); err != nil {
 		t.Fatalf("poll: %v", err)
 	}
-	if got, _ := st.GetRun(run.ID); got.StatusMsg != "working" || got.Status != model.RunWorking {
-		t.Fatalf("expected the reconnecting message cleared once Rex answers, got status=%s msg=%q", got.Status, got.StatusMsg)
+	if got, _ := st.GetRun(run.ID); got.StatusMsg != "working" || got.Status != model.RunWorking || got.DisconnectedAt != nil {
+		t.Fatalf("expected the disconnected state cleared once Rex answers, got status=%s msg=%q", got.Status, got.StatusMsg)
 	}
 }
 
