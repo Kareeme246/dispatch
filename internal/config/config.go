@@ -239,6 +239,10 @@ func (c *Config) RunsDir() string {
 	return filepath.Join(c.BaseDir, "runs")
 }
 
+func (c *Config) ModelCachePath() string {
+	return filepath.Join(c.BaseDir, "cache", "models.json")
+}
+
 func (c *Config) LinearOAuthTokenPath() string {
 	return filepath.Join(c.BaseDir, "linear-oauth.json")
 }

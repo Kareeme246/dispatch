@@ -191,7 +191,7 @@ func TestHelpTOONFormat(t *testing.T) {
 		"flags[",
 		"--project",
 		"--design-hook",
-		"--subagents-note",
+		"--context",
 		"--delivery",
 		"examples[",
 	} {
@@ -427,7 +427,7 @@ func TestRunStartAutomationAndValidation(t *testing.T) {
 	}
 	if implRun.Task != model.TaskImplement || implRun.DeliveryMethod != "adversarial" ||
 		implRun.Model != "" ||
-		implRun.Subagents != model.SubagentsSmall || implRun.SubagentsNote != "Split backend and frontend verification" ||
+		implRun.Subagents != model.SubagentsSmall || implRun.Context != "Split backend and frontend verification" ||
 		implRun.Priority != model.PriorityHigh {
 		t.Fatalf("unexpected implement run fields: %+v", implRun)
 	}

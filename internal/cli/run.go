@@ -43,6 +43,7 @@ func (a *app) newRunCmd() *cobra.Command {
 		startEffort         string
 		startSubagents      string
 		startSubagentsNote  string
+		startContext        string
 		startHost           string
 		startPriority       string
 		startDelivery       string
@@ -134,12 +135,9 @@ func (a *app) newRunCmd() *cobra.Command {
 				)
 			}
 
-			effort := strings.TrimSpace(startEffort)
-			if effort != "" && len(hc.Efforts) > 0 && !containsString(hc.Efforts, effort) {
-				return usageError(
-					fmt.Sprintf("invalid --effort %q for harness %q (valid: %s)", effort, harnessName, strings.Join(hc.Efforts, ", ")),
-					fmt.Sprintf("Run 'dispatch run start --project %s %s --harness %s --effort %s'", projectName, target.flags, harnessName, hc.Efforts[0]),
-				)
+			effort, err := a.validateStartEffort(projectName, target.flags, harnessName, hc, startModel, startEffort)
+			if err != nil {
+				return err
 			}
 
 			designHook := strings.TrimSpace(startDesignHook)
@@ -189,7 +187,8 @@ func (a *app) newRunCmd() *cobra.Command {
 				Model:            strings.TrimSpace(startModel),
 				Effort:           effort,
 				Subagents:        subagents,
-				SubagentsNote:    strings.TrimSpace(startSubagentsNote),
+				SubagentsNote:    startSubagentsNote,
+				Context:          startContext,
 				TargetHost:       host,
 				Priority:         priority,
 				DeliveryMethod:   delivery,
@@ -240,7 +239,7 @@ func (a *app) newRunCmd() *cobra.Command {
 	startCmd.Flags().StringVar(&startModel, "model", "", "Optional model override for the selected harness (omit to use harness default)")
 	startCmd.Flags().StringVar(&startEffort, "effort", "", "Reasoning effort level for the selected harness")
 	startCmd.Flags().StringVar(&startSubagents, "subagents", string(model.SubagentsNone), "Sub-agent tier (0|2-5|5-10|10+, default=0)")
-	startCmd.Flags().StringVar(&startSubagentsNote, "subagents-note", "", "Special workflow guidance for sub-agents")
+	addContextFlags(startCmd, &startContext, &startSubagentsNote)
 	startCmd.Flags().StringVar(&startHost, "host", "auto", "Target host alias or auto (default=auto)")
 	startCmd.Flags().StringVar(&startPriority, "priority", string(model.PriorityNormal), "Queue priority (critical|high|normal|low, default=normal)")
 	startCmd.Flags().StringVar(&startDelivery, "delivery", "", "Delivery hook (adversarial|human-review|direct-pr)")

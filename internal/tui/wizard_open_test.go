@@ -78,7 +78,13 @@ func TestNewAgentWizardCollectsIssueContextAndDispatches(t *testing.T) {
 		t.Fatalf("expected Enter to continue again, got %v", m.wizard.currentStep())
 	}
 
-	for _, k := range []string{"2", "1", "1", "3", "1", "1", "2"} {
+	sendKey(m, "2")
+	if m.wizard.currentStep() != stepContext || m.wizard.contextInput.Value() != "" {
+		t.Fatalf("expected an empty context step separate from the description, got %v", m.wizard.currentStep())
+	}
+	typeText(m, "Ask before renaming")
+	sendKey(m, "enter")
+	for _, k := range []string{"1", "1", "3", "1", "1", "2"} {
 		sendKey(m, k)
 	}
 	finalCmd := sendKey(m, "1")
@@ -97,7 +103,7 @@ func TestNewAgentWizardCollectsIssueContextAndDispatches(t *testing.T) {
 	if got.NewIssue.Title != "Bump lipgloss q" || got.NewIssue.Body != "Fix widths\nKeep colors" {
 		t.Fatalf("unexpected draft %+v", got.NewIssue)
 	}
-	if got.Project != "alpha" || got.Task != model.TaskImplement || !strings.HasPrefix(got.IdempotencyKey, "tui-new-issue-") {
+	if got.Project != "alpha" || got.Context != "Ask before renaming" || got.Task != model.TaskImplement || !strings.HasPrefix(got.IdempotencyKey, "tui-new-issue-") {
 		t.Fatalf("unexpected request %+v", got)
 	}
 	if !strings.Contains(m.toastCLI, `--title "Bump lipgloss q"`) || !strings.Contains(m.toastCLI, `--body $'Fix widths\nKeep colors'`) {

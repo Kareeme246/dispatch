@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -58,7 +59,7 @@ func TestPasteWorksAcrossAllModalInputs(t *testing.T) {
 		}
 	})
 
-	t.Run("dispatch wizard custom model and subagent note", func(t *testing.T) {
+	t.Run("dispatch wizard custom model and context", func(t *testing.T) {
 		m, _, _, _ := newTestHarnessModel(t)
 		proj, _ := m.selectedProject()
 		m.wizard = newDispatchWizard(m.cfg, proj, model.Issue{Source: model.SourceGitHub, ID: "42", Title: "Fix paste"}, m.harnesses, m.hosts, m.harnessReg)
@@ -70,11 +71,11 @@ func TestPasteWorksAcrossAllModalInputs(t *testing.T) {
 		}
 
 		m.wizard.editingCustomModel = false
-		m.wizard.editingSubagentNote = true
-		m.wizard.noteInput.Focus()
-		m.Update(tea.PasteMsg{Content: "Keep changes minimal"})
-		if got := m.wizard.noteInput.Value(); got != "Keep changes minimal" {
-			t.Fatalf("expected pasted subagent note, got %q", got)
+		m.wizard.stepIdx = slices.Index(m.wizard.steps, stepContext)
+		m.wizard.syncCursorForCurrentStep()
+		m.Update(tea.PasteMsg{Content: "Keep changes minimal\nand tested"})
+		if got := m.wizard.contextInput.Value(); got != "Keep changes minimal\nand tested" {
+			t.Fatalf("expected pasted multi-line context, got %q", got)
 		}
 	})
 }
