@@ -619,8 +619,7 @@ func (m *onboardingModal) reloadHarnesses(focusName string) {
 
 func (m *onboardingModal) markCompleted() {
 	if m.cfg != nil {
-		m.cfg.OnboardingCompleted = true
-		_ = m.cfg.Save()
+		_ = m.cfg.Update(func(c *config.Config) { c.OnboardingCompleted = true })
 	}
 }
 

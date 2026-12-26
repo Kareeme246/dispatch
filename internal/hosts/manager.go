@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -188,8 +189,7 @@ func (m *Manager) Register(ctx context.Context, req RegisterRequest) (RegisterRe
 		}
 	}
 
-	m.upsertHostConfig(hc)
-	if err := m.cfg.Save(); err != nil {
+	if err := m.cfg.Update(func(c *config.Config) { upsertHostConfig(c, hc) }); err != nil {
 		return res, fmt.Errorf("save config: %w", err)
 	}
 	return res, nil
@@ -266,8 +266,10 @@ func (m *Manager) Remove(alias string) error {
 	if idx < 0 {
 		return fmt.Errorf("host %q not found in config", alias)
 	}
-	m.cfg.Hosts = append(m.cfg.Hosts[:idx], m.cfg.Hosts[idx+1:]...)
-	return m.cfg.Save()
+	removed := m.cfg.Hosts[idx].Alias
+	return m.cfg.Update(func(c *config.Config) {
+		c.Hosts = slices.DeleteFunc(c.Hosts, func(h config.HostConfig) bool { return h.Alias == removed })
+	})
 }
 
 func (m *Manager) Sync(ctx context.Context) ([]config.HostConfig, error) {
@@ -288,7 +290,7 @@ func (m *Manager) Sync(ctx context.Context) ([]config.HostConfig, error) {
 				RexHost:      label,
 				ResourceHost: label,
 			}
-			m.upsertHostConfig(hc)
+			upsertHostConfig(m.cfg, hc)
 			added = append(added, hc)
 		}
 	}
@@ -305,12 +307,16 @@ func (m *Manager) Sync(ctx context.Context) ([]config.HostConfig, error) {
 				RexHost:      alias,
 				ResourceHost: rm.Host,
 			}
-			m.upsertHostConfig(hc)
+			upsertHostConfig(m.cfg, hc)
 			added = append(added, hc)
 		}
 	}
 	if len(added) > 0 {
-		if err := m.cfg.Save(); err != nil {
+		if err := m.cfg.Update(func(c *config.Config) {
+			for _, hc := range added {
+				upsertHostConfig(c, hc)
+			}
+		}); err != nil {
 			return added, err
 		}
 	}
@@ -474,14 +480,14 @@ func (m *Manager) matchResourceHost(host string) *config.HostConfig {
 	return nil
 }
 
-func (m *Manager) upsertHostConfig(hc config.HostConfig) {
-	for i := range m.cfg.Hosts {
-		if strings.EqualFold(m.cfg.Hosts[i].Alias, hc.Alias) {
-			m.cfg.Hosts[i] = hc
+func upsertHostConfig(cfg *config.Config, hc config.HostConfig) {
+	for i := range cfg.Hosts {
+		if strings.EqualFold(cfg.Hosts[i].Alias, hc.Alias) {
+			cfg.Hosts[i] = hc
 			return
 		}
 	}
-	m.cfg.Hosts = append(m.cfg.Hosts, hc)
+	cfg.Hosts = append(cfg.Hosts, hc)
 }
 
 func shortAlias(host string) string {

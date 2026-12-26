@@ -185,15 +185,13 @@ func (m *harnessSettingsModal) updateConnectorsForm(msg tea.Msg) (bool, bool, bo
 		}
 		switch c.editMode {
 		case connectorEditLinearAPIKey:
-			c.cfg.Linear.APIKey = val
-			if err := c.cfg.Save(); err != nil {
+			if err := c.cfg.Update(func(cfg *config.Config) { cfg.Linear.APIKey = val }); err != nil {
 				m.errText = fmt.Sprintf("Failed to save config: %v", err)
 				return false, false, false, nil
 			}
 			m.statusMsg = "Saved Linear API key to ~/.dispatch/config.yaml"
 		case connectorEditLinearOAuthClientID:
-			c.cfg.Linear.OAuthClientID = val
-			if err := c.cfg.Save(); err != nil {
+			if err := c.cfg.Update(func(cfg *config.Config) { cfg.Linear.OAuthClientID = val }); err != nil {
 				m.errText = fmt.Sprintf("Failed to save config: %v", err)
 				return false, false, false, nil
 			}
@@ -282,8 +280,7 @@ func (m *harnessSettingsModal) updateConnectorsTab(keyMsg tea.KeyMsg) (bool, boo
 			return false, false, false, nil
 		}
 		if c.cfg.Linear.APIKey != "" {
-			c.cfg.Linear.APIKey = ""
-			if err := c.cfg.Save(); err != nil {
+			if err := c.cfg.Update(func(cfg *config.Config) { cfg.Linear.APIKey = "" }); err != nil {
 				m.errText = fmt.Sprintf("Failed to update config: %v", err)
 				return false, false, false, nil
 			}

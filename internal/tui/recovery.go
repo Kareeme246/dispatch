@@ -89,6 +89,7 @@ func formatDisconnectedRunMessage(run model.Run, now time.Time) string {
 	if host == "" {
 		host = "host"
 	}
+	host = model.HostDisplayName(host, nil)
 	if run.DisconnectedAt != nil {
 		dur := formatRunDuration(now.Sub(*run.DisconnectedAt))
 		if run.DisconnectEscalated {

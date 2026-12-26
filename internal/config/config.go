@@ -337,10 +337,7 @@ func (c *Config) Save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(c.ConfigPath(), data, 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(c.ConfigPath(), 0o600)
+	return writeFileAtomic(c.ConfigPath(), data)
 }
 
 func mergeConfig(dst, src *Config) {

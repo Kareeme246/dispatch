@@ -15,14 +15,11 @@ const (
 
 func (m *harnessSettingsModal) toggleIssueMetaStyle() bool {
 	cfg := m.workflow.cfg
-	previous := cfg.UI.IssueMetaStyle
 	next := config.IssueMetaLabel
-	if previous == config.IssueMetaLabel {
+	if cfg.UI.IssueMetaStyle == config.IssueMetaLabel {
 		next = config.IssueMetaBadge
 	}
-	cfg.UI.IssueMetaStyle = next
-	if err := cfg.Save(); err != nil {
-		cfg.UI.IssueMetaStyle = previous
+	if err := cfg.Update(func(c *config.Config) { c.UI.IssueMetaStyle = next }); err != nil {
 		m.errText = fmt.Sprintf("Failed to save config: %v", err)
 		return false
 	}

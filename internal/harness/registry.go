@@ -209,9 +209,14 @@ func (r *Registry) SetEnabled(name string, enabled bool) error {
 			return fmt.Errorf("unknown harness %q", name)
 		}
 	}
-	hc.Disabled = !enabled
-	r.cfg.Harnesses[name] = hc
-	return r.cfg.Save()
+	return r.cfg.Update(func(c *config.Config) {
+		entry, ok := c.Harnesses[name]
+		if !ok {
+			entry = hc
+		}
+		entry.Disabled = !enabled
+		c.Harnesses[name] = entry
+	})
 }
 
 func (r *Registry) UpsertProfile(name string, hc config.HarnessConfig) error {
@@ -236,8 +241,7 @@ func (r *Registry) UpsertProfile(name string, hc config.HarnessConfig) error {
 			resolved = inheritAdapterDefaults(base, resolved)
 		}
 	}
-	r.cfg.Harnesses[name] = resolved
-	return r.cfg.Save()
+	return r.cfg.Update(func(c *config.Config) { c.Harnesses[name] = resolved })
 }
 
 func (r *Registry) DetectLocal(_ context.Context) []HarnessInfo {

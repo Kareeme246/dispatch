@@ -317,12 +317,13 @@ func (a *app) newConnectorAddCmd() *cobra.Command {
 					"Run the connector with 'describe' and check it prints a protocol 1 description",
 				)
 			}
-			if a.cfg.Connectors == nil {
-				a.cfg.Connectors = map[string]config.ConnectorConfig{}
-			}
 			_, replaced := a.cfg.Connectors[name]
-			a.cfg.Connectors[name] = spec
-			if err := a.cfg.Save(); err != nil {
+			if err := a.cfg.Update(func(c *config.Config) {
+				if c.Connectors == nil {
+					c.Connectors = map[string]config.ConnectorConfig{}
+				}
+				c.Connectors[name] = spec
+			}); err != nil {
 				return runtimeError(fmt.Errorf("save config: %w", err))
 			}
 			caps := append([]string(nil), desc.Capabilities...)
@@ -363,8 +364,7 @@ func (a *app) newConnectorRemoveCmd() *cobra.Command {
 			if _, ok := a.cfg.Connectors[name]; !ok {
 				return runtimeError(fmt.Errorf("no external connector named %q", name), "Run 'dispatch connector ls' to list connectors")
 			}
-			delete(a.cfg.Connectors, name)
-			if err := a.cfg.Save(); err != nil {
+			if err := a.cfg.Update(func(c *config.Config) { delete(c.Connectors, name) }); err != nil {
 				return runtimeError(fmt.Errorf("save config: %w", err))
 			}
 			doc := axi.NewDoc().KV("removed", name).Help(
