@@ -103,7 +103,7 @@ dispatch run ls --history                # finished, failed and cancelled runs
 ```
 
 `run wait` returns when the run is waiting for someone (`blocked`, `idle`),
-`parked`, or ended. Tell the user what it needs; don't answer an agent's
+`parked`, `disconnected` past `recovery.disconnect_timeout`, or ended. Tell the user what it needs; don't answer an agent's
 questions for the user.
 
 ## Lifecycle
@@ -153,7 +153,7 @@ dispatch run finish [RUN_ID] [--wait]   # verify clean worktree + merged PR/CI, 
 dispatch run resume RUN_ID              # restart a parked run's exact harness session (by stored harness_session_id) with recovery context
 dispatch run resume --interrupted       # resume all crashed/interrupted parked runs (or --all for every parked run)
 dispatch run cleanup RUN_ID [--save-progress]  # return a kept worktree (--save-progress snapshots dirty/unpushed changes to a dispatch/saved/... git branch first)
-dispatch prune [--yes] [--older-than 7d] [--all] [--include-parked] [--save-progress] [--force] [--prune-orphans]  # dry-run by default; prune old terminal runs, local/remote run dirs, stale worktrees, treehouse pools, and daemon.log
+dispatch prune [--yes] [--older-than 7d|--all] [--include-parked] [--save-progress|--force] [--prune-orphans]  # dry-run by default; prune old terminal runs, local/remote run dirs, stale worktrees, treehouse pools, and daemon.log
 dispatch run cancel RUN_ID              # stop a queued or live run (leaves worktree leased; an offline remote agent is stopped on reconnect)
 dispatch run focus RUN_ID               # show the agent's terminal to the user in Rex
 dispatch run proxy RUN_ID               # open a remote run's Lavish board or dev server locally
