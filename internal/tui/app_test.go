@@ -1493,21 +1493,6 @@ func TestSettingsModalToolsAndUpdatesTab(t *testing.T) {
 	if m.settingsModal.toolCursor != 0 {
 		t.Fatalf("expected initial toolCursor 0 (dispatch), got %d", m.settingsModal.toolCursor)
 	}
-	selfCmd := sendKey(m, "u")
-	if selfCmd == nil || !m.settingsModal.busy {
-		t.Fatalf("expected u on dispatch row to start async self-update")
-	}
-	if !strings.Contains(viewRaw(m), "Updating dispatch...") {
-		t.Fatalf("expected 'Updating dispatch...' busy line in view")
-	}
-	pumpCmd(m, selfCmd)
-	if m.settingsModal.busy {
-		t.Fatalf("expected busy cleared after self-update")
-	}
-	if !strings.Contains(m.settingsModal.statusMsg, "Updated dispatch") {
-		t.Fatalf("expected Updated dispatch status message, got %q (err=%q)", m.settingsModal.statusMsg, m.settingsModal.errText)
-	}
-
 	ghRow := -1
 	for i, tool := range m.settingsModal.tools {
 		if tool.Name == "gh-axi" {

@@ -1,0 +1,263 @@
+package tui
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/Kareeme246/dispatch/internal/tools"
+)
+
+func TestTUIUpdateBannerAndSettingsToolsDetail(t *testing.T) {
+	m, _, runner, _ := newTestHarnessModel(t)
+	m.version = "0.2.0"
+	m.toolMgr.SetDetectOptionsFn(func(ver string) tools.DetectOptions {
+		return tools.DetectOptions{
+			ExePath:        "/opt/homebrew/bin/dispatch",
+			ResolvedPath:   "/opt/homebrew/Cellar/dispatch/0.2.0/bin/dispatch",
+			CurrentVersion: ver,
+		}
+	})
+
+	notice := &tools.UpdateNotice{
+		CurrentVersion: "0.2.0",
+		LatestVersion:  "v0.4.0",
+		UpdateAvail:    true,
+		InstallMethod:  tools.InstallMethodHomebrew,
+		CanSelfUpdate:  false,
+		UpdateCommand:  tools.HomebrewUpgradeCmd,
+	}
+	_, _ = m.Update(updateCheckDoneMsg{source: "init", notice: notice})
+
+	mainView := viewText(m)
+	if !strings.Contains(mainView, "↑ v0.4.0 (, settings)") {
+		t.Fatalf("expected footer update pill in main view:\n%s", mainView)
+	}
+
+	m.setToast("Transient message", false)
+	withToast := viewText(m)
+	if !strings.Contains(withToast, "Transient message") || strings.Contains(withToast, "↑ v0.4.0") {
+		t.Fatalf("expected transient toast to take precedence over update pill:\n%s", withToast)
+	}
+	m.toastText = ""
+
+	sendKey(m, ",")
+	if m.settingsModal == nil {
+		t.Fatal("expected settings modal open")
+	}
+	if !m.settingsModal.toolsNeedAttention() {
+		t.Fatal("expected tools tab attention badge when dispatch update is available")
+	}
+	for m.settingsModal.tab != settingsTabTools {
+		sendKey(m, "e")
+	}
+
+	toolsView := viewText(m)
+	for _, want := range []string{
+		"(homebrew)",
+		"0.2.0 → v0.4.0 available",
+		"dispatch update",
+		"run: brew upgrade dispatch",
+		"↵ command",
+		"c check",
+	} {
+		if !strings.Contains(toolsView, want) {
+			t.Errorf("expected %q in settings tools view:\n%s", want, toolsView)
+		}
+	}
+
+	cmd := sendKey(m, "u")
+	if cmd != nil || m.settingsModal.busy {
+		t.Fatal("expected homebrew install not to spawn mutating self-update command")
+	}
+	if !strings.Contains(m.settingsModal.statusMsg, "use the command above") {
+		t.Fatalf("expected statusMsg to point at the command, got %q", m.settingsModal.statusMsg)
+	}
+
+	runner.mu.Lock()
+	runner.paths["gh"] = "/opt/homebrew/bin/gh"
+	runner.mu.Unlock()
+	runner.runFn = func(_ context.Context, _ string, name string, _ ...string) ([]byte, []byte, error) {
+		if name == "gh" {
+			return []byte("v0.5.0\n"), nil, nil
+		}
+		return []byte("ok\n"), nil, nil
+	}
+
+	checkCmd := sendKey(m, "c")
+	if checkCmd == nil || !m.settingsModal.busy {
+		t.Fatal("expected c key to start forced update check")
+	}
+	pumpCmd(m, checkCmd)
+	if m.settingsModal.busy {
+		t.Fatal("expected busy cleared after check")
+	}
+	if !strings.Contains(m.settingsModal.statusMsg, "v0.5.0") || !strings.Contains(m.settingsModal.statusMsg, "use the command above") {
+		t.Fatalf("expected refreshed status message with v0.5.0, got %q (err=%q)", m.settingsModal.statusMsg, m.settingsModal.errText)
+	}
+}
+
+func TestTUITopRightVersionAndSettingsAboutTab(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	m.version = "0.2.0"
+	m.cfg.AppVersion = "0.2.0"
+	m.cfg.AppCommit = "deadbee"
+	m.cfg.AppDate = "2026-12-22T12:00:00Z"
+	m.toolMgr.SetDetectOptionsFn(func(ver string) tools.DetectOptions {
+		return tools.DetectOptions{
+			ExePath:        "/opt/homebrew/bin/dispatch",
+			ResolvedPath:   "/opt/homebrew/Cellar/dispatch/0.2.0/bin/dispatch",
+			CurrentVersion: ver,
+		}
+	})
+
+	projView := viewText(m)
+	firstLine := strings.Split(projView, "\n")[0]
+	if !strings.Contains(firstLine, "v0.2.0") {
+		t.Fatalf("expected top-right version v0.2.0 on project header line, got:\n%s", firstLine)
+	}
+
+	m.clearProjectSelection()
+	overviewView := viewText(m)
+	overviewFirstLine := strings.Split(overviewView, "\n")[0]
+	if !strings.Contains(overviewFirstLine, "v0.2.0") {
+		t.Fatalf("expected top-right version v0.2.0 on overview header line, got:\n%s", overviewFirstLine)
+	}
+
+	_, _ = m.Update(updateCheckDoneMsg{
+		source: "init",
+		notice: &tools.UpdateNotice{
+			CurrentVersion: "0.2.0",
+			LatestVersion:  "v0.4.0",
+			UpdateAvail:    true,
+			InstallMethod:  tools.InstallMethodHomebrew,
+			CanSelfUpdate:  false,
+			UpdateCommand:  tools.HomebrewUpgradeCmd,
+		},
+	})
+
+	sendKey(m, ",")
+	if m.settingsModal == nil {
+		t.Fatal("expected settings modal open")
+	}
+	for m.settingsModal.tab != settingsTabAbout {
+		sendKey(m, "e")
+	}
+
+	aboutView := viewText(m)
+	for _, want := range []string{
+		"about dispatch",
+		"0.2.0 → v0.4.0 available",
+		"deadbee",
+		"2026-12-22T12:00:00Z",
+		"homebrew",
+		"brew upgrade dispatch",
+		"https://github.com/Kareeme246/dispatch",
+	} {
+		if !strings.Contains(aboutView, want) {
+			t.Errorf("expected %q in settings about view:\n%s", want, aboutView)
+		}
+	}
+
+	for _, unwanted := range []string{"↵", "c check", "u update", "o setup"} {
+		if strings.Contains(aboutView, unwanted) {
+			t.Errorf("about tab is display only but shows %q:\n%s", unwanted, aboutView)
+		}
+	}
+	for _, key := range []string{"c", "enter", "u", "o"} {
+		if cmd := sendKey(m, key); cmd != nil || m.settingsModal == nil || m.settingsModal.busy || m.settingsModal.statusMsg != "" {
+			t.Fatalf("expected %q to do nothing on the about tab", key)
+		}
+	}
+}
+
+func useScriptInstall(m *Model, runner *fakeRunner, latest string) {
+	m.version = "0.4.0"
+	m.cfg.AppVersion = m.version
+	m.toolMgr.SetDetectOptionsFn(func(ver string) tools.DetectOptions {
+		return tools.DetectOptions{
+			ExePath:        "/Users/alice/.local/bin/dispatch",
+			HomeDir:        "/Users/alice",
+			CurrentVersion: ver,
+			DirWritable:    func(string) bool { return true },
+			PathExists:     func(string) bool { return false },
+		}
+	})
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	runner.paths["gh"] = "/usr/local/bin/gh"
+	runner.runFn = func(_ context.Context, _ string, name string, _ ...string) ([]byte, []byte, error) {
+		switch name {
+		case "gh":
+			return []byte(latest + "\n"), nil, nil
+		case "curl":
+			return []byte("#!/bin/sh\n"), nil, nil
+		}
+		return []byte("ok\n"), nil, nil
+	}
+}
+
+func TestTUISelfUpdateClearsNoticeUntilANewerRelease(t *testing.T) {
+	m, _, runner, _ := newTestHarnessModel(t)
+	useScriptInstall(m, runner, "v0.5.0")
+	pumpCmd(m, m.checkUpdateOnInitCmd())
+	if !strings.Contains(viewText(m), "↑ v0.5.0") {
+		t.Fatalf("expected the startup check to show the pill:\n%s", viewText(m))
+	}
+	sendKey(m, ",")
+	for m.settingsModal.tab != settingsTabTools {
+		sendKey(m, "e")
+	}
+	updateCmd := sendKey(m, "u")
+	if updateCmd == nil || !m.settingsModal.busy || !strings.Contains(viewText(m), "Updating dispatch...") {
+		t.Fatalf("expected u on the dispatch row to start an update:\n%s", viewText(m))
+	}
+	pumpCmd(m, updateCmd)
+	if m.settingsModal.busy || !strings.Contains(m.settingsModal.statusMsg, "Updated dispatch to v0.5.0") {
+		t.Fatalf("status=%q err=%q", m.settingsModal.statusMsg, m.settingsModal.errText)
+	}
+	if view := viewText(m); strings.Contains(view, "v0.5.0 available") || strings.Contains(view, "↑ v0.5.0") || m.settingsModal.toolsNeedAttention() && m.settingsModal.dispatchUpdateAvailable() {
+		t.Fatalf("expected the update notice cleared:\n%s", view)
+	}
+
+	pumpCmd(m, sendKey(m, "c"))
+	if m.updateNotice != nil || !strings.Contains(m.settingsModal.statusMsg, "restart to use it") {
+		t.Fatalf("notice=%+v status=%q", m.updateNotice, m.settingsModal.statusMsg)
+	}
+	useScriptInstall(m, runner, "v0.6.0")
+	pumpCmd(m, sendKey(m, "c"))
+	if m.updateNotice == nil || !m.settingsModal.dispatchUpdateAvailable() {
+		t.Fatal("expected a newer release to be announced again")
+	}
+}
+
+func TestTUIUpdatePillFollowsKeyBindings(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	m.updateNotice = &tools.UpdateNotice{LatestVersion: "v0.5.0", UpdateAvail: true}
+	delete(m.keys.bindings[ctxMain], ",")
+	m.keys.bindings[ctxMain]["S"] = actSettings
+	if view := viewText(m); !strings.Contains(view, "↑ v0.5.0 (S settings)") {
+		t.Fatalf("expected the rebound key in the pill:\n%s", view)
+	}
+	delete(m.keys.bindings[ctxMain], "S")
+	if view := viewText(m); !strings.Contains(view, "↑ v0.5.0") || strings.Contains(view, "↑ v0.5.0 (") {
+		t.Fatalf("expected no key hint when settings is unbound:\n%s", view)
+	}
+}
+
+func TestTUIDevBuildsCheckOnlyOnRequest(t *testing.T) {
+	m, _, runner, _ := newTestHarnessModel(t)
+	useScriptInstall(m, runner, "v0.5.0")
+	m.version = "v0.4.0-3-gabc1234"
+	if m.checkUpdateOnInitCmd() != nil {
+		t.Fatal("expected no startup check for a dev build")
+	}
+	sendKey(m, ",")
+	for m.settingsModal.tab != settingsTabTools {
+		sendKey(m, "e")
+	}
+	pumpCmd(m, sendKey(m, "c"))
+	if !m.settingsModal.dispatchUpdateAvailable() || m.updateNotice != nil {
+		t.Fatalf("expected the result only in settings: modal=%+v footer=%+v", m.settingsModal.updateNotice, m.updateNotice)
+	}
+}

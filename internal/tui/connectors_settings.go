@@ -44,6 +44,11 @@ type connectorSettingsState struct {
 
 func newSettingsModalWithConnectors(reg *harness.Registry, toolMgr *tools.Manager, cfg *config.Config, runner execx.Runner, issueReg *issues.Registry, target *model.Project, providers []issues.Provider) *harnessSettingsModal {
 	m := newHarnessSettingsModal(reg, toolMgr)
+	m.cfg = cfg
+	if cfg != nil {
+		m.version = strings.TrimSpace(cfg.AppVersion)
+	}
+	m.reloadTools()
 	in := newFormInput("", 256, 48)
 	m.connectors = &connectorSettingsState{
 		cfg:    cfg,
@@ -71,9 +76,9 @@ func (m *harnessSettingsModal) initCmd() tea.Cmd {
 
 func (m *harnessSettingsModal) visibleTabs() []settingsTab {
 	if m.project != nil {
-		return []settingsTab{settingsTabProject, settingsTabHarnesses, settingsTabTools, settingsTabConnectors, settingsTabWorkflow}
+		return []settingsTab{settingsTabProject, settingsTabHarnesses, settingsTabTools, settingsTabConnectors, settingsTabWorkflow, settingsTabAbout}
 	}
-	return []settingsTab{settingsTabHarnesses, settingsTabTools, settingsTabConnectors, settingsTabWorkflow}
+	return []settingsTab{settingsTabHarnesses, settingsTabTools, settingsTabConnectors, settingsTabWorkflow, settingsTabAbout}
 }
 
 func (c *connectorSettingsState) editing() bool {
@@ -246,7 +251,7 @@ func (m *harnessSettingsModal) updateConnectorsTab(keyMsg tea.KeyMsg) (bool, boo
 	case "o":
 		oauth := issues.NewLinearOAuthClient(c.cfg)
 		if !oauth.Configured() {
-			m.errText = fmt.Sprintf("OAuth client ID not set — press c to save one (callback: %s) or a for an API key", oauth.RedirectURI)
+			m.errText = fmt.Sprintf("OAuth client ID not set - press c to save one (callback: %s) or a for an API key", oauth.RedirectURI)
 			return false, false, false, nil
 		}
 		pair, err := issues.NewPKCEPair()

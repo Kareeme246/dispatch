@@ -14,6 +14,24 @@ Or with Go:
 go install github.com/Kareeme246/dispatch/cmd/dispatch@latest
 ```
 
+### Updating
+
+```sh
+dispatch update --check        # Check for a newer release and show the command for your install method
+dispatch update                # Update in place, or print the command to run when dispatch must not do it itself
+```
+
+Dispatch displays the current version in the top-right of the TUI (with full build metadata in Settings → **about**), checks for newer releases in the background (cached for 24 hours in `~/.dispatch/update-check.json`), and surfaces a subtle notice in the TUI footer, Settings → **tools**, and `dispatch status` / `dispatch version` / `dispatch doctor`. It detects how `dispatch` was installed so updates never shadow an existing binary:
+
+- **Shell script (`install.sh`)**: updates the running binary's directory (`DISPATCH_INSTALL_DIR`) with the verified release archive (or prints the exact command if the directory is not writable).
+- **Go install (`go install`)**: runs `go install` for the latest release into the running binary's directory when `go` is on `PATH`, instead of dropping a second binary in `~/.local/bin`.
+- **Homebrew**: never overwrites Homebrew-managed Cellar files; reports the available version and prints `brew upgrade dispatch`.
+- **Anything else** (a source checkout, `go run`, a renamed binary): prints the command to run and changes nothing.
+
+Development builds never show update notices on their own; `dispatch update --check` still reports the latest release.
+
+To disable automatic background update checks, set `DISPATCH_NO_UPDATE_CHECK=1` or run `dispatch config set updates.check false`.
+
 ## Quick Start
 
 ```sh

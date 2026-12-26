@@ -53,8 +53,12 @@ func TestSettingsWorkflowTabTogglesSplitReviewAndPersists(t *testing.T) {
 		t.Fatal("expected settingsModal open after ,")
 	}
 	sendKey(m, "q")
+	if m.settingsModal.tab != settingsTabAbout {
+		t.Fatalf("expected about tab after q wrap from project, got %v", m.settingsModal.tab)
+	}
+	sendKey(m, "q")
 	if m.settingsModal.tab != settingsTabWorkflow {
-		t.Fatalf("expected workflow tab after q wrap from project, got %v", m.settingsModal.tab)
+		t.Fatalf("expected workflow tab after second q from project, got %v", m.settingsModal.tab)
 	}
 
 	view := viewText(m)

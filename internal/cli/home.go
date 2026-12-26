@@ -12,6 +12,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/harness"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/store"
+	"github.com/Kareeme246/dispatch/internal/tools"
 	"github.com/spf13/cobra"
 )
 
@@ -25,6 +26,7 @@ type homePayload struct {
 	Runs        []model.Run         `json:"runs"`
 	History     int                 `json:"history_runs"`
 	Hosts       []model.HostMetrics `json:"hosts"`
+	Update      *tools.UpdateNotice `json:"update,omitempty"`
 	Help        []string            `json:"help"`
 }
 
@@ -122,6 +124,10 @@ func (a *app) runHome(ctx context.Context) error {
 	if !daemonStatus.Running {
 		hints = append(hints, "Run 'dispatch daemon start' to start the background scheduler")
 	}
+	updateNotice := a.cachedUpdateNotice()
+	if uh := formatUpdateHint(updateNotice); uh != "" {
+		hints = append(hints, uh)
+	}
 
 	desc := "Dispatch coding agents across hosts, worktrees, and issue trackers."
 	binPath := axi.BinaryPath()
@@ -135,6 +141,7 @@ func (a *app) runHome(ctx context.Context) error {
 			Runs:        runs,
 			History:     historyCount,
 			Hosts:       hostList,
+			Update:      updateNotice,
 			Help:        hints,
 		})
 	}
@@ -252,21 +259,7 @@ func (a *app) newVersionCmd() *cobra.Command {
 		Example: "dispatch version\ndispatch version --json",
 		Args:    exactArgs(0, "dispatch version accepts no arguments", "Run 'dispatch version'"),
 		RunE: func(_ *cobra.Command, _ []string) error {
-			binPath := axi.BinaryPath()
-			if a.jsonOut {
-				return a.writeJSON(map[string]string{
-					"version": a.opts.Version,
-					"commit":  a.opts.Commit,
-					"date":    a.opts.Date,
-					"bin":     binPath,
-				})
-			}
-			doc := axi.NewDoc().
-				KV("version", a.opts.Version).
-				KV("commit", a.opts.Commit).
-				KV("date", a.opts.Date).
-				KV("bin", binPath)
-			return a.writeDoc(doc)
+			return a.runVersion()
 		},
 	}
 }
@@ -448,6 +441,9 @@ func (a *app) inspectLocalOrchestrator(ctx context.Context) doctorReport {
 		}
 	}
 	hints = append(hints, a.issues.Problems()...)
+	if uh := formatUpdateHint(a.cachedUpdateNotice()); uh != "" {
+		hints = append(hints, uh)
+	}
 
 	return doctorReport{
 		OK:         allRequiredOK,

@@ -107,8 +107,12 @@ func (c ConnectorConfig) TimeoutDuration() time.Duration {
 
 type Config struct {
 	BaseDir             string                     `yaml:"-" json:"base_dir"`
+	AppVersion          string                     `yaml:"-" json:"-"`
+	AppCommit           string                     `yaml:"-" json:"-"`
+	AppDate             string                     `yaml:"-" json:"-"`
 	Theme               string                     `yaml:"theme,omitempty" json:"theme,omitempty"`
 	OnboardingCompleted bool                       `yaml:"onboarding_completed,omitempty" json:"onboarding_completed,omitempty"`
+	Updates             UpdatesConfig              `yaml:"updates,omitempty" json:"updates,omitempty"`
 	Scheduler           SchedulerConfig            `yaml:"scheduler" json:"scheduler"`
 	Hosts               []HostConfig               `yaml:"hosts,omitempty" json:"hosts,omitempty"`
 	Harnesses           map[string]HarnessConfig   `yaml:"harnesses,omitempty" json:"harnesses,omitempty"`
@@ -294,6 +298,10 @@ func (c *Config) Save() error {
 func mergeConfig(dst, src *Config) {
 	if src.OnboardingCompleted {
 		dst.OnboardingCompleted = true
+	}
+	if src.Updates.Check != nil {
+		v := *src.Updates.Check
+		dst.Updates.Check = &v
 	}
 	if src.Scheduler.PollInterval != "" {
 		dst.Scheduler.PollInterval = src.Scheduler.PollInterval
