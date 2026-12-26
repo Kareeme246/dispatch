@@ -186,7 +186,7 @@ func segsWidth(segs []textSeg) int {
 	return w
 }
 
-func renderSegs(segs []textSeg, width int, override *lipgloss.Style) string {
+func renderSegs(segs []textSeg, width int, highlight rowHighlight) string {
 	var b strings.Builder
 	for _, s := range segs {
 		if width <= 0 {
@@ -195,26 +195,26 @@ func renderSegs(segs []textSeg, width int, override *lipgloss.Style) string {
 		text := truncateText(s.text, width)
 		width -= lipgloss.Width(text)
 		style := s.style
-		if override != nil {
-			style = *override
+		if highlight != nil {
+			style = highlight(style)
 		}
 		b.WriteString(style.Render(text))
 	}
 	return b.String()
 }
 
-func renderSplitLine(left, right []textSeg, width int, override *lipgloss.Style) string {
+func renderSplitLine(left, right []textSeg, width int, highlight rowHighlight) string {
 	rightW := segsWidth(right)
 	leftRoom := width
 	if rightW > 0 {
 		leftRoom = maxInt(1, width-rightW-1)
 	}
-	line := renderSegs(left, leftRoom, override)
+	line := renderSegs(left, leftRoom, highlight)
 	gap := strings.Repeat(" ", maxInt(0, width-minInt(segsWidth(left), leftRoom)-rightW))
-	if override != nil {
-		gap = override.Render(gap)
+	if highlight != nil {
+		gap = highlight(lipgloss.NewStyle()).Render(gap)
 	}
-	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(line + gap + renderSegs(right, rightW, override))
+	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(line + gap + renderSegs(right, rightW, highlight))
 }
 
 func shortDuration(d time.Duration) string {
@@ -385,14 +385,14 @@ func (m *Model) renderAgentItem(run model.Run, g agentGroup, width int, selected
 	st := m.styles
 	glyph := m.agentGlyph(run, g)
 	restW := maxInt(1, width-2)
-	var override *lipgloss.Style
+	var highlight rowHighlight
 	if selected && focused {
-		override = &st.rowSelected
+		highlight = st.highlighted
 	}
 
 	badge := textSeg{formatRunIssueBadge(run) + "  ", st.badgeIssue}
 	head := []textSeg{runSourceMark(run, st), badge, {runTitle(run), st.rowNormal}}
-	first := glyph.style.Render(glyph.text) + st.cursorGap(selected && !focused) + renderSplitLine(head, m.agentRightSegs(run, g, now), restW, override)
+	first := glyph.style.Render(glyph.text) + st.cursorGap(selected && !focused) + renderSplitLine(head, m.agentRightSegs(run, g, now), restW, highlight)
 	if g == groupDone {
 		return []string{first}
 	}
@@ -417,7 +417,7 @@ func (m *Model) renderAgentItem(run model.Run, g agentGroup, width int, selected
 	}
 	msg = truncateText(msg, maxInt(1, restW-lipgloss.Width(meta)))
 	sub := []textSeg{{msg, msgStyle}, {meta, st.syncTag}}
-	return []string{first, "  " + renderSplitLine(sub, nil, restW, override)}
+	return []string{first, "  " + renderSplitLine(sub, nil, restW, highlight)}
 }
 
 func (m *Model) renderAgentList(width, rows int, focused bool) []string {
@@ -533,15 +533,15 @@ func (m *Model) renderHistoryItem(run model.Run, width int, selected, focused bo
 	st := m.styles
 	glyph := textSeg{statusGlyph(run.Status, ""), st.statusStyle(run.Status)}
 	restW := maxInt(1, width-2)
-	var override *lipgloss.Style
+	var highlight rowHighlight
 	if selected && focused {
-		override = &st.rowSelected
+		highlight = st.highlighted
 	}
 	head := []textSeg{runSourceMark(run, st), {formatRunIssueBadge(run) + "  ", st.badgeIssue}, {runTitle(run), st.rowNormal}}
 	sub := []textSeg{{run.Project + " · " + runMessage(run), st.rowMuted}}
 	return []string{
-		glyph.style.Render(glyph.text) + st.cursorGap(selected && !focused) + renderSplitLine(head, nil, restW, override),
-		"  " + renderSplitLine(sub, nil, restW, override),
+		glyph.style.Render(glyph.text) + st.cursorGap(selected && !focused) + renderSplitLine(head, nil, restW, highlight),
+		"  " + renderSplitLine(sub, nil, restW, highlight),
 	}
 }
 
@@ -549,9 +549,9 @@ func (m *Model) renderAgentRow(run model.Run, width int, highlighted bool, curso
 	statusBadge := renderRunStatusBadge(run, m.spinner.View(), m.styles)
 	rest := formatRunIssueBadge(run) + "  " + runMessage(run)
 	restW := maxInt(1, width-lipgloss.Width(statusBadge)-1)
-	var override *lipgloss.Style
+	var highlight rowHighlight
 	if highlighted {
-		override = &m.styles.rowSelected
+		highlight = m.styles.highlighted
 	}
-	return statusBadge + m.styles.cursorGap(cursorMark) + renderSplitLine([]textSeg{{rest, m.styles.rowNormal}}, nil, restW, override)
+	return statusBadge + m.styles.cursorGap(cursorMark) + renderSplitLine([]textSeg{{rest, m.styles.rowNormal}}, nil, restW, highlight)
 }

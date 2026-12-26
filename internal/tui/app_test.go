@@ -513,7 +513,7 @@ func TestDispatchWizardDesignNativePlan(t *testing.T) {
 	if m.wizard.currentStep() != stepPriority {
 		t.Fatalf("expected stepPriority, got %v", m.wizard.currentStep())
 	}
-	finalCmd := sendKey(m, "2")
+	finalCmd := approveDispatch(t, m, "2")
 	if m.wizard != nil {
 		t.Fatalf("expected wizard closed after priority step on design task (delivery skipped)")
 	}
@@ -582,7 +582,7 @@ func TestDispatchWizardImplementAdversarial(t *testing.T) {
 		t.Fatalf("expected stepReview for implement task, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "1")
-	finalCmd := sendKey(m, "1")
+	finalCmd := approveDispatch(t, m, "1")
 	pumpCmd(m, finalCmd)
 
 	if len(daemon.startedReqs) != 1 {
@@ -643,7 +643,7 @@ func TestDispatchWizardDesignImplementLavishHumanReviewAndContext(t *testing.T) 
 	if m.wizard.currentStep() != stepMerge {
 		t.Fatalf("expected stepMerge, got %v", m.wizard.currentStep())
 	}
-	finalCmd := sendKey(m, "2")
+	finalCmd := approveDispatch(t, m, "2")
 	pumpCmd(m, finalCmd)
 
 	if len(daemon.startedReqs) != 1 {
@@ -2012,7 +2012,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 	sendKey(m, "1")
 	sendKey(m, "3")
 	sendKey(m, "1")
-	finalCmd := sendKey(m, "1")
+	finalCmd := approveDispatch(t, m, "1")
 	if m.wizard != nil {
 		t.Fatalf("expected wizard closed after final column")
 	}

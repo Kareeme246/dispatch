@@ -136,7 +136,7 @@ func TestMultiIssueWizardDispatchClearsSelectionAndPreservesSingleIssue(t *testi
 	sendKey(m, "1")
 	sendKey(m, "1")
 	sendKey(m, "1")
-	cmd := sendKey(m, "1")
+	cmd := approveDispatch(t, m, "1")
 	pumpCmd(m, cmd)
 
 	if len(daemon.startedReqs) != 1 {

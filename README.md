@@ -65,7 +65,7 @@ No issue yet? Describe the work and dispatch creates one for you:
 dispatch run start --project my-repo --title "Bump lipgloss" --body "Fix sidebar widths"
 ```
 
-In the TUI, press `c` in a project and the dispatch wizard asks for a title and description first. To file one without starting an agent, pick the **Dispatch** tab in the issue editor (`Shift+N`) or run `dispatch issue create --source dispatch`. These issues belong to dispatch itself: they show as `(dispatch) D-1` alongside GitHub and Linear issues, can be selected together with them (`--issue D-1,github:12`), go through the same run lifecycle, and close when their PR merges (or with `x` on the Issues tab, or `dispatch issue close D-1 --project my-repo`).
+In the TUI, press `c` in a project and the dispatch wizard asks for a title and description first. The wizard always ends on a confirm step, and only `y` there starts the agent. To file one without starting an agent, pick the **Dispatch** tab in the issue editor (`Shift+N`) or run `dispatch issue create --source dispatch`. These issues belong to dispatch itself: they show as `(dispatch) D-1` alongside GitHub and Linear issues, can be selected together with them (`--issue D-1,github:12`), go through the same run lifecycle, and close when their PR merges (or with `x` on the Issues tab, or `dispatch issue close D-1 --project my-repo`).
 
 GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. Dispatch infers the source from the issue ID (`42`, `ENG-42` or `D-1`); pass `--source` to choose. `dispatch connector ls` shows which sources are ready.
 

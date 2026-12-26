@@ -52,18 +52,21 @@ func (c issueColumns) fit(room, widestTitle int) issueColumns {
 
 func (m *Model) renderIssueRow(issue model.Issue, width int, highlighted bool, cursorMark bool) string {
 	st := m.styles
+	if highlighted {
+		st = st.highlightedRow()
+	}
 	var lead metaPart
 	add := func(part metaPart) {
 		lead.plain += part.plain
 		lead.styled += part.styled
 	}
-	space := metaPart{plain: " ", styled: " "}
+	space := metaPart{plain: " ", styled: st.rowNormal.Render(" ")}
 
 	if m.selectedIssueCount() > 0 {
 		if m.isIssueSelected(issue) {
-			add(metaPart{plain: "✓ ", styled: st.checkEnabled.Render("✓") + " "})
+			add(metaPart{plain: "✓ ", styled: st.checkEnabled.Render("✓ ")})
 		} else {
-			add(metaPart{plain: "· ", styled: st.checkDisabled.Render("·") + " "})
+			add(metaPart{plain: "· ", styled: st.checkDisabled.Render("· ")})
 		}
 	}
 	add(st.stateGlyphPart(issue))
@@ -81,24 +84,20 @@ func (m *Model) renderIssueRow(issue model.Issue, width int, highlighted bool, c
 	cols = cols.fit(room, widestTitle)
 	titleWidth := max(1, room-cols.width())
 	title := truncateText(issue.Title, titleWidth)
-	if cols.width() > 0 {
+	if highlighted || cols.width() > 0 {
 		title += strings.Repeat(" ", max(0, titleWidth-lipgloss.Width(title)))
 	}
-	row := metaPart{plain: lead.plain + title, styled: lead.styled + st.rowNormal.Render(title)}
+	row := lead.styled + st.rowNormal.Render(title)
 	appendColumn := func(part metaPart, columnWidth int) {
 		if columnWidth == 0 {
 			return
 		}
 		gap := strings.Repeat(" ", issueColumnGap)
 		pad := strings.Repeat(" ", max(0, columnWidth-part.width()))
-		row.plain += gap + part.plain + pad
-		row.styled += gap + part.styled + pad
+		row += st.rowNormal.Render(gap) + part.styled + st.rowNormal.Render(pad)
 	}
 	appendColumn(st.rowLabelPart(issue), cols.label)
 	appendColumn(st.assigneePart(issue.Assignee, rowNameMaxWidth), cols.assignee)
 
-	if highlighted {
-		return st.rowSelected.Width(width).MaxWidth(width).MaxHeight(1).Render(truncateText(row.plain, width))
-	}
-	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(row.styled)
+	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(row)
 }

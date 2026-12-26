@@ -40,7 +40,8 @@ func TestWizardReviewAndMergeStepsAndPreview(t *testing.T) {
 	if cli := formatDispatchCLI(w.previewRequest()); !strings.HasSuffix(cli, "--review self --merge human") {
 		t.Fatalf("preview = %s", cli)
 	}
-	done, _, req, _ := w.selectOption(w.optionsForStep(stepMerge)[1])
+	w.selectOption(w.optionsForStep(stepMerge)[1])
+	done, _, req, _ := w.update(keyPress("y"))
 	if !done || req.ReviewMethod != model.ReviewSelf || req.MergePolicy != model.MergeHuman || req.DeliveryMethod != "human-review" {
 		t.Fatalf("done=%v req=%+v", done, req)
 	}

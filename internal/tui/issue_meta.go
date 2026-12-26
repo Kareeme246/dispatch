@@ -67,7 +67,11 @@ func (s styles) readable(colour, background string) string {
 }
 
 func (s styles) tinted(colour string) lipgloss.Style {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(s.readable(colour, s.theme.PanelBg)))
+	style := lipgloss.NewStyle().Foreground(lipgloss.Color(s.readable(colour, s.theme.PanelBg)))
+	if s.tintBackground {
+		style = style.Background(lipgloss.Color(s.theme.PanelBg))
+	}
+	return style
 }
 
 func (s styles) metaChip(glyph, text, colour string) metaPart {
@@ -215,7 +219,7 @@ func (s styles) assigneePart(name string, maxWidth int) metaPart {
 	name = truncateText(strings.TrimPrefix(name, "@"), maxWidth)
 	return metaPart{
 		plain:  "◉ " + name,
-		styled: s.tinted(s.theme.Teal).Render("◉") + " " + s.rowNormal.Render(name),
+		styled: s.tinted(s.theme.Teal).Render("◉") + s.rowNormal.Render(" "+name),
 	}
 }
 

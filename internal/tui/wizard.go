@@ -29,6 +29,7 @@ const (
 	stepPriority
 	stepReview
 	stepMerge
+	stepConfirm
 )
 
 const (
@@ -176,7 +177,7 @@ func stepsForTask(task model.TaskType) []wizardStep {
 	if task.Delivers() {
 		steps = append(steps, stepReview, stepMerge)
 	}
-	return steps
+	return append(steps, stepConfirm)
 }
 
 func (w *dispatchWizard) currentStep() wizardStep {
@@ -212,6 +213,8 @@ func (w *dispatchWizard) stepTitle(step wizardStep) string {
 		return "review"
 	case stepMerge:
 		return "merge"
+	case stepConfirm:
+		return "confirm"
 	default:
 		return "dispatch"
 	}
@@ -499,6 +502,10 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 		return w.updateContextStep(msg)
 	}
 
+	if w.currentStep() == stepConfirm {
+		return w.updateConfirmStep(msg)
+	}
+
 	keyMsg, ok := msg.(tea.KeyMsg)
 	if !ok {
 		if w.editingCustomModel {
@@ -635,11 +642,7 @@ func (w *dispatchWizard) selectOption(opt wizardOption) (done bool, cancelled bo
 }
 
 func (w *dispatchWizard) advance() (done bool, cancelled bool, req model.DispatchRequest, cmd tea.Cmd) {
-	if w.stepIdx+1 >= len(w.steps) {
-		w.req.DeliveryMethod = model.Delivery{Review: w.req.ReviewMethod, Merge: w.req.MergePolicy}.LegacyMethod()
-		return true, false, w.req, nil
-	}
-	w.stepIdx++
+	w.stepIdx = minInt(w.stepIdx+1, len(w.steps)-1)
 	w.syncCursorForCurrentStep()
 	if w.currentStep() == stepContext {
 		return false, false, model.DispatchRequest{}, textarea.Blink
@@ -737,9 +740,12 @@ func (w *dispatchWizard) footerHint() string {
 	case w.currentStep() == stepContext:
 		return "Enter continue · Shift+Enter/Ctrl+J newline · PgUp/PgDn issue · Esc back"
 	}
-	hint := "j/k move · Enter/e/1-9 confirm · q/Esc prev step · J/K scroll issue"
-	if w.stepIdx == 0 {
-		hint = "j/k move · Enter/e/1-9 confirm · J/K scroll issue"
+	hint := "j/k move · Enter/e/1-9 select · q/Esc prev step · J/K scroll issue"
+	switch {
+	case w.stepIdx == 0:
+		hint = "j/k move · Enter/e/1-9 select · J/K scroll issue"
+	case w.currentStep() == stepConfirm:
+		hint = "y dispatch · q/Esc prev step · J/K scroll issue"
 	}
 	if w.resolvedURL() != "" {
 		hint += " · o open link"
@@ -844,6 +850,10 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 	}
 	if curStep == stepContext {
 		body = append(body, w.renderContextStep(st, width, bodyH-len(body)-upcomingCount)...)
+	}
+	if curStep == stepConfirm {
+		body = append(body, w.renderConfirmStep(st, width)...)
+		body = body[maxInt(0, len(body)-bodyH):]
 	}
 	opts := w.optionsForStep(curStep)
 	inlineReserve := 0
