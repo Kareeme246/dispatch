@@ -81,6 +81,34 @@ func renderDaemonOfflineTag(st styles, online bool, hasDaemon bool) string {
 	return " " + st.daemonOfflineTag.Render("· daemon offline (reconnecting...)")
 }
 
+func renderDaemonStatusTag(st styles, online, tried, hasDaemon bool, width int) string {
+	if !hasDaemon {
+		return ""
+	}
+	if !tried {
+		label := "· connecting..."
+		if width < 40 {
+			label = "…"
+		}
+		return " " + st.syncTag.Render(label)
+	}
+	if online {
+		return ""
+	}
+	if width < 70 {
+		return " " + st.daemonOfflineTag.Render("⊘ offline")
+	}
+	return " " + st.daemonOfflineTag.Render("· daemon offline (reconnecting...)")
+}
+
+func (m *Model) daemonOffline() bool {
+	return m.daemon != nil && m.daemonTried && !m.daemonOnline
+}
+
+func (m *Model) daemonStatusTag(width int) string {
+	return renderDaemonStatusTag(m.styles, m.daemonOnline, m.daemonTried, m.daemon != nil, width)
+}
+
 func formatDisconnectedRunMessage(run model.Run, now time.Time) string {
 	host := strings.TrimSpace(run.AssignedHost)
 	if host == "" {

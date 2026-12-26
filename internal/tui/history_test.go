@@ -30,7 +30,7 @@ func TestEndedRunsMoveFromAgentsToHistory(t *testing.T) {
 	if slices.Contains(runIDs(m.liveRuns()), "run-done") {
 		t.Fatalf("expected a delivered run to leave the live Agents list")
 	}
-	if !strings.Contains(m.toastText, "gh#7 finished: delivered: PR #8 merged - moved to History") || m.toastErr {
+	if !strings.Contains(m.toastText, "gh#7 finished: delivered: PR #8 merged - also in History") || m.toastErr {
 		t.Fatalf("expected a toast pointing at History, got err=%v %q", m.toastErr, m.toastText)
 	}
 

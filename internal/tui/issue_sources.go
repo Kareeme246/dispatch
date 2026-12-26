@@ -85,6 +85,14 @@ func issueDetailSourceName(source, sourceName string) string {
 	return providerDisplayName(source)
 }
 
+func (m *Model) settingsKeyDisplay() string {
+	keys := m.keys.keysFor(ctxMain, actSettings)
+	if len(keys) == 0 {
+		return ""
+	}
+	return displayKey(keys[0])
+}
+
 func (m *Model) noIssueSourcesNote() string {
 	proj, hasProj := m.selectedProject()
 	notes := make([]string, 0, len(m.issueProviders))
@@ -99,7 +107,11 @@ func (m *Model) noIssueSourcesNote() string {
 		}
 	}
 	if hasProj && !configured {
-		return "No issue source for " + proj.Name + ". Press , for Settings (project tab), or run: dispatch project set " + proj.Name + " --source linear=TEAM"
+		keyHint := "Open Settings (project tab), or run:"
+		if key := m.settingsKeyDisplay(); key != "" {
+			keyHint = "Press " + key + " for Settings (project tab), or run:"
+		}
+		return "No issue source for " + proj.Name + ". " + keyHint + "\ndispatch project set " + proj.Name + " --source linear=TEAM"
 	}
 	if len(notes) == 0 {
 		return "No issue sources are available."

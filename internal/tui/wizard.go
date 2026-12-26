@@ -71,12 +71,13 @@ type dispatchWizard struct {
 
 	contextInput textarea.Model
 
-	req          model.DispatchRequest
-	issue        model.Issue
-	issues       []model.Issue
-	issueDetail  *model.IssueDetail
-	issueDetails map[string]*model.IssueDetail
-	issueScroll  int
+	req               model.DispatchRequest
+	issue             model.Issue
+	issues            []model.Issue
+	issueDetail       *model.IssueDetail
+	issueDetails      map[string]*model.IssueDetail
+	issueDetailStates map[string]issueDetailFetchState
+	issueScroll       int
 
 	newIssue   bool
 	titleInput textinput.Model
@@ -133,19 +134,20 @@ func newMultiDispatchWizard(
 	}
 
 	w := &dispatchWizard{
-		cfg:              cfg,
-		harnesses:        harnesses,
-		hosts:            hosts,
-		harnessReg:       harnessReg,
-		steps:            stepsForTask(model.TaskDesignImplement),
-		stepIdx:          0,
-		cursor:           0,
-		customModelInput: customIn,
-		contextInput:     newContextInput(),
-		issue:            primary,
-		issues:           cloneIssues(selected),
-		issueDetails:     make(map[string]*model.IssueDetail),
-		req:              req,
+		cfg:               cfg,
+		harnesses:         harnesses,
+		hosts:             hosts,
+		harnessReg:        harnessReg,
+		steps:             stepsForTask(model.TaskDesignImplement),
+		stepIdx:           0,
+		cursor:            0,
+		customModelInput:  customIn,
+		contextInput:      newContextInput(),
+		issue:             primary,
+		issues:            cloneIssues(selected),
+		issueDetails:      make(map[string]*model.IssueDetail),
+		issueDetailStates: make(map[string]issueDetailFetchState),
+		req:               req,
 	}
 	w.syncCursorForCurrentStep()
 	return w
@@ -159,6 +161,7 @@ func (w *dispatchWizard) setIssueDetail(key string, detail *model.IssueDetail) {
 		w.issueDetails = make(map[string]*model.IssueDetail)
 	}
 	w.issueDetails[key] = detail
+	delete(w.issueDetailStates, key)
 	if issueDetailKey(w.req.Project, w.issue.Source, w.issue.ID) == key {
 		w.issueDetail = detail
 	}
@@ -763,7 +766,7 @@ func (w *dispatchWizard) footerHint() string {
 	return hint
 }
 
-func (w *dispatchWizard) renderMainWorkspace(st styles, mainWidth int, mainHeight int, spinnerFrame string) []string {
+func (w *dispatchWizard) renderMainWorkspace(st styles, mainWidth int, mainHeight int, spinnerFrame, retryHint string) []string {
 	if mainWidth < 36 {
 		mainWidth = 36
 	}
@@ -788,7 +791,7 @@ func (w *dispatchWizard) renderMainWorkspace(st styles, mainWidth int, mainHeigh
 	}
 
 	leftLines := w.renderVerticalAccordion(st, wizardW, mainHeight, spinnerFrame)
-	issueLines := w.contextLines(st, contextW)
+	issueLines := w.contextLines(st, contextW, spinnerFrame, retryHint)
 	rightLines, nextScroll := renderScrolledColumn(issueLines, w.issueScroll, mainHeight, st)
 	w.issueScroll = nextScroll
 

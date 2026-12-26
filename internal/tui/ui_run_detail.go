@@ -57,9 +57,13 @@ func (m *Model) syncRunDetail() {
 		return
 	}
 	m.runDetail.hosts = m.hosts
-	if run, ok := m.findRunByID(m.runDetail.run.ID); ok {
+	runID := m.runDetail.run.ID
+	if run, ok := m.findRunByID(runID); ok {
 		m.runDetail.run = run
+		return
 	}
+	m.runDetail = nil
+	m.setToast("Run "+runID+" no longer exists", false)
 }
 
 func (m *Model) syncRunDetailRun(run model.Run) {
@@ -129,10 +133,10 @@ func (m *Model) handleRunDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 }
 
 func (m *runDetailView) hasErrorSection() bool {
-	if m.extraErr != "" || strings.TrimSpace(m.run.ErrorMsg) != "" || m.run.WasInterrupted() || m.run.Status == model.RunDisconnected || m.run.PendingCleanup {
+	if m.extraErr != "" || strings.TrimSpace(m.run.ErrorMsg) != "" || m.run.WasInterrupted() || m.run.Status == model.RunDisconnected || m.run.PendingCleanup || m.run.ExitCode != nil {
 		return true
 	}
-	return (m.run.Status == model.RunFailed || m.run.Status == model.RunCancelled) && strings.TrimSpace(m.run.StatusMsg) != ""
+	return m.run.Status == model.RunFailed && strings.TrimSpace(m.run.StatusMsg) != ""
 }
 
 func (m *runDetailView) renderHeader(st styles, innerWidth int, spinnerFrame string, hasErr bool) []string {
