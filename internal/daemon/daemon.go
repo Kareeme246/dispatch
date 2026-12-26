@@ -951,7 +951,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 
 	cmdStart := time.Now()
 	finishScript := d.prepareFinishScript(ctx, run, sshTarget, remoteRunDir)
-	cmd, err := d.buildRunInteractiveCommand(&run, project, envArtifactDir, runBranch, finishScript, sysPromptPath, taskPromptPath, rexHost)
+	cmd, err := d.buildRunInteractiveCommand(ctx, &run, project, envArtifactDir, runBranch, finishScript, sysPromptPath, taskPromptPath, rexHost)
 	if err != nil {
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
 			Level:      "error",
