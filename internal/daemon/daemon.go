@@ -475,7 +475,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 	if hc.Disabled {
 		return model.Run{}, fmt.Errorf("harness %q is disabled", req.Harness)
 	}
-	req.Model, req.Effort, err = harness.ResolveModelEffort(req.Harness, hc, req.Model, req.Effort)
+	req.Model, req.Effort, err = d.harnesses.ResolveModelEffort(req.Harness, hc, req.Model, req.Effort)
 	if err != nil {
 		return model.Run{}, err
 	}
@@ -554,7 +554,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		Model:            req.Model,
 		Effort:           req.Effort,
 		Subagents:        req.Subagents,
-		SubagentsNote:    req.SubagentsNote,
+		Context:          req.AdditionalContext(),
 		RequestedHost:    req.TargetHost,
 		Priority:         req.Priority,
 		DeliveryMethod:   req.DeliveryMethod,

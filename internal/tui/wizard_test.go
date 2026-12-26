@@ -26,6 +26,9 @@ func agyInfo() harness.HarnessInfo {
 
 func pickOption(t *testing.T, w *dispatchWizard, value string) {
 	t.Helper()
+	if w.currentStep() == stepContext {
+		w.update(keyPress("enter"))
+	}
 	for i, opt := range w.optionsForStep(w.currentStep()) {
 		if opt.Value == value {
 			w.cursor = i
@@ -73,6 +76,7 @@ func TestWizardListsOnlyInstalledEnabledHarnesses(t *testing.T) {
 func TestWizardWithoutInstalledHarnessExplainsAndBlocks(t *testing.T) {
 	w := newOptionsWizard(t, harness.HarnessInfo{Name: "claude", Adapter: "claude", Enabled: true})
 	pickOption(t, w, string(model.TaskImplement))
+	w.update(keyPress("enter"))
 	view := strings.Join(w.renderVerticalAccordion(defaultStyles(), 80, 24, ""), "\n")
 	if !strings.Contains(view, "no installed harness") {
 		t.Fatalf("expected empty harness message:\n%s", view)
@@ -91,6 +95,15 @@ func TestWizardCompletedRowsUseLabels(t *testing.T) {
 	}
 	if got := w.chosenValue(stepDesignHook); got != "Native Plan (Harness Planning Mode)" {
 		t.Errorf("plan row = %q", got)
+	}
+	if got := w.chosenValue(stepContext); got != "none" {
+		t.Errorf("context row = %q", got)
+	}
+	if got := w.chosenValue(stepSubagents); got != "0 (none)" {
+		t.Errorf("sub-agents row = %q", got)
+	}
+	if got := w.chosenValue(stepPriority); got != "P2 Normal" {
+		t.Errorf("priority row = %q", got)
 	}
 	if got := w.chosenValue(stepModel); got != "harness default" {
 		t.Errorf("model row = %q", got)

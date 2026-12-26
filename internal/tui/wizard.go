@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -21,6 +20,7 @@ const (
 	stepIssue wizardStep = iota
 	stepTask
 	stepDesignHook
+	stepContext
 	stepHarness
 	stepModel
 	stepEffort
@@ -63,8 +63,7 @@ type dispatchWizard struct {
 	customModelInput   textinput.Model
 	customModelErr     string
 
-	editingSubagentNote bool
-	noteInput           textinput.Model
+	contextInput textarea.Model
 
 	req          model.DispatchRequest
 	issue        model.Issue
@@ -99,7 +98,6 @@ func newMultiDispatchWizard(
 	hosts []model.HostMetrics,
 	harnessReg *harness.Registry,
 ) *dispatchWizard {
-	noteIn := newFormInput("optional note (enter to skip/continue)", 300, 36)
 	customIn := newFormInput("enter model id...", 128, 36)
 
 	var primary model.Issue
@@ -137,7 +135,7 @@ func newMultiDispatchWizard(
 		stepIdx:          0,
 		cursor:           0,
 		customModelInput: customIn,
-		noteInput:        noteIn,
+		contextInput:     newContextInput(),
 		issue:            primary,
 		issues:           cloneIssues(selected),
 		issueDetails:     make(map[string]*model.IssueDetail),
@@ -166,6 +164,7 @@ func stepsForTask(task model.TaskType) []wizardStep {
 		steps = append(steps, stepDesignHook)
 	}
 	steps = append(steps,
+		stepContext,
 		stepHarness,
 		stepModel,
 		stepEffort,
@@ -194,6 +193,8 @@ func (w *dispatchWizard) stepTitle(step wizardStep) string {
 		return "task"
 	case stepDesignHook:
 		return "plan"
+	case stepContext:
+		return "context"
 	case stepHarness:
 		return "harness"
 	case stepModel:
@@ -221,6 +222,8 @@ func (w *dispatchWizard) chosenValue(step wizardStep) string {
 		return w.optionLabel(step, string(w.req.Task))
 	case stepDesignHook:
 		return w.optionLabel(step, w.req.DesignHook)
+	case stepContext:
+		return contextSummary(w.req.Context)
 	case stepHarness:
 		return w.req.Harness
 	case stepModel:
@@ -231,23 +234,14 @@ func (w *dispatchWizard) chosenValue(step wizardStep) string {
 	case stepEffort:
 		return w.req.Effort
 	case stepSubagents:
-		if w.req.Subagents == "" {
-			return string(model.SubagentsNone)
-		}
-		if strings.TrimSpace(w.req.SubagentsNote) != "" {
-			return string(w.req.Subagents) + " · " + w.req.SubagentsNote
-		}
-		return string(w.req.Subagents)
+		return w.optionLabel(step, string(w.req.Subagents))
 	case stepTargetHost:
 		if w.req.TargetHost == "" {
 			return "auto"
 		}
 		return w.req.TargetHost
 	case stepPriority:
-		if w.req.Priority == "" {
-			return model.PriorityNormal.Badge()
-		}
-		return w.req.Priority.Badge() + " " + string(w.req.Priority)
+		return w.optionLabel(step, string(w.req.Priority))
 	case stepDelivery:
 		return w.optionLabel(step, w.req.DeliveryMethod)
 	default:
@@ -265,13 +259,16 @@ func (w *dispatchWizard) optionLabel(step wizardStep, value string) string {
 }
 
 func (w *dispatchWizard) syncEffortStep() {
+	current := w.currentStep()
 	w.steps = w.stepsForTask(w.req.Task)
 	info, ok := w.selectedHarnessInfo()
-	if !ok || info.EffortSelectable(w.req.Model, w.modelOptions) {
-		return
+	if ok && !info.EffortSelectable(w.req.Model, w.modelOptions) {
+		w.req.Effort = ""
+		w.steps = slices.DeleteFunc(w.steps, func(s wizardStep) bool { return s == stepEffort })
 	}
-	w.req.Effort = ""
-	w.steps = slices.DeleteFunc(w.steps, func(s wizardStep) bool { return s == stepEffort })
+	if idx := slices.Index(w.steps, current); idx >= 0 {
+		w.stepIdx = idx
+	}
 }
 
 func (w *dispatchWizard) optionsForStep(step wizardStep) []wizardOption {
@@ -413,8 +410,7 @@ func (w *dispatchWizard) syncCursorForCurrentStep() {
 	w.editingCustomModel = false
 	w.customModelErr = ""
 	w.customModelInput.Blur()
-	w.editingSubagentNote = false
-	w.noteInput.Blur()
+	w.contextInput.Blur()
 
 	step := w.currentStep()
 	if step == stepIssue {
@@ -425,6 +421,9 @@ func (w *dispatchWizard) syncCursorForCurrentStep() {
 	if w.newIssue {
 		w.titleInput.Blur()
 		w.bodyInput.Blur()
+	}
+	if step == stepContext {
+		w.contextInput.Focus()
 	}
 	opts := w.optionsForStep(step)
 	if len(opts) == 0 {
@@ -491,37 +490,6 @@ func (w *dispatchWizard) syncCursorForCurrentStep() {
 	w.cursor = 0
 }
 
-func (w *dispatchWizard) handleModelsLoaded(msg wizardModelsLoadedMsg) {
-	if msg.harness != w.req.Harness {
-		return
-	}
-	prevVal := ""
-	wasCustom := false
-	if w.currentStep() == stepModel {
-		opts := w.optionsForStep(stepModel)
-		if w.cursor >= 0 && w.cursor < len(opts) {
-			prevVal = opts[w.cursor].Value
-			wasCustom = prevVal == customModelOption
-		}
-	}
-	w.modelOptions = filterModelList(msg.models)
-	w.loadingModel = false
-	if w.currentStep() == stepModel && !w.editingCustomModel {
-		opts := w.optionsForStep(stepModel)
-		if wasCustom {
-			w.cursor = len(opts) - 1
-			return
-		}
-		for i, opt := range opts {
-			if opt.Value == prevVal {
-				w.cursor = i
-				return
-			}
-		}
-		w.syncCursorForCurrentStep()
-	}
-}
-
 func (w *dispatchWizard) resolvedURL() string {
 	if w.issueDetail != nil && strings.TrimSpace(w.issueDetail.URL) != "" {
 		return strings.TrimSpace(w.issueDetail.URL)
@@ -538,16 +506,15 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 		return w.updateIssueStep(msg)
 	}
 
+	if w.currentStep() == stepContext {
+		return w.updateContextStep(msg)
+	}
+
 	keyMsg, ok := msg.(tea.KeyMsg)
 	if !ok {
 		if w.editingCustomModel {
 			var tiCmd tea.Cmd
 			w.customModelInput, tiCmd = w.customModelInput.Update(msg)
-			return false, false, model.DispatchRequest{}, tiCmd
-		}
-		if w.editingSubagentNote {
-			var tiCmd tea.Cmd
-			w.noteInput, tiCmd = w.noteInput.Update(msg)
 			return false, false, model.DispatchRequest{}, tiCmd
 		}
 		return false, false, model.DispatchRequest{}, nil
@@ -576,24 +543,6 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 			w.customModelErr = ""
 			var tiCmd tea.Cmd
 			w.customModelInput, tiCmd = w.customModelInput.Update(keyMsg)
-			return false, false, model.DispatchRequest{}, tiCmd
-		}
-	}
-
-	if w.editingSubagentNote {
-		switch keyMsg.String() {
-		case "esc":
-			w.editingSubagentNote = false
-			w.noteInput.Blur()
-			return false, false, model.DispatchRequest{}, nil
-		case "enter":
-			w.req.SubagentsNote = strings.TrimSpace(w.noteInput.Value())
-			w.editingSubagentNote = false
-			w.noteInput.Blur()
-			return w.advance()
-		default:
-			var tiCmd tea.Cmd
-			w.noteInput, tiCmd = w.noteInput.Update(keyMsg)
 			return false, false, model.DispatchRequest{}, tiCmd
 		}
 	}
@@ -667,20 +616,8 @@ func (w *dispatchWizard) selectOption(opt wizardOption) (done bool, cancelled bo
 			w.customModelInput.SetValue("")
 		}
 		w.req.Harness = opt.Value
-		w.modelOptions = nil
-		if info, ok := w.selectedHarnessInfo(); ok {
-			w.modelOptions = filterModelList(info.Models)
-		}
+		nextCmd = w.loadModels()
 		w.syncEffortStep()
-		if w.harnessReg != nil {
-			w.loadingModel = true
-			reg := w.harnessReg
-			hName := opt.Value
-			nextCmd = func() tea.Msg {
-				discovered := reg.DiscoverModels(context.Background(), hName)
-				return wizardModelsLoadedMsg{harness: hName, models: discovered}
-			}
-		}
 	case stepModel:
 		if opt.Value == customModelOption {
 			w.editingCustomModel = true
@@ -694,14 +631,6 @@ func (w *dispatchWizard) selectOption(opt wizardOption) (done bool, cancelled bo
 		w.req.Effort = opt.Value
 	case stepSubagents:
 		w.req.Subagents = model.SubagentTier(opt.Value)
-		if w.req.Subagents == model.SubagentsNone {
-			w.req.SubagentsNote = ""
-		} else {
-			w.editingSubagentNote = true
-			w.noteInput.SetValue(w.req.SubagentsNote)
-			w.noteInput.Focus()
-			return false, false, model.DispatchRequest{}, textinput.Blink
-		}
 	case stepTargetHost:
 		w.req.TargetHost = opt.Value
 	case stepPriority:
@@ -720,6 +649,9 @@ func (w *dispatchWizard) advance() (done bool, cancelled bool, req model.Dispatc
 	}
 	w.stepIdx++
 	w.syncCursorForCurrentStep()
+	if w.currentStep() == stepContext {
+		return false, false, model.DispatchRequest{}, textarea.Blink
+	}
 	return false, false, model.DispatchRequest{}, nil
 }
 
@@ -742,6 +674,8 @@ func (w *dispatchWizard) previewRequest() model.DispatchRequest {
 			req.Task = w.req.Task
 		case stepDesignHook:
 			req.DesignHook = w.req.DesignHook
+		case stepContext:
+			req.Context = w.req.Context
 		case stepHarness:
 			req.Harness = w.req.Harness
 		case stepModel:
@@ -750,7 +684,6 @@ func (w *dispatchWizard) previewRequest() model.DispatchRequest {
 			req.Effort = w.req.Effort
 		case stepSubagents:
 			req.Subagents = w.req.Subagents
-			req.SubagentsNote = w.req.SubagentsNote
 		case stepTargetHost:
 			req.TargetHost = w.req.TargetHost
 		case stepPriority:
@@ -773,6 +706,8 @@ func (w *dispatchWizard) previewRequest() model.DispatchRequest {
 		req.Task = model.TaskType(curOpt.Value)
 	case stepDesignHook:
 		req.DesignHook = curOpt.Value
+	case stepContext:
+		req.Context = w.typedContext()
 	case stepHarness:
 		req.Harness = curOpt.Value
 	case stepModel:
@@ -784,12 +719,7 @@ func (w *dispatchWizard) previewRequest() model.DispatchRequest {
 	case stepEffort:
 		req.Effort = curOpt.Value
 	case stepSubagents:
-		if w.editingSubagentNote {
-			req.Subagents = w.req.Subagents
-			req.SubagentsNote = strings.TrimSpace(w.noteInput.Value())
-		} else {
-			req.Subagents = model.SubagentTier(curOpt.Value)
-		}
+		req.Subagents = model.SubagentTier(curOpt.Value)
 	case stepTargetHost:
 		req.TargetHost = curOpt.Value
 	case stepPriority:
@@ -808,8 +738,8 @@ func (w *dispatchWizard) footerHint() string {
 		return "type a title · Enter/Tab description · Esc cancel"
 	case w.editingCustomModel:
 		return "type model id · Enter confirm · Esc back"
-	case w.editingSubagentNote:
-		return "type optional note · Enter skip/continue · Esc back"
+	case w.currentStep() == stepContext:
+		return "Enter continue · Shift+Enter/Ctrl+J newline · PgUp/PgDn issue · Esc back"
 	}
 	hint := "j/k move · Enter/e/1-9 confirm · q/Esc prev step · J/K scroll issue"
 	if w.stepIdx == 0 {
@@ -880,7 +810,11 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 		st.dividerActive.Render(strings.Repeat("─", width)),
 	}
 
-	cliStr := formatDispatchCLI(w.previewRequest())
+	preview := w.previewRequest()
+	if preview.Context != "" {
+		preview.Context = truncateText(contextSummary(preview.Context), contextPreviewRunes)
+	}
+	cliStr := formatDispatchCLI(preview)
 	cliWrapped := wrapText("cli: "+cliStr, width)
 	if len(cliWrapped) > 3 {
 		cliWrapped = cliWrapped[:3]
@@ -913,7 +847,7 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 		if frame == "" {
 			frame = "⠋"
 		}
-		curTitle += "  " + frame + " discovering"
+		curTitle += "  " + frame + " " + w.loadingModelLabel()
 	}
 	body = append(body, st.stepCurrent.Render(truncateText(curTitle, width)))
 
@@ -921,9 +855,12 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 	if curStep == stepIssue {
 		body = append(body, w.renderIssueStep(st, width, maxInt(6, bodyH-len(body)-upcomingCount))...)
 	}
+	if curStep == stepContext {
+		body = append(body, w.renderContextStep(st, width, bodyH-len(body)-upcomingCount)...)
+	}
 	opts := w.optionsForStep(curStep)
 	inlineReserve := 0
-	if (curStep == stepModel && w.editingCustomModel) || (curStep == stepSubagents && w.editingSubagentNote) {
+	if curStep == stepModel && w.editingCustomModel {
 		inlineReserve = 4
 	}
 	listBudget := maxInt(2, bodyH-len(body)-upcomingCount-inlineReserve)
@@ -953,7 +890,7 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 	}
 
 	if curStep == stepHarness && len(opts) == 0 {
-		body = append(body, "   "+st.errorLine.Render(truncateText("no installed harness - install or enable one in settings", maxInt(10, width-3))))
+		body = append(body, "   "+st.errorLine.Render(truncateText("no installed harness - install or enable one", maxInt(10, width-3))))
 	}
 
 	if curStep == stepModel && w.editingCustomModel {
@@ -965,14 +902,6 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 		if w.customModelErr != "" {
 			body = append(body, "   "+st.errorLine.Render(truncateText(w.customModelErr, maxInt(10, width-3))))
 		}
-	}
-
-	if curStep == stepSubagents && w.editingSubagentNote {
-		body = append(body,
-			"",
-			"   "+st.stepCurrent.Render("sub-agent note (optional)"),
-			"   "+renderPaneFormField(st, &w.noteInput, maxInt(16, width-4), true),
-		)
 	}
 
 	for i := w.stepIdx + 1; i < len(w.steps); i++ {
@@ -1012,6 +941,9 @@ func formatDispatchCLI(req model.DispatchRequest) string {
 	if req.DesignHook != "" {
 		parts = append(parts, "--design-hook", cliQuote(req.DesignHook))
 	}
+	if req.Context != "" {
+		parts = append(parts, "--context", cliQuote(req.Context))
+	}
 	if req.Harness != "" {
 		parts = append(parts, "--harness", cliQuote(req.Harness))
 	}
@@ -1023,9 +955,6 @@ func formatDispatchCLI(req model.DispatchRequest) string {
 	}
 	if req.Subagents != "" {
 		parts = append(parts, "--subagents", cliQuote(string(req.Subagents)))
-	}
-	if req.SubagentsNote != "" {
-		parts = append(parts, "--subagents-note", cliQuote(req.SubagentsNote))
 	}
 	if req.TargetHost != "" {
 		parts = append(parts, "--host", cliQuote(req.TargetHost))

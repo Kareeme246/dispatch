@@ -99,6 +99,7 @@ dispatch run start \
   --issue 42 \
   --task design+implement \
   --design-hook lavish-axi \
+  --context "Reuse the existing settings modal" \
   --harness claude-work \
   --model opus \
   --effort high \

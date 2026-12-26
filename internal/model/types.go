@@ -356,6 +356,7 @@ type DispatchRequest struct {
 	Effort           string       `json:"effort"`
 	Subagents        SubagentTier `json:"subagents"`
 	SubagentsNote    string       `json:"subagents_note,omitempty"`
+	Context          string       `json:"context,omitempty"`
 	TargetHost       string       `json:"target_host"`
 	Priority         Priority     `json:"priority"`
 	DeliveryMethod   string       `json:"delivery_method"`
@@ -379,6 +380,7 @@ type Run struct {
 	Effort           string       `json:"effort"`
 	Subagents        SubagentTier `json:"subagents"`
 	SubagentsNote    string       `json:"subagents_note,omitempty"`
+	Context          string       `json:"context,omitempty"`
 	RequestedHost    string       `json:"requested_host"`
 	AssignedHost     string       `json:"assigned_host,omitempty"`
 	Priority         Priority     `json:"priority"`

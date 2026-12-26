@@ -19,7 +19,6 @@ import (
 
 const (
 	discoverTimeout  = 6 * time.Second
-	modelCacheTTL    = 60 * time.Second
 	remotePathExport = `export PATH="$HOME/.local/bin:$HOME/go/bin:/opt/homebrew/bin:$PATH"`
 )
 
@@ -40,17 +39,11 @@ type HarnessInfo struct {
 	Env          map[string]string `json:"env,omitempty"`
 }
 
-type modelCacheEntry struct {
-	models    []string
-	fetchedAt time.Time
-}
-
 type Registry struct {
-	cfg        *config.Config
-	runner     execx.Runner
-	homeDir    string
-	cacheMu    sync.RWMutex
-	modelCache map[string]modelCacheEntry
+	cfg     *config.Config
+	runner  execx.Runner
+	homeDir string
+	cacheMu sync.Mutex
 }
 
 func NewRegistry(cfg *config.Config, runner execx.Runner) *Registry {
@@ -60,26 +53,11 @@ func NewRegistry(cfg *config.Config, runner execx.Runner) *Registry {
 	if runner == nil {
 		runner = execx.NewOSRunner()
 	}
-	return &Registry{
-		cfg:        cfg,
-		runner:     runner,
-		modelCache: make(map[string]modelCacheEntry),
-	}
+	return &Registry{cfg: cfg, runner: runner}
 }
 
 func (r *Registry) SetHomeDir(dir string) {
 	r.homeDir = strings.TrimSpace(dir)
-	r.clearModelCache("")
-}
-
-func (r *Registry) clearModelCache(harnessName string) {
-	r.cacheMu.Lock()
-	defer r.cacheMu.Unlock()
-	if harnessName == "" {
-		r.modelCache = make(map[string]modelCacheEntry)
-		return
-	}
-	delete(r.modelCache, harnessName)
 }
 
 func (r *Registry) resolveHomeDir() string {
@@ -233,7 +211,6 @@ func (r *Registry) SetEnabled(name string, enabled bool) error {
 	}
 	hc.Disabled = !enabled
 	r.cfg.Harnesses[name] = hc
-	r.clearModelCache(name)
 	return r.cfg.Save()
 }
 
@@ -260,7 +237,6 @@ func (r *Registry) UpsertProfile(name string, hc config.HarnessConfig) error {
 		}
 	}
 	r.cfg.Harnesses[name] = resolved
-	r.clearModelCache(name)
 	return r.cfg.Save()
 }
 
@@ -373,108 +349,6 @@ func (r *Registry) DetectRemote(ctx context.Context, sshTarget string) ([]Harnes
 		})
 	}
 	return out, nil
-}
-
-func (r *Registry) DiscoverModels(ctx context.Context, harnessName string) []string {
-	harnessName = strings.TrimSpace(harnessName)
-	if r.cfg == nil || harnessName == "" {
-		return []string{}
-	}
-	hc, ok := r.Get(harnessName)
-	if !ok {
-		return []string{}
-	}
-	base := dedupeStrings(hc.Models)
-	if hc.Disabled {
-		if len(base) == 0 {
-			return []string{}
-		}
-		return base
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	if cached, hit := r.getCachedModels(harnessName); hit {
-		return nonNilStrings(mergeUniqueStrings(base, cached))
-	}
-
-	binary := binaryName(harnessName, hc)
-	adapter := adapterName(harnessName, hc)
-
-	var discovered []string
-	shouldCache := false
-
-	switch adapter {
-	case "agy":
-		if _, err := r.runner.LookPath(binary); err == nil {
-			discCtx, cancel := context.WithTimeout(ctx, discoverTimeout)
-			stdout, _, runErr := r.runner.Run(discCtx, "", binary, "models")
-			cancel()
-			if runErr == nil {
-				discovered = parseAgyModels(stdout)
-				shouldCache = true
-			}
-		}
-	case "pi":
-		if _, err := r.runner.LookPath(binary); err == nil {
-			discCtx, cancel := context.WithTimeout(ctx, discoverTimeout)
-			stdout, _, runErr := r.runner.Run(discCtx, "", binary, "--list-models")
-			cancel()
-			if runErr == nil {
-				discovered = parsePiModels(stdout)
-				shouldCache = true
-			}
-		}
-	case "opencode":
-		if _, err := r.runner.LookPath(binary); err == nil {
-			discCtx, cancel := context.WithTimeout(ctx, discoverTimeout)
-			stdout, _, runErr := r.runner.Run(discCtx, "", binary, "models")
-			cancel()
-			if runErr == nil {
-				discovered = parseOpencodeModels(stdout)
-				shouldCache = true
-			}
-		}
-	case "claude":
-		discovered = discoverClaudeConfigModels(hc, r.resolveHomeDir())
-		shouldCache = true
-	case "codex":
-		discovered = discoverCodexConfigModels(hc, r.resolveHomeDir())
-		shouldCache = true
-	default:
-		return nonNilStrings(base)
-	}
-
-	if shouldCache {
-		r.setCachedModels(harnessName, discovered)
-	}
-	return nonNilStrings(mergeUniqueStrings(base, discovered))
-}
-
-func (r *Registry) getCachedModels(harnessName string) ([]string, bool) {
-	r.cacheMu.RLock()
-	defer r.cacheMu.RUnlock()
-	if r.modelCache == nil {
-		return nil, false
-	}
-	entry, ok := r.modelCache[harnessName]
-	if !ok || time.Since(entry.fetchedAt) >= modelCacheTTL {
-		return nil, false
-	}
-	return cloneStrings(entry.models), true
-}
-
-func (r *Registry) setCachedModels(harnessName string, models []string) {
-	r.cacheMu.Lock()
-	defer r.cacheMu.Unlock()
-	if r.modelCache == nil {
-		r.modelCache = make(map[string]modelCacheEntry)
-	}
-	r.modelCache[harnessName] = modelCacheEntry{
-		models:    cloneStrings(models),
-		fetchedAt: time.Now(),
-	}
 }
 
 func nonNilStrings(in []string) []string {
@@ -643,6 +517,7 @@ func (r *Registry) BuildInteractiveCommandWithContract(harnessName, modelName, e
 	}
 
 	adapter := adapterName(harnessName, hc)
+	effort = r.launchEffort(harnessName, adapter, modelName, effort)
 	binary := binaryName(harnessName, hc)
 	parts := []string{"exec", shellQuote(binary)}
 
@@ -755,6 +630,7 @@ func (r *Registry) BuildResumeCommand(harnessName string, modelName string, effo
 	}
 
 	adapter := adapterName(harnessName, hc)
+	effort = r.launchEffort(harnessName, adapter, modelName, effort)
 	binary := binaryName(harnessName, hc)
 	parts := []string{"exec", shellQuote(binary)}
 

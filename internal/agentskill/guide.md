@@ -59,6 +59,8 @@ dispatch run start --project app --issue linear:ENG-12,github:42 --host auto
 - `--host`: a host alias from `dispatch host ls`, or `auto` (the default) to
   pick the host with the most headroom. Use the host the user named.
 - `--task`: `implement` (default), `design`, or `design+implement`.
+- `--context`: anything the user said that the issue does not. It is added to
+  the agent's prompt as guidance from the user.
 - `--harness`: the agent to run, such as `claude`, `codex` or `agy`; see
   `dispatch harness ls`. `--model` and `--effort` override its defaults.
 - `--delivery`: `adversarial` (default, reviewed by another agent),

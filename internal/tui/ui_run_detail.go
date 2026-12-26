@@ -413,11 +413,7 @@ func (m *runDetailView) harnessParts(st styles) []styledPart {
 		parts = append(parts, makeStyledPart("effort:"+effort, st.detailTag))
 	}
 	if subagents != "" && subagents != string(model.SubagentsNone) {
-		subLabel := "subagents:" + subagents
-		if note := strings.TrimSpace(m.run.SubagentsNote); note != "" {
-			subLabel += " (" + note + ")"
-		}
-		parts = append(parts, makeStyledPart(subLabel, st.badgeIssue))
+		parts = append(parts, makeStyledPart("subagents:"+subagents, st.badgeIssue))
 	}
 	return parts
 }
@@ -653,6 +649,7 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 	}
 	appendSection(m.renderIssuesSection(st, innerWidth))
 	appendSection(m.renderExecutionSection(st, innerWidth, time.Now()))
+	appendSection(renderContextSection(st, m.run, innerWidth))
 	appendSection(m.renderDeliverySection(st, innerWidth))
 	appendSection(m.renderDebugSection(st, km, innerWidth))
 

@@ -48,8 +48,8 @@ func TestInlineThreePaneVerticalDispatchAndIssueContext(t *testing.T) {
 	}
 
 	sendKey(m, "2")
-	if m.wizard.currentStep() != stepHarness {
-		t.Fatalf("expected stepHarness after selecting Implement, got %v", m.wizard.currentStep())
+	if m.wizard.currentStep() != stepContext {
+		t.Fatalf("expected stepContext after selecting Implement, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "esc")
 	if m.wizard == nil || m.wizard.currentStep() != stepTask {
