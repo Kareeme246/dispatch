@@ -56,9 +56,13 @@ func (w *dispatchWizard) updateContextStep(msg tea.Msg) (done bool, cancelled bo
 }
 
 func (w *dispatchWizard) renderContextStep(st styles, width int, budget int) []string {
-	question := "   " + st.stepCurrent.Render(truncateText(contextQuestion, maxInt(10, width-3)))
-	rows := minInt(maxContextFieldRow, maxInt(2, budget-1))
-	return append([]string{question}, renderPaneTextArea(st, &w.contextInput, maxInt(16, width-4), rows, true)...)
+	questionLines := wrapText(contextQuestion, maxInt(10, width-3))
+	out := make([]string, 0, len(questionLines)+maxContextFieldRow)
+	for _, line := range questionLines {
+		out = append(out, "   "+st.stepCurrent.Render(line))
+	}
+	rows := minInt(maxContextFieldRow, maxInt(2, budget-len(out)))
+	return append(out, renderPaneTextArea(st, &w.contextInput, maxInt(16, width-4), rows, true)...)
 }
 
 func renderContextSection(st styles, run model.Run, innerWidth int) []string {

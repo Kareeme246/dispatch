@@ -492,7 +492,7 @@ func (m *harnessSettingsModal) renderProjectTab(st styles, innerWidth int) ([]st
 	return body, "j/k select  q/e section", " ↵ configure "
 }
 
-func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidth int, spinnerFrame string) string {
+func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidth int, maxHeight int, spinnerFrame string) string {
 	p := m.project
 	prov := p.selectedProvider()
 	name := ""
@@ -522,7 +522,7 @@ func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidt
 		if p.validating {
 			statusLines = append([]string{st.overlayLine.Render(" ") + renderStatusIconWith(st, model.RunWorking, spinnerFrame) + st.overlayLine.Render(" ") + st.overlaySubtitle.Render("validating scope...")}, statusLines...)
 		}
-		return m.renderSettingsOverlay(st, boxWidth, body, statusLines, "paste or type  enter save", " ↵ save ", " esc back ")
+		return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "paste or type  enter save", " ↵ save ", " esc back ")
 	}
 
 	subtitle := fmt.Sprintf(" choose a %s scope for %s", name, p.project.Name)
@@ -567,7 +567,7 @@ func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidt
 		))
 	}
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	return m.renderSettingsOverlay(st, boxWidth, body, statusLines, "j/k select  / custom", " ↵ apply ", " esc back ")
+	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "j/k select  / custom", " ↵ apply ", " esc back ")
 }
 
 func (m *Model) targetProjectForSettings() *model.Project {

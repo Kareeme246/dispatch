@@ -34,6 +34,8 @@ To disable automatic background update checks, set `DISPATCH_NO_UPDATE_CHECK=1` 
 
 ## Quick Start
 
+The TUI needs a terminal of at least 60x14. Smaller terminals show a centered `terminal too small` message instead of the dashboard.
+
 ```sh
 dispatch                       # Open the TUI
 dispatch doctor --all          # Check the orchestrator, remote workers and issue sources are ready

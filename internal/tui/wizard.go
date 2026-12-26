@@ -739,7 +739,14 @@ func (w *dispatchWizard) previewRequest() model.DispatchRequest {
 	return req
 }
 
-func (w *dispatchWizard) footerHint() string {
+const wizardContextMinWidth = 72
+
+func wizardShowsContext(mainWidth int) bool {
+	return mainWidth >= wizardContextMinWidth
+}
+
+func (w *dispatchWizard) footerHintFor(mainWidth int) string {
+	showContext := wizardShowsContext(mainWidth)
 	switch {
 	case w.currentStep() == stepIssue && w.bodyFocus:
 		return "Enter continue · Shift+Enter/Ctrl+J newline · Tab title · Esc cancel"
@@ -748,17 +755,24 @@ func (w *dispatchWizard) footerHint() string {
 	case w.editingCustomModel:
 		return "type model id · Enter confirm · Esc back"
 	case w.currentStep() == stepContext:
-		return "Enter continue · Shift+Enter/Ctrl+J newline · PgUp/PgDn issue · Esc back"
+		hint := "Enter continue · Shift+Enter/Ctrl+J newline"
+		if showContext {
+			hint += " · PgUp/PgDn issue"
+		}
+		return hint + " · Esc back"
 	}
-	hint := "j/k move · Enter/e/1-9 select · q/Esc prev step · J/K scroll issue"
+	hint := "j/k move · Enter/e/1-9 select · q/Esc prev step"
 	switch {
 	case w.stepIdx == 0:
-		hint = "j/k move · Enter/e/1-9 select · J/K scroll issue"
+		hint = "j/k move · Enter/e/1-9 select"
 	case w.currentStep() == stepConfirm:
-		hint = "Enter/y dispatch · q/Esc prev step · J/K scroll issue"
+		hint = "Enter/y dispatch · q/Esc prev step"
 	}
-	if w.resolvedURL() != "" {
-		hint += " · o open link"
+	if showContext {
+		hint += " · J/K scroll issue"
+		if w.resolvedURL() != "" {
+			hint += " · o open link"
+		}
 	}
 	if w.stepIdx == 0 {
 		hint += " · Esc cancel"
@@ -767,14 +781,10 @@ func (w *dispatchWizard) footerHint() string {
 }
 
 func (w *dispatchWizard) renderMainWorkspace(st styles, mainWidth int, mainHeight int, spinnerFrame, retryHint string) []string {
-	if mainWidth < 36 {
-		mainWidth = 36
-	}
-	if mainHeight < 10 {
-		mainHeight = 10
-	}
+	mainWidth = maxInt(1, mainWidth)
+	mainHeight = maxInt(1, mainHeight)
 
-	showContext := mainWidth >= 72
+	showContext := wizardShowsContext(mainWidth)
 	if !showContext {
 		return w.renderVerticalAccordion(st, mainWidth, mainHeight, spinnerFrame)
 	}
@@ -815,6 +825,8 @@ func (w *dispatchWizard) renderMainWorkspace(st styles, mainWidth int, mainHeigh
 }
 
 func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height int, spinnerFrame string) []string {
+	width = maxInt(1, width)
+	height = maxInt(1, height)
 	headerPlain := formatWizardHeader(w)
 
 	header := []string{
@@ -870,9 +882,15 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 	if curStep == stepModel && w.editingCustomModel {
 		inlineReserve = 4
 	}
-	listBudget := maxInt(2, bodyH-len(body)-upcomingCount-inlineReserve)
-	offset := clampScrollWindow(w.cursor, 0, len(opts), listBudget)
-	end := minInt(len(opts), offset+listBudget)
+	listBudget := maxInt(1, bodyH-len(body)-inlineReserve)
+	visibleOpts := len(opts)
+	showMore := false
+	if len(opts) > listBudget {
+		visibleOpts = maxInt(0, listBudget-1)
+		showMore = true
+	}
+	offset := clampScrollWindow(w.cursor, 0, len(opts), visibleOpts)
+	end := minInt(len(opts), offset+visibleOpts)
 
 	for i := offset; i < end; i++ {
 		opt := opts[i]
@@ -883,7 +901,7 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 		line := fmt.Sprintf("[%s] %s", num, opt.Label)
 		if opt.Description != "" {
 			candidate := line + " · " + opt.Description
-			if len([]rune(candidate)) <= width-6 {
+			if lipgloss.Width(candidate) <= width-6 {
 				line = candidate
 			} else if width >= 40 {
 				line = truncateText(candidate, width-6)
@@ -894,6 +912,10 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 		} else {
 			body = append(body, "   "+st.rowNormal.MaxHeight(1).Render(truncateText("  "+line, maxInt(10, width-3))))
 		}
+	}
+	if showMore {
+		more := fmt.Sprintf("   ↕ more · %d-%d of %d options", offset+1, end, len(opts))
+		body = append(body, st.rowMuted.MaxHeight(1).Render(truncateText(more, maxInt(10, width-3))))
 	}
 
 	if curStep == stepHarness && len(opts) == 0 {
@@ -911,8 +933,10 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 		}
 	}
 
-	for i := w.stepIdx + 1; i < len(w.steps); i++ {
+	upcomingRoom := maxInt(0, bodyH-len(body))
+	for i := w.stepIdx + 1; i < len(w.steps) && upcomingRoom > 0; i++ {
 		body = append(body, " "+st.stepPending.Render("·  "+w.stepTitle(w.steps[i])))
+		upcomingRoom--
 	}
 
 	if len(body) > bodyH {

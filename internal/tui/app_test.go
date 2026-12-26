@@ -2442,7 +2442,7 @@ func TestAddedHostsSitAtTheBottomOfTheSidebar(t *testing.T) {
 	lines := strings.Split(viewText(m), "\n")
 	footer := len(lines) - 1
 	tail := strings.Join(lines[footer-6:footer], "\n")
-	for _, want := range []string{"hosts", "local", "CPU 12% MEM 40% · 0 runs", "pro16", "busy", "CPU 80% MEM 70% · 1 run"} {
+	for _, want := range []string{"hosts", "local", "0 runs · CPU 12% MEM 40%", "pro16", "busy", "1 run · CPU 80% MEM 70%"} {
 		if !strings.Contains(tail, want) {
 			t.Fatalf("expected %q bottom-aligned in the sidebar, got:\n%s", want, tail)
 		}

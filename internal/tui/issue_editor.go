@@ -767,6 +767,7 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 		cancelLabel:  " esc cancel ",
 		minBodyLines: 12,
 		boxWidth:     boxWidth,
+		maxHeight:    maxHeight,
 	})
 }
 

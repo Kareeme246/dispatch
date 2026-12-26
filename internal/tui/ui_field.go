@@ -47,7 +47,7 @@ func renderOverlayFormField(st styles, in *textinput.Model, innerWidth int, focu
 		bar = st.fieldBarActive.Render("┃")
 		fieldStyle = st.fieldFocused
 	}
-	rendered := fieldStyle.Width(boxW).Render(in.View())
+	rendered := fieldStyle.Width(boxW).MaxHeight(1).Render(in.View())
 	return overlayPadLine(st, st.overlayLine.Render("   ")+bar+rendered, innerWidth)
 }
 

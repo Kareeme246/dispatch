@@ -1362,9 +1362,7 @@ func (m *Model) applySnapshot(snap *ipc.StateSnapshot) {
 	m.daemonOnline = true
 	m.daemonStatus = snap.Daemon
 	m.resourceErr = snap.ResourceErr
-	if len(snap.Hosts) > 0 {
-		m.hosts = snap.Hosts
-	}
+	m.hosts = snap.Hosts
 	m.runs = snap.Runs
 	m.syncRunDetail()
 	m.clampAgentsAndIssues()
@@ -1482,15 +1480,9 @@ func adjustOffset(cursor, offset, visible, total int) int {
 
 func (m *Model) computeLayout() layoutMetrics {
 	w := m.width
-	if w < 60 {
-		w = 120
-	}
 	h := m.height
-	if h < 14 {
-		h = 36
-	}
 
-	usableW := w - 1
+	usableW := m.width - 1
 	leftOuterW := usableW * 24 / 100
 	if leftOuterW < 22 {
 		leftOuterW = 22
@@ -1503,10 +1495,7 @@ func (m *Model) computeLayout() layoutMetrics {
 	}
 	mainOuterW := usableW - leftOuterW
 
-	bodyH := h - 1
-	if bodyH < 10 {
-		bodyH = 10
-	}
+	bodyH := maxInt(1, h-1)
 	paneOuterH := bodyH
 	paneInnerH := bodyH
 
@@ -1553,6 +1542,10 @@ func (m *Model) View() tea.View {
 }
 
 func (m *Model) render() string {
+	if m.width < minTerminalWidth || m.height < minTerminalHeight {
+		return renderTerminalTooSmall(m.width, m.height)
+	}
+
 	lay := m.computeLayout()
 
 	if modal, ok := m.renderActiveModal(lay); ok {
@@ -1739,72 +1732,6 @@ func (m *Model) renderFocusView(width, height int) []string {
 		return m.projectInfo.render(m.styles, m.keys, width, height)
 	}
 	return nil
-}
-
-func (m *Model) renderSidebarHosts(width int, rows int) []string {
-	lines := []string{
-		m.styles.dividerMuted.Render(strings.Repeat("─", width)),
-		m.styles.sectionLabel.MaxWidth(width).MaxHeight(1).Render(truncateText("hosts", width)),
-	}
-	if len(m.hosts) == 0 {
-		lines = append(lines, m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText("No hosts added yet", width)))
-	}
-	limit := minInt(len(m.hosts), maxInt(0, rows-3)/sidebarHostRowsPerHost)
-	for i := 0; i < limit; i++ {
-		lines = append(lines, m.renderSidebarHost(m.hosts[i], width)...)
-	}
-	label := truncateText("+ add host", width-2)
-	if m.activePane == paneProjects && m.projectCursor == m.sidebarAddHostIdx() {
-		lines = append(lines, m.styles.rowAddSelected.Width(width).MaxWidth(width).MaxHeight(1).Render("▸ "+label))
-	} else {
-		lines = append(lines, m.styles.rowAdd.MaxWidth(width).MaxHeight(1).Render("  "+label))
-	}
-	return lines
-}
-
-func (m *Model) renderSidebarHost(h model.HostMetrics, width int) []string {
-	alias := h.Alias
-	if alias == "" {
-		alias = h.Host
-	}
-	stale := m.daemonOffline()
-	verdict := h.Verdict
-	if verdict == "" {
-		verdict = "unknown"
-	}
-	if stale {
-		verdict = "stale"
-	}
-	vStyle := verdictStyle(verdict, m.styles)
-	nameBudget := maxInt(4, width-lipgloss.Width(verdict)-3)
-	head := vStyle.Render("●") + " " + m.styles.rowNormal.Render(fmt.Sprintf("%-*s", nameBudget, truncateText(alias, nameBudget))) + " " + vStyle.Render(verdict)
-	runsLabel := fmt.Sprintf("%d runs", h.ActiveRuns)
-	if h.ActiveRuns == 1 {
-		runsLabel = "1 run"
-	}
-	stats := runsLabel
-	if stale {
-		stats = "metrics stale · " + runsLabel
-		if lipgloss.Width(stats) > width-2 {
-			stats = "metrics stale"
-		}
-	} else if !strings.EqualFold(verdict, "unknown") || h.CPUPct != 0 || h.MemPct != 0 {
-		for _, candidate := range []string{
-			fmt.Sprintf("CPU %.0f%% · MEM %.0f%% · %s", h.CPUPct, h.MemPct, runsLabel),
-			fmt.Sprintf("CPU %.0f%% MEM %.0f%% · %s", h.CPUPct, h.MemPct, runsLabel),
-			fmt.Sprintf("%.0f%% cpu %.0f%% mem · %dr", h.CPUPct, h.MemPct, h.ActiveRuns),
-		} {
-			stats = candidate
-			if lipgloss.Width(candidate) <= width-2 {
-				break
-			}
-		}
-	}
-	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
-	return []string{
-		clamp.Render(head),
-		clamp.Render(m.styles.rowMuted.Render("  " + truncateText(stats, maxInt(1, width-2)))),
-	}
 }
 
 func appendHostConfigIfMissing(hostsList []model.HostMetrics, hc config.HostConfig) []model.HostMetrics {

@@ -11,7 +11,6 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/execx"
 	"github.com/Kareeme246/dispatch/internal/gitinfo"
@@ -329,7 +328,7 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 	return false, nil, nil
 }
 
-func (m *addProjectModal) view(st styles, maxWidth int) string {
+func (m *addProjectModal) view(st styles, maxWidth int, maxHeight int) string {
 	boxWidth, innerWidth := resolveOverlayWidths(overlayWidthStandard, maxWidth)
 
 	var statusLines []string
@@ -358,6 +357,7 @@ func (m *addProjectModal) view(st styles, maxWidth int) string {
 			cancelLabel:  " esc back ",
 			minBodyLines: 9,
 			boxWidth:     boxWidth,
+			maxHeight:    maxHeight,
 		})
 	}
 
@@ -425,6 +425,7 @@ func (m *addProjectModal) view(st styles, maxWidth int) string {
 		cancelLabel:  " esc close ",
 		minBodyLines: explorerMaxRows + 2,
 		boxWidth:     boxWidth,
+		maxHeight:    maxHeight,
 	})
 }
 
@@ -748,7 +749,7 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 	return onboardNone, false, nil
 }
 
-func (m *onboardingModal) view(st styles, maxWidth int, spinnerFrame string) string {
+func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame string) string {
 	boxWidth, innerWidth := resolveOverlayWidths(overlayWidthWide, maxWidth)
 
 	stepNames := []string{"tools", "harnesses", "first project"}
@@ -834,6 +835,7 @@ func (m *onboardingModal) view(st styles, maxWidth int, spinnerFrame string) str
 		cancelLabel:  cancel,
 		minBodyLines: settingsMinBodyLines,
 		boxWidth:     boxWidth,
+		maxHeight:    maxHeight,
 	})
 }
 
@@ -1405,7 +1407,7 @@ func (m *registerHostModal) viewPick(st styles, innerWidth int, spinnerFrame str
 	return body, "j/k move  enter choose"
 }
 
-func (m *registerHostModal) view(st styles, maxWidth int, spinnerFrame string) string {
+func (m *registerHostModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame string) string {
 	boxWidth, innerWidth := resolveOverlayWidths(overlayWidthStandard, maxWidth)
 
 	stepNames := []string{"pick", "name", "address", "confirm"}
@@ -1488,6 +1490,7 @@ func (m *registerHostModal) view(st styles, maxWidth int, spinnerFrame string) s
 		cancelLabel:  cancel,
 		minBodyLines: 10,
 		boxWidth:     boxWidth,
+		maxHeight:    maxHeight,
 	})
 }
 
@@ -1602,29 +1605,6 @@ func (m *projectInfoView) render(st styles, _ keyMap, innerWidth int, height int
 	}
 
 	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
-}
-
-func layoutDetailPane(st styles, width int, height int, header []string, body []string, scroll *int) []string {
-	bodyRows := maxInt(1, height-len(header))
-	maxScroll := maxInt(0, len(body)-bodyRows)
-	*scroll = maxInt(0, minInt(*scroll, maxScroll))
-	end := minInt(len(body), *scroll+bodyRows)
-
-	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
-	lines := make([]string, 0, height)
-	for _, l := range header {
-		lines = append(lines, clamp.Render(l))
-	}
-	for _, l := range body[*scroll:end] {
-		lines = append(lines, clamp.Render(l))
-	}
-	for len(lines) < height {
-		lines = append(lines, "")
-	}
-	if maxScroll > 0 && height > len(header) {
-		lines[height-1] = clamp.Render(st.syncTag.Render(fmt.Sprintf("↕ lines %d-%d of %d", *scroll+1, end, len(body))))
-	}
-	return lines[:height]
 }
 
 func expandTilde(p string) string {

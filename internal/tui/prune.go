@@ -228,7 +228,7 @@ func formatPruneToast(res ipc.PruneResult) string {
 	return "Pruned " + strings.Join(parts, ", ")
 }
 
-func (p *pruneModal) view(st styles, maxWidth int, spinnerFrame string) string {
+func (p *pruneModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame string) string {
 	boxWidth, innerWidth := resolveOverlayWidths(overlayWidthStandard, maxWidth)
 	ageLabel := "older than 7d"
 	if p.allAges {
@@ -325,6 +325,7 @@ func (p *pruneModal) view(st styles, maxWidth int, spinnerFrame string) string {
 		cancelLabel:  " esc cancel ",
 		minBodyLines: 12,
 		boxWidth:     boxWidth,
+		maxHeight:    maxHeight,
 	})
 }
 

@@ -855,47 +855,69 @@ func wrapText(s string, maxWidth int) []string {
 			continue
 		}
 		cur := ""
-		curLen := 0
+		curW := 0
+		flush := func() {
+			if cur != "" {
+				out = append(out, cur)
+				cur = ""
+				curW = 0
+			}
+		}
 		for _, w := range words {
-			wRunes := []rune(w)
-			if len(wRunes) > maxWidth {
-				if cur != "" {
-					out = append(out, cur)
-					cur = ""
-					curLen = 0
-				}
-				for len(wRunes) > maxWidth {
-					out = append(out, string(wRunes[:maxWidth]))
-					wRunes = wRunes[maxWidth:]
-				}
-				if len(wRunes) > 0 {
-					cur = string(wRunes)
-					curLen = len(wRunes)
+			wW := lipgloss.Width(w)
+			if wW > maxWidth {
+				flush()
+				chunks := wrapLongToken(w, maxWidth)
+				for i, chunk := range chunks {
+					if i < len(chunks)-1 {
+						out = append(out, chunk)
+						continue
+					}
+					cur = chunk
+					curW = lipgloss.Width(chunk)
 				}
 				continue
 			}
 			if cur == "" {
 				cur = w
-				curLen = len(wRunes)
+				curW = wW
 				continue
 			}
-			if curLen+1+len(wRunes) <= maxWidth {
+			if curW+1+wW <= maxWidth {
 				cur += " " + w
-				curLen += 1 + len(wRunes)
+				curW += 1 + wW
 			} else {
-				out = append(out, cur)
+				flush()
 				cur = w
-				curLen = len(wRunes)
+				curW = wW
 			}
 		}
-		if cur != "" {
-			out = append(out, cur)
-		}
+		flush()
 	}
 	if len(out) == 0 {
 		return []string{""}
 	}
 	return out
+}
+
+func wrapLongToken(token string, maxWidth int) []string {
+	var chunks []string
+	var b strings.Builder
+	curW := 0
+	for _, r := range token {
+		rw := lipgloss.Width(string(r))
+		if rw > 0 && curW > 0 && curW+rw > maxWidth {
+			chunks = append(chunks, b.String())
+			b.Reset()
+			curW = 0
+		}
+		b.WriteRune(r)
+		curW += rw
+	}
+	if b.Len() > 0 || len(chunks) == 0 {
+		chunks = append(chunks, b.String())
+	}
+	return chunks
 }
 
 func providerDisplayName(name string) string {

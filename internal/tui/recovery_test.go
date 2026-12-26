@@ -126,7 +126,7 @@ func TestRunDetailRendersCrashTailAndOfflineCloseModal(t *testing.T) {
 		t.Fatalf("disconnected run must not be focusable or suspendable")
 	}
 	modal := newCloseConfirmModal(disc, offlineCloseKeepReason)
-	modalView := modal.view(st, 90)
+	modalView := modal.view(st, 90, 40)
 	if !strings.Contains(modalView, "remote host is unreachable") || !strings.Contains(modalView, "defer cleanup") {
 		t.Fatalf("expected offline close confirmation modal copy:\n%s", modalView)
 	}
@@ -177,7 +177,7 @@ func TestOfflineCloseModalWrapsTextAndUsesConsistentWording(t *testing.T) {
 		m.height = sz.h
 		m.closeConfirm = newCloseConfirmModal(disc, offlineCloseKeepReason)
 
-		rendered := m.closeConfirm.view(m.styles, m.width)
+		rendered := m.closeConfirm.view(m.styles, m.width, m.height)
 		lines := strings.Split(rendered, "\n")
 		if len(lines) > sz.h {
 			t.Fatalf("%dx%d: modal height %d exceeds viewport %d:\n%s", sz.w, sz.h, len(lines), sz.h, xansi.Strip(rendered))
