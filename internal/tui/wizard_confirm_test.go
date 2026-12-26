@@ -28,8 +28,11 @@ func TestOnlyApprovalOnTheConfirmStepDispatches(t *testing.T) {
 				m.activePane = paneMain
 				m.mainTab = tabIssues
 				sendKey(m, "d")
+				clock := time.Now()
+				m.wizard.now = func() time.Time { return clock }
 				sendKey(m, task)
 				for range 40 {
+					clock = clock.Add(100 * time.Millisecond)
 					press := key
 					if m.wizard.currentStep() == stepContext {
 						press = "enter"
@@ -48,6 +51,21 @@ func TestOnlyApprovalOnTheConfirmStepDispatches(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestDeliberateEnterDispatchesFromTheConfirmStep(t *testing.T) {
+	w := wizardAt(t, stepMerge, map[wizardStep]string{stepTask: string(model.TaskImplement)})
+	clock := time.Now()
+	w.now = func() time.Time { return clock }
+	w.update(keyPress("enter"))
+	clock = clock.Add(enterRestTime / 2)
+	if done, _, _, _ := w.update(keyPress("enter")); done || w.currentStep() != stepConfirm {
+		t.Fatalf("a repeated Enter dispatched (done=%v)", done)
+	}
+	clock = clock.Add(enterRestTime)
+	if done, _, req, _ := w.update(keyPress("enter")); !done || req.Harness == "" {
+		t.Fatalf("a deliberate Enter should dispatch, done=%v req=%+v", done, req)
 	}
 }
 
@@ -81,7 +99,7 @@ func TestConfirmPromptStaysVisibleInShortTerminals(t *testing.T) {
 	w.issues = []model.Issue{{ID: "OFF-4"}, {ID: "OFF-6"}}
 	for _, height := range []int{12, 16, 21, 34} {
 		view := xansi.Strip(strings.Join(w.renderVerticalAccordion(defaultStyles(), 50, height, ""), "\n"))
-		for _, want := range []string{"confirm", "these 2 issues?", "y dispatch"} {
+		for _, want := range []string{"confirm", "these 2 issues?", "Enter/y dispatch"} {
 			if !strings.Contains(view, want) {
 				t.Errorf("height %d: missing %q:\n%s", height, want, view)
 			}
@@ -110,8 +128,8 @@ func TestHighlightedRowsKeepTextHierarchy(t *testing.T) {
 
 	run := model.Run{Project: "alpha", Source: "linear", IssueID: "OFF-4", IssueTitle: "Hide the card", Status: model.RunWorking, StatusMsg: "Running tests", Harness: "claude", AssignedHost: "pro16"}
 	for name, lines := range map[string][]string{
-		"history": m.renderHistoryItem(run, 92, true, true),
-		"agents":  m.renderAgentItem(run, groupWorking, 92, true, true, time.Now()),
+		"history": m.renderHistoryItem(run, runColumns{}, 92, true, true),
+		"agents":  m.renderAgentItem(run, groupWorking, runColumns{}, 92, true, true, time.Now()),
 	} {
 		_, title, _ := strings.Cut(lines[0], " ")
 		subtext := strings.TrimPrefix(lines[1], "  ")

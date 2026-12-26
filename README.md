@@ -65,7 +65,7 @@ No issue yet? Describe the work and dispatch creates one for you:
 dispatch run start --project my-repo --title "Bump lipgloss" --body "Fix sidebar widths"
 ```
 
-In the TUI, press `c` in a project and the dispatch wizard asks for a title and description first. The wizard always ends on a confirm step, and only `y` there starts the agent. To file one without starting an agent, pick the **Dispatch** tab in the issue editor (`Shift+N`) or run `dispatch issue create --source dispatch`. These issues belong to dispatch itself: they show as `(dispatch) D-1` alongside GitHub and Linear issues, can be selected together with them (`--issue D-1,github:12`), go through the same run lifecycle, and close when their PR merges (or with `x` on the Issues tab, or `dispatch issue close D-1 --project my-repo`).
+In the TUI, press `c` in a project and the dispatch wizard asks for a title and description first. The wizard always ends on a confirm step, and only `Enter` or `y` there starts the agent (an `Enter` held down or repeated from an earlier step is ignored). To file one without starting an agent, pick the **Dispatch** tab in the issue editor (`Shift+N`) or run `dispatch issue create --source dispatch`. These issues belong to dispatch itself: they show as `(dispatch) D-1` alongside GitHub and Linear issues, can be selected together with them (`--issue D-1,github:12`), go through the same run lifecycle, and close when their PR merges (or with `x` on the Issues tab, or `dispatch issue close D-1 --project my-repo`).
 
 GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. Dispatch infers the source from the issue ID (`42`, `ENG-42` or `D-1`); pass `--source` to choose. `dispatch connector ls` shows which sources are ready.
 
@@ -95,6 +95,23 @@ Each run's prompts, events and artifacts are kept in `~/.dispatch/runs/<project>
 | `failed`, `cancelled` | It could not run, or someone cancelled it, closed it before delivery or discarded its work. |
 
 Dispatch watches each run's pull request. Once it merges (or the issue closes with no PR open) and the agent isn't working, dispatch closes the agent's Rex terminal, returns the worktree when nothing would be lost, and moves the run to the **History** tab (`dispatch run ls --history`). Worktrees with uncommitted or unpushed work are kept, and the run says why. Agents that merge their own PR can close out sooner with `dispatch run finish --wait`, which waits for CI and the merge and checks that the worktree is clean first.
+
+### How queued runs get a host
+
+The daemon rechecks the queue every `scheduler.poll_interval` (default `15s`) with a fresh load reading, and at once when a run is added, reprioritized, finishes starting or frees its slot. Higher priority goes first, then the oldest.
+
+- **Named host**: the run waits for that host and never moves.
+- **`auto`**: the run goes to the host with the most headroom, from CPU, memory and the share of its run slots in use. It skips hosts that are busy, are not set up in Rex, have stopped answering Rex, or do not have the agent installed. If the connection fails before the run has a worktree, the retry prefers another host.
+- **Starting**: each host starts one run at a time, so the next placement sees the new load, and a slow host does not hold up the others.
+- **Load readings**: if `resource-monitor-axi` fails, the last reading is used for up to 2 minutes. After that, only this machine is used.
+- **Limits**: a host takes up to 3 runs by default. Agents waiting for you still hold their slot; suspend one to free it. Changes apply without a daemon restart.
+
+```sh
+dispatch config set scheduler.max_concurrent_per_host 4   # every host
+dispatch config set scheduler.host_limits.pro16 6         # one host (0 takes no new runs, default removes the limit)
+```
+
+Slots count only the runs of this machine's daemon. If another machine dispatches to the same host, dispatch sees that work through the host's load, not its slots.
 
 ## Folder Trust
 

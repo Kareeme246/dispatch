@@ -406,6 +406,7 @@ type Run struct {
 	Context                string       `json:"context,omitempty"`
 	RequestedHost          string       `json:"requested_host"`
 	AssignedHost           string       `json:"assigned_host,omitempty"`
+	AvoidHosts             []string     `json:"avoid_hosts,omitempty"`
 	Priority               Priority     `json:"priority"`
 	DeliveryMethod         string       `json:"delivery_method"`
 	ReviewMethod           string       `json:"review_method,omitempty"`

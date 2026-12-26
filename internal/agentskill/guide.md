@@ -93,7 +93,9 @@ Dispatch refuses a second live run for the same issue and task and returns the
 existing one. Pass `--force` only when the user wants a parallel attempt.
 
 The command returns at once with the run ID while the run is queued. It starts
-when its host has room.
+when its host has room: the daemon rechecks every 15 seconds and whenever a slot
+frees up. A run with a named host waits for that host, so prefer `--host auto`
+unless the user named one. `dispatch queue ls` says what each run waits for.
 
 ## Follow a run
 

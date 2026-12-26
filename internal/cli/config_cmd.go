@@ -40,6 +40,8 @@ func (a *app) newConfigCmd() *cobra.Command {
 				"hooks.split_review_block":    a.cfg.Hooks.SplitReviewBlock,
 				"recovery.disconnect_timeout": a.cfg.Recovery.DisconnectTimeoutDuration().String(),
 				"recovery.wake_grace":         a.cfg.Recovery.WakeGraceDuration().String(),
+				maxConcurrentKey:              a.cfg.Scheduler.MaxConcurrentPerHost,
+				"scheduler.host_limits":       a.cfg.Scheduler.HostLimits,
 				"updates.check":               a.cfg.Updates.CheckEnabled(),
 			}
 			doc := axi.NewDoc().Object("config", [][2]any{
@@ -50,6 +52,8 @@ func (a *app) newConfigCmd() *cobra.Command {
 				{"hooks.split_review_block", a.cfg.Hooks.SplitReviewBlock},
 				{"recovery.disconnect_timeout", a.cfg.Recovery.DisconnectTimeoutDuration().String()},
 				{"recovery.wake_grace", a.cfg.Recovery.WakeGraceDuration().String()},
+				{maxConcurrentKey, a.cfg.Scheduler.MaxConcurrentPerHost},
+				{"scheduler.host_limits", hostLimitsText(a.cfg.Scheduler.HostLimits)},
 				{"updates.check", a.cfg.Updates.CheckEnabled()},
 			}).Help(
 				"Run 'dispatch config set hooks.split_review_block true' to start review pipelines in a split Rex block",
@@ -137,8 +141,15 @@ func (a *app) newConfigCmd() *cobra.Command {
 				apply = func(c *config.Config) { c.Updates.Check = &parsed }
 				normalized = parsed
 			default:
+				if key == maxConcurrentKey || (strings.HasPrefix(key, hostLimitPrefix) && key != hostLimitPrefix) {
+					var err error
+					if apply, normalized, err = schedulerSetting(key, val); err != nil {
+						return err
+					}
+					break
+				}
 				return usageError(
-					fmt.Sprintf("unknown config key %q (valid: hooks.split_review_block, hooks.default_review, hooks.default_merge, hooks.default_design, recovery.disconnect_timeout, recovery.wake_grace, updates.check)", key),
+					fmt.Sprintf("unknown config key %q (valid: hooks.split_review_block, hooks.default_review, hooks.default_merge, hooks.default_design, recovery.disconnect_timeout, recovery.wake_grace, scheduler.max_concurrent_per_host, scheduler.host_limits.<host>, updates.check)", key),
 					"Run 'dispatch config show' to inspect configurable keys",
 				)
 			}

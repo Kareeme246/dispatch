@@ -353,9 +353,8 @@ func (m *Model) agentGlyph(run model.Run, g agentGroup) textSeg {
 	return textSeg{statusGlyph(run.Status, m.spinner.View()), st.statusStyle(run.Status)}
 }
 
-func (m *Model) agentRightSegs(run model.Run, g agentGroup, now time.Time) []textSeg {
+func (m *Model) agentTag(run model.Run, g agentGroup) textSeg {
 	st := m.styles
-	var segs []textSeg
 	switch {
 	case g == groupQueued && run.Priority != "":
 		style := st.badgePriority
@@ -365,23 +364,32 @@ func (m *Model) agentRightSegs(run model.Run, g agentGroup, now time.Time) []tex
 		case model.PriorityHigh:
 			style = st.badgeP1
 		}
-		segs = append(segs, textSeg{run.Priority.Badge() + "  ", style})
+		return textSeg{run.Priority.Badge(), style}
 	case g == groupDone && run.Status == model.RunFailed:
-		segs = append(segs, textSeg{"failed  ", st.errorLine})
+		return textSeg{"failed", st.errorLine}
 	case g == groupDone && run.PRNumber > 0:
 		label := fmt.Sprintf("PR #%d", run.PRNumber)
 		if strings.EqualFold(run.PRState, "merged") {
 			label += " ✓"
 		}
-		segs = append(segs, textSeg{label + "  ", st.prStateStyle(run.PRState)})
+		return textSeg{label, st.prStateStyle(run.PRState)}
+	}
+	return textSeg{}
+}
+
+func (m *Model) agentRightSegs(run model.Run, g agentGroup, cols runColumns, now time.Time) []textSeg {
+	var segs []textSeg
+	if tag := m.agentTag(run, g); tag.text != "" {
+		segs = append(segs, textSeg{padRight(tag.text, cols.tag) + "  ", tag.style})
 	}
 	if elapsed := runElapsed(run, g, now); elapsed != "" {
-		segs = append(segs, textSeg{elapsed, st.rowMuted})
+		pad := strings.Repeat(" ", maxInt(0, cols.age-lipgloss.Width(elapsed)))
+		segs = append(segs, textSeg{pad + elapsed, m.styles.rowMuted})
 	}
 	return segs
 }
 
-func (m *Model) renderAgentItem(run model.Run, g agentGroup, width int, selected, focused bool, now time.Time) []string {
+func (m *Model) renderAgentItem(run model.Run, g agentGroup, cols runColumns, width int, selected, focused bool, now time.Time) []string {
 	st := m.styles
 	glyph := m.agentGlyph(run, g)
 	restW := maxInt(1, width-2)
@@ -390,9 +398,9 @@ func (m *Model) renderAgentItem(run model.Run, g agentGroup, width int, selected
 		highlight = st.highlighted
 	}
 
-	badge := textSeg{formatRunIssueBadge(run) + "  ", st.badgeIssue}
+	badge := textSeg{padRight(formatRunIssueBadge(run), cols.badge) + "  ", st.badgeIssue}
 	head := []textSeg{runSourceMark(run, st), badge, {runTitle(run), st.rowNormal}}
-	first := glyph.style.Render(glyph.text) + st.cursorGap(selected && !focused) + renderSplitLine(head, m.agentRightSegs(run, g, now), restW, highlight)
+	first := glyph.style.Render(glyph.text) + st.cursorGap(selected && !focused) + renderSplitLine(head, m.agentRightSegs(run, g, cols, now), restW, highlight)
 	if g == groupDone {
 		return []string{first}
 	}
@@ -433,13 +441,17 @@ func (m *Model) renderAgentList(width, rows int, focused bool) []string {
 	plan, total := m.agentListRows(rows)
 	lines := make([]string, total)
 	groups := m.agentGroups()
+	var cols [groupCount]runColumns
+	for g, members := range groups {
+		cols[g] = m.runColumns(members, agentGroup(g), now)
+	}
 	for _, row := range plan {
 		if row.run < 0 {
 			title := m.styles.groupStyle(row.group).Bold(true).Render(agentGroupTitles[row.group])
 			lines[row.start] = title + m.styles.syncTag.Render(fmt.Sprintf(" %d", len(groups[row.group])))
 			continue
 		}
-		copy(lines[row.start:], m.renderAgentItem(runs[row.run], row.group, width, row.run == m.agentCursor, focused, now))
+		copy(lines[row.start:], m.renderAgentItem(runs[row.run], row.group, cols[row.group], width, row.run == m.agentCursor, focused, now))
 	}
 	offset := maxInt(0, minInt(m.agentOffset, total-rows))
 	return lines[offset:minInt(total, offset+rows)]
@@ -523,13 +535,14 @@ func (m *Model) renderOverviewHistory(width, rows int, focused bool) []string {
 		return []string{m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText(m.emptyRunsText(), width))}
 	}
 	var lines []string
+	cols := m.runColumns(runs, groupDone, time.Now())
 	for i := m.agentOffset; i < minInt(len(runs), m.agentOffset+rows); i++ {
-		lines = append(lines, m.renderHistoryItem(runs[i], width, i == m.agentCursor, focused)...)
+		lines = append(lines, m.renderHistoryItem(runs[i], cols, width, i == m.agentCursor, focused)...)
 	}
 	return lines
 }
 
-func (m *Model) renderHistoryItem(run model.Run, width int, selected, focused bool) []string {
+func (m *Model) renderHistoryItem(run model.Run, cols runColumns, width int, selected, focused bool) []string {
 	st := m.styles
 	glyph := textSeg{statusGlyph(run.Status, ""), st.statusStyle(run.Status)}
 	restW := maxInt(1, width-2)
@@ -537,7 +550,7 @@ func (m *Model) renderHistoryItem(run model.Run, width int, selected, focused bo
 	if selected && focused {
 		highlight = st.highlighted
 	}
-	head := []textSeg{runSourceMark(run, st), {formatRunIssueBadge(run) + "  ", st.badgeIssue}, {runTitle(run), st.rowNormal}}
+	head := []textSeg{runSourceMark(run, st), {padRight(formatRunIssueBadge(run), cols.badge) + "  ", st.badgeIssue}, {runTitle(run), st.rowNormal}}
 	sub := []textSeg{{run.Project + " · " + runMessage(run), st.rowMuted}}
 	return []string{
 		glyph.style.Render(glyph.text) + st.cursorGap(selected && !focused) + renderSplitLine(head, nil, restW, highlight),
@@ -545,9 +558,9 @@ func (m *Model) renderHistoryItem(run model.Run, width int, selected, focused bo
 	}
 }
 
-func (m *Model) renderAgentRow(run model.Run, width int, highlighted bool, cursorMark bool) string {
+func (m *Model) renderAgentRow(run model.Run, cols runColumns, width int, highlighted bool, cursorMark bool) string {
 	statusBadge := renderRunStatusBadge(run, m.spinner.View(), m.styles)
-	rest := formatRunIssueBadge(run) + "  " + runMessage(run)
+	rest := padRight(formatRunIssueBadge(run), cols.badge) + "  " + runMessage(run)
 	restW := maxInt(1, width-lipgloss.Width(statusBadge)-1)
 	var highlight rowHighlight
 	if highlighted {

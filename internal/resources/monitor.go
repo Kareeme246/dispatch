@@ -66,7 +66,7 @@ func SelectHost(
 	priority model.Priority,
 	activeByHost map[string]int,
 	cfg *config.Config,
-	eligibleAliases map[string]bool,
+	excluded map[string]string,
 ) (string, string, bool) {
 	if snapshot == nil {
 		return "", "no resource snapshot available", false
@@ -74,14 +74,9 @@ func SelectHost(
 	if cfg == nil {
 		cfg = config.DefaultConfig("")
 	}
-	rawHosts := snapshot.AllHosts()
-	if len(rawHosts) == 0 {
+	hosts := Hosts(snapshot, cfg)
+	if len(hosts) == 0 {
 		return "", "no hosts in resource snapshot", false
-	}
-
-	hosts := make([]model.HostMetrics, len(rawHosts))
-	for i, h := range rawHosts {
-		hosts[i] = enrichHost(h, cfg)
 	}
 
 	req := strings.TrimSpace(requestedHost)
@@ -89,7 +84,7 @@ func SelectHost(
 		for _, h := range hosts {
 			if matchesHost(h, req) {
 				active := hostActiveCount(h, activeByHost)
-				ok, reason := evaluateEligibility(h, priority, active, cfg.Scheduler, eligibleAliases)
+				ok, reason := evaluateEligibility(h, priority, active, cfg.Scheduler, excluded)
 				if !ok {
 					return "", reason, false
 				}
@@ -112,13 +107,13 @@ func SelectHost(
 
 	for i, h := range hosts {
 		active := hostActiveCount(h, activeByHost)
-		ok, reason := evaluateEligibility(h, priority, active, cfg.Scheduler, eligibleAliases)
+		ok, reason := evaluateEligibility(h, priority, active, cfg.Scheduler, excluded)
 		if !ok {
 			reasons = append(reasons, reason)
 			continue
 		}
 		tier := verdictTier(h.Verdict)
-		score := hostScore(h, active)
+		score := hostScore(h, active, cfg.Scheduler)
 		candidates = append(candidates, candidate{
 			host:    h,
 			active:  active,
@@ -150,8 +145,29 @@ func SelectHost(
 	return best.host.Alias, reason, true
 }
 
-func hostScore(h model.HostMetrics, active int) float64 {
-	return h.CPUPct + h.MemPct*0.7 + float64(active)*15
+func Hosts(snapshot *model.ResourceSnapshot, cfg *config.Config) []model.HostMetrics {
+	hosts := snapshot.AllHosts()
+	for i := range hosts {
+		hosts[i] = enrichHost(hosts[i], cfg)
+	}
+	return hosts
+}
+
+func hostLimit(h model.HostMetrics, sched config.SchedulerConfig) (limit int, bounded bool) {
+	for name, n := range sched.HostLimits {
+		if matchesHost(h, name) {
+			return n, true
+		}
+	}
+	return sched.MaxConcurrentPerHost, sched.MaxConcurrentPerHost > 0
+}
+
+func hostScore(h model.HostMetrics, active int, sched config.SchedulerConfig) float64 {
+	occupancy := float64(active) * 15
+	if limit, bounded := hostLimit(h, sched); bounded && limit > 0 {
+		occupancy = float64(active) / float64(limit) * 45
+	}
+	return h.CPUPct + h.MemPct*0.7 + occupancy
 }
 
 func verdictTier(verdict string) int {
@@ -170,10 +186,16 @@ func evaluateEligibility(
 	priority model.Priority,
 	active int,
 	sched config.SchedulerConfig,
-	eligibleAliases map[string]bool,
+	excluded map[string]string,
 ) (bool, string) {
-	if len(eligibleAliases) > 0 && !aliasAllowed(h, eligibleAliases) {
-		return false, fmt.Sprintf("host %s is not eligible for this dispatch", h.Alias)
+	if reason, unfit := exclusionFor(h, excluded); unfit {
+		return false, reason
+	}
+	if limit, bounded := hostLimit(h, sched); bounded && active >= limit {
+		if limit == 0 {
+			return false, fmt.Sprintf("host %s is set to take no runs", h.Alias)
+		}
+		return false, fmt.Sprintf("host %s at max concurrency (%d/%d)", h.Alias, active, limit)
 	}
 
 	verdict := strings.ToLower(strings.TrimSpace(h.Verdict))
@@ -198,10 +220,6 @@ func evaluateEligibility(
 
 	if sched.Thresholds.MaxMemPct > 0 && h.MemPct >= sched.Thresholds.MaxMemPct {
 		return false, fmt.Sprintf("host %s memory %.0f%% >= %.0f%% threshold", h.Alias, h.MemPct, sched.Thresholds.MaxMemPct)
-	}
-
-	if sched.MaxConcurrentPerHost > 0 && active >= sched.MaxConcurrentPerHost {
-		return false, fmt.Sprintf("host %s at max concurrency (%d/%d)", h.Alias, active, sched.MaxConcurrentPerHost)
 	}
 
 	return true, ""
@@ -244,44 +262,23 @@ func hostConfigMatches(hc config.HostConfig, h model.HostMetrics) bool {
 	return false
 }
 
-func aliasAllowed(h model.HostMetrics, eligibleAliases map[string]bool) bool {
-	if len(eligibleAliases) == 0 {
-		return true
-	}
-	if allowed, exists := eligibleAliases[h.Alias]; exists {
-		return allowed
-	}
-	for k, allowed := range eligibleAliases {
-		if matchesHost(h, k) {
-			return allowed
+func exclusionFor(h model.HostMetrics, excluded map[string]string) (string, bool) {
+	for name, reason := range excluded {
+		if matchesHost(h, name) {
+			return reason, true
 		}
 	}
-	return false
+	return "", false
 }
 
 func hostActiveCount(h model.HostMetrics, activeByHost map[string]int) int {
-	if len(activeByHost) == 0 {
-		return 0
-	}
-	if count, ok := activeByHost[h.Alias]; ok {
-		return count
-	}
-	if h.Host != "" {
-		if count, ok := activeByHost[h.Host]; ok {
-			return count
-		}
-		if short := shortHostName(h.Host); short != "" {
-			if count, ok := activeByHost[short]; ok {
-				return count
-			}
+	total := 0
+	for name, count := range activeByHost {
+		if matchesHost(h, name) {
+			total += count
 		}
 	}
-	if h.RexHost != "" {
-		if count, ok := activeByHost[h.RexHost]; ok {
-			return count
-		}
-	}
-	return 0
+	return total
 }
 
 func matchesHost(h model.HostMetrics, requested string) bool {

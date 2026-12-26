@@ -21,10 +21,10 @@ func TestUnfocusedSelectionKeepsColumnsAligned(t *testing.T) {
 	}
 	for name, render := range map[string]func(selected bool) string{
 		"agents": func(selected bool) string {
-			return m.renderAgentItem(run, groupWorking, 80, selected, false, run.CreatedAt)[0]
+			return m.renderAgentItem(run, groupWorking, runColumns{}, 80, selected, false, run.CreatedAt)[0]
 		},
-		"history":  func(selected bool) string { return m.renderHistoryItem(run, 80, selected, false)[0] },
-		"run rows": func(selected bool) string { return m.renderAgentRow(run, 80, false, selected) },
+		"history":  func(selected bool) string { return m.renderHistoryItem(run, runColumns{}, 80, selected, false)[0] },
+		"run rows": func(selected bool) string { return m.renderAgentRow(run, runColumns{}, 80, false, selected) },
 		"issues":   func(selected bool) string { return m.renderIssueRow(issue, 80, false, selected) },
 	} {
 		marked, plain := render(true), render(false)
