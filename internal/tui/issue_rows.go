@@ -59,9 +59,6 @@ func (m *Model) renderIssueRow(issue model.Issue, width int, highlighted bool, c
 	}
 	space := metaPart{plain: " ", styled: " "}
 
-	if cursorMark {
-		add(metaPart{plain: "› ", styled: st.rowMuted.Render("› ")})
-	}
 	if m.selectedIssueCount() > 0 {
 		if m.isIssueSelected(issue) {
 			add(metaPart{plain: "✓ ", styled: st.checkEnabled.Render("✓") + " "})
@@ -70,7 +67,11 @@ func (m *Model) renderIssueRow(issue model.Issue, width int, highlighted bool, c
 		}
 	}
 	add(st.stateGlyphPart(issue))
-	add(space)
+	if cursorMark {
+		add(metaPart{plain: cursorMarkGlyph, styled: st.cursorGap(true)})
+	} else {
+		add(space)
+	}
 	add(st.issueIDPart(issue.Source, m.alignedIssueBadge(issue)))
 	add(space)
 	add(space)

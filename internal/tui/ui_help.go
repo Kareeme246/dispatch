@@ -147,7 +147,8 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 	notes := func(width int) []string {
 		return []string{
 			st.overlayMuted.Render(truncateText(" override keys in ~/.dispatch/keys.toml", width)),
-			st.overlayMuted.Render(truncateText(" [keys.main] [keys.detail] [keys.inbox] · \"no_op\" unbinds", width)),
+			st.overlayMuted.Render(truncateText(" in [keys.main] [keys.detail] [keys.inbox]", width)),
+			st.overlayMuted.Render(truncateText(" set an action to \"no_op\" to unbind it", width)),
 		}
 	}
 

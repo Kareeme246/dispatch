@@ -323,6 +323,9 @@ func agentMessage(run model.Run, g agentGroup) string {
 func (m *Model) agentMetaVariants(run model.Run) []string {
 	name := strings.TrimSpace(run.Harness)
 	host := strings.TrimSpace(run.AssignedHost)
+	if run.Status == model.RunDisconnected {
+		host = ""
+	}
 	if host != "" {
 		host = model.HostDisplayName(host, m.hosts)
 	}
@@ -383,16 +386,13 @@ func (m *Model) renderAgentItem(run model.Run, g agentGroup, width int, selected
 	glyph := m.agentGlyph(run, g)
 	restW := maxInt(1, width-2)
 	var override *lipgloss.Style
-	marker := ""
 	if selected && focused {
 		override = &st.rowSelected
-	} else if selected {
-		marker = "› "
 	}
 
 	badge := textSeg{formatRunIssueBadge(run) + "  ", st.badgeIssue}
-	head := []textSeg{{marker, st.rowMuted}, runSourceMark(run, st), badge, {runTitle(run), st.rowNormal}}
-	first := glyph.style.Render(glyph.text) + " " + renderSplitLine(head, m.agentRightSegs(run, g, now), restW, override)
+	head := []textSeg{runSourceMark(run, st), badge, {runTitle(run), st.rowNormal}}
+	first := glyph.style.Render(glyph.text) + st.cursorGap(selected && !focused) + renderSplitLine(head, m.agentRightSegs(run, g, now), restW, override)
 	if g == groupDone {
 		return []string{first}
 	}
@@ -408,16 +408,15 @@ func (m *Model) renderAgentItem(run model.Run, g agentGroup, width int, selected
 			msgStyle = st.errorLine
 		}
 	}
-	room := maxInt(1, restW-lipgloss.Width(marker))
 	meta := ""
 	for _, variant := range m.agentMetaVariants(run) {
-		if variant != "" && room-lipgloss.Width(variant)-3 >= minInt(lipgloss.Width(msg), agentMessageMin) {
+		if variant != "" && restW-lipgloss.Width(variant)-3 >= minInt(lipgloss.Width(msg), agentMessageMin) {
 			meta = " · " + variant
 			break
 		}
 	}
-	msg = truncateText(msg, maxInt(1, room-lipgloss.Width(meta)))
-	sub := []textSeg{{strings.Repeat(" ", lipgloss.Width(marker)), st.rowMuted}, {msg, msgStyle}, {meta, st.syncTag}}
+	msg = truncateText(msg, maxInt(1, restW-lipgloss.Width(meta)))
+	sub := []textSeg{{msg, msgStyle}, {meta, st.syncTag}}
 	return []string{first, "  " + renderSplitLine(sub, nil, restW, override)}
 }
 
@@ -535,16 +534,13 @@ func (m *Model) renderHistoryItem(run model.Run, width int, selected, focused bo
 	glyph := textSeg{statusGlyph(run.Status, ""), st.statusStyle(run.Status)}
 	restW := maxInt(1, width-2)
 	var override *lipgloss.Style
-	marker := ""
 	if selected && focused {
 		override = &st.rowSelected
-	} else if selected {
-		marker = "› "
 	}
-	head := []textSeg{{marker, st.rowMuted}, runSourceMark(run, st), {formatRunIssueBadge(run) + "  ", st.badgeIssue}, {runTitle(run), st.rowNormal}}
-	sub := []textSeg{{strings.Repeat(" ", lipgloss.Width(marker)), st.rowMuted}, {run.Project + " · " + runMessage(run), st.rowMuted}}
+	head := []textSeg{runSourceMark(run, st), {formatRunIssueBadge(run) + "  ", st.badgeIssue}, {runTitle(run), st.rowNormal}}
+	sub := []textSeg{{run.Project + " · " + runMessage(run), st.rowMuted}}
 	return []string{
-		glyph.style.Render(glyph.text) + " " + renderSplitLine(head, nil, restW, override),
+		glyph.style.Render(glyph.text) + st.cursorGap(selected && !focused) + renderSplitLine(head, nil, restW, override),
 		"  " + renderSplitLine(sub, nil, restW, override),
 	}
 }
@@ -554,11 +550,8 @@ func (m *Model) renderAgentRow(run model.Run, width int, highlighted bool, curso
 	rest := formatRunIssueBadge(run) + "  " + runMessage(run)
 	restW := maxInt(1, width-lipgloss.Width(statusBadge)-1)
 	var override *lipgloss.Style
-	marker := ""
 	if highlighted {
 		override = &m.styles.rowSelected
-	} else if cursorMark && restW > 2 {
-		marker = "› "
 	}
-	return statusBadge + " " + renderSplitLine([]textSeg{{marker, m.styles.rowMuted}, {rest, m.styles.rowNormal}}, nil, restW, override)
+	return statusBadge + m.styles.cursorGap(cursorMark) + renderSplitLine([]textSeg{{rest, m.styles.rowNormal}}, nil, restW, override)
 }

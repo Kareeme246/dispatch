@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Kareeme246/dispatch/internal/axi"
+	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/spf13/cobra"
 )
 
@@ -75,6 +76,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 			val := strings.TrimSpace(args[1])
 
 			var normalized any
+			var apply func(*config.Config)
 			switch key {
 			case "hooks.split_review_block":
 				parsed, err := strconv.ParseBool(strings.ToLower(val))
@@ -85,12 +87,14 @@ func (a *app) newConfigCmd() *cobra.Command {
 						"Run 'dispatch config set hooks.split_review_block false'",
 					)
 				}
-				a.cfg.Hooks.SplitReviewBlock = parsed
+				apply = func(c *config.Config) { c.Hooks.SplitReviewBlock = parsed }
 				normalized = parsed
 			case "hooks.default_review", "hooks.default_merge", "hooks.default_delivery":
 				if err := a.setDefaultDelivery(key, val); err != nil {
 					return err
 				}
+				review, merge := a.cfg.Hooks.DefaultReview, a.cfg.Hooks.DefaultMerge
+				apply = func(c *config.Config) { c.Hooks.DefaultReview, c.Hooks.DefaultMerge = review, merge }
 				normalized = val
 			case "hooks.default_design":
 				if _, ok := a.cfg.FindDesignHook(val); !ok {
@@ -99,7 +103,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 						"Run 'dispatch config show' to inspect current settings",
 					)
 				}
-				a.cfg.Hooks.DefaultDesign = val
+				apply = func(c *config.Config) { c.Hooks.DefaultDesign = val }
 				normalized = val
 			case "recovery.disconnect_timeout":
 				dur, err := time.ParseDuration(val)
@@ -109,7 +113,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 						"Run 'dispatch config set recovery.disconnect_timeout 5m'",
 					)
 				}
-				a.cfg.Recovery.DisconnectTimeout = dur.String()
+				apply = func(c *config.Config) { c.Recovery.DisconnectTimeout = dur.String() }
 				normalized = dur.String()
 			case "recovery.wake_grace":
 				dur, err := time.ParseDuration(val)
@@ -119,7 +123,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 						"Run 'dispatch config set recovery.wake_grace 15s'",
 					)
 				}
-				a.cfg.Recovery.WakeGrace = dur.String()
+				apply = func(c *config.Config) { c.Recovery.WakeGrace = dur.String() }
 				normalized = dur.String()
 			case "updates.check":
 				parsed, err := strconv.ParseBool(strings.ToLower(val))
@@ -130,7 +134,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 						"Run 'dispatch config set updates.check false'",
 					)
 				}
-				a.cfg.Updates.Check = &parsed
+				apply = func(c *config.Config) { c.Updates.Check = &parsed }
 				normalized = parsed
 			default:
 				return usageError(
@@ -139,7 +143,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 				)
 			}
 
-			if err := a.cfg.Save(); err != nil {
+			if err := a.cfg.Update(apply); err != nil {
 				return runtimeError(fmt.Errorf("save config: %w", err),
 					"Check permissions on "+axi.CollapseHome(a.cfg.ConfigPath()),
 				)

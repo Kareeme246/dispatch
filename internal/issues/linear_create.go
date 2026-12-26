@@ -114,7 +114,7 @@ func (l *LinearProvider) CreateSchema(ctx context.Context, project model.Project
 				if k := strings.TrimSpace(t.Key); k != "" {
 					label := k
 					if name := strings.TrimSpace(t.Name); name != "" && !strings.EqualFold(name, k) {
-						label = fmt.Sprintf("%s — %s", k, name)
+						label = fmt.Sprintf("%s - %s", k, name)
 					}
 					teamOpts = append(teamOpts, CreateFieldOption{Value: k, Label: label})
 				}

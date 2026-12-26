@@ -63,9 +63,8 @@ func (m *harnessSettingsModal) updateWorkflowTab(keyMsg tea.KeyMsg) (bool, bool,
 		case workflowRowIssueMeta:
 			return false, m.toggleIssueMetaStyle(), false, nil
 		}
-		w.cfg.Hooks.SplitReviewBlock = !w.cfg.Hooks.SplitReviewBlock
-		if err := w.cfg.Save(); err != nil {
-			w.cfg.Hooks.SplitReviewBlock = !w.cfg.Hooks.SplitReviewBlock
+		split := !w.cfg.Hooks.SplitReviewBlock
+		if err := w.cfg.Update(func(c *config.Config) { c.Hooks.SplitReviewBlock = split }); err != nil {
 			m.errText = fmt.Sprintf("Failed to save config: %v", err)
 			return false, false, false, nil
 		}

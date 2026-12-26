@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 
+	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
@@ -28,17 +29,13 @@ func (m *harnessSettingsModal) cycleDeliveryDefault(row int) bool {
 			next = options[(i+1)%len(options)]
 		}
 	}
-	hooks := &m.workflow.cfg.Hooks
-	previous := *hooks
 	name := "review"
-	if row == workflowRowReview {
-		hooks.DefaultReview = next.Value
-	} else {
+	apply := func(c *config.Config) { c.Hooks.DefaultReview = next.Value }
+	if row != workflowRowReview {
 		name = "merge"
-		hooks.DefaultMerge = model.MergePolicy(next.Value)
+		apply = func(c *config.Config) { c.Hooks.DefaultMerge = model.MergePolicy(next.Value) }
 	}
-	if err := m.workflow.cfg.Save(); err != nil {
-		*hooks = previous
+	if err := m.workflow.cfg.Update(apply); err != nil {
 		m.errText = fmt.Sprintf("Failed to save config: %v", err)
 		return false
 	}

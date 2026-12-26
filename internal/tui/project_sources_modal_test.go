@@ -34,7 +34,7 @@ func TestUnifiedSettingsProjectTabScopesLinearAndGitHub(t *testing.T) {
 		}},
 		scopes: []issues.ScopeOption{
 			{Scope: "OFF/dispatch", Label: "project: dispatch · team OFF", Kind: "project"},
-			{Scope: "OFF", Label: "team: OFF — Off", Kind: "team"},
+			{Scope: "OFF", Label: "team: OFF - Off", Kind: "team"},
 		},
 	}
 	m.issueProviders = []issues.Provider{issues.NewGitHubProvider(runner), linear}
@@ -60,7 +60,7 @@ func TestUnifiedSettingsProjectTabScopesLinearAndGitHub(t *testing.T) {
 	sendKey(m, "j")
 	sendKey(m, "enter")
 	linView := viewText(m)
-	for _, want := range []string{"alpha · linear scope", "project: dispatch · team OFF", "team: OFF — Off", "none (disable linear)", "↵ apply", "esc back"} {
+	for _, want := range []string{"alpha · linear scope", "project: dispatch · team OFF", "team: OFF - Off", "none (disable linear)", "↵ apply", "esc back"} {
 		if !strings.Contains(linView, want) {
 			t.Fatalf("expected %q in Linear scope picker:\n%s", want, linView)
 		}

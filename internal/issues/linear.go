@@ -471,7 +471,7 @@ func (l *LinearProvider) ListScopes(ctx context.Context) ([]ScopeOption, error) 
 		}
 		label := "team: " + key
 		if name := strings.TrimSpace(t.Name); name != "" && !strings.EqualFold(name, key) {
-			label = fmt.Sprintf("team: %s — %s", key, name)
+			label = fmt.Sprintf("team: %s - %s", key, name)
 		}
 		out = append(out, ScopeOption{
 			Scope: key,
