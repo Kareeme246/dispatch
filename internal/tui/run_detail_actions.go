@@ -25,7 +25,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if hadRun {
 			m.reselectRun(selected.ID)
 		}
-		m.refreshRunDetail()
 	}
 	m.syncInbox(isKey)
 	return next, cmd
@@ -38,15 +37,6 @@ func (m *Model) reselectRun(runID string) {
 		}
 	}
 	m.clampAgentCursor()
-}
-
-func (m *Model) refreshRunDetail() {
-	if m.runDetail == nil {
-		return
-	}
-	if run, ok := m.findRunByID(m.runDetail.run.ID); ok {
-		m.runDetail.run = run
-	}
 }
 
 func (m *Model) detailHandles(action keyAction) bool {
