@@ -420,8 +420,7 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.daemonTried = true
 			m.daemonOnline = false
 			m.resourceErr = msg.err.Error()
-			m.clampAgentCursor()
-			m.clampIssueCursor()
+			m.clampAgentsAndIssues()
 			return m, nil
 		}
 		m.applySnapshot(&msg.snapshot)
@@ -1368,8 +1367,7 @@ func (m *Model) applySnapshot(snap *ipc.StateSnapshot) {
 	}
 	m.runs = snap.Runs
 	m.syncRunDetail()
-	m.clampAgentCursor()
-	m.clampIssueCursor()
+	m.clampAgentsAndIssues()
 }
 
 func (m *Model) upsertRun(run model.Run) {

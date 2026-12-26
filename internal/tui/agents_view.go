@@ -159,6 +159,11 @@ func (m *Model) issuesViewportRows(lay layoutMetrics) int {
 	return maxInt(1, lay.issuesListRows-len(m.resourceErrLines(lay.mainInnerW)))
 }
 
+func (m *Model) clampAgentsAndIssues() {
+	m.clampAgentCursor()
+	m.clampIssueCursor()
+}
+
 func (m *Model) clampAgentCursor() {
 	total := len(m.visibleRuns())
 	if total == 0 {
