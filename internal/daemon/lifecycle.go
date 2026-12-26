@@ -73,16 +73,20 @@ func (d *Daemon) checkDeliveryFor(ctx context.Context, candidate model.Run) {
 	if cerr != nil && state.PRNumber == 0 {
 		return
 	}
-	d.pollMu.Lock()
-	defer d.pollMu.Unlock()
-	run, gerr := d.store.GetRun(candidate.ID)
-	if gerr == nil && awaitsDelivery(run.Status) {
-		if state.Delivered() && run.Status != model.RunWorking {
-			d.wrapUpDelivered(ctx, run, state, "delivered: "+state.Summary(), "daemon")
-		} else {
-			d.recordPR(run, state)
-		}
+	release, ok := d.tryBackgroundRunOp(candidate.ID)
+	if !ok {
+		return
 	}
+	defer release()
+	run, gerr := d.store.GetRun(candidate.ID)
+	if gerr != nil || !awaitsDelivery(run.Status) {
+		return
+	}
+	if state.Delivered() && run.Status != model.RunWorking {
+		d.wrapUpDelivered(ctx, run, state, "delivered: "+state.Summary(), "daemon")
+		return
+	}
+	d.recordPR(run, state)
 }
 
 func (d *Daemon) checkDelivery(ctx context.Context, run model.Run) (delivery.State, error) {
@@ -119,7 +123,7 @@ func (d *Daemon) recordPR(run model.Run, state delivery.State) {
 	if updated.PRNumber == run.PRNumber && updated.PRState == run.PRState {
 		return
 	}
-	saved, err := d.store.UpdateRun(updated)
+	saved, err := d.commitRun(updated)
 	if err != nil {
 		return
 	}
@@ -135,30 +139,17 @@ func (d *Daemon) recordPR(run model.Run, state delivery.State) {
 }
 
 func (d *Daemon) wrapUpDelivered(ctx context.Context, run model.Run, state delivery.State, msg, source string) model.Run {
-	closedBlock := false
-	if strings.TrimSpace(run.RexBlockID) != "" {
-		if exists, _, _ := d.rex.BlockExists(ctx, run.RexHost, run.RexBlockID); exists {
-			if err := d.rex.CloseBlock(ctx, run.RexHost, run.RexBlockID); err != nil {
-				d.logger.LogRun(run.RunDir, debuglog.Entry{
-					Level:     "warn",
-					Component: "rex",
-					RunID:     run.ID,
-					Host:      run.AssignedHost,
-					Action:    "rex.close_block",
-					Error:     err.Error(),
-					Details:   map[string]any{"rex_host": run.RexHost, "block_id": run.RexBlockID},
-				})
-			} else {
-				closedBlock = true
-			}
-		}
-	}
-
-	d.closeReviewBlock(ctx, &run)
+	closeErr := d.closeRunPanes(ctx, &run)
+	closedBlock := closeErr == nil && strings.TrimSpace(run.RexBlockID) != ""
+	run.PendingCleanup = d.canDeferOfflineClose(run, closeErr)
 
 	run = applyPR(run, state)
 	d.closeDispatchIssues(run, state)
-	if kept := d.returnWorktreeIfSafe(ctx, &run, state.PRHeadOID); kept != "" {
+	kept := "agent terminal could not be closed"
+	if closeErr == nil {
+		kept = d.returnWorktreeIfSafe(ctx, &run, state.PRHeadOID)
+	}
+	if kept != "" {
 		msg += "; worktree kept (" + kept + ")"
 	}
 	now := time.Now().UTC()
@@ -166,7 +157,7 @@ func (d *Daemon) wrapUpDelivered(ctx context.Context, run model.Run, state deliv
 	run.StatusMsg = msg
 	run.ErrorMsg = ""
 	run.FinishedAt = &now
-	if saved, err := d.store.UpdateRun(run); err == nil {
+	if saved, err := d.commitRun(run); err == nil {
 		run = saved
 	}
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
@@ -223,7 +214,7 @@ func (d *Daemon) returnWorktreeIfSafe(ctx context.Context, run *model.Run, deliv
 			return "could not return it"
 		}
 		repoPath := worktree.ResolveRepoPath(project, host, d.cfg)
-		if rerr := d.worktree.Return(ctx, host, sshTarget, repoPath, wtPath); rerr != nil && !isWorktreeAlreadyReturnedErr(rerr) {
+		if rerr := d.returnLease(ctx, *run, sshTarget, repoPath, wtPath, false); rerr != nil && !isWorktreeAlreadyReturnedErr(rerr) {
 			d.logWorktreeKept(*run, host, "return failed", rerr)
 			return "could not return it"
 		}
@@ -265,6 +256,7 @@ func (d *Daemon) logWorktreeKept(run model.Run, host, reason string, err error) 
 }
 
 func (d *Daemon) settleStoppedRun(ctx context.Context, run model.Run, reason string, crashed bool) model.Run {
+	reviewErr := d.closeReviewBlock(ctx, &run)
 	state, err := d.checkDelivery(ctx, run)
 	run = applyPR(run, state)
 	if err == nil && state.Delivered() {
@@ -278,6 +270,7 @@ func (d *Daemon) settleStoppedRun(ctx context.Context, run model.Run, reason str
 		run.FinishedAt = nil
 	} else {
 		evType = "failed"
+		run.PendingCleanup = d.canDeferOfflineClose(run, reviewErr)
 		run.Status = model.RunFailed
 		run.StatusMsg = reason
 		run.FinishedAt = &now
@@ -286,7 +279,14 @@ func (d *Daemon) settleStoppedRun(ctx context.Context, run model.Run, reason str
 	if crashed {
 		run.ErrorMsg = reason
 	}
-	if saved, uerr := d.store.UpdateRun(run); uerr == nil {
+	if strings.TrimSpace(run.StopReason) == "" {
+		if crashed {
+			run.StopReason = model.StopReasonProcessCrashed
+		} else {
+			run.StopReason = model.StopReasonBlockVanished
+		}
+	}
+	if saved, uerr := d.commitRun(run); uerr == nil {
 		run = saved
 	}
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
@@ -305,6 +305,7 @@ func (d *Daemon) settleStoppedRun(ctx context.Context, run model.Run, reason str
 		Action:    "lifecycle." + evType,
 		Details: map[string]any{
 			"reason":        reason,
+			"stop_reason":   run.StopReason,
 			"rex_host":      run.RexHost,
 			"block_id":      run.RexBlockID,
 			"worktree_path": run.WorktreePath,
@@ -329,6 +330,7 @@ func (d *Daemon) handleStoppedStatus(ctx context.Context, run model.Run, status 
 	default:
 		summary = "agent reported it finished: " + summary
 	}
+	run.StopReason = ""
 	return d.wrapUpDelivered(ctx, run, state, summary, "osc7501")
 }
 
@@ -396,7 +398,7 @@ func (d *Daemon) migrateLegacyRuns() {
 		return
 	}
 	for _, run := range runs {
-		if strings.TrimSpace(run.WorktreePath) == "" {
+		if strings.TrimSpace(run.WorktreePath) == "" || run.PendingCleanup {
 			continue
 		}
 		run.Status = model.RunParked

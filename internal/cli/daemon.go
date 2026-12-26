@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/Kareeme246/dispatch/internal/axi"
 	"github.com/Kareeme246/dispatch/internal/daemon"
@@ -87,7 +88,28 @@ func (a *app) newDaemonCmd() *cobra.Command {
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			if !a.client.Ping(ctx) {
+			statusCtx, statusCancel := context.WithTimeout(ctx, time.Second)
+			st, statusErr := a.client.Status(statusCtx)
+			statusCancel()
+			if statusErr != nil || !st.Running {
+				if daemon.IsLockHeld(a.cfg) {
+					if err := daemon.WaitUntilStopped(ctx, a.cfg, 0, daemon.DefaultStopWait); err != nil {
+						return runtimeError(fmt.Errorf("wait for daemon shutdown: %w", err),
+							"Run 'dispatch daemon status' to check daemon state",
+						)
+					}
+					payload := map[string]any{
+						"stopped":     true,
+						"was_running": true,
+						"socket_path": a.cfg.SocketPath(),
+					}
+					doc := axi.NewDoc().
+						KV("stopped", true).
+						KV("was_running", true).
+						KV("socket_path", axi.CollapseHome(a.cfg.SocketPath())).
+						Help("Run 'dispatch daemon start' to restart the daemon")
+					return a.writeOutput(payload, doc)
+				}
 				payload := map[string]any{
 					"stopped":     true,
 					"was_running": false,
@@ -102,6 +124,11 @@ func (a *app) newDaemonCmd() *cobra.Command {
 			}
 			if err := a.client.Stop(ctx); err != nil {
 				return runtimeError(fmt.Errorf("stop daemon: %w", err),
+					"Run 'dispatch daemon status' to check daemon state",
+				)
+			}
+			if err := daemon.WaitUntilStopped(ctx, a.cfg, st.PID, daemon.DefaultStopWait); err != nil {
+				return runtimeError(fmt.Errorf("wait for daemon shutdown: %w", err),
 					"Run 'dispatch daemon status' to check daemon state",
 				)
 			}

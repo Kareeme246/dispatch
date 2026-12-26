@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 	xansi "github.com/charmbracelet/x/ansi"
 )
@@ -303,5 +304,95 @@ func TestFormatRunDurationAndTimingVariants(t *testing.T) {
 	}
 	if emptyParts := formatRunTiming(st, model.Run{}, now); len(emptyParts) != 0 {
 		t.Fatalf("expected no timing parts when all timestamps are zero, got %+v", emptyParts)
+	}
+}
+
+func TestRunDetailRefreshesOnRunEventsAndSnapshotsKeepingScrollAndDebug(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	m.width = 100
+	m.height = 14
+
+	code := 137
+	crashed := model.Run{
+		ID:             "run-live-refresh",
+		Project:        "alpha",
+		Source:         "github",
+		IssueID:        "55",
+		IssueTitle:     "Refresh open run detail",
+		Task:           model.TaskImplement,
+		Harness:        "claude",
+		AssignedHost:   "local",
+		Status:         model.RunParked,
+		StopReason:     model.StopReasonProcessCrashed,
+		ExitCode:       &code,
+		ErrorMsg:       "process exited with code 137",
+		LastOutputTail: "signal: killed",
+		WorktreePath:   "/tmp/wt-55",
+		RunDir:         "/tmp/runs/run-live-refresh",
+		RexSessionID:   "sess-55",
+		RexWindowID:    "win-55",
+	}
+	m.runs = []model.Run{crashed}
+	m.openRunDetail(crashed, "")
+	m.runDetail.showDebug = true
+
+	before := viewText(m)
+	if !strings.Contains(before, "PROCESS CRASHED") || !strings.Contains(before, "parked") {
+		t.Fatalf("expected crashed parked state initially:\n%s", before)
+	}
+	m.runDetail.scroll = 3
+	_ = viewText(m)
+	if m.runDetail.scroll != 3 {
+		t.Fatalf("expected scroll=3 to be in range before update, got %d", m.runDetail.scroll)
+	}
+
+	resumed := crashed
+	resumed.Status = model.RunWorking
+	resumed.StopReason = ""
+	resumed.ExitCode = nil
+	resumed.ErrorMsg = ""
+	resumed.LastOutputTail = ""
+	resumed.StatusMsg = "resumed in preserved worktree"
+	resumed.RexBlockID = "blk-resumed-55"
+
+	m.Update(subEventMsg{ev: ipc.Event{Type: "run.updated", Run: &resumed}})
+	if m.runDetail == nil {
+		t.Fatalf("expected runDetail to remain open after run update event")
+	}
+	if !m.runDetail.showDebug || m.runDetail.scroll != 3 {
+		t.Fatalf("expected showDebug=true and scroll=3 preserved, got debug=%v scroll=%d", m.runDetail.showDebug, m.runDetail.scroll)
+	}
+	afterResumeScrolled := viewText(m)
+	if !strings.Contains(afterResumeScrolled, "working") || !strings.Contains(afterResumeScrolled, "resumed in preserved worktree") || !strings.Contains(afterResumeScrolled, "▾ Debug details") {
+		t.Fatalf("expected detail view refreshed to working while keeping debug open:\n%s", afterResumeScrolled)
+	}
+	if m.runDetail.run.RexBlockID != "blk-resumed-55" {
+		t.Fatalf("expected runDetail.run.RexBlockID updated to blk-resumed-55, got %q", m.runDetail.run.RexBlockID)
+	}
+	m.runDetail.scroll = 0
+	if strings.Contains(viewText(m), "PROCESS CRASHED") {
+		t.Fatalf("expected PROCESS CRASHED cleared after resume:\n%s", viewText(m))
+	}
+
+	crashedAgain := resumed
+	crashedAgain.Status = model.RunParked
+	crashedAgain.StopReason = model.StopReasonProcessCrashed
+	exitSeven := 7
+	crashedAgain.ExitCode = &exitSeven
+	crashedAgain.ErrorMsg = "process exited with code 7"
+	crashedAgain.RexBlockID = ""
+	m.runDetail.scroll = 2
+
+	m.Update(snapshotLoadedMsg{snapshot: ipc.StateSnapshot{
+		Runs:  []model.Run{crashedAgain},
+		Hosts: m.hosts,
+	}})
+	if m.runDetail == nil || !m.runDetail.showDebug || m.runDetail.scroll != 2 {
+		t.Fatalf("expected showDebug and scroll preserved across snapshot reload, detail=%+v", m.runDetail)
+	}
+	m.runDetail.scroll = 0
+	afterCrash := viewText(m)
+	if !strings.Contains(afterCrash, "PROCESS CRASHED") || !strings.Contains(afterCrash, "Exit code: 7") {
+		t.Fatalf("expected detail view refreshed to crashed on snapshot reload:\n%s", afterCrash)
 	}
 }

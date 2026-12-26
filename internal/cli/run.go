@@ -316,11 +316,14 @@ func (a *app) newRunCmd() *cobra.Command {
 			if run.Status == model.RunFailed {
 				hints = append(hints, logsHint)
 			}
-			if run.RexSessionID != "" && run.Status.IsActive() {
+			if run.RexSessionID != "" && run.Status.IsActive() && run.Status != model.RunDisconnected {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run focus %s' to focus the agent session", run.ID))
 			}
-			if run.RexHost != "" && run.Status.IsActive() {
+			if run.RexHost != "" && run.Status.IsActive() && run.Status != model.RunDisconnected {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run proxy %s' to forward and open a remote board or dev server", run.ID))
+			}
+			if run.Status == model.RunDisconnected {
+				hints = append(hints, fmt.Sprintf("Run 'dispatch run close %s --force' to cancel locally and defer remote cleanup if the host is permanently down", run.ID))
 			}
 			if (run.Status == model.RunFailed || run.Status == model.RunParked) && run.WorktreePath != "" {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run resume %s' to resume in the preserved worktree", run.ID))
@@ -328,7 +331,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			if !run.Status.IsTerminal() {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run cancel %s' to cancel this run", run.ID))
 			}
-			if run.WorktreePath != "" {
+			if run.WorktreePath != "" && !run.Status.IsActive() && run.Status != model.RunQueued {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run cleanup %s' to return the leased worktree", run.ID))
 			}
 			if len(artifacts) > 0 {
@@ -422,42 +425,7 @@ func (a *app) newRunCmd() *cobra.Command {
 		},
 	}
 
-	cleanupCmd := &cobra.Command{
-		Use:     "cleanup <run-id>",
-		Short:   "Return the leased treehouse worktree for a run",
-		Example: "dispatch run cleanup 20261211-120000-github42-ab12",
-		Args: exactArgs(1, "missing required argument <run-id>",
-			"Run 'dispatch run ls' to find a run ID",
-			"Run 'dispatch run cleanup <run-id>'",
-		),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.initRuntime(); err != nil {
-				return err
-			}
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			id := strings.TrimSpace(args[0])
-			var run model.Run
-			var err error
-			if a.client.Ping(ctx) {
-				run, err = a.client.CleanupRun(ctx, id)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				run, err = d.CleanupRun(ctx, id)
-			}
-			if err != nil {
-				return runtimeError(err,
-					fmt.Sprintf("Run 'dispatch run inspect %s' to inspect worktree state", id),
-				)
-			}
-			doc := runDetailDoc(run,
-				"Run 'dispatch run ls' to list runs",
-			)
-			return a.writeOutput(run, doc)
-		},
-	}
+	cleanupCmd := a.newRunCleanupCmd()
 
 	var (
 		proxyTarget  string
@@ -533,43 +501,7 @@ func (a *app) newRunCmd() *cobra.Command {
 	proxyCmd.Flags().StringVar(&proxyTarget, "target", "", "Port, remote localhost URL, or Rex block ID to forward (default=run's Rex block ID)")
 	proxyCmd.Flags().BoolVar(&proxyURLOnly, "url-only", false, "Print the forwarded local URL without opening a browser")
 
-	resumeCmd := &cobra.Command{
-		Use:     "resume <run-id>",
-		Short:   "Resume a parked run's agent in its preserved worktree",
-		Example: "dispatch run resume 20261211-120000-github42-ab12\ndispatch run resume <run-id> --json",
-		Args: exactArgs(1, "missing required argument <run-id>",
-			"Run 'dispatch run ls' to find a failed run ID",
-			"Run 'dispatch run resume <run-id>'",
-		),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.initRuntime(); err != nil {
-				return err
-			}
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			id := strings.TrimSpace(args[0])
-			if err := a.ensureDaemon(ctx); err != nil {
-				return runtimeError(err,
-					"Run 'dispatch daemon start' to start the background scheduler",
-					fmt.Sprintf("Run 'dispatch run inspect %s' to inspect run state", id),
-				)
-			}
-			run, err := a.client.ResumeRun(ctx, id)
-			if err != nil {
-				return runtimeError(err,
-					fmt.Sprintf("Run 'dispatch run inspect %s' to inspect run status and worktree", id),
-					"Run 'dispatch run ls' to list all runs",
-				)
-			}
-			doc := runDetailDoc(run,
-				fmt.Sprintf("Run 'dispatch run focus %s' to focus the resumed agent terminal", run.ID),
-				fmt.Sprintf("Run 'dispatch run inspect %s' to view transitions and artifacts", run.ID),
-			)
-			return a.writeOutput(run, doc)
-		},
-	}
+	resumeCmd := a.newRunResumeCmd()
 
 	var (
 		logsLines int

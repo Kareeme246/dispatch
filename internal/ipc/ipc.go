@@ -17,6 +17,7 @@ import (
 
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/worktree"
 )
 
 type Request struct {
@@ -68,14 +69,21 @@ type ReprioritizeParams struct {
 }
 
 type CloseRunParams struct {
-	ID    string `json:"id"`
-	Force bool   `json:"force,omitempty"`
+	ID           string `json:"id"`
+	Force        bool   `json:"force,omitempty"`
+	SaveProgress bool   `json:"save_progress,omitempty"`
 }
 
 type CloseRunResult struct {
-	Run        model.Run `json:"run"`
-	NeedsForce bool      `json:"needs_force,omitempty"`
-	KeepReason string    `json:"keep_reason,omitempty"`
+	Run         model.Run `json:"run"`
+	NeedsForce  bool      `json:"needs_force,omitempty"`
+	KeepReason  string    `json:"keep_reason,omitempty"`
+	SavedBranch string    `json:"saved_branch,omitempty"`
+}
+
+type CleanupRunParams struct {
+	ID           string `json:"id"`
+	SaveProgress bool   `json:"save_progress,omitempty"`
 }
 
 type FinishRunParams struct {
@@ -111,6 +119,90 @@ type StartReviewResult struct {
 	AlreadyOpen bool      `json:"already_open,omitempty"`
 }
 
+type ResumeAllParams struct {
+	InterruptedOnly bool `json:"interrupted_only,omitempty"`
+}
+
+type ResumeFailure struct {
+	RunID string `json:"run_id"`
+	Error string `json:"error"`
+}
+
+type ResumeAllResult struct {
+	Resumed []model.Run     `json:"resumed"`
+	Failed  []ResumeFailure `json:"failed,omitempty"`
+}
+
+type PruneParams struct {
+	Apply         bool   `json:"apply,omitempty"`
+	OlderThan     string `json:"older_than,omitempty"`
+	All           bool   `json:"all,omitempty"`
+	Project       string `json:"project,omitempty"`
+	Host          string `json:"host,omitempty"`
+	IncludeParked bool   `json:"include_parked,omitempty"`
+	Force         bool   `json:"force,omitempty"`
+	SaveProgress  bool   `json:"save_progress,omitempty"`
+	PruneOrphans  bool   `json:"prune_orphans,omitempty"`
+	SkipPools     bool   `json:"skip_pools,omitempty"`
+	SkipLogs      bool   `json:"skip_logs,omitempty"`
+}
+
+type PrunedRunItem struct {
+	ID               string          `json:"id"`
+	Project          string          `json:"project"`
+	Status           model.RunStatus `json:"status"`
+	Host             string          `json:"host"`
+	WorktreePath     string          `json:"worktree_path,omitempty"`
+	WorktreeReturned bool            `json:"worktree_returned,omitempty"`
+	WorktreeNote     string          `json:"worktree_note,omitempty"`
+	SavedBranch      string          `json:"saved_branch,omitempty"`
+	LocalBytes       int64           `json:"local_bytes,omitempty"`
+	RemoteCleaned    bool            `json:"remote_cleaned,omitempty"`
+}
+
+type PrunedDirItem struct {
+	Path    string `json:"path"`
+	Project string `json:"project,omitempty"`
+	RunID   string `json:"run_id,omitempty"`
+	Bytes   int64  `json:"bytes,omitempty"`
+}
+
+type PruneSkippedItem struct {
+	ID      string          `json:"id"`
+	Project string          `json:"project"`
+	Status  model.RunStatus `json:"status"`
+	Host    string          `json:"host"`
+	Reason  string          `json:"reason"`
+}
+
+type PruneLogResult struct {
+	Path           string `json:"path,omitempty"`
+	BeforeBytes    int64  `json:"before_bytes,omitempty"`
+	AfterBytes     int64  `json:"after_bytes,omitempty"`
+	ReclaimedBytes int64  `json:"reclaimed_bytes,omitempty"`
+	Applied        bool   `json:"applied,omitempty"`
+	Error          string `json:"error,omitempty"`
+}
+
+type PruneResult struct {
+	DryRun         bool                       `json:"dry_run"`
+	OlderThan      string                     `json:"older_than"`
+	Runs           []PrunedRunItem            `json:"runs"`
+	OrphanDirs     []PrunedDirItem            `json:"orphan_dirs,omitempty"`
+	Skipped        []PruneSkippedItem         `json:"skipped,omitempty"`
+	Pools          []worktree.PoolPruneResult `json:"pools,omitempty"`
+	DaemonLog      PruneLogResult             `json:"daemon_log,omitempty"`
+	ReclaimedBytes int64                      `json:"reclaimed_bytes"`
+	Warnings       []string                   `json:"warnings,omitempty"`
+}
+
+const (
+	runActionTimeout   = 3 * time.Minute
+	pruneActionTimeout = 5 * time.Minute
+)
+
+var defaultCallTimeout = 30 * time.Second
+
 type Client struct {
 	socketPath string
 }
@@ -143,7 +235,7 @@ func (c *Client) call(ctx context.Context, method string, params any, out any) e
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	} else {
-		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+		_ = conn.SetDeadline(time.Now().Add(defaultCallTimeout))
 	}
 
 	req := Request{Method: method}
@@ -260,36 +352,81 @@ func (c *Client) FocusRun(ctx context.Context, id, viewerBlock string) (FocusRun
 
 func (c *Client) CancelRun(ctx context.Context, id string) (model.Run, error) {
 	var out model.Run
+	ctx, cancel := withDefaultTimeout(ctx, runActionTimeout)
+	defer cancel()
 	err := c.call(ctx, "run.cancel", RunIDParams{ID: id}, &out)
 	return out, err
 }
 
 func (c *Client) CleanupRun(ctx context.Context, id string) (model.Run, error) {
+	return c.CleanupRunWithOptions(ctx, CleanupRunParams{ID: id})
+}
+
+func (c *Client) CleanupRunWithOptions(ctx context.Context, params CleanupRunParams) (model.Run, error) {
 	var out model.Run
-	err := c.call(ctx, "run.cleanup", RunIDParams{ID: id}, &out)
+	ctx, cancel := withDefaultTimeout(ctx, runActionTimeout)
+	defer cancel()
+	err := c.call(ctx, "run.cleanup", params, &out)
 	return out, err
+}
+
+func withDefaultTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, timeout)
 }
 
 func (c *Client) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	var out model.Run
+	ctx, cancel := withDefaultTimeout(ctx, runActionTimeout)
+	defer cancel()
 	err := c.call(ctx, "run.resume", RunIDParams{ID: id}, &out)
+	return out, err
+}
+
+func (c *Client) ResumeAllRuns(ctx context.Context, interruptedOnly bool) (ResumeAllResult, error) {
+	var out ResumeAllResult
+	parked, err := c.ListRuns(ctx, "", model.RunParked)
+	if err != nil {
+		return out, err
+	}
+	ctx, cancel := withDefaultTimeout(ctx, runActionTimeout*time.Duration(max(1, len(parked))))
+	defer cancel()
+	err = c.call(ctx, "run.resume_all", ResumeAllParams{InterruptedOnly: interruptedOnly}, &out)
+	if out.Resumed == nil && err == nil {
+		out.Resumed = []model.Run{}
+	}
 	return out, err
 }
 
 func (c *Client) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 	var out model.Run
+	ctx, cancel := withDefaultTimeout(ctx, runActionTimeout)
+	defer cancel()
 	err := c.call(ctx, "run.suspend", RunIDParams{ID: id}, &out)
 	return out, err
 }
 
 func (c *Client) CloseRun(ctx context.Context, id string, force bool) (CloseRunResult, error) {
+	return c.CloseRunWithOptions(ctx, CloseRunParams{ID: id, Force: force})
+}
+
+func (c *Client) CloseRunWithOptions(ctx context.Context, params CloseRunParams) (CloseRunResult, error) {
 	var out CloseRunResult
-	err := c.call(ctx, "run.close", CloseRunParams{ID: id, Force: force}, &out)
+	ctx, cancel := withDefaultTimeout(ctx, runActionTimeout)
+	defer cancel()
+	err := c.call(ctx, "run.close", params, &out)
 	return out, err
 }
 
 func (c *Client) FinishRun(ctx context.Context, params FinishRunParams) (FinishRunResult, error) {
 	var out FinishRunResult
+	ctx, cancel := withDefaultTimeout(ctx, runActionTimeout)
+	defer cancel()
 	err := c.call(ctx, "run.finish", params, &out)
 	return out, err
 }
@@ -297,6 +434,17 @@ func (c *Client) FinishRun(ctx context.Context, params FinishRunParams) (FinishR
 func (c *Client) StartReview(ctx context.Context, params StartReviewParams) (StartReviewResult, error) {
 	var out StartReviewResult
 	err := c.call(ctx, "run.review", params, &out)
+	return out, err
+}
+
+func (c *Client) Prune(ctx context.Context, params PruneParams) (PruneResult, error) {
+	var out PruneResult
+	ctx, cancel := withDefaultTimeout(ctx, pruneActionTimeout)
+	defer cancel()
+	err := c.call(ctx, "storage.prune", params, &out)
+	if out.Runs == nil && err == nil {
+		out.Runs = []PrunedRunItem{}
+	}
 	return out, err
 }
 
@@ -410,7 +558,9 @@ func (c *Client) EnsureRunning(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("start daemon: %w", startErr)
 	}
 	if cmd.Process != nil {
-		_ = cmd.Process.Release()
+		go func() {
+			_ = cmd.Wait()
+		}()
 	}
 
 	deadline := time.NewTimer(4 * time.Second)

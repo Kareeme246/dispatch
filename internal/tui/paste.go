@@ -19,6 +19,9 @@ func (m *registerHostModal) updateInputMsg(msg tea.Msg) tea.Cmd {
 }
 
 func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.pruneModal != nil {
+		return m.updatePruneModal(msg)
+	}
 	if m.closeConfirm != nil {
 		run := m.closeConfirm.run
 		outcome, closed := m.closeConfirm.update(msg)
@@ -28,6 +31,8 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch outcome {
 		case closeConfirmDiscard:
 			return m, m.closeRun(run, true)
+		case closeConfirmSaveBranch:
+			return m, m.closeRunSaveProgress(run)
 		case closeConfirmSuspend:
 			return m, m.suspendRun(run)
 		}
@@ -118,4 +123,32 @@ func (m *Model) openAddHost() tea.Cmd {
 		existing = append(existing, h.Alias)
 	}
 	return m.addHostModal.discoverCmd(existing)
+}
+
+func (m *Model) renderActiveModal(lay layoutMetrics) (string, bool) {
+	if m.pruneModal != nil {
+		return renderOverlayCenter(lay.width, lay.height, m.pruneModal.view(m.styles, lay.width, m.spinner.View())), true
+	}
+	if m.closeConfirm != nil {
+		return renderOverlayCenter(lay.width, lay.height, m.closeConfirm.view(m.styles, lay.width)), true
+	}
+	if m.issueEditor != nil {
+		return renderOverlayCenter(lay.width, lay.height, m.issueEditor.view(m.styles, lay.width, lay.height, m.spinner.View())), true
+	}
+	if m.onboardingModal != nil {
+		return renderOverlayCenter(lay.width, lay.height, m.onboardingModal.view(m.styles, lay.width, m.spinner.View())), true
+	}
+	if m.addProjModal != nil {
+		return renderOverlayCenter(lay.width, lay.height, m.addProjModal.view(m.styles, lay.width)), true
+	}
+	if m.settingsModal != nil {
+		return renderOverlayCenter(lay.width, lay.height, m.settingsModal.view(m.styles, lay.width, m.spinner.View())), true
+	}
+	if m.addHostModal != nil {
+		return renderOverlayCenter(lay.width, lay.height, m.addHostModal.view(m.styles, lay.width, m.spinner.View())), true
+	}
+	if m.showHelp {
+		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height, &m.helpScroll)), true
+	}
+	return "", false
 }

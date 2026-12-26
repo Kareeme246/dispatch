@@ -10,13 +10,19 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/execx"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
-const remotePathExport = `export PATH="$HOME/.local/bin:$HOME/go/bin:/opt/homebrew/bin:$PATH"`
+const (
+	remotePathExport     = `export PATH="$HOME/.local/bin:$HOME/go/bin:/opt/homebrew/bin:$PATH"`
+	defaultRemoteTimeout = 30 * time.Second
+	remoteAcquireTimeout = 5 * time.Minute
+	remoteCloneTimeout   = 10 * time.Minute
+)
 
 type LeaseResult struct {
 	Path   string `json:"path"`
@@ -82,7 +88,7 @@ func (m *Manager) Acquire(ctx context.Context, host string, sshTarget string, re
 			if strings.TrimSpace(repoPath) != "" {
 				innerCmd = fmt.Sprintf("cd %s && %s", shellQuotePath(repoPath), innerCmd)
 			}
-			stdout, stderr, err = m.runRemote(ctx, target, innerCmd)
+			stdout, stderr, err = m.runRemoteWithTimeout(ctx, remoteAcquireTimeout, target, innerCmd)
 		}
 
 		if err == nil {
@@ -152,7 +158,7 @@ func (m *Manager) EnsureRemoteRepo(ctx context.Context, host string, sshTarget s
 		"if test -e %s/.git; then :; else mkdir -p \"$(dirname %s)\" && git clone --quiet -- %s %s && echo %s; fi",
 		repo, repo, shellQuote(remoteURL), repo, clonedMarker,
 	)
-	stdout, stderr, err := m.runRemote(ctx, target, innerCmd)
+	stdout, stderr, err := m.runRemoteWithTimeout(ctx, remoteCloneTimeout, target, innerCmd)
 	if err != nil {
 		return false, wrapCmdError("remote git clone", err, stderr)
 	}
@@ -176,8 +182,33 @@ func (m *Manager) checkoutBranch(ctx context.Context, local bool, target string,
 }
 
 func (m *Manager) runRemote(ctx context.Context, target string, innerCmd string) ([]byte, []byte, error) {
+	return m.runRemoteWithTimeout(ctx, defaultRemoteTimeout, target, innerCmd)
+}
+
+func (m *Manager) runRemoteWithTimeout(ctx context.Context, timeout time.Duration, target string, innerCmd string) ([]byte, []byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	runCtx := ctx
+	var cancel context.CancelFunc
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > timeout {
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	fullCmd := remotePathExport + " && " + innerCmd
-	return m.runner.Run(ctx, "", "ssh", "-o", "BatchMode=yes", target, "sh", "-lc", shellQuote(fullCmd))
+	return m.runner.Run(
+		runCtx,
+		"",
+		"ssh",
+		"-o", "BatchMode=yes",
+		"-o", "ConnectTimeout=10",
+		"-o", "ServerAliveInterval=5",
+		"-o", "ServerAliveCountMax=2",
+		target,
+		"sh",
+		"-lc",
+		shellQuote(fullCmd),
+	)
 }
 
 func isUnknownFlagError(err error, stderr []byte) bool {

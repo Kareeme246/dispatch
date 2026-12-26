@@ -75,7 +75,7 @@ To add another tracker, write a small executable that speaks the [connector prot
 
 Every run gets four layers of context:
 
-1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ISSUES`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_DELIVERY_HOOK`, `$DISPATCH_BRANCH`, `$DISPATCH_REPO`, `$DISPATCH_FINISH_SCRIPT`, and `$DISPATCH_SPLIT_REVIEW_BLOCK` (when enabled), plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
+1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ISSUES`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_DELIVERY_HOOK`, `$DISPATCH_BRANCH`, `$DISPATCH_REPO`, `$DISPATCH_FINISH_SCRIPT`, `$DISPATCH_HARNESS_SESSION_ID` (when set), and `$DISPATCH_SPLIT_REVIEW_BLOCK` (when enabled), plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
 2. **Workflow contract**: a thin system prompt that points the agent at the skills and CLIs it can use (`lavish-axi`, `no-mistakes`, `gh-axi`) and its sub-agent budget, plus any extra context you typed in the wizard or passed with `--context`.
 3. **Task**: a clean, issue-only `prompt.md`.
 4. **Telemetry and artifacts**: live status through `rex events`, remote Lavish boards opened with `rex -S <host> forward open`, and outputs indexed from `$DISPATCH_ARTIFACT_DIR/`.
@@ -86,9 +86,10 @@ Each run's prompts, events and artifacts are kept in `~/.dispatch/runs/<project>
 
 | Status | Meaning |
 | --- | --- |
-| `queued`, `provisioning` | Waiting for a host slot, then leasing a worktree and opening a Rex terminal. |
+| `queued`, `provisioning` | Waiting for a host slot, then leasing a worktree and opening a Rex terminal (transient connection errors retry up to 2 times). |
 | `working`, `blocked`, `idle` | The agent is live: working, waiting on you, or done with its turn. |
-| `parked` | The agent stopped before delivering (you suspended it, its terminal closed or it exited). The worktree is kept: resume it or close it. |
+| `disconnected` | The run's remote Rex host is unreachable. Dispatch probes with per-host backoff and auto-reconciles when it returns; after `recovery.disconnect_timeout` (default `5m`), it escalates for attention and frees concurrency accounting. |
+| `parked` | The agent stopped before delivering (you suspended it, its harness crashed/exited, or its terminal closed). Crash output and exit code are captured, the dead terminal is cleared, and the worktree is kept for manual resume or close. |
 | `finished` | Delivered: its PR merged, its issue closed, or the agent reported it finished. |
 | `failed`, `cancelled` | It could not run, or someone cancelled it, closed it before delivery or discarded its work. |
 
@@ -146,10 +147,12 @@ Run `dispatch --headless` or `dispatch status` for a text dashboard instead of t
 - **Inspect**: `dispatch daemon status`
 - **Stop**: `dispatch daemon stop`
 - **Suspend a run**: `dispatch run suspend <run-id>`, or `s` in the TUI (stops the agent, frees its host slot and keeps the worktree)
-- **Close a run**: `dispatch run close <run-id>`, or `x` in the TUI (stops the agent, returns the worktree and moves the run to History; asks for `--force` or confirmation if work would be lost or the run is still provisioning)
-- **Resume a parked run**: `dispatch run resume <run-id>` (its worktree is kept on disk)
+- **Close a run**: `dispatch run close <run-id>`, or `x` in the TUI (stops the agent, returns the worktree and moves the run to History; asks for `--force` or confirmation if work would be lost, provisioning is active, or a remote host is offline — offline `--force` cancels locally and defers remote cleanup until the host reconnects)
+- **Resume parked runs**: `dispatch run resume <run-id>` (or `--interrupted` / `--all` to bulk-resume after a crash or sleep/reboot; stores a per-run `harness_session_id` so resume targets the exact run session deterministically with recovery context, falling back to `--continue` / original prompt when no saved session exists)
+- **Configure disconnect / wake grace**: `dispatch config set recovery.disconnect_timeout 5m` and `dispatch config set recovery.wake_grace 15s`
 - **Proxy a remote board or server**: `dispatch run proxy <run-id>`
-- **Clean up a worktree**: `dispatch run cleanup <run-id>` (discards a parked run's work)
+- **Clean up a worktree**: `dispatch run cleanup <run-id>` (discards a parked run's work, or pass `--save-progress` to snapshot uncommitted/unpushed changes onto a `dispatch/saved/...` git branch before returning the worktree; also supported by `dispatch run close <run-id> --save-progress` and `b` in the TUI close modal)
+- **Prune old storage & worktrees**: `dispatch prune` (dry-run by default; pass `--yes` to remove old terminal runs and local/remote run dirs, return safe retained worktrees, prune unused `treehouse` pools locally and on reachable remote hosts, and trim `~/.dispatch/daemon.log`; pass `--save-progress` to snapshot dirty/unpushed worktrees to `dispatch/saved/...` branches instead of skipping or discarding them; also available in the TUI via `Shift+P`)
 
 ## Build from Source
 

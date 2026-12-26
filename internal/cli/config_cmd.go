@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Kareeme246/dispatch/internal/axi"
 	"github.com/spf13/cobra"
@@ -31,20 +32,25 @@ func (a *app) newConfigCmd() *cobra.Command {
 				return err
 			}
 			payload := map[string]any{
-				"config_path":              a.cfg.ConfigPath(),
-				"hooks.default_design":     a.cfg.Hooks.DefaultDesign,
-				"hooks.default_delivery":   a.cfg.Hooks.DefaultDelivery,
-				"hooks.split_review_block": a.cfg.Hooks.SplitReviewBlock,
-				"updates.check":            a.cfg.Updates.CheckEnabled(),
+				"config_path":                 a.cfg.ConfigPath(),
+				"hooks.default_design":        a.cfg.Hooks.DefaultDesign,
+				"hooks.default_delivery":      a.cfg.Hooks.DefaultDelivery,
+				"hooks.split_review_block":    a.cfg.Hooks.SplitReviewBlock,
+				"recovery.disconnect_timeout": a.cfg.Recovery.DisconnectTimeoutDuration().String(),
+				"recovery.wake_grace":         a.cfg.Recovery.WakeGraceDuration().String(),
+				"updates.check":               a.cfg.Updates.CheckEnabled(),
 			}
 			doc := axi.NewDoc().Object("config", [][2]any{
 				{"config_path", axi.CollapseHome(a.cfg.ConfigPath())},
 				{"hooks.default_design", a.cfg.Hooks.DefaultDesign},
 				{"hooks.default_delivery", a.cfg.Hooks.DefaultDelivery},
 				{"hooks.split_review_block", a.cfg.Hooks.SplitReviewBlock},
+				{"recovery.disconnect_timeout", a.cfg.Recovery.DisconnectTimeoutDuration().String()},
+				{"recovery.wake_grace", a.cfg.Recovery.WakeGraceDuration().String()},
 				{"updates.check", a.cfg.Updates.CheckEnabled()},
 			}).Help(
 				"Run 'dispatch config set hooks.split_review_block true' to start review pipelines in a split Rex block",
+				"Run 'dispatch config set recovery.disconnect_timeout 5m' to tune remote disconnect escalation grace",
 				"Run 'dispatch config set updates.check false' to disable automatic update checks",
 			)
 			return a.writeOutput(payload, doc)
@@ -97,6 +103,26 @@ func (a *app) newConfigCmd() *cobra.Command {
 				}
 				a.cfg.Hooks.DefaultDesign = val
 				normalized = val
+			case "recovery.disconnect_timeout":
+				dur, err := time.ParseDuration(val)
+				if err != nil || dur <= 0 {
+					return usageError(
+						fmt.Sprintf("invalid duration %q for %s (example: 5m, 2m30s)", val, key),
+						"Run 'dispatch config set recovery.disconnect_timeout 5m'",
+					)
+				}
+				a.cfg.Recovery.DisconnectTimeout = dur.String()
+				normalized = dur.String()
+			case "recovery.wake_grace":
+				dur, err := time.ParseDuration(val)
+				if err != nil || dur <= 0 {
+					return usageError(
+						fmt.Sprintf("invalid duration %q for %s (example: 15s, 30s)", val, key),
+						"Run 'dispatch config set recovery.wake_grace 15s'",
+					)
+				}
+				a.cfg.Recovery.WakeGrace = dur.String()
+				normalized = dur.String()
 			case "updates.check":
 				parsed, err := strconv.ParseBool(strings.ToLower(val))
 				if err != nil {
@@ -110,7 +136,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 				normalized = parsed
 			default:
 				return usageError(
-					fmt.Sprintf("unknown config key %q (valid: hooks.split_review_block, hooks.default_delivery, hooks.default_design, updates.check)", key),
+					fmt.Sprintf("unknown config key %q (valid: hooks.split_review_block, hooks.default_delivery, hooks.default_design, recovery.disconnect_timeout, recovery.wake_grace, updates.check)", key),
 					"Run 'dispatch config show' to inspect configurable keys",
 				)
 			}

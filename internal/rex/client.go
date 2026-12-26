@@ -3,8 +3,8 @@ package rex
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/execx"
@@ -64,6 +64,8 @@ func (c *Client) buildArgs(rexHost string, args ...string) []string {
 var ambientRexVars = []string{"REX_BLOCK"}
 
 func (c *Client) run(ctx context.Context, rexHost string, args ...string) ([]byte, error) {
+	ctx, cancel := withProbeTimeout(ctx, defaultLaunchTimeout)
+	defer cancel()
 	fullArgs := c.buildArgs(rexHost, args...)
 	var stdout, stderr []byte
 	var err error
@@ -151,8 +153,10 @@ type sessionNewResponse struct {
 }
 
 func (c *Client) EnsureProjectSession(ctx context.Context, rexHost, projectName, cwd string) (string, error) {
+	actCtx, cancel := withProbeTimeout(ctx, defaultLaunchTimeout)
+	defer cancel()
 	sessionName := "dispatch-" + strings.TrimSpace(projectName)
-	stdout, err := c.run(ctx, rexHost, "ls", "--json")
+	stdout, err := c.run(actCtx, rexHost, "ls", "--json")
 	if err != nil {
 		return "", err
 	}
@@ -182,7 +186,7 @@ func (c *Client) EnsureProjectSession(ctx context.Context, rexHost, projectName,
 	}
 	newArgs = append(newArgs, "--window", "overview", "--json")
 
-	created, err := c.run(ctx, rexHost, newArgs...)
+	created, err := c.run(actCtx, rexHost, newArgs...)
 	if err != nil {
 		return "", err
 	}
@@ -226,9 +230,14 @@ type windowNewResponse struct {
 }
 
 func (c *Client) OpenAgentWindow(ctx context.Context, rexHost, sessionID, windowName, cwd string, command []string) (string, string, error) {
+	launchCtx, cancel := withProbeTimeout(ctx, defaultLaunchTimeout)
+	defer cancel()
 	args := []string{"window", "new", windowName, "-s", sessionID}
 	if strings.TrimSpace(cwd) != "" {
 		args = append(args, "-c", cwd)
+	}
+	if len(command) > 0 {
+		args = append(args, "--keep-open")
 	}
 	args = append(args, "--focus=false", "--json")
 	if len(command) > 0 {
@@ -236,7 +245,7 @@ func (c *Client) OpenAgentWindow(ctx context.Context, rexHost, sessionID, window
 		args = append(args, command...)
 	}
 
-	stdout, err := c.run(ctx, rexHost, args...)
+	stdout, err := c.run(launchCtx, rexHost, args...)
 	if err != nil {
 		return "", "", err
 	}
@@ -260,6 +269,7 @@ func (c *Client) OpenAgentWindow(ctx context.Context, rexHost, sessionID, window
 
 type programStatusRecord struct {
 	State        string `json:"state"`
+	Kind         string `json:"kind"`
 	BlockedOn    string `json:"blocked_on"`
 	App          string `json:"app"`
 	EffectiveApp string `json:"effective_app"`
@@ -276,6 +286,7 @@ type processExit struct {
 	ExitCode *int   `json:"exit_code"`
 	Status   *int   `json:"status"`
 	Signal   string `json:"signal"`
+	Error    string `json:"error"`
 }
 
 type processInfo struct {
@@ -287,63 +298,6 @@ type processResponse struct {
 	LastExit   json.RawMessage `json:"last_exit"`
 	Child      json.RawMessage `json:"child"`
 	Foreground *processInfo    `json:"foreground"`
-}
-
-func (c *Client) ProgramStatus(ctx context.Context, rexHost, blockID string) (model.RunStatus, string, string, error) {
-	stdout, err := c.run(ctx, rexHost, "block", "call", "-b", blockID, "program_status")
-	if err != nil {
-		return "", "", "", err
-	}
-	var resp programStatusResponse
-	if err := json.Unmarshal(stdout, &resp); err != nil {
-		return "", "", "", fmt.Errorf("parse rex program_status json: %w", err)
-	}
-	if len(resp.Records) > 0 {
-		rec := selectLatestRecord(resp.Records)
-		app := rec.App
-		if app == "" {
-			app = rec.EffectiveApp
-		}
-		status, fallbackMsg := mapProgramState(rec.State, rec.BlockedOn)
-		msg := strings.TrimSpace(rec.Msg)
-		if msg == "" {
-			msg = fallbackMsg
-		}
-		return status, msg, app, nil
-	}
-
-	procOut, err := c.run(ctx, rexHost, "block", "call", "-b", blockID, "process")
-	if err != nil {
-		return "", "", "", err
-	}
-	var proc processResponse
-	if err := json.Unmarshal(procOut, &proc); err != nil {
-		return "", "", "", fmt.Errorf("parse rex process json: %w", err)
-	}
-	app := ""
-	if proc.Foreground != nil {
-		app = proc.Foreground.Name
-	}
-	exitCode, hasExit := parseExitCode(proc.LastExit)
-
-	if proc.Running != nil {
-		if !*proc.Running {
-			if hasExit && exitCode != 0 {
-				return model.RunFailed, fmt.Sprintf("process exited with code %d", exitCode), app, nil
-			}
-			return model.RunFinished, "process exited", app, nil
-		}
-		return model.RunWorking, "", app, nil
-	}
-
-	if hasExit && isJSONNullOrEmpty(proc.Child) {
-		if exitCode != 0 {
-			return model.RunFailed, fmt.Sprintf("process exited with code %d", exitCode), app, nil
-		}
-		return model.RunFinished, "process exited", app, nil
-	}
-
-	return model.RunWorking, "", app, nil
 }
 
 func selectLatestRecord(records []programStatusRecord) programStatusRecord {
@@ -382,33 +336,6 @@ func mapProgramState(state string, blockedOn string) (model.RunStatus, string) {
 	default:
 		return model.RunIdle, ""
 	}
-}
-
-func parseExitCode(raw json.RawMessage) (int, bool) {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
-		return 0, false
-	}
-	var code int
-	if err := json.Unmarshal(raw, &code); err == nil {
-		return code, true
-	}
-	var exitObj processExit
-	if err := json.Unmarshal(raw, &exitObj); err == nil {
-		if exitObj.Code != nil {
-			return *exitObj.Code, true
-		}
-		if exitObj.ExitCode != nil {
-			return *exitObj.ExitCode, true
-		}
-		if exitObj.Status != nil {
-			return *exitObj.Status, true
-		}
-		if exitObj.Signal != "" {
-			return 1, true
-		}
-	}
-	return 0, false
 }
 
 func isJSONNullOrEmpty(raw json.RawMessage) bool {
@@ -688,11 +615,13 @@ func (c *Client) CloseBlock(ctx context.Context, rexHost, blockID string) error 
 	if strings.TrimSpace(blockID) == "" {
 		return nil
 	}
-	stdout, err := c.run(ctx, rexHost, "block", "close", blockID)
+	actCtx, cancel := withProbeTimeout(ctx, defaultActionTimeout)
+	defer cancel()
+	stdout, err := c.run(actCtx, rexHost, "block", "close", blockID)
 	if err != nil && isBlockNotFound(err, stdout) {
 		return nil
 	}
-	return err
+	return Uncertain(err)
 }
 
 func (c *Client) ForwardOpen(ctx context.Context, rexHost string, target string, urlOnly bool) (string, error) {
@@ -705,7 +634,9 @@ func (c *Client) ForwardOpen(ctx context.Context, rexHost string, target string,
 		args = append(args, "--url-only")
 	}
 	args = append(args, target)
-	stdout, err := c.run(ctx, rexHost, args...)
+	actCtx, cancel := withProbeTimeout(ctx, defaultActionTimeout)
+	defer cancel()
+	stdout, err := c.run(actCtx, rexHost, args...)
 	if err != nil {
 		return "", err
 	}
@@ -717,7 +648,9 @@ func (c *Client) BlockExists(ctx context.Context, rexHost, blockID string) (exis
 	if blockID == "" {
 		return false, false, fmt.Errorf("block id is required")
 	}
-	stdout, runErr := c.run(ctx, rexHost, "block", "inspect", blockID, "--json")
+	probeCtx, cancel := withProbeTimeout(ctx, defaultActionTimeout)
+	defer cancel()
+	stdout, runErr := c.run(probeCtx, rexHost, "block", "inspect", blockID, "--json")
 	if runErr == nil {
 		return true, false, nil
 	}
@@ -740,31 +673,12 @@ func (c *Client) Capture(ctx context.Context, rexHost, blockID string) (string, 
 }
 
 func isBlockNotFound(err error, stdout []byte) bool {
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	if IsConnectivityError(err) {
 		return false
 	}
 	combined := strings.ToLower(err.Error() + " " + string(stdout))
-	for _, marker := range []string{
-		"connection refused",
-		"connection reset",
-		"i/o timeout",
-		"timed out",
-		"timeout",
-		"no route to host",
-		"network is unreachable",
-		"unreachable",
-		"dial tcp",
-		"dial unix",
-		"broken pipe",
-		"no such host",
-		"failed to connect",
-		"cannot connect",
-		"server unavailable",
-		"daemon not running",
-	} {
-		if strings.Contains(combined, marker) {
-			return false
-		}
+	if hasConnectivityMarker(combined) {
+		return false
 	}
 	for _, marker := range []string{
 		"not found",
@@ -778,4 +692,17 @@ func isBlockNotFound(err error, stdout []byte) bool {
 		}
 	}
 	return false
+}
+
+var sessionMissingPattern = regexp.MustCompile(`no such session|unknown session|\bsession\b.*\b(not found|does not exist)`)
+
+func isSessionNotFound(err error, stdout []byte) bool {
+	combined := strings.ToLower(err.Error() + " " + string(stdout))
+	if IsConnectivityError(err) || hasConnectivityMarker(combined) {
+		return false
+	}
+	if _, reason, ok := strings.Cut(combined, " failed: "); ok {
+		combined = reason
+	}
+	return sessionMissingPattern.MatchString(combined)
 }

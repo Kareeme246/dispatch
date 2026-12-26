@@ -250,5 +250,27 @@ func buildMultiWindowName(run model.Run) string {
 	if primary == "" {
 		primary = "run"
 	}
-	return fmt.Sprintf("%s+%d", primary, run.AdditionalIssueCount())
+	return fmt.Sprintf("%s+%d-%s", primary, run.AdditionalIssueCount(), shortRunSuffix(run.ID))
+}
+
+func buildWindowName(run model.Run) string {
+	name := baseWindowName(run)
+	if run.Launches > 0 {
+		return fmt.Sprintf("%s-%d", name, run.Launches+1)
+	}
+	return name
+}
+
+func baseWindowName(run model.Run) string {
+	if run.IsMultiIssue() {
+		return buildMultiWindowName(run)
+	}
+	issueSlug := sanitizeBranchToken(run.IssueID)
+	if issueSlug == "" {
+		issueSlug = "run"
+	}
+	if run.Harness != "" {
+		issueSlug += "-" + run.Harness
+	}
+	return issueSlug + "-" + shortRunSuffix(run.ID)
 }

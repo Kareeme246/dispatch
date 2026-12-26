@@ -173,6 +173,12 @@ func (m *Model) emptyRunsText() string {
 }
 
 func runMessage(run model.Run) string {
+	if run.Status == model.RunDisconnected {
+		return formatDisconnectedRunMessage(run, time.Now())
+	}
+	if run.WasInterrupted() {
+		return formatInterruptedRunMessage(run)
+	}
 	msg := strings.TrimSpace(run.StatusMsg)
 	if run.Status == model.RunFailed && strings.TrimSpace(run.ErrorMsg) != "" {
 		msg = strings.TrimSpace(run.ErrorMsg)
@@ -204,10 +210,12 @@ func relativeAge(t time.Time, now time.Time) string {
 }
 
 func overviewSummary(runs []model.Run) string {
-	active, parked := 0, 0
+	active, disconnected, parked := 0, 0, 0
 	projects := make(map[string]bool)
 	for _, r := range runs {
 		switch {
+		case r.Status == model.RunDisconnected:
+			disconnected++
 		case r.Status == model.RunParked:
 			parked++
 		case r.Status.IsActive() || r.Status == model.RunQueued:
@@ -215,9 +223,12 @@ func overviewSummary(runs []model.Run) string {
 			projects[r.Project] = true
 		}
 	}
-	parts := make([]string, 0, 2)
+	parts := make([]string, 0, 3)
 	if active > 0 {
 		parts = append(parts, fmt.Sprintf("%s running on %s", plural(active, "agent", "agents"), plural(len(projects), "project", "projects")))
+	}
+	if disconnected > 0 {
+		parts = append(parts, fmt.Sprintf("%d disconnected", disconnected))
 	}
 	if parked > 0 {
 		parts = append(parts, fmt.Sprintf("%d parked", parked))
@@ -267,6 +278,8 @@ func (m *Model) runsTabActionHint() string {
 	switch {
 	case run.Status == model.RunParked:
 		return joinHints(m.keys.hint(ctxMain, actResume, "resume"), m.keys.hint(ctxMain, actClose, "close"))
+	case run.Status == model.RunDisconnected:
+		return m.keys.hint(ctxMain, actClose, "close")
 	case run.Status == model.RunQueued:
 		return m.keys.hint(ctxMain, actClose, "close")
 	case run.Status == model.RunProvisioning:

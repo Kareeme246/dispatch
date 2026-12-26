@@ -429,6 +429,7 @@ func (a *app) newRootCmd() *cobra.Command {
 		a.newIssueCmd(),
 		a.newConnectorCmd(),
 		a.newRunCmd(),
+		a.newPruneCmd(),
 		a.newQueueCmd(),
 		a.newArtifactCmd(),
 		a.newHarnessCmd(),

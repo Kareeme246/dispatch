@@ -119,6 +119,7 @@ func (m *Model) footerHints() string {
 			m.keys.hint(ctxMain, actOpen, "open"),
 			m.runsTabActionHint(),
 			m.agentsNewAgentHint(),
+			m.keys.hint(ctxMain, actPrune, "prune"),
 			m.keys.hint(ctxMain, actInfo, "info"),
 			tabsHint,
 			m.keys.hint(ctxMain, actBack, "projects"),

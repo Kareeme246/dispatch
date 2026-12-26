@@ -14,6 +14,8 @@ import (
 	"github.com/Kareeme246/dispatch/internal/rex"
 )
 
+const reviewBlockLabel = "review"
+
 func BuildReviewCommand(intent, skip string, yes bool) []string {
 	intent = strings.TrimSpace(intent)
 	skip = strings.TrimSpace(skip)
@@ -69,24 +71,25 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	d.pollMu.Lock()
-	run, err := d.store.GetRun(strings.TrimSpace(params.ID))
+	runID := strings.TrimSpace(params.ID)
+	releaseOp, opErr := d.beginRunOp(ctx, runID, "starting a review")
+	if opErr != nil {
+		return ipc.StartReviewResult{}, opErr
+	}
+	defer releaseOp()
+	run, err := d.store.GetRun(runID)
 	if err != nil {
-		d.pollMu.Unlock()
 		return ipc.StartReviewResult{}, err
 	}
 	if run.Status.IsTerminal() {
-		d.pollMu.Unlock()
 		return ipc.StartReviewResult{}, fmt.Errorf("cannot start review for run %s in terminal status %s", run.ID, run.Status)
 	}
 	anchor := strings.TrimSpace(run.RexBlockID)
 	if anchor == "" {
-		d.pollMu.Unlock()
 		return ipc.StartReviewResult{}, fmt.Errorf("run %s has no active rex block to split", run.ID)
 	}
 	cwd := strings.TrimSpace(run.WorktreePath)
 	if cwd == "" {
-		d.pollMu.Unlock()
 		return ipc.StartReviewResult{}, fmt.Errorf("run %s has no worktree path", run.ID)
 	}
 	rexHost := strings.TrimSpace(run.RexHost)
@@ -97,7 +100,6 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 	cmd := BuildReviewCommand(params.Intent, params.Skip, params.Yes)
 	if existing := strings.TrimSpace(run.ReviewBlockID); existing != "" {
 		if exists, _, _ := d.rex.BlockExists(ctx, rexHost, existing); exists {
-			d.pollMu.Unlock()
 			return ipc.StartReviewResult{
 				Run:         run,
 				BlockID:     existing,
@@ -114,13 +116,12 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 		SessionID:     strings.TrimSpace(run.RexSessionID),
 		Direction:     "right",
 		Cwd:           cwd,
-		Label:         "review",
+		Label:         reviewBlockLabel,
 		KeepOpen:      true,
 		Focus:         false,
 		Command:       cmd,
 	})
 	if err != nil {
-		d.pollMu.Unlock()
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
 			Level:      "error",
 			Component:  "rex",
@@ -140,8 +141,7 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 	}
 
 	run.ReviewBlockID = blockID
-	updated, uerr := d.store.UpdateRun(run)
-	d.pollMu.Unlock()
+	updated, uerr := d.commitRun(run)
 	if uerr != nil {
 		return ipc.StartReviewResult{}, uerr
 	}
@@ -180,16 +180,14 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 	}, nil
 }
 
-func (d *Daemon) closeReviewBlock(ctx context.Context, run *model.Run) {
-	if run == nil {
-		return
-	}
+func (d *Daemon) closeReviewBlock(ctx context.Context, run *model.Run) error {
 	reviewBlockID := strings.TrimSpace(run.ReviewBlockID)
 	if reviewBlockID == "" {
-		return
+		return nil
 	}
+	rexHost := d.resolveRunRexHost(*run)
 	closeStart := time.Now()
-	if err := d.rex.CloseBlock(ctx, run.RexHost, reviewBlockID); err != nil {
+	if err := d.rex.CloseBlock(ctx, rexHost, reviewBlockID); err != nil {
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
 			Level:      "warn",
 			Component:  "rex",
@@ -198,8 +196,18 @@ func (d *Daemon) closeReviewBlock(ctx context.Context, run *model.Run) {
 			Action:     "rex.close_review_block",
 			DurationMS: time.Since(closeStart).Milliseconds(),
 			Error:      err.Error(),
-			Details:    map[string]any{"rex_host": run.RexHost, "review_block_id": reviewBlockID},
+			Details:    map[string]any{"rex_host": rexHost, "review_block_id": reviewBlockID},
 		})
+		return fmt.Errorf("close review terminal %s for run %s: %w", reviewBlockID, run.ID, err)
 	}
 	run.ReviewBlockID = ""
+	return nil
+}
+
+func (d *Daemon) closeRunPanes(ctx context.Context, run *model.Run) error {
+	err := d.closeRunBlock(ctx, *run)
+	if reviewErr := d.closeReviewBlock(ctx, run); err == nil {
+		err = reviewErr
+	}
+	return err
 }

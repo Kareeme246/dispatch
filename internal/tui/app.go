@@ -38,8 +38,10 @@ type daemonAPI interface {
 	CleanupRun(ctx context.Context, id string) (model.Run, error)
 	SuspendRun(ctx context.Context, id string) (model.Run, error)
 	CloseRun(ctx context.Context, id string, force bool) (ipc.CloseRunResult, error)
+	CloseRunWithOptions(ctx context.Context, params ipc.CloseRunParams) (ipc.CloseRunResult, error)
 	ResumeRun(ctx context.Context, id string) (model.Run, error)
 	StartReview(ctx context.Context, params ipc.StartReviewParams) (ipc.StartReviewResult, error)
+	Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneResult, error)
 	Subscribe(ctx context.Context) (<-chan ipc.Event, error)
 	Tick(ctx context.Context) error
 }
@@ -177,6 +179,7 @@ type Model struct {
 	addHostModal    *registerHostModal
 	settingsModal   *harnessSettingsModal
 	closeConfirm    *closeConfirmModal
+	pruneModal      *pruneModal
 	showHelp        bool
 	helpScroll      int
 
@@ -334,6 +337,7 @@ func (m *Model) loadRunsFromStore() {
 		return
 	}
 	m.runs = runs
+	m.syncRunDetail()
 	m.clampAgentCursor()
 }
 
@@ -446,7 +450,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.quitting || m.subCh != nil || m.daemon == nil {
 			return m, nil
 		}
-		return m, m.connectSubCmd()
+		return m, m.reconnectDaemonCmd()
 
 	case issuesLoadedMsg:
 		msgKey := issuesCacheKey(msg.project, msg.source)
@@ -525,6 +529,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case runCloseMsg:
 		return m.handleRunCloseMsg(msg)
+
+	case pruneResultMsg:
+		return m.handlePruneResultMsg(msg)
 
 	case runReviewMsg:
 		return m.handleRunReviewMsg(msg)
@@ -723,7 +730,7 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) hasOpenModal() bool {
-	return m.onboardingModal != nil || m.wizard != nil || m.issueEditor != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.showHelp
+	return m.onboardingModal != nil || m.wizard != nil || m.issueEditor != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.pruneModal != nil || m.showHelp
 }
 
 func (m *Model) hasFocusView() bool {
@@ -736,13 +743,6 @@ func (m *Model) closeFocusView() {
 	m.projectInfo = nil
 }
 
-func (m *Model) openRunDetail(run model.Run, extraErr string) {
-	m.closeFocusView()
-	m.runDetail = newRunDetailView(run, m.store, extraErr)
-	m.runDetail.hosts = m.hosts
-	m.activePane = paneMain
-}
-
 func (m *Model) jumpToSelectedRunBlock() tea.Cmd {
 	runs := m.visibleRuns()
 	if m.agentCursor < 0 || m.agentCursor >= len(runs) {
@@ -750,7 +750,7 @@ func (m *Model) jumpToSelectedRunBlock() tea.Cmd {
 		return nil
 	}
 	run := runs[m.agentCursor]
-	if !run.Status.IsActive() || strings.TrimSpace(run.RexSessionID) == "" {
+	if !canFocusRun(run) {
 		m.setToast(fmt.Sprintf("Run %s has no live Rex block (%s)", run.ID, run.Status), true)
 		return nil
 	}
@@ -839,6 +839,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 
 	case actAddHost:
 		return m, m.openAddHost()
+
+	case actPrune:
+		return m, m.openPruneModal()
 
 	case actCreateIssue:
 		return m, m.openIssueEditor()
@@ -1089,7 +1092,7 @@ func (m *Model) triggerEnter() tea.Cmd {
 			runs := m.visibleRuns()
 			if m.agentCursor >= 0 && m.agentCursor < len(runs) {
 				run := runs[m.agentCursor]
-				if !run.Status.IsActive() || strings.TrimSpace(run.RexSessionID) == "" {
+				if !canFocusRun(run) {
 					m.openRunDetail(run, "")
 					return nil
 				}
@@ -1115,7 +1118,7 @@ func (m *Model) resumeSelectedRun() tea.Cmd {
 }
 
 func (m *Model) resumeRun(run model.Run) tea.Cmd {
-	if run.Status == model.RunWorking || run.Status == model.RunProvisioning || run.Status == model.RunQueued {
+	if run.Status.IsActive() || run.Status == model.RunQueued {
 		m.setToast(fmt.Sprintf("Run %s is %s - cannot resume active run", run.ID, run.Status), true)
 		return nil
 	}
@@ -1130,9 +1133,7 @@ func (m *Model) resumeRun(run model.Run) tea.Cmd {
 	api := m.daemon
 	runID := run.ID
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		updated, err := api.ResumeRun(ctx, runID)
+		updated, err := api.ResumeRun(context.Background(), runID)
 		return runActionMsg{action: "Resumed", run: updated, err: err}
 	}
 }
@@ -1208,38 +1209,6 @@ func (m *Model) fetchSnapshotCmd() tea.Cmd {
 		snap, err := api.Snapshot(ctx)
 		return snapshotLoadedMsg{snapshot: snap, err: err}
 	}
-}
-
-func (m *Model) connectSubCmd() tea.Cmd {
-	if m.daemon == nil {
-		return nil
-	}
-	api := m.daemon
-	return func() tea.Msg {
-		ctx, cancel := context.WithCancel(context.Background())
-		ch, err := api.Subscribe(ctx)
-		if err != nil {
-			cancel()
-			return subConnectedMsg{err: err}
-		}
-		return subConnectedMsg{ch: ch, cancel: cancel}
-	}
-}
-
-func waitSubEventCmd(ch <-chan ipc.Event) tea.Cmd {
-	return func() tea.Msg {
-		ev, ok := <-ch
-		if !ok {
-			return subEventMsg{closed: true}
-		}
-		return subEventMsg{ev: ev}
-	}
-}
-
-func (m *Model) scheduleReconnectCmd() tea.Cmd {
-	return tea.Tick(3*time.Second, func(time.Time) tea.Msg {
-		return subReconnectMsg{}
-	})
 }
 
 func (m *Model) snapshotCurrentIssuesSelection() {
@@ -1420,6 +1389,7 @@ func (m *Model) applySnapshot(snap *ipc.StateSnapshot) {
 		m.hosts = snap.Hosts
 	}
 	m.runs = snap.Runs
+	m.syncRunDetail()
 	m.clampAgentCursor()
 }
 
@@ -1431,10 +1401,12 @@ func (m *Model) upsertRun(run model.Run) {
 	for i := range m.runs {
 		if m.runs[i].ID == run.ID {
 			m.runs[i] = run
+			m.syncRunDetailRun(run)
 			return
 		}
 	}
 	m.runs = append([]model.Run{run}, m.runs...)
+	m.syncRunDetailRun(run)
 	m.clampAgentCursor()
 }
 
@@ -1643,26 +1615,8 @@ func (m *Model) View() tea.View {
 func (m *Model) render() string {
 	lay := m.computeLayout()
 
-	if m.closeConfirm != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.closeConfirm.view(m.styles, lay.width))
-	}
-	if m.issueEditor != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.issueEditor.view(m.styles, lay.width, lay.height, m.spinner.View()))
-	}
-	if m.onboardingModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.onboardingModal.view(m.styles, lay.width, m.spinner.View()))
-	}
-	if m.addProjModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.addProjModal.view(m.styles, lay.width))
-	}
-	if m.settingsModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.settingsModal.view(m.styles, lay.width, m.spinner.View()))
-	}
-	if m.addHostModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.addHostModal.view(m.styles, lay.width, m.spinner.View()))
-	}
-	if m.showHelp {
-		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height, &m.helpScroll))
+	if modal, ok := m.renderActiveModal(lay); ok {
+		return modal
 	}
 
 	leftPane := m.renderProjectsPane(lay)
@@ -1778,10 +1732,12 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 			tabLine += " " + badge
 		}
 	}
-
+	offline := renderDaemonOfflineTag(m.styles, m.daemonOnline, m.daemon != nil)
 	if crumb := m.focusViewCrumb(); crumb != "" {
-		tabLine = tabs + " " + m.styles.syncTag.Render("›") + " " + m.styles.paneTitleAct.Render(crumb)
+		room := lay.mainInnerW - lipgloss.Width(tabs) - lipgloss.Width(offline) - 3
+		tabLine = tabs + " " + m.styles.syncTag.Render("›") + " " + m.styles.paneTitleAct.Render(truncateText(crumb, maxInt(1, room)))
 	}
+	tabLine += offline
 
 	lines := make([]string, 0, lay.paneInnerH)
 	lines = append(lines, lipgloss.NewStyle().MaxWidth(lay.mainInnerW).MaxHeight(1).Render(renderTopRightHeader(m.styles, tabLine, lay.mainInnerW, m.version)))
@@ -1839,11 +1795,13 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 func (m *Model) renderOverviewPane(lay layoutMetrics, focused bool, divStyle lipgloss.Style) string {
 	runs := m.visibleRuns()
 	header := m.renderTabs(focused)
+	offline := renderDaemonOfflineTag(m.styles, m.daemonOnline, m.daemon != nil)
 	if summary := overviewSummary(m.liveRuns()); summary != "" && m.isAgentsTab() {
-		if room := lay.mainInnerW - lipgloss.Width(header) - 2; room > 0 {
+		if room := lay.mainInnerW - lipgloss.Width(header) - lipgloss.Width(offline) - 2; room > 0 {
 			header += "  " + m.styles.syncTag.Render(truncateText(summary, room))
 		}
 	}
+	header += offline
 
 	lines := make([]string, 0, lay.paneInnerH)
 	lines = append(lines, lipgloss.NewStyle().MaxWidth(lay.mainInnerW).MaxHeight(1).Render(renderTopRightHeader(m.styles, header, lay.mainInnerW, m.version)))

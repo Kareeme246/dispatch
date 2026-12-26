@@ -11,10 +11,8 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -66,10 +64,12 @@ type Daemon struct {
 	unreachableCount map[string]int
 	provisioning     map[string]bool
 	openedBoards     map[string]bool
+	recovery         *recoveryState
 	stopOnce         sync.Once
 	stopCh           chan struct{}
 	tickCh           chan struct{}
 	pollCh           chan struct{}
+	eventCh          chan struct{}
 	deliveryCh       chan string
 }
 
@@ -103,9 +103,11 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		subscribers:      make(map[chan ipc.Event]struct{}),
 		unreachableCount: make(map[string]int),
 		openedBoards:     make(map[string]bool),
+		recovery:         newRecoveryState(),
 		stopCh:           make(chan struct{}),
 		tickCh:           make(chan struct{}, 1),
 		pollCh:           make(chan struct{}, 1),
+		eventCh:          make(chan struct{}, 1),
 		deliveryCh:       make(chan string, 64),
 	}
 }
@@ -118,19 +120,14 @@ func (d *Daemon) Start(ctx context.Context) error {
 		return fmt.Errorf("ensure dispatch dirs: %w", err)
 	}
 
-	sockPath := d.cfg.SocketPath()
-	if _, err := os.Stat(sockPath); err == nil {
-		conn, dialErr := net.DialTimeout("unix", sockPath, 500*time.Millisecond)
-		if dialErr == nil {
-			_ = conn.Close()
-			return fmt.Errorf("daemon already listening on %s", sockPath)
-		}
-		if remErr := os.Remove(sockPath); remErr != nil && !errors.Is(remErr, os.ErrNotExist) {
-			return fmt.Errorf("remove stale socket %s: %w", sockPath, remErr)
-		}
+	lock, err := acquireInstanceLock(ctx, d.cfg.LockPath(), daemonLockWait)
+	if err != nil {
+		return err
 	}
+	defer lock.Release()
 
-	ln, err := net.Listen("unix", sockPath)
+	sockPath := d.cfg.SocketPath()
+	ln, sockInfo, err := bindOwnedSocket(sockPath)
 	if err != nil {
 		d.logger.Log(debuglog.Entry{
 			Level:     "error",
@@ -139,14 +136,14 @@ func (d *Daemon) Start(ctx context.Context) error {
 			Error:     err.Error(),
 			Details:   map[string]any{"socket_path": sockPath},
 		})
-		return fmt.Errorf("listen unix %s: %w", sockPath, err)
+		return err
 	}
-	_ = os.Chmod(sockPath, 0o600)
 
 	pidPath := d.cfg.PIDPath()
-	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err != nil {
+	pidInfo, err := writeOwnedPIDFile(d.cfg.BaseDir, pidPath)
+	if err != nil {
 		_ = ln.Close()
-		_ = os.Remove(sockPath)
+		removeOwnedFile(sockPath, sockInfo)
 		d.logger.Log(debuglog.Entry{
 			Level:     "error",
 			Component: "daemon",
@@ -185,8 +182,8 @@ func (d *Daemon) Start(ctx context.Context) error {
 		d.mu.Lock()
 		d.running = false
 		d.mu.Unlock()
-		_ = os.Remove(sockPath)
-		_ = os.Remove(pidPath)
+		removeOwnedFile(sockPath, sockInfo)
+		removeOwnedFile(pidPath, pidInfo)
 		d.logger.Log(debuglog.Entry{
 			Level:     "info",
 			Component: "daemon",
@@ -219,7 +216,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		d.schedulerLoop(runCtx)
 	}()
 
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		d.statusLoop(runCtx)
@@ -228,28 +225,15 @@ func (d *Daemon) Start(ctx context.Context) error {
 		defer wg.Done()
 		d.deliveryLoop(runCtx)
 	}()
+	go func() {
+		defer wg.Done()
+		d.sleepWatchLoop(runCtx)
+	}()
 
-	if _, isOS := d.runner.(*execx.OSRunner); isOS {
-		d.startUpdateCheckLoop(runCtx, &wg)
-		wg.Add(1)
-		go func() { defer wg.Done(); d.watchRexEvents(runCtx, "") }()
-		seenHosts := make(map[string]bool)
-		for _, hc := range d.cfg.Hosts {
-			rh := strings.TrimSpace(hc.RexHost)
-			if rh == "" || strings.EqualFold(rh, "local") || seenHosts[rh] {
-				continue
-			}
-			seenHosts[rh] = true
-			rexHost := rh
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				d.watchRexEvents(runCtx, rexHost)
-			}()
-		}
-	}
+	d.initWatchers(runCtx, &wg)
 
 	d.TriggerTick()
+	d.TriggerPoll()
 
 	for {
 		conn, err := ln.Accept()
@@ -323,46 +307,11 @@ func (d *Daemon) statusLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_ = d.PollStatuses(ctx)
+			_ = d.pollStatuses(ctx, false)
+		case <-d.eventCh:
+			_ = d.pollStatuses(ctx, false)
 		case <-d.pollCh:
-			_ = d.PollStatuses(ctx)
-		}
-	}
-}
-
-func (d *Daemon) watchRexEvents(ctx context.Context, rexHost string) {
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		args := []string{"events", "--all", "--json"}
-		if isRemoteRexHost(rexHost) {
-			args = append([]string{"-S", strings.TrimSpace(rexHost)}, args...)
-		}
-		cmd := exec.CommandContext(ctx, "rex", args...)
-		stdout, err := cmd.StdoutPipe()
-		if err == nil {
-			if startErr := cmd.Start(); startErr == nil {
-				scanner := bufio.NewScanner(stdout)
-				buf := make([]byte, 0, 64*1024)
-				scanner.Buffer(buf, 1024*1024)
-				for scanner.Scan() {
-					if strings.TrimSpace(scanner.Text()) != "" {
-						d.TriggerPoll()
-					}
-				}
-				_ = cmd.Wait()
-			}
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		timer := time.NewTimer(5 * time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
+			_ = d.pollStatuses(ctx, true)
 		}
 	}
 }
@@ -549,6 +498,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		Task:             req.Task,
 		DesignHook:       req.DesignHook,
 		Harness:          req.Harness,
+		HarnessSessionID: d.harnesses.NewSessionID(req.Harness),
 		Model:            req.Model,
 		Effort:           req.Effort,
 		Subagents:        req.Subagents,
@@ -611,104 +561,6 @@ func (d *Daemon) ReconcileInterruptedRuns(ctx context.Context) error {
 	return d.reconcileInterruptedRuns(ctx)
 }
 
-func (d *Daemon) reconcileInterruptedRuns(ctx context.Context) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if d.store == nil {
-		return nil
-	}
-	runs, err := d.store.ListRuns(store.RunFilter{Status: model.RunProvisioning})
-	if err != nil {
-		return err
-	}
-	for _, run := range runs {
-		rexHost := strings.TrimSpace(run.RexHost)
-		if rexHost == "" && strings.TrimSpace(run.AssignedHost) != "" && !strings.EqualFold(run.AssignedHost, "local") {
-			_, rexHost = d.hosts.ResolveTarget(run.AssignedHost)
-		}
-
-		blockExists := false
-		blockUnreachable := false
-		if strings.TrimSpace(run.RexBlockID) != "" {
-			blockExists, blockUnreachable, _ = d.rex.BlockExists(ctx, rexHost, run.RexBlockID)
-		}
-
-		now := time.Now().UTC()
-		if blockExists {
-			host := strings.TrimSpace(run.AssignedHost)
-			if host == "" {
-				host = "local"
-			}
-			run.Status = model.RunWorking
-			if run.StartedAt == nil {
-				run.StartedAt = &now
-			}
-			run.StatusMsg = "running on " + host
-			if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-				run = updated
-			}
-			_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-				Timestamp: now,
-				RunID:     run.ID,
-				Type:      "reconciled",
-				Status:    model.RunWorking,
-				Message:   "attached to live rex block after daemon restart",
-				Source:    "daemon",
-			})
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:     "info",
-				Component: "reconcile",
-				RunID:     run.ID,
-				Host:      run.AssignedHost,
-				Action:    "reconcile.attached",
-				Details: map[string]any{
-					"rex_host":      rexHost,
-					"session_id":    run.RexSessionID,
-					"window_id":     run.RexWindowID,
-					"block_id":      run.RexBlockID,
-					"worktree_path": run.WorktreePath,
-				},
-			})
-			d.broadcastEvent("run.updated", &run)
-			continue
-		}
-
-		if strings.TrimSpace(run.RexBlockID) != "" && !blockUnreachable {
-			run.RexBlockID = ""
-			run.RexWindowID = ""
-		}
-		run.Status = model.RunQueued
-		run.StatusMsg = "re-queued after daemon restart"
-		if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-			run = updated
-		}
-		_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-			Timestamp: now,
-			RunID:     run.ID,
-			Type:      "requeued",
-			Status:    model.RunQueued,
-			Message:   run.StatusMsg,
-			Source:    "daemon",
-		})
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:     "info",
-			Component: "reconcile",
-			RunID:     run.ID,
-			Host:      run.AssignedHost,
-			Action:    "reconcile.requeued",
-			Details: map[string]any{
-				"worktree_path": run.WorktreePath,
-				"branch":        run.Branch,
-				"rex_host":      rexHost,
-				"session_id":    run.RexSessionID,
-			},
-		})
-		d.broadcastEvent("run.updated", &run)
-	}
-	return nil
-}
-
 func (d *Daemon) TickScheduler(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -752,6 +604,9 @@ func (d *Daemon) TickScheduler(ctx context.Context) error {
 	}
 	activeCounts := make(map[string]int)
 	for _, r := range activeRuns {
+		if !r.HoldsHostSlot() {
+			continue
+		}
 		host := strings.TrimSpace(r.AssignedHost)
 		if host == "" {
 			host = "local"
@@ -760,6 +615,7 @@ func (d *Daemon) TickScheduler(ctx context.Context) error {
 	}
 
 	hostList := d.hosts.ListAll(ctx, snap, activeCounts)
+	d.syncHostWatchers(hostList)
 	d.mu.Lock()
 	d.lastSnapshot = snap
 	d.lastHosts = hostList
@@ -772,7 +628,11 @@ func (d *Daemon) TickScheduler(ctx context.Context) error {
 		return err
 	}
 
+	now := d.now()
 	for _, run := range queued {
+		if run.NextRetryAt != nil && now.Before(*run.NextRetryAt) {
+			continue
+		}
 		targetHost := run.RequestedHost
 		if strings.TrimSpace(run.WorktreePath) != "" && strings.TrimSpace(run.AssignedHost) != "" {
 			targetHost = run.AssignedHost
@@ -816,9 +676,12 @@ func (d *Daemon) TickScheduler(ctx context.Context) error {
 		})
 
 		run.AssignedHost = chosen
+		run.NextRetryAt = nil
 		run.Status = model.RunProvisioning
 		run.StatusMsg = "provisioning on " + chosen
+		untrack := d.trackProvisioning(run.ID)
 		if !d.saveIfStatus(&run, model.RunQueued) {
+			untrack()
 			continue
 		}
 		activeCounts[chosen]++
@@ -853,9 +716,16 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	defer d.trackProvisioning(run.ID)()
 	provStart := time.Now()
 	failRun := func(err error, leased bool, sshTarget, repoPath, wtPath string) bool {
+		if d.maybeRetryProvisionError(ctx, &run, err) {
+			return false
+		}
 		if leased && wtPath != "" {
 			rbStart := time.Now()
-			rbErr := d.worktree.Return(ctx, run.AssignedHost, sshTarget, repoPath, wtPath)
+			rbErr := d.closeRunPanes(ctx, &run)
+			run.PendingCleanup = d.canDeferOfflineClose(run, rbErr)
+			if rbErr == nil {
+				rbErr = d.worktree.Return(ctx, run.AssignedHost, sshTarget, repoPath, wtPath)
+			}
 			rbLevel := "info"
 			rbErrStr := ""
 			if rbErr != nil {
@@ -928,10 +798,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 			return failRun(err, false, sshTarget, repoPath, "")
 		}
 
-		wtPath = lease.Path
-		runBranch = lease.Branch
-		run.WorktreePath = wtPath
-		run.Branch = runBranch
+		wtPath, runBranch = recordWorktreeLease(&run, lease, d.now())
 		if !d.saveProvisioning(&run) {
 			return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, "")
 		}
@@ -1084,8 +951,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 
 	cmdStart := time.Now()
 	finishScript := d.prepareFinishScript(ctx, run, sshTarget, remoteRunDir)
-	dispatchEnv := d.buildRunDispatchEnv(run, project, envArtifactDir, runBranch, finishScript)
-	cmd, err := d.harnesses.BuildInteractiveCommandWithContract(run.Harness, run.Model, run.Effort, sysPromptPath, taskPromptPath, dispatchEnv)
+	cmd, err := d.buildRunInteractiveCommand(&run, project, envArtifactDir, runBranch, finishScript, sysPromptPath, taskPromptPath, rexHost)
 	if err != nil {
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
 			Level:      "error",
@@ -1205,54 +1071,20 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		}
 	}
 
-	windowName := buildWindowName(run)
-	winStart := time.Now()
-	windowID, blockID, err := d.rex.OpenAgentWindow(ctx, rexHost, sessionID, windowName, wtPath, cmd)
+	windowID, blockID, _, err := d.openOrAttachAgentWindow(ctx, run, rexHost, sessionID, wtPath, cmd, cmdStr, run.ProvisionAttempts > 0)
 	if err != nil {
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:      "error",
-			Component:  "rex",
-			RunID:      run.ID,
-			Host:       run.AssignedHost,
-			Action:     "rex.open_window",
-			Command:    cmdStr,
-			DurationMS: time.Since(winStart).Milliseconds(),
-			Error:      err.Error(),
-			Details: map[string]any{
-				"rex_host":      rexHost,
-				"session_id":    sessionID,
-				"window_name":   windowName,
-				"worktree_path": wtPath,
-			},
-		})
 		return failRun(fmt.Errorf("open rex agent window: %w", err), true, sshTarget, repoPath, wtPath)
 	}
-	d.logger.LogRun(run.RunDir, debuglog.Entry{
-		Level:      "info",
-		Component:  "rex",
-		RunID:      run.ID,
-		Host:       run.AssignedHost,
-		Action:     "rex.open_window",
-		Command:    cmdStr,
-		DurationMS: time.Since(winStart).Milliseconds(),
-		Details: map[string]any{
-			"rex_host":    rexHost,
-			"session_id":  sessionID,
-			"window_name": windowName,
-			"window_id":   windowID,
-			"block_id":    blockID,
-		},
-	})
 
 	now := time.Now().UTC()
 	run.Status = model.RunWorking
 	run.StartedAt = &now
+	run.LastSeenAt = &now
 	run.WorktreePath = wtPath
 	run.Branch = runBranch
 	run.RexHost = rexHost
 	run.RexSessionID = sessionID
-	run.RexWindowID = windowID
-	run.RexBlockID = blockID
+	recordAgentBlock(&run, windowID, blockID)
 	run.StatusMsg = "running on " + run.AssignedHost
 
 	if !d.saveProvisioning(&run) {
@@ -1287,196 +1119,6 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 
 	d.broadcastEvent("run.updated", &run)
 	return true
-}
-
-func (d *Daemon) PollStatuses(ctx context.Context) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	d.pollMu.Lock()
-	defer d.pollMu.Unlock()
-
-	runs, err := d.store.ListActiveRuns()
-	if err != nil {
-		return err
-	}
-
-	anyTerminal := false
-	for _, run := range runs {
-		if strings.TrimSpace(run.RexBlockID) == "" {
-			continue
-		}
-		status, statusMsg, app, perr := d.rex.ProgramStatus(ctx, run.RexHost, run.RexBlockID)
-		if perr != nil {
-			exists, unreachable, _ := d.rex.BlockExists(ctx, run.RexHost, run.RexBlockID)
-			if unreachable {
-				d.unreachableCount[run.ID]++
-				if run.StatusMsg != reconnectingMsg {
-					d.logger.LogRun(run.RunDir, debuglog.Entry{
-						Level:     "warn",
-						Component: "rex",
-						RunID:     run.ID,
-						Host:      run.AssignedHost,
-						Action:    "rex.unreachable",
-						Error:     perr.Error(),
-						Details: map[string]any{
-							"rex_host":          run.RexHost,
-							"block_id":          run.RexBlockID,
-							"unreachable_count": d.unreachableCount[run.ID],
-						},
-					})
-					run.StatusMsg = reconnectingMsg
-					if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-						run = updated
-					}
-					d.broadcastEvent("run.updated", &run)
-				}
-				continue
-			}
-			if !exists {
-				delete(d.unreachableCount, run.ID)
-				d.settleStoppedRun(ctx, run, "Rex terminal closed", false)
-				anyTerminal = true
-			}
-			continue
-		}
-
-		run = d.noteReconnected(run, d.unreachableCount[run.ID], status, statusMsg)
-		delete(d.unreachableCount, run.ID)
-
-		if status.IsTerminal() {
-			d.handleStoppedStatus(ctx, run, status, statusMsg)
-			anyTerminal = true
-			continue
-		}
-
-		statusChanged := status != "" && status != run.Status
-		msgChanged := statusMsg != "" && statusMsg != run.StatusMsg
-		if statusChanged || msgChanged {
-			prevStatus := run.Status
-			if status != "" {
-				run.Status = status
-			}
-			if statusMsg != "" {
-				run.StatusMsg = statusMsg
-			} else if statusChanged {
-				run.StatusMsg = string(run.Status)
-			}
-
-			now := time.Now().UTC()
-			if run.Status.IsTerminal() && run.FinishedAt == nil {
-				run.FinishedAt = &now
-				anyTerminal = true
-			}
-
-			if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-				run = updated
-			}
-
-			evMsg := run.StatusMsg
-			if app != "" && !strings.Contains(evMsg, app) {
-				if evMsg != "" {
-					evMsg = app + ": " + evMsg
-				} else {
-					evMsg = app
-				}
-			}
-
-			_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-				Timestamp: now,
-				RunID:     run.ID,
-				Type:      "status",
-				Status:    run.Status,
-				Message:   evMsg,
-				Source:    "osc7501",
-			})
-
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:     "info",
-				Component: "osc7501",
-				RunID:     run.ID,
-				Host:      run.AssignedHost,
-				Action:    "osc7501.transition",
-				Details: map[string]any{
-					"from_status": string(prevStatus),
-					"to_status":   string(run.Status),
-					"app":         app,
-					"message":     evMsg,
-				},
-			})
-
-			if run.Status == model.RunFinished || run.Status == model.RunBlocked || run.Status == model.RunIdle {
-				_, _ = d.store.SyncRunArtifacts(run)
-			}
-			if statusChanged && run.Status == model.RunIdle && (prevStatus == model.RunWorking || prevStatus == model.RunBlocked) {
-				d.TriggerDeliveryCheck(run.ID)
-			}
-
-			d.broadcastEvent("run.updated", &run)
-		}
-
-		if !run.Status.IsTerminal() && isLavishDesignRun(run) {
-			if boardURL := d.detectLavishBoardURL(ctx, run); boardURL != "" {
-				key := run.ID + "|" + boardURL
-				if !d.openedBoards[key] {
-					d.openedBoards[key] = true
-					var (
-						fwdURL   string
-						fwdErr   error
-						fwdDurMS int64
-					)
-					remote := isRemoteRexHost(run.RexHost)
-					if remote {
-						fwdStart := time.Now()
-						fwdURL, fwdErr = d.rex.ForwardOpen(ctx, run.RexHost, boardURL, false)
-						fwdDurMS = time.Since(fwdStart).Milliseconds()
-					}
-					lavishLevel := "info"
-					lavishErr := ""
-					if fwdErr != nil {
-						lavishLevel = "warn"
-						lavishErr = fwdErr.Error()
-					}
-					d.logger.LogRun(run.RunDir, debuglog.Entry{
-						Level:      lavishLevel,
-						Component:  "lavish",
-						RunID:      run.ID,
-						Host:       run.AssignedHost,
-						Action:     "lavish.board_opened",
-						DurationMS: fwdDurMS,
-						Error:      lavishErr,
-						Details: map[string]any{
-							"board_url":     boardURL,
-							"forwarded_url": fwdURL,
-							"rex_host":      run.RexHost,
-							"remote":        remote,
-						},
-					})
-					now := time.Now().UTC()
-					run.Status = model.RunBlocked
-					run.StatusMsg = "awaiting Lavish review: " + boardURL
-					if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-						run = updated
-					}
-					_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-						Timestamp: now,
-						RunID:     run.ID,
-						Type:      "lavish.board",
-						Status:    model.RunBlocked,
-						Message:   run.StatusMsg,
-						Source:    "daemon",
-					})
-					_, _ = d.store.SyncRunArtifacts(run)
-					d.broadcastEvent("run.updated", &run)
-				}
-			}
-		}
-	}
-
-	if anyTerminal {
-		d.TriggerTick()
-	}
-	return nil
 }
 
 func (d *Daemon) detectLavishBoardURL(ctx context.Context, run model.Run) string {
@@ -1515,7 +1157,13 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	run, err := d.store.GetRun(strings.TrimSpace(id))
+	runID := strings.TrimSpace(id)
+	releaseOp, opErr := d.beginRunOp(ctx, runID, "cancelling")
+	if opErr != nil {
+		return model.Run{}, opErr
+	}
+	defer releaseOp()
+	run, claimed, _, _, err := d.claimUnlaunchedRun(runID, "cancelled", model.RunQueued, model.RunProvisioning)
 	if err != nil {
 		return model.Run{}, err
 	}
@@ -1527,33 +1175,31 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 	}
 
 	wasActive := run.Status.IsActive()
-	if wasActive && strings.TrimSpace(run.RexBlockID) != "" {
-		closeStart := time.Now()
-		closeErr := d.rex.CloseBlock(ctx, run.RexHost, run.RexBlockID)
-		if closeErr != nil {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "warn",
-				Component:  "rex",
-				RunID:      run.ID,
-				Host:       run.AssignedHost,
-				Action:     "rex.close_block",
-				DurationMS: time.Since(closeStart).Milliseconds(),
-				Error:      closeErr.Error(),
-				Details: map[string]any{
-					"rex_host": run.RexHost,
-					"block_id": run.RexBlockID,
-				},
-			})
-		}
-	}
-	d.closeReviewBlock(ctx, &run)
+	closeErr := d.closeRunPanes(ctx, &run)
+	deferredCleanup := closeErr != nil && d.canDeferOfflineClose(run, closeErr)
 
 	now := time.Now().UTC()
-	run.Status = model.RunCancelled
-	run.StatusMsg = "cancelled"
-	run.FinishedAt = &now
-
-	updated, err := d.store.UpdateRun(run)
+	d.pollMu.Lock()
+	updated, err := d.store.GetRun(runID)
+	if err == nil {
+		if closeErr == nil && updated.RexBlockID == run.RexBlockID {
+			updated.RexBlockID = ""
+			updated.RexWindowID = ""
+		}
+		updated.ReviewBlockID = run.ReviewBlockID
+		updated.PendingCleanup = deferredCleanup || claimed && updated.PendingCleanup
+		if !claimed {
+			clearDisconnectFields(&updated)
+			updated.Status = model.RunCancelled
+			updated.StatusMsg = "cancelled"
+			updated.FinishedAt = &now
+		}
+		if deferredCleanup {
+			updated.StatusMsg = offlineCancelledPendingMsg + strings.TrimPrefix(updated.StatusMsg, "cancelled")
+		}
+		updated, err = d.store.UpdateRun(updated)
+	}
+	d.pollMu.Unlock()
 	if err != nil {
 		return model.Run{}, err
 	}
@@ -1589,336 +1235,7 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 }
 
 func (d *Daemon) CleanupRun(ctx context.Context, id string) (model.Run, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	run, err := d.store.GetRun(strings.TrimSpace(id))
-	if err != nil {
-		return model.Run{}, err
-	}
-	if strings.TrimSpace(run.WorktreePath) == "" {
-		return run, nil
-	}
-
-	project, err := d.store.GetProject(run.Project)
-	if err != nil {
-		return run, fmt.Errorf("load project: %w", err)
-	}
-
-	host := strings.TrimSpace(run.AssignedHost)
-	if host == "" {
-		host = "local"
-	}
-	sshTarget, _ := d.hosts.ResolveTarget(host)
-	repoPath := worktree.ResolveRepoPath(project, host, d.cfg)
-
-	returnedPath := run.WorktreePath
-	retStart := time.Now()
-	if err := d.worktree.Return(ctx, host, sshTarget, repoPath, returnedPath); err != nil {
-		if !isWorktreeAlreadyReturnedErr(err) {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "error",
-				Component:  "worktree",
-				RunID:      run.ID,
-				Host:       host,
-				Action:     "worktree.return",
-				DurationMS: time.Since(retStart).Milliseconds(),
-				Error:      err.Error(),
-				Details: map[string]any{
-					"repo_path":     repoPath,
-					"ssh_target":    sshTarget,
-					"worktree_path": returnedPath,
-				},
-			})
-			return run, err
-		}
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:      "info",
-			Component:  "worktree",
-			RunID:      run.ID,
-			Host:       host,
-			Action:     "worktree.return",
-			DurationMS: time.Since(retStart).Milliseconds(),
-			Error:      err.Error(),
-			Details: map[string]any{
-				"repo_path":       repoPath,
-				"ssh_target":      sshTarget,
-				"worktree_path":   returnedPath,
-				"already_cleaned": true,
-			},
-		})
-	} else {
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:      "info",
-			Component:  "worktree",
-			RunID:      run.ID,
-			Host:       host,
-			Action:     "worktree.return",
-			DurationMS: time.Since(retStart).Milliseconds(),
-			Details: map[string]any{
-				"repo_path":     repoPath,
-				"ssh_target":    sshTarget,
-				"worktree_path": returnedPath,
-			},
-		})
-	}
-
-	run.WorktreePath = ""
-	if run.Status == model.RunParked {
-		d.retireParkedRun(ctx, &run)
-	} else if run.StatusMsg == "" || !strings.Contains(run.StatusMsg, "cleaned up") {
-		run.StatusMsg = "worktree cleaned up"
-	}
-
-	updated, err := d.store.UpdateRun(run)
-	if err != nil {
-		return run, err
-	}
-	run = updated
-
-	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-		Timestamp: time.Now().UTC(),
-		RunID:     run.ID,
-		Type:      "cleanup",
-		Status:    run.Status,
-		Message:   "returned worktree " + returnedPath,
-		Source:    "daemon",
-	})
-
-	d.broadcastEvent("run.updated", &run)
-	return run, nil
-}
-
-func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	resumeStart := time.Now()
-	run, err := d.store.GetRun(strings.TrimSpace(id))
-	if err != nil {
-		return model.Run{}, err
-	}
-	loadedAt := run.UpdatedAt
-
-	rexHost := strings.TrimSpace(run.RexHost)
-	if rexHost == "" && strings.TrimSpace(run.AssignedHost) != "" && !strings.EqualFold(run.AssignedHost, "local") {
-		_, rexHost = d.hosts.ResolveTarget(run.AssignedHost)
-	}
-
-	if strings.TrimSpace(run.RexBlockID) != "" {
-		if exists, _, _ := d.rex.BlockExists(ctx, rexHost, run.RexBlockID); exists {
-			now := time.Now().UTC()
-			run.Status = model.RunWorking
-			run.StatusMsg = "already running in rex"
-			run.ErrorMsg = ""
-			run.FinishedAt = nil
-			if run.StartedAt == nil {
-				run.StartedAt = &now
-			}
-
-			d.pollMu.Lock()
-			delete(d.unreachableCount, run.ID)
-			d.pollMu.Unlock()
-
-			updated, uerr := d.store.UpdateRun(run)
-			if uerr != nil {
-				return run, uerr
-			}
-			run = updated
-
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "info",
-				Component:  "daemon",
-				RunID:      run.ID,
-				Host:       run.AssignedHost,
-				Action:     "resume.already_running",
-				DurationMS: time.Since(resumeStart).Milliseconds(),
-				Details: map[string]any{
-					"worktree_path": run.WorktreePath,
-					"rex_host":      rexHost,
-					"session_id":    run.RexSessionID,
-					"window_id":     run.RexWindowID,
-					"block_id":      run.RexBlockID,
-				},
-			})
-
-			d.broadcastEvent("run.updated", &run)
-			return run, nil
-		}
-	}
-
-	if strings.TrimSpace(run.WorktreePath) == "" {
-		err := fmt.Errorf("run %s has no preserved worktree to resume", run.ID)
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:     "warn",
-			Component: "daemon",
-			RunID:     run.ID,
-			Host:      run.AssignedHost,
-			Action:    "run.resume",
-			Error:     err.Error(),
-		})
-		return run, err
-	}
-
-	envArtifactDir := run.ArtifactDir
-	if isRemoteRexHost(rexHost) {
-		envArtifactDir = "~/.dispatch/runs/" + sanitizeSlug(run.Project) + "/" + run.ID + "/artifacts"
-	}
-	dispatchEnv := d.buildResumeDispatchEnv(ctx, run, envArtifactDir)
-
-	cmdStart := time.Now()
-	cmd, err := d.harnesses.BuildResumeCommand(run.Harness, run.Model, run.Effort, dispatchEnv)
-	if err != nil {
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:      "error",
-			Component:  "provision",
-			RunID:      run.ID,
-			Host:       run.AssignedHost,
-			Action:     "harness.build_resume_cmd",
-			DurationMS: time.Since(cmdStart).Milliseconds(),
-			Error:      err.Error(),
-			Details: map[string]any{
-				"harness": run.Harness,
-				"model":   run.Model,
-				"effort":  run.Effort,
-			},
-		})
-		return run, fmt.Errorf("build resume command: %w", err)
-	}
-	cmdStr := strings.Join(cmd, " ")
-	d.logger.LogRun(run.RunDir, debuglog.Entry{
-		Level:      "info",
-		Component:  "provision",
-		RunID:      run.ID,
-		Host:       run.AssignedHost,
-		Action:     "harness.build_resume_cmd",
-		Command:    cmdStr,
-		DurationMS: time.Since(cmdStart).Milliseconds(),
-		Details: map[string]any{
-			"harness": run.Harness,
-			"model":   run.Model,
-			"effort":  run.Effort,
-		},
-	})
-
-	sessStart := time.Now()
-	sessionID, err := d.rex.EnsureProjectSession(ctx, rexHost, run.Project, run.WorktreePath)
-	if err != nil {
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:      "error",
-			Component:  "rex",
-			RunID:      run.ID,
-			Host:       run.AssignedHost,
-			Action:     "rex.ensure_session",
-			DurationMS: time.Since(sessStart).Milliseconds(),
-			Error:      err.Error(),
-			Details: map[string]any{
-				"rex_host":      rexHost,
-				"project":       run.Project,
-				"worktree_path": run.WorktreePath,
-			},
-		})
-		return run, fmt.Errorf("ensure rex session: %w", err)
-	}
-	d.logger.LogRun(run.RunDir, debuglog.Entry{
-		Level:      "info",
-		Component:  "rex",
-		RunID:      run.ID,
-		Host:       run.AssignedHost,
-		Action:     "rex.ensure_session",
-		DurationMS: time.Since(sessStart).Milliseconds(),
-		Details: map[string]any{
-			"rex_host":   rexHost,
-			"project":    run.Project,
-			"session_id": sessionID,
-		},
-	})
-
-	windowName := buildWindowName(run)
-	winStart := time.Now()
-	windowID, blockID, err := d.rex.OpenAgentWindow(ctx, rexHost, sessionID, windowName, run.WorktreePath, cmd)
-	if err != nil {
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:      "error",
-			Component:  "rex",
-			RunID:      run.ID,
-			Host:       run.AssignedHost,
-			Action:     "rex.open_window",
-			Command:    cmdStr,
-			DurationMS: time.Since(winStart).Milliseconds(),
-			Error:      err.Error(),
-			Details: map[string]any{
-				"rex_host":      rexHost,
-				"session_id":    sessionID,
-				"window_name":   windowName,
-				"worktree_path": run.WorktreePath,
-			},
-		})
-		return run, fmt.Errorf("open rex resume window: %w", err)
-	}
-	d.logger.LogRun(run.RunDir, debuglog.Entry{
-		Level:      "info",
-		Component:  "rex",
-		RunID:      run.ID,
-		Host:       run.AssignedHost,
-		Action:     "rex.open_window",
-		Command:    cmdStr,
-		DurationMS: time.Since(winStart).Milliseconds(),
-		Details: map[string]any{
-			"rex_host":    rexHost,
-			"session_id":  sessionID,
-			"window_name": windowName,
-			"window_id":   windowID,
-			"block_id":    blockID,
-		},
-	})
-
-	now := time.Now().UTC()
-	run.RexHost = rexHost
-	run.RexSessionID = sessionID
-	run.RexWindowID = windowID
-	run.RexBlockID = blockID
-	run.Status = model.RunWorking
-	run.StatusMsg = "resumed in preserved worktree"
-	run.ErrorMsg = ""
-	run.FinishedAt = nil
-	if run.StartedAt == nil {
-		run.StartedAt = &now
-	}
-
-	updated, err := d.saveResumed(ctx, run, loadedAt)
-	if err != nil {
-		return updated, err
-	}
-	run = updated
-
-	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-		Timestamp: now,
-		RunID:     run.ID,
-		Type:      "resumed",
-		Status:    model.RunWorking,
-		Message:   "resumed in preserved worktree",
-		Source:    "daemon",
-	})
-
-	d.logger.LogRun(run.RunDir, debuglog.Entry{
-		Level:      "info",
-		Component:  "daemon",
-		RunID:      run.ID,
-		Host:       run.AssignedHost,
-		Action:     "run.resumed",
-		DurationMS: time.Since(resumeStart).Milliseconds(),
-		Details: map[string]any{
-			"worktree_path": run.WorktreePath,
-			"rex_host":      run.RexHost,
-			"session_id":    run.RexSessionID,
-			"window_id":     run.RexWindowID,
-			"block_id":      run.RexBlockID,
-		},
-	})
-
-	d.broadcastEvent("run.updated", &run)
-	return run, nil
+	return d.CleanupRunWithOptions(ctx, ipc.CleanupRunParams{ID: id})
 }
 
 func (d *Daemon) ReprioritizeRun(_ context.Context, id string, priority model.Priority) (model.Run, error) {
@@ -2064,11 +1381,11 @@ func (d *Daemon) dispatchRPC(ctx context.Context, req ipc.Request) (ipc.Response
 		return okResponse(run), false
 
 	case "run.cleanup":
-		var params ipc.RunIDParams
+		var params ipc.CleanupRunParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			return errResponse(fmt.Errorf("invalid run.cleanup params: %w", err)), false
 		}
-		run, err := d.CleanupRun(ctx, params.ID)
+		run, err := d.CleanupRunWithOptions(ctx, params)
 		if err != nil {
 			return errResponse(err), false
 		}
@@ -2256,20 +1573,6 @@ func buildBranchName(run model.Run) string {
 		return buildMultiBranchName(issueSlug, run.AdditionalIssueCount(), suffix)
 	}
 	return fmt.Sprintf("dispatch/%s-%s", issueSlug, suffix)
-}
-
-func buildWindowName(run model.Run) string {
-	if run.IsMultiIssue() {
-		return buildMultiWindowName(run)
-	}
-	issueSlug := sanitizeBranchToken(run.IssueID)
-	if issueSlug == "" {
-		issueSlug = "run"
-	}
-	if run.Harness != "" {
-		return fmt.Sprintf("%s-%s", issueSlug, run.Harness)
-	}
-	return issueSlug
 }
 
 func shortRunSuffix(runID string) string {

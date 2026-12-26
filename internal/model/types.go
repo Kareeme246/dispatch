@@ -98,10 +98,18 @@ const (
 	RunWorking      RunStatus = "working"
 	RunBlocked      RunStatus = "blocked"
 	RunIdle         RunStatus = "idle"
+	RunDisconnected RunStatus = "disconnected"
 	RunParked       RunStatus = "parked"
 	RunFinished     RunStatus = "finished"
 	RunFailed       RunStatus = "failed"
 	RunCancelled    RunStatus = "cancelled"
+)
+
+const (
+	StopReasonUserSuspend    = "user_suspend"
+	StopReasonProcessCrashed = "process_crashed"
+	StopReasonProcessExited  = "process_exited"
+	StopReasonBlockVanished  = "block_vanished"
 )
 
 func (s RunStatus) IsTerminal() bool {
@@ -115,7 +123,7 @@ func (s RunStatus) IsTerminal() bool {
 
 func (s RunStatus) IsActive() bool {
 	switch s {
-	case RunProvisioning, RunWorking, RunBlocked, RunIdle:
+	case RunProvisioning, RunWorking, RunBlocked, RunIdle, RunDisconnected:
 		return true
 	default:
 		return false
@@ -128,14 +136,14 @@ func (s RunStatus) IsLive() bool {
 
 func ValidRunStatus(s RunStatus) bool {
 	switch s {
-	case RunQueued, RunProvisioning, RunWorking, RunBlocked, RunIdle, RunParked, RunFinished, RunFailed, RunCancelled:
+	case RunQueued, RunProvisioning, RunWorking, RunBlocked, RunIdle, RunDisconnected, RunParked, RunFinished, RunFailed, RunCancelled:
 		return true
 	default:
 		return false
 	}
 }
 
-var AllRunStatuses = []RunStatus{RunQueued, RunProvisioning, RunWorking, RunBlocked, RunIdle, RunParked, RunFinished, RunFailed, RunCancelled}
+var AllRunStatuses = []RunStatus{RunQueued, RunProvisioning, RunWorking, RunBlocked, RunIdle, RunDisconnected, RunParked, RunFinished, RunFailed, RunCancelled}
 
 type Project struct {
 	Name             string            `json:"name"`
@@ -372,45 +380,93 @@ type DispatchRequest struct {
 }
 
 type Run struct {
-	ID               string       `json:"id"`
-	IdempotencyKey   string       `json:"idempotency_key,omitempty"`
-	Project          string       `json:"project"`
-	Source           string       `json:"source"`
-	IssueID          string       `json:"issue_id"`
-	IssueTitle       string       `json:"issue_title"`
-	Issues           []RunIssue   `json:"issues,omitempty"`
-	Task             TaskType     `json:"task"`
-	DesignHook       string       `json:"design_hook,omitempty"`
-	Harness          string       `json:"harness"`
-	Model            string       `json:"model"`
-	Effort           string       `json:"effort"`
-	Subagents        SubagentTier `json:"subagents"`
-	SubagentsNote    string       `json:"subagents_note,omitempty"`
-	Context          string       `json:"context,omitempty"`
-	RequestedHost    string       `json:"requested_host"`
-	AssignedHost     string       `json:"assigned_host,omitempty"`
-	Priority         Priority     `json:"priority"`
-	DeliveryMethod   string       `json:"delivery_method"`
-	SplitReviewBlock bool         `json:"split_review_block,omitempty"`
-	Status           RunStatus    `json:"status"`
-	StatusMsg        string       `json:"status_msg,omitempty"`
-	ErrorMsg         string       `json:"error_msg,omitempty"`
-	Branch           string       `json:"branch,omitempty"`
-	PRNumber         int          `json:"pr_number,omitempty"`
-	PRURL            string       `json:"pr_url,omitempty"`
-	PRState          string       `json:"pr_state,omitempty"`
-	WorktreePath     string       `json:"worktree_path,omitempty"`
-	RexHost          string       `json:"rex_host,omitempty"`
-	RexSessionID     string       `json:"rex_session_id,omitempty"`
-	RexWindowID      string       `json:"rex_window_id,omitempty"`
-	RexBlockID       string       `json:"rex_block_id,omitempty"`
-	ReviewBlockID    string       `json:"review_block_id,omitempty"`
-	RunDir           string       `json:"run_dir,omitempty"`
-	ArtifactDir      string       `json:"artifact_dir,omitempty"`
-	CreatedAt        time.Time    `json:"created_at"`
-	StartedAt        *time.Time   `json:"started_at,omitempty"`
-	FinishedAt       *time.Time   `json:"finished_at,omitempty"`
-	UpdatedAt        time.Time    `json:"updated_at"`
+	ID                     string       `json:"id"`
+	IdempotencyKey         string       `json:"idempotency_key,omitempty"`
+	Project                string       `json:"project"`
+	Source                 string       `json:"source"`
+	IssueID                string       `json:"issue_id"`
+	IssueTitle             string       `json:"issue_title"`
+	Issues                 []RunIssue   `json:"issues,omitempty"`
+	Task                   TaskType     `json:"task"`
+	DesignHook             string       `json:"design_hook,omitempty"`
+	Harness                string       `json:"harness"`
+	HarnessSessionID       string       `json:"harness_session_id,omitempty"`
+	SessionRecheckFrom     *time.Time   `json:"session_recheck_from,omitempty"`
+	Model                  string       `json:"model"`
+	Effort                 string       `json:"effort"`
+	Subagents              SubagentTier `json:"subagents"`
+	SubagentsNote          string       `json:"subagents_note,omitempty"`
+	Context                string       `json:"context,omitempty"`
+	RequestedHost          string       `json:"requested_host"`
+	AssignedHost           string       `json:"assigned_host,omitempty"`
+	Priority               Priority     `json:"priority"`
+	DeliveryMethod         string       `json:"delivery_method"`
+	SplitReviewBlock       bool         `json:"split_review_block,omitempty"`
+	Status                 RunStatus    `json:"status"`
+	StatusMsg              string       `json:"status_msg,omitempty"`
+	ErrorMsg               string       `json:"error_msg,omitempty"`
+	StopReason             string       `json:"stop_reason,omitempty"`
+	ExitCode               *int         `json:"exit_code,omitempty"`
+	LastOutputTail         string       `json:"last_output_tail,omitempty"`
+	DisconnectedAt         *time.Time   `json:"disconnected_at,omitempty"`
+	LastSeenAt             *time.Time   `json:"last_seen_at,omitempty"`
+	PreDisconnectStatus    RunStatus    `json:"pre_disconnect_status,omitempty"`
+	DisconnectEscalated    bool         `json:"disconnect_escalated,omitempty"`
+	ProvisionAttempts      int          `json:"provision_attempts,omitempty"`
+	NextRetryAt            *time.Time   `json:"next_retry_at,omitempty"`
+	PendingCleanup         bool         `json:"pending_cleanup,omitempty"`
+	PendingWorktreeCleanup bool         `json:"pending_worktree_cleanup,omitempty"`
+	Branch                 string       `json:"branch,omitempty"`
+	SavedBranch            string       `json:"saved_branch,omitempty"`
+	PRNumber               int          `json:"pr_number,omitempty"`
+	PRURL                  string       `json:"pr_url,omitempty"`
+	PRState                string       `json:"pr_state,omitempty"`
+	WorktreePath           string       `json:"worktree_path,omitempty"`
+	WorktreeAcquiredAt     *time.Time   `json:"worktree_acquired_at,omitempty"`
+	RexHost                string       `json:"rex_host,omitempty"`
+	RexSessionID           string       `json:"rex_session_id,omitempty"`
+	RexWindowID            string       `json:"rex_window_id,omitempty"`
+	RexBlockID             string       `json:"rex_block_id,omitempty"`
+	Launches               int          `json:"launches,omitempty"`
+	ReviewBlockID          string       `json:"review_block_id,omitempty"`
+	RunDir                 string       `json:"run_dir,omitempty"`
+	ArtifactDir            string       `json:"artifact_dir,omitempty"`
+	CreatedAt              time.Time    `json:"created_at"`
+	StartedAt              *time.Time   `json:"started_at,omitempty"`
+	FinishedAt             *time.Time   `json:"finished_at,omitempty"`
+	UpdatedAt              time.Time    `json:"updated_at"`
+}
+
+func (r Run) WasInterrupted() bool {
+	if r.Status != RunParked {
+		return false
+	}
+	switch r.StopReason {
+	case StopReasonProcessCrashed, StopReasonBlockVanished:
+		return true
+	case StopReasonUserSuspend, StopReasonProcessExited:
+		return false
+	default:
+		return strings.TrimSpace(r.ErrorMsg) != ""
+	}
+}
+
+func (r Run) NeedsAttention() bool {
+	switch r.Status {
+	case RunBlocked, RunIdle, RunParked:
+		return true
+	case RunDisconnected:
+		return r.DisconnectEscalated
+	default:
+		return r.Status.IsTerminal()
+	}
+}
+
+func (r Run) HoldsHostSlot() bool {
+	if !r.Status.IsActive() {
+		return false
+	}
+	return r.Status != RunDisconnected || !r.DisconnectEscalated
 }
 
 type RunEvent struct {
