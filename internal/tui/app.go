@@ -178,6 +178,7 @@ type Model struct {
 	settingsModal   *harnessSettingsModal
 	closeConfirm    *closeConfirmModal
 	showHelp        bool
+	helpScroll      int
 
 	runDetail   *runDetailView
 	issueDetail *issueDetailView
@@ -248,7 +249,7 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 		toolMgr:               toolMgr,
 		viewerBlock:           strings.TrimSpace(os.Getenv("REX_BLOCK")),
 		version:               strings.TrimSpace(cfg.AppVersion),
-		styles:                stylesFromTheme(ResolveTheme(cfg.Theme, cfg.ThemesDir())),
+		styles:                stylesForConfig(cfg),
 		spinner:               sp,
 		width:                 120,
 		height:                36,
@@ -602,10 +603,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		if m.showHelp {
-			key := msg.String()
-			if key == "esc" || key == "enter" || m.keys.action(ctxMain, key) == actHelp {
-				m.showHelp = false
-			}
+			m.updateHelp(msg.String())
 			return m, nil
 		}
 		if m.onboardingModal != nil {
@@ -1664,7 +1662,7 @@ func (m *Model) render() string {
 		return renderOverlayCenter(lay.width, lay.height, m.addHostModal.view(m.styles, lay.width, m.spinner.View()))
 	}
 	if m.showHelp {
-		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height))
+		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height, &m.helpScroll))
 	}
 
 	leftPane := m.renderProjectsPane(lay)

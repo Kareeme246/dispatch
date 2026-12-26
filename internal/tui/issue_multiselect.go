@@ -3,11 +3,9 @@ package tui
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
@@ -202,56 +200,6 @@ func (m *Model) issuesFooterHints() string {
 	)
 }
 
-func (m *Model) renderIssueRow(issue model.Issue, width int, highlighted bool, cursorMark bool) string {
-	sourcePart := m.alignedIssueSourceTag(issue)
-	idPart := m.alignedIssueBadge(issue)
-	meta := ""
-	switch {
-	case issue.Author != "" && issue.Created != "":
-		meta = fmt.Sprintf("  @%s · %s", issue.Author, issue.Created)
-	case issue.Author != "":
-		meta = "  @" + issue.Author
-	case issue.Created != "":
-		meta = "  " + issue.Created
-	}
-
-	multiActive := m.selectedIssueCount() > 0
-	isChecked := multiActive && m.isIssueSelected(issue)
-
-	prefixPlain := ""
-	prefixStyled := ""
-	if cursorMark {
-		prefixPlain += "› "
-		prefixStyled += m.styles.rowMuted.Render("› ")
-	}
-	if multiActive {
-		if isChecked {
-			prefixPlain += "✓ "
-			prefixStyled += m.styles.checkEnabled.Render("✓") + " "
-		} else {
-			prefixPlain += "· "
-			prefixStyled += m.styles.checkDisabled.Render("·") + " "
-		}
-	}
-	prefixW := lipgloss.Width(prefixPlain)
-
-	metaW := lipgloss.Width(meta)
-	if metaW > width/3 {
-		meta = truncateText(meta, width/3)
-		metaW = lipgloss.Width(meta)
-	}
-	leadW := lipgloss.Width(sourcePart) + 1 + lipgloss.Width(idPart)
-	titleBudget := maxInt(6, width-prefixW-leadW-2-metaW)
-	title := truncateText(issue.Title, titleBudget)
-	rowText := truncateText(fmt.Sprintf("%s%s %s  %s%s", prefixPlain, sourcePart, idPart, title, meta), width)
-
-	if highlighted {
-		return m.styles.rowSelected.Width(width).MaxWidth(width).MaxHeight(1).Render(rowText)
-	}
-	lead := prefixStyled + m.styles.rowMuted.Render(sourcePart) + " " + m.styles.badgeIssue.Render(idPart)
-	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(lead + "  " + m.styles.rowNormal.Render(title) + m.styles.rowMuted.Render(meta))
-}
-
 func formatRunIssueBadge(run model.Run) string {
 	all := run.AllIssues()
 	if len(all) == 0 {
@@ -282,50 +230,6 @@ func formatWizardHeader(w *dispatchWizard) string {
 		header += " · " + w.req.Project
 	}
 	return header
-}
-
-func buildMultiIssueContextLines(st styles, list []model.Issue, details map[string]*model.IssueDetail, project string, width int) []string {
-	width = maxInt(20, width)
-	lines := make([]string, 0, len(list)*4+8)
-	lines = append(lines, st.paneTitleAct.Render(truncateText(fmt.Sprintf("%d issues", len(list)), width)))
-	lines = append(lines, st.dividerMuted.Render(strings.Repeat("─", width)))
-
-	for i, issue := range list {
-		badge := formatIssueBadge(issue.Source, issue.ID)
-		srcTag := formatIssueSourceTag(issue.Source)
-		prefix := fmt.Sprintf("%d. ", i+1)
-		leadPlain := prefix + srcTag + " " + badge
-		leadStyled := st.rowMuted.Render(prefix+srcTag) + " " + st.badgeIssue.Render(badge)
-		titleBudget := maxInt(8, width-lipgloss.Width(leadPlain)-2)
-		title := truncateText(issue.Title, titleBudget)
-		lines = append(lines, lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(leadStyled+"  "+st.previewTitle.Render(title)))
-	}
-
-	for i, issue := range list {
-		detail := details[issueDetailKey(project, issue.Source, issue.ID)]
-		lines = append(lines, "", st.dividerMuted.Render(strings.Repeat("─", width)))
-		badge := formatIssueBadge(issue.Source, issue.ID)
-		lines = append(lines, st.sectionLabel.Render(truncateText(fmt.Sprintf("%d. %s", i+1, badge), width)))
-		title := issue.Title
-		body := ""
-		if detail != nil {
-			if strings.TrimSpace(detail.Title) != "" {
-				title = detail.Title
-			}
-			body = strings.TrimSpace(detail.Body)
-		}
-		if title != "" {
-			for _, tl := range wrapText(title, width) {
-				lines = append(lines, st.previewTitle.Render(tl))
-			}
-		}
-		if body == "" {
-			lines = append(lines, st.rowMuted.Render("(no description)"))
-		} else {
-			lines = append(lines, renderMarkdownWith(st, body, width)...)
-		}
-	}
-	return lines
 }
 
 func formatDispatchCLIIssues(req model.DispatchRequest) []string {

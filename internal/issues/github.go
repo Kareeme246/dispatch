@@ -139,7 +139,12 @@ func (g *GitHubProvider) List(ctx context.Context, project model.Project, state 
 		}
 		return nil, fmt.Errorf("gh-axi issue list failed: %w", err)
 	}
-	return parseIssueList(string(stdout), project)
+	found, err := parseIssueList(string(stdout), project)
+	if err != nil || len(found) == 0 {
+		return found, err
+	}
+	applyListMeta(found, g.listMeta(ctx, project, state, limit))
+	return found, nil
 }
 
 func (g *GitHubProvider) Get(ctx context.Context, project model.Project, id string) (*model.IssueDetail, error) {
@@ -167,7 +172,12 @@ func (g *GitHubProvider) Get(ctx context.Context, project model.Project, id stri
 		}
 		return nil, fmt.Errorf("gh-axi issue view %s failed: %w", cleanID, err)
 	}
-	return parseIssueDetail(string(stdout), project, cleanID)
+	detail, err := parseIssueDetail(string(stdout), project, cleanID)
+	if err != nil {
+		return nil, err
+	}
+	g.enrichDetail(ctx, project, cleanID, detail)
+	return detail, nil
 }
 
 func parseIssueList(raw string, project model.Project) ([]model.Issue, error) {
