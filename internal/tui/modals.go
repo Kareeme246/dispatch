@@ -491,7 +491,7 @@ const (
 	onboardOpenAddProject
 )
 
-func installToolCmd(source string, seq int, mgr *tools.Manager, name string, ctx context.Context) tea.Cmd {
+func installToolCmd(ctx context.Context, source string, seq int, mgr *tools.Manager, name string) tea.Cmd {
 	return func() tea.Msg {
 		if mgr == nil {
 			return toolActionDoneMsg{source: source, action: "install", err: fmt.Errorf("tool manager unavailable"), seq: seq}
@@ -501,7 +501,7 @@ func installToolCmd(source string, seq int, mgr *tools.Manager, name string, ctx
 	}
 }
 
-func updateToolCmd(source string, seq int, mgr *tools.Manager, name string, ctx context.Context) tea.Cmd {
+func updateToolCmd(ctx context.Context, source string, seq int, mgr *tools.Manager, name string) tea.Cmd {
 	return func() tea.Msg {
 		if mgr == nil {
 			return toolActionDoneMsg{source: source, action: "update", err: fmt.Errorf("tool manager unavailable"), seq: seq}
@@ -511,7 +511,7 @@ func updateToolCmd(source string, seq int, mgr *tools.Manager, name string, ctx 
 	}
 }
 
-func installMissingToolsCmd(source string, seq int, mgr *tools.Manager, ctx context.Context) tea.Cmd {
+func installMissingToolsCmd(ctx context.Context, source string, seq int, mgr *tools.Manager) tea.Cmd {
 	return func() tea.Msg {
 		if mgr == nil {
 			return toolActionDoneMsg{source: source, action: "install-missing", err: fmt.Errorf("tool manager unavailable"), seq: seq}
@@ -521,7 +521,7 @@ func installMissingToolsCmd(source string, seq int, mgr *tools.Manager, ctx cont
 	}
 }
 
-func updateInstalledToolsCmd(source string, seq int, mgr *tools.Manager, ctx context.Context) tea.Cmd {
+func updateInstalledToolsCmd(ctx context.Context, source string, seq int, mgr *tools.Manager) tea.Cmd {
 	return func() tea.Msg {
 		if mgr == nil {
 			return toolActionDoneMsg{source: source, action: "update-installed", err: fmt.Errorf("tool manager unavailable"), seq: seq}
@@ -678,7 +678,7 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 				m.busy = true
 				m.busyText = fmt.Sprintf("Installing %s...", t.Name)
 				m.statusMsg = ""
-				return onboardNone, false, installToolCmd("onboarding", seq, m.toolMgr, t.Name, ctx)
+				return onboardNone, false, installToolCmd(ctx, "onboarding", seq, m.toolMgr, t.Name)
 			case "u":
 				if m.toolCursor < 0 || m.toolCursor >= len(m.tools) {
 					return onboardNone, false, nil
@@ -688,19 +688,19 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 				m.busy = true
 				m.busyText = fmt.Sprintf("Updating %s...", t.Name)
 				m.statusMsg = ""
-				return onboardNone, false, updateToolCmd("onboarding", seq, m.toolMgr, t.Name, ctx)
+				return onboardNone, false, updateToolCmd(ctx, "onboarding", seq, m.toolMgr, t.Name)
 			case "I":
 				ctx, seq := m.req.begin(requestTimeoutTool)
 				m.busy = true
 				m.busyText = "Installing missing tools..."
 				m.statusMsg = ""
-				return onboardNone, false, installMissingToolsCmd("onboarding", seq, m.toolMgr, ctx)
+				return onboardNone, false, installMissingToolsCmd(ctx, "onboarding", seq, m.toolMgr)
 			case "U":
 				ctx, seq := m.req.begin(requestTimeoutTool)
 				m.busy = true
 				m.busyText = "Updating installed tools..."
 				m.statusMsg = ""
-				return onboardNone, false, updateInstalledToolsCmd("onboarding", seq, m.toolMgr, ctx)
+				return onboardNone, false, updateInstalledToolsCmd(ctx, "onboarding", seq, m.toolMgr)
 			case "enter", "l", "right", "e":
 				m.step = onboardStepHarnesses
 				m.statusMsg = ""
@@ -1124,13 +1124,13 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 				m.busy = true
 				m.busyText = fmt.Sprintf("Installing %s...", t.Name)
 				m.statusMsg = ""
-				return false, false, false, installToolCmd("settings", seq, m.toolMgr, t.Name, ctx)
+				return false, false, false, installToolCmd(ctx, "settings", seq, m.toolMgr, t.Name)
 			}
 			ctx, seq := m.req.begin(requestTimeoutTool)
 			m.busy = true
 			m.busyText = fmt.Sprintf("Updating %s...", t.Name)
 			m.statusMsg = ""
-			return false, false, false, updateToolCmd("settings", seq, m.toolMgr, t.Name, ctx)
+			return false, false, false, updateToolCmd(ctx, "settings", seq, m.toolMgr, t.Name)
 		case "i":
 			if m.toolCursor == 0 {
 				m.statusMsg = "dispatch is already installed - press u to update or c to check"
@@ -1149,7 +1149,7 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 			m.busy = true
 			m.busyText = fmt.Sprintf("Installing %s...", t.Name)
 			m.statusMsg = ""
-			return false, false, false, installToolCmd("settings", seq, m.toolMgr, t.Name, ctx)
+			return false, false, false, installToolCmd(ctx, "settings", seq, m.toolMgr, t.Name)
 		case "u":
 			idx := m.toolCursor - 1
 			if idx < 0 || idx >= len(m.tools) {
@@ -1160,19 +1160,19 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 			m.busy = true
 			m.busyText = fmt.Sprintf("Updating %s...", t.Name)
 			m.statusMsg = ""
-			return false, false, false, updateToolCmd("settings", seq, m.toolMgr, t.Name, ctx)
+			return false, false, false, updateToolCmd(ctx, "settings", seq, m.toolMgr, t.Name)
 		case "I":
 			ctx, seq := m.req.begin(requestTimeoutTool)
 			m.busy = true
 			m.busyText = "Installing missing tools..."
 			m.statusMsg = ""
-			return false, false, false, installMissingToolsCmd("settings", seq, m.toolMgr, ctx)
+			return false, false, false, installMissingToolsCmd(ctx, "settings", seq, m.toolMgr)
 		case "U":
 			ctx, seq := m.req.begin(requestTimeoutTool)
 			m.busy = true
 			m.busyText = "Updating installed tools..."
 			m.statusMsg = ""
-			return false, false, false, updateInstalledToolsCmd("settings", seq, m.toolMgr, ctx)
+			return false, false, false, updateInstalledToolsCmd(ctx, "settings", seq, m.toolMgr)
 		case "y":
 			if m.manualURL == "" {
 				m.statusMsg = "Highlight a manual-only tool and press Enter to show its URL first"
