@@ -95,6 +95,20 @@ Each run's prompts, events and artifacts are kept in `~/.dispatch/runs/<project>
 
 Dispatch watches each run's pull request. Once it merges (or the issue closes with no PR open) and the agent isn't working, dispatch closes the agent's Rex terminal, returns the worktree when nothing would be lost, and moves the run to the **History** tab (`dispatch run ls --history`). Worktrees with uncommitted or unpushed work are kept, and the run says why. Agents that merge their own PR can close out sooner with `dispatch run finish --wait`, which waits for CI and the merge and checks that the worktree is clean first.
 
+## Folder Trust
+
+Agents ask whether you trust a folder the first time they open it, which would leave a dispatched run waiting. Before each start and resume, dispatch checks the leased worktree and trusts it for that agent, on the machine that runs it. Permission prompts and sandboxing are unchanged.
+
+| Agent | How the worktree is trusted |
+| --- | --- |
+| Claude Code | An entry for the worktree in the profile's `.claude.json`. If the repository commits its own allow rules or extra directories, Claude still asks about those until you trust the main checkout. |
+| Antigravity | An entry in `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`. |
+| Codex | A `-c projects={...}` override for that session only. |
+| Pi | `--approve` for that session only. |
+| OpenCode | Nothing to do: it has no folder trust prompt. |
+
+The path must resolve to a linked worktree of the registered project's repository, and can't be your home directory or a parent of it. If a check fails, or you marked the project as untrusted, the agent launches normally and `dispatch run inspect <run-id>` says why.
+
 ## Use Dispatch from Coding Agents
 
 ```sh

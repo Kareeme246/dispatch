@@ -42,7 +42,7 @@ func (d *Daemon) agyLogPathForRun(run model.Run, rexHost string) string {
 	return filepath.Join(run.RunDir, agyLogFileName)
 }
 
-func (d *Daemon) buildRunInteractiveCommand(run *model.Run, project model.Project, envArtifactDir, runBranch, finishScript, sysPromptPath, taskPromptPath, rexHost string) ([]string, error) {
+func (d *Daemon) buildRunInteractiveCommand(ctx context.Context, run *model.Run, project model.Project, envArtifactDir, runBranch, finishScript, sysPromptPath, taskPromptPath, rexHost string) ([]string, error) {
 	if strings.TrimSpace(run.HarnessSessionID) == "" && d.harnesses != nil {
 		if sid := d.harnesses.NewSessionID(run.Harness); sid != "" {
 			run.HarnessSessionID = sid
@@ -50,7 +50,7 @@ func (d *Daemon) buildRunInteractiveCommand(run *model.Run, project model.Projec
 		}
 	}
 	dispatchEnv := d.buildRunDispatchEnv(*run, project, envArtifactDir, runBranch, finishScript)
-	return d.harnesses.BuildInteractiveCommandWithOptions(run.Harness, run.Model, run.Effort, harness.InteractiveOptions{
+	return d.trustedHarnesses(ctx, *run, run.WorktreePath).BuildInteractiveCommandWithOptions(run.Harness, run.Model, run.Effort, harness.InteractiveOptions{
 		SystemPromptFile: sysPromptPath,
 		TaskPromptFile:   taskPromptPath,
 		Env:              dispatchEnv,

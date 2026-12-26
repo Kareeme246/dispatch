@@ -419,7 +419,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	resumeOpts.LogFile = d.agyLogPathForRun(run, rexHost)
 
 	cmdStart := time.Now()
-	cmd, err := d.harnesses.BuildResumeCommandWithRecovery(run.Harness, run.Model, run.Effort, dispatchEnv, resumeOpts)
+	cmd, err := d.trustedHarnesses(ctx, run, run.WorktreePath).BuildResumeCommandWithRecovery(run.Harness, run.Model, run.Effort, dispatchEnv, resumeOpts)
 	if err != nil {
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
 			Level:      "error",
