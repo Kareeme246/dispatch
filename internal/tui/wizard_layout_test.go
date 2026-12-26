@@ -90,7 +90,7 @@ func TestWizardContextStepFitsAtMinimumWidths(t *testing.T) {
 		m.wizard.stepIdx = slices.Index(m.wizard.steps, stepContext)
 		m.wizard.syncCursorForCurrentStep()
 		lay := m.computeLayout()
-		wizardLines := m.wizard.renderMainWorkspace(m.styles, lay.mainInnerW, lay.paneInnerH, "")
+		wizardLines := m.wizard.renderMainWorkspace(m.styles, lay.mainInnerW, lay.paneInnerH, "", "")
 		plain := xansi.Strip(strings.Join(wizardLines, "\n"))
 		collapsed := strings.Join(strings.Fields(plain), " ")
 		if !strings.Contains(collapsed, "would you like to add additional context?") {
@@ -186,7 +186,7 @@ func TestWizardAt60x14KeepsActiveStepAndOptionsVisibleAcrossAllSteps(t *testing.
 		}
 		if step == stepContext {
 			lay := m.computeLayout()
-			wizardPlain := xansi.Strip(strings.Join(w.renderMainWorkspace(m.styles, lay.mainInnerW, lay.paneInnerH, ""), "\n"))
+			wizardPlain := xansi.Strip(strings.Join(w.renderMainWorkspace(m.styles, lay.mainInnerW, lay.paneInnerH, "", ""), "\n"))
 			collapsed := strings.Join(strings.Fields(wizardPlain), " ")
 			if !strings.Contains(collapsed, "would you like to add additional context?") {
 				t.Fatalf("context question missing at 60x14:\n%s", wizardPlain)
