@@ -187,7 +187,7 @@ func (m *Model) handleInboxKey(key string) (bool, tea.Cmd) {
 	case actResume:
 		return true, m.resumeRun(run)
 	case actClose:
-		return true, m.closeRun(run, false)
+		return true, m.requestClose(run)
 	default:
 		return false, nil
 	}

@@ -188,7 +188,7 @@ func runMessage(run model.Run) string {
 		msg = strings.TrimSpace(run.ErrorMsg)
 	}
 	if msg == "" {
-		msg = string(run.Status)
+		msg = run.Status.Label()
 	}
 	if run.Status.IsTerminal() {
 		msg += " · " + relativeAge(runEndedAt(run), time.Now())
@@ -253,7 +253,7 @@ func (m *Model) runsTabActionHint() string {
 		return m.keys.hint(ctxMain, actJumpToBlock, "jump")
 	}
 	switch {
-	case run.Status == model.RunParked:
+	case run.Status == model.RunParked || run.Status == model.RunAwaitingMerge:
 		return joinHints(m.keys.hint(ctxMain, actResume, "resume"), m.keys.hint(ctxMain, actClose, "close"))
 	case run.Status == model.RunDisconnected:
 		return m.keys.hint(ctxMain, actClose, "close")

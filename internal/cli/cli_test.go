@@ -191,8 +191,8 @@ func TestHelpTOONFormat(t *testing.T) {
 		"flags[",
 		"--project",
 		"--design-hook",
-		"--context",
-		"--delivery",
+		"--review",
+		"--merge",
 		"examples[",
 	} {
 		if !strings.Contains(out, want) {

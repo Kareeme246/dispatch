@@ -57,7 +57,10 @@ func (m *harnessSettingsModal) updateWorkflowTab(keyMsg tea.KeyMsg) (bool, bool,
 			m.errText = "No dispatch config loaded"
 			return false, false, false, nil
 		}
-		if w.cursor == workflowRowIssueMeta {
+		switch w.cursor {
+		case workflowRowReview, workflowRowMerge:
+			return false, m.cycleDeliveryDefault(w.cursor), false, nil
+		case workflowRowIssueMeta:
 			return false, m.toggleIssueMetaStyle(), false, nil
 		}
 		w.cfg.Hooks.SplitReviewBlock = !w.cfg.Hooks.SplitReviewBlock
@@ -109,6 +112,9 @@ func (m *harnessSettingsModal) renderWorkflowTab(st styles, innerWidth int) ([]s
 		),
 		"",
 		st.overlayMuted.Render(truncateText(" runs no-mistakes in a right split pane alongside the agent block", innerWidth)),
+		"",
+		m.renderDeliveryDefaultRow(st, innerWidth, workflowRowReview, cursor),
+		m.renderDeliveryDefaultRow(st, innerWidth, workflowRowMerge, cursor),
 		"",
 		st.overlaySection.Render(" appearance"),
 		renderIssueMetaRow(st, innerWidth, m.workflow != nil && m.workflow.cfg != nil && m.workflow.cfg.UI.IssueMetaStyle == config.IssueMetaLabel, cursor == workflowRowIssueMeta),

@@ -1,0 +1,176 @@
+{
+  "version": 1,
+  "projects": {
+    "app": {
+      "name": "app",
+      "local_path": "/tmp/app",
+      "remote_url": "https://github.com/acme/app.git",
+      "git_host": "github.com",
+      "owner": "acme",
+      "repo": "app",
+      "created_at": "2026-12-26T02:54:40.316926Z",
+      "updated_at": "2026-12-26T02:54:40.316926Z"
+    }
+  },
+  "runs": {
+    "run-adversarial": {
+      "id": "run-adversarial",
+      "project": "app",
+      "source": "github",
+      "issue_id": "41",
+      "issue_title": "",
+      "issues": [
+        {
+          "source": "github",
+          "id": "41"
+        }
+      ],
+      "task": "implement",
+      "harness": "claude",
+      "model": "",
+      "effort": "",
+      "subagents": "0",
+      "requested_host": "auto",
+      "priority": "normal",
+      "delivery_method": "adversarial",
+      "status": "working",
+      "status_msg": "editing",
+      "created_at": "2026-12-20T10:00:00Z",
+      "updated_at": "2026-12-20T10:30:00Z",
+      "assigned_host": "local",
+      "branch": "dispatch/41-ab12",
+      "started_at": "2026-12-20T10:01:00Z",
+      "worktree_path": "/tmp/wt-41",
+      "rex_session_id": "sess-41",
+      "rex_window_id": "win-41",
+      "rex_block_id": "blk-41",
+      "launches": 1
+    },
+    "run-human": {
+      "id": "run-human",
+      "project": "app",
+      "source": "github",
+      "issue_id": "42",
+      "issue_title": "",
+      "issues": [
+        {
+          "source": "github",
+          "id": "42"
+        }
+      ],
+      "task": "implement",
+      "harness": "claude",
+      "model": "",
+      "effort": "",
+      "subagents": "0",
+      "requested_host": "auto",
+      "priority": "normal",
+      "delivery_method": "human-review",
+      "status": "idle",
+      "status_msg": "done, waiting for you",
+      "created_at": "2026-12-20T11:00:00Z",
+      "updated_at": "2026-12-20T11:30:00Z",
+      "assigned_host": "local",
+      "branch": "dispatch/42-ab12",
+      "started_at": "2026-12-20T11:01:00Z",
+      "worktree_path": "/tmp/wt-231",
+      "rex_session_id": "sess-231",
+      "rex_window_id": "win-231",
+      "rex_block_id": "blk-231",
+      "launches": 1,
+      "pr_number": 232,
+      "pr_url": "https://github.com/acme/app/pull/232",
+      "pr_state": "open"
+    },
+    "run-direct": {
+      "id": "run-direct",
+      "project": "app",
+      "source": "github",
+      "issue_id": "43",
+      "issue_title": "",
+      "issues": [
+        {
+          "source": "github",
+          "id": "43"
+        }
+      ],
+      "task": "implement",
+      "harness": "claude",
+      "model": "",
+      "effort": "",
+      "subagents": "0",
+      "requested_host": "auto",
+      "priority": "normal",
+      "delivery_method": "direct-pr",
+      "status": "finished",
+      "status_msg": "delivered: PR #43 merged",
+      "created_at": "2026-12-20T12:00:00Z",
+      "updated_at": "2026-12-20T12:30:00Z",
+      "assigned_host": "local",
+      "branch": "dispatch/43-ab12",
+      "started_at": "2026-12-20T12:01:00Z",
+      "finished_at": "2026-12-20T12:30:00Z",
+      "pr_number": 43,
+      "pr_url": "https://github.com/acme/app/pull/43",
+      "pr_state": "merged"
+    },
+    "run-custom": {
+      "id": "run-custom",
+      "project": "app",
+      "source": "github",
+      "issue_id": "44",
+      "issue_title": "",
+      "issues": [
+        {
+          "source": "github",
+          "id": "44"
+        }
+      ],
+      "task": "implement",
+      "harness": "claude",
+      "model": "",
+      "effort": "",
+      "subagents": "0",
+      "requested_host": "auto",
+      "priority": "normal",
+      "delivery_method": "ship-it",
+      "status": "queued",
+      "status_msg": "queued",
+      "created_at": "2026-12-20T13:00:00Z",
+      "updated_at": "2026-12-20T13:30:00Z",
+      "assigned_host": "local",
+      "branch": "dispatch/44-ab12"
+    },
+    "run-design": {
+      "id": "run-design",
+      "project": "app",
+      "source": "github",
+      "issue_id": "45",
+      "issue_title": "",
+      "issues": [
+        {
+          "source": "github",
+          "id": "45"
+        }
+      ],
+      "task": "design",
+      "design_hook": "lavish-axi",
+      "harness": "claude",
+      "model": "",
+      "effort": "",
+      "subagents": "0",
+      "requested_host": "auto",
+      "priority": "normal",
+      "delivery_method": "lavish-axi",
+      "status": "parked",
+      "status_msg": "suspended · worktree kept",
+      "created_at": "2026-12-20T14:00:00Z",
+      "updated_at": "2026-12-20T14:30:00Z",
+      "assigned_host": "local",
+      "branch": "dispatch/45-ab12",
+      "stop_reason": "user_suspend",
+      "worktree_path": "/tmp/wt-45"
+    }
+  },
+  "artifacts": {}
+}

@@ -544,6 +544,8 @@ func clearRecoveryFields(run *model.Run) {
 	run.NextRetryAt = nil
 	run.PendingCleanup = false
 	run.PendingWorktreeCleanup = false
+	run.PendingCleanupHead = ""
+	run.PRProblem = ""
 }
 
 func formatDisconnectStatusMsg(host string, elapsed time.Duration, escalated bool) string {
@@ -635,7 +637,7 @@ func (d *Daemon) attemptDeferredCleanup(ctx context.Context, runID, rexHost stri
 	run, err := d.store.GetRun(runID)
 	provisioning := d.provisioning[runID]
 	d.pollMu.Unlock()
-	if err != nil || provisioning || !run.PendingCleanup || !run.Status.IsTerminal() {
+	if err != nil || provisioning || !run.PendingCleanup || !allowsDeferredCleanup(run.Status) {
 		return false
 	}
 
@@ -652,7 +654,11 @@ func (d *Daemon) attemptDeferredCleanup(ctx context.Context, runID, rexHost stri
 	if run.PendingWorktreeCleanup {
 		wtPath = strings.TrimSpace(run.WorktreePath)
 	}
-	if wtPath != "" {
+	if wtPath != "" && run.PendingCleanupHead != "" {
+		if rerr := d.returnMergedWorktree(ctx, &run); rerr != nil {
+			return d.noteCleanupFailure(run, rexHost, hostReached, rerr)
+		}
+	} else if wtPath != "" {
 		if rerr := d.returnWorktreeDirect(ctx, run, wtPath, true); rerr != nil {
 			return d.noteCleanupFailure(run, rexHost, hostReached, rerr)
 		}
@@ -665,9 +671,11 @@ func (d *Daemon) attemptDeferredCleanup(ctx context.Context, runID, rexHost stri
 	run.StatusMsg = strings.NewReplacer(
 		offlineCancelledPendingMsg, offlineCancelledStoppedMsg,
 		offlineClosedPendingMsg, offlineClosedCleanedMsg,
+		offlineReleasedPendingMsg, offlineReleasedStoppedMsg,
 	).Replace(stripCleanupErrorSuffix(run.StatusMsg))
 	run.PendingCleanup = false
 	run.PendingWorktreeCleanup = false
+	run.PendingCleanupHead = ""
 	fresh, uerr := d.commitRun(run)
 	if uerr != nil {
 		return false
@@ -709,12 +717,16 @@ func (d *Daemon) noteCleanupFailure(run model.Run, rexHost string, hostReached b
 	} else {
 		d.clearCleanupRetry(run.ID)
 		retry := "run close"
-		if run.PendingWorktreeCleanup {
+		switch {
+		case run.Status == model.RunAwaitingMerge:
+			retry = "run release"
+		case run.PendingWorktreeCleanup && run.PendingCleanupHead == "":
 			retry += " --force"
 		}
 		run.StatusMsg = fmt.Sprintf("remote cleanup failed: %s; retry with %s", strings.Join(strings.Fields(err.Error()), " "), retry)
 		run.PendingCleanup = false
 		run.PendingWorktreeCleanup = false
+		run.PendingCleanupHead = ""
 	}
 	saved, uerr := d.commitRun(run)
 	if uerr != nil {

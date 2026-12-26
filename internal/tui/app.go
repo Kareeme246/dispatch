@@ -36,9 +36,7 @@ type daemonAPI interface {
 	FocusRun(ctx context.Context, id, viewerBlock string) (ipc.FocusRunResult, error)
 	CancelRun(ctx context.Context, id string) (model.Run, error)
 	CleanupRun(ctx context.Context, id string) (model.Run, error)
-	SuspendRun(ctx context.Context, id string) (model.Run, error)
-	CloseRun(ctx context.Context, id string, force bool) (ipc.CloseRunResult, error)
-	CloseRunWithOptions(ctx context.Context, params ipc.CloseRunParams) (ipc.CloseRunResult, error)
+	runCloser
 	ResumeRun(ctx context.Context, id string) (model.Run, error)
 	StartReview(ctx context.Context, params ipc.StartReviewParams) (ipc.StartReviewResult, error)
 	Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneResult, error)
@@ -181,6 +179,7 @@ type Model struct {
 	addHostModal    *registerHostModal
 	settingsModal   *harnessSettingsModal
 	closeConfirm    *closeConfirmModal
+	releaseConfirm  *releaseConfirmModal
 	pruneModal      *pruneModal
 	messagesOverlay *messagesOverlay
 	showHelp        bool
@@ -743,7 +742,7 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) hasOpenModal() bool {
-	return m.onboardingModal != nil || m.wizard != nil || m.issueEditor != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.pruneModal != nil || m.messagesOverlay != nil || m.showHelp
+	return m.onboardingModal != nil || m.wizard != nil || m.issueEditor != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.releaseConfirm != nil || m.pruneModal != nil || m.messagesOverlay != nil || m.showHelp
 }
 
 func (m *Model) hasFocusView() bool {

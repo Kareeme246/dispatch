@@ -34,7 +34,8 @@ func (a *app) newConfigCmd() *cobra.Command {
 			payload := map[string]any{
 				"config_path":                 a.cfg.ConfigPath(),
 				"hooks.default_design":        a.cfg.Hooks.DefaultDesign,
-				"hooks.default_delivery":      a.cfg.Hooks.DefaultDelivery,
+				"hooks.default_review":        a.cfg.Hooks.DefaultReview,
+				"hooks.default_merge":         a.cfg.Hooks.DefaultMerge,
 				"hooks.split_review_block":    a.cfg.Hooks.SplitReviewBlock,
 				"recovery.disconnect_timeout": a.cfg.Recovery.DisconnectTimeoutDuration().String(),
 				"recovery.wake_grace":         a.cfg.Recovery.WakeGraceDuration().String(),
@@ -43,7 +44,8 @@ func (a *app) newConfigCmd() *cobra.Command {
 			doc := axi.NewDoc().Object("config", [][2]any{
 				{"config_path", axi.CollapseHome(a.cfg.ConfigPath())},
 				{"hooks.default_design", a.cfg.Hooks.DefaultDesign},
-				{"hooks.default_delivery", a.cfg.Hooks.DefaultDelivery},
+				{"hooks.default_review", a.cfg.Hooks.DefaultReview},
+				{"hooks.default_merge", string(a.cfg.Hooks.DefaultMerge)},
 				{"hooks.split_review_block", a.cfg.Hooks.SplitReviewBlock},
 				{"recovery.disconnect_timeout", a.cfg.Recovery.DisconnectTimeoutDuration().String()},
 				{"recovery.wake_grace", a.cfg.Recovery.WakeGraceDuration().String()},
@@ -60,7 +62,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 	setCmd := &cobra.Command{
 		Use:     "set <key> <value>",
 		Short:   "Update a dispatch setting in ~/.dispatch/config.yaml",
-		Example: "dispatch config set hooks.split_review_block true\ndispatch config set hooks.default_delivery adversarial",
+		Example: "dispatch config set hooks.split_review_block true\ndispatch config set hooks.default_merge human",
 		Args: exactArgs(2, "missing required arguments <key> <value>",
 			"Run 'dispatch config set hooks.split_review_block true'",
 			"Run 'dispatch config show' to inspect current settings",
@@ -85,14 +87,10 @@ func (a *app) newConfigCmd() *cobra.Command {
 				}
 				a.cfg.Hooks.SplitReviewBlock = parsed
 				normalized = parsed
-			case "hooks.default_delivery":
-				if _, ok := a.cfg.FindDeliveryHook(val); !ok {
-					return usageError(
-						fmt.Sprintf("invalid delivery hook %q (valid: %s)", val, strings.Join(a.deliveryHookNames(), ", ")),
-						"Run 'dispatch config show' to inspect current settings",
-					)
+			case "hooks.default_review", "hooks.default_merge", "hooks.default_delivery":
+				if err := a.setDefaultDelivery(key, val); err != nil {
+					return err
 				}
-				a.cfg.Hooks.DefaultDelivery = val
 				normalized = val
 			case "hooks.default_design":
 				if _, ok := a.cfg.FindDesignHook(val); !ok {
@@ -136,7 +134,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 				normalized = parsed
 			default:
 				return usageError(
-					fmt.Sprintf("unknown config key %q (valid: hooks.split_review_block, hooks.default_delivery, hooks.default_design, recovery.disconnect_timeout, recovery.wake_grace, updates.check)", key),
+					fmt.Sprintf("unknown config key %q (valid: hooks.split_review_block, hooks.default_review, hooks.default_merge, hooks.default_design, recovery.disconnect_timeout, recovery.wake_grace, updates.check)", key),
 					"Run 'dispatch config show' to inspect configurable keys",
 				)
 			}

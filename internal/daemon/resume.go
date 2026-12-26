@@ -653,6 +653,9 @@ func (d *Daemon) prepareResumePromptFiles(ctx context.Context, run model.Run, re
 }
 
 func buildRecoveryPrompt(run model.Run) string {
+	if run.Status == model.RunAwaitingMerge {
+		return buildReviewFollowUpPrompt(run)
+	}
 	var b strings.Builder
 	b.WriteString("Your previous dispatch session was interrupted and has been resumed in the same preserved git worktree.")
 	cause := describeStopCause(run)

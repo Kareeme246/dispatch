@@ -25,6 +25,7 @@ type fakeSessionState struct {
 	needsForceStatus model.RunStatus
 	keepReason       string
 	closeStatus      model.RunStatus
+	releases         fakeReleases
 }
 
 func (d *fakeDaemon) sessionState() *fakeSessionState {

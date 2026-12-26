@@ -44,7 +44,7 @@ func (d *Daemon) deliveryLoop(ctx context.Context) {
 
 func awaitsDelivery(s model.RunStatus) bool {
 	switch s {
-	case model.RunWorking, model.RunBlocked, model.RunIdle, model.RunParked:
+	case model.RunWorking, model.RunBlocked, model.RunIdle, model.RunParked, model.RunAwaitingMerge:
 		return true
 	default:
 		return false
@@ -73,6 +73,7 @@ func (d *Daemon) checkDeliveryFor(ctx context.Context, candidate model.Run) {
 	if cerr != nil && state.PRNumber == 0 {
 		return
 	}
+	health := d.probePRHealth(ctx, candidate, state)
 	release, ok := d.tryBackgroundRunOp(candidate.ID)
 	if !ok {
 		return
@@ -80,6 +81,10 @@ func (d *Daemon) checkDeliveryFor(ctx context.Context, candidate model.Run) {
 	defer release()
 	run, gerr := d.store.GetRun(candidate.ID)
 	if gerr != nil || !awaitsDelivery(run.Status) {
+		return
+	}
+	if run.Status == model.RunAwaitingMerge {
+		d.settleAwaitingMerge(ctx, run, state, health)
 		return
 	}
 	if state.Delivered() && run.Status != model.RunWorking {
@@ -145,13 +150,8 @@ func (d *Daemon) wrapUpDelivered(ctx context.Context, run model.Run, state deliv
 
 	run = applyPR(run, state)
 	d.closeDispatchIssues(run, state)
-	kept := "agent terminal could not be closed"
-	if closeErr == nil {
-		kept = d.returnWorktreeIfSafe(ctx, &run, state.PRHeadOID)
-	}
-	if kept != "" {
-		msg += "; worktree kept (" + kept + ")"
-	}
+	msg += d.returnDeliveredWorktree(ctx, &run, closeErr, state.PRHeadOID)
+	run.PRProblem = ""
 	now := time.Now().UTC()
 	run.Status = model.RunFinished
 	run.StatusMsg = msg
@@ -189,9 +189,14 @@ func (d *Daemon) wrapUpDelivered(ctx context.Context, run model.Run, state deliv
 }
 
 func (d *Daemon) returnWorktreeIfSafe(ctx context.Context, run *model.Run, deliveredHead string) string {
+	kept, _ := d.tryReturnWorktree(ctx, run, deliveredHead)
+	return kept
+}
+
+func (d *Daemon) tryReturnWorktree(ctx context.Context, run *model.Run, deliveredHead string) (string, error) {
 	wtPath := strings.TrimSpace(run.WorktreePath)
 	if wtPath == "" {
-		return ""
+		return "", nil
 	}
 	host := strings.TrimSpace(run.AssignedHost)
 	if host == "" {
@@ -201,22 +206,22 @@ func (d *Daemon) returnWorktreeIfSafe(ctx context.Context, run *model.Run, deliv
 	status, err := d.worktree.Inspect(ctx, host, sshTarget, wtPath, deliveredHead)
 	if err != nil {
 		d.logWorktreeKept(*run, host, "inspect failed", err)
-		return "could not inspect it"
+		return "could not inspect it", err
 	}
 	if !status.SafeToReturn() {
 		d.logWorktreeKept(*run, host, status.KeepReason(), nil)
-		return status.KeepReason()
+		return status.KeepReason(), nil
 	}
 	if status.Exists {
 		project, perr := d.store.GetProject(run.Project)
 		if perr != nil {
 			d.logWorktreeKept(*run, host, "project lookup failed", perr)
-			return "could not return it"
+			return "could not return it", perr
 		}
 		repoPath := worktree.ResolveRepoPath(project, host, d.cfg)
 		if rerr := d.returnLease(ctx, *run, sshTarget, repoPath, wtPath, false); rerr != nil && !isWorktreeAlreadyReturnedErr(rerr) {
 			d.logWorktreeKept(*run, host, "return failed", rerr)
-			return "could not return it"
+			return "could not return it", rerr
 		}
 	}
 	d.logger.LogRun(run.RunDir, debuglog.Entry{
@@ -236,7 +241,7 @@ func (d *Daemon) returnWorktreeIfSafe(ctx context.Context, run *model.Run, deliv
 		Source:    "daemon",
 	})
 	run.WorktreePath = ""
-	return ""
+	return "", nil
 }
 
 func (d *Daemon) logWorktreeKept(run model.Run, host, reason string, err error) {

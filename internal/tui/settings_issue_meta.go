@@ -7,8 +7,10 @@ import (
 )
 
 const (
-	workflowRowIssueMeta = 1
-	workflowRows         = 2
+	workflowRowReview    = 1
+	workflowRowMerge     = 2
+	workflowRowIssueMeta = 3
+	workflowRows         = 4
 )
 
 func (m *harnessSettingsModal) toggleIssueMetaStyle() bool {

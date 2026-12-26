@@ -39,12 +39,12 @@ func pickOption(t *testing.T, w *dispatchWizard, value string) {
 	t.Fatalf("no option %q in step %q", value, w.stepTitle(w.currentStep()))
 }
 
-func TestWizardOptionsShowOnlyLabelsExceptPriority(t *testing.T) {
+func TestWizardOptionsShowOnlyLabelsExceptPriorityAndMerge(t *testing.T) {
 	w := newOptionsWizard(t, agyInfo())
 	w.hosts = []model.HostMetrics{{Alias: "local", Reason: "idle"}}
-	for step := stepTask; step <= stepDelivery; step++ {
+	for step := stepTask; step <= stepMerge; step++ {
 		for _, opt := range w.optionsForStep(step) {
-			if hasDesc := opt.Description != ""; hasDesc != (step == stepPriority) {
+			if hasDesc := opt.Description != ""; hasDesc != (step == stepPriority || step == stepMerge) {
 				t.Errorf("step %q option %q has description %q", w.stepTitle(step), opt.Label, opt.Description)
 			}
 		}

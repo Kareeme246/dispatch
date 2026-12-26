@@ -107,6 +107,8 @@ func (r Run) NeedsUser() bool {
 		return r.DisconnectEscalated
 	case RunParked:
 		return r.WasInterrupted()
+	case RunAwaitingMerge:
+		return r.PRProblem != ""
 	case RunFailed:
 		return strings.TrimSpace(r.WorktreePath) != ""
 	default:

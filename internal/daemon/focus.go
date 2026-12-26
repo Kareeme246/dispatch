@@ -7,6 +7,7 @@ import (
 
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/ipc"
+	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/rex"
 )
 
@@ -17,6 +18,9 @@ func (d *Daemon) FocusRun(ctx context.Context, id, viewerBlock string) (ipc.Focu
 	run, err := d.store.GetRun(strings.TrimSpace(id))
 	if err != nil {
 		return ipc.FocusRunResult{}, err
+	}
+	if run.Status == model.RunAwaitingMerge {
+		return ipc.FocusRunResult{}, fmt.Errorf("run %s is awaiting merge and its agent is closed; resume it to open a terminal", run.ID)
 	}
 	if strings.TrimSpace(run.RexSessionID) == "" && strings.TrimSpace(run.RexBlockID) == "" {
 		return ipc.FocusRunResult{}, fmt.Errorf("run %s has no rex session", run.ID)

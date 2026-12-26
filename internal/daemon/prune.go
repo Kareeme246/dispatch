@@ -60,6 +60,10 @@ func (d *Daemon) handlePruneRPC(ctx context.Context, req ipc.Request) ipc.Respon
 	return okResponse(res)
 }
 
+func prunable(status model.RunStatus) bool {
+	return status.IsTerminal() || status == model.RunParked
+}
+
 func runPruneRefTime(r model.Run) time.Time {
 	if r.FinishedAt != nil && !r.FinishedAt.IsZero() {
 		return r.FinishedAt.UTC()
@@ -117,7 +121,7 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 		if hostFilter != "" && !strings.EqualFold(host, hostFilter) {
 			continue
 		}
-		if run.Status.IsActive() || run.Status == model.RunQueued {
+		if !prunable(run.Status) {
 			continue
 		}
 		if run.Status == model.RunParked && !params.IncludeParked {
@@ -303,7 +307,7 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 		}
 		run = fresh
 		host = d.runHost(run)
-		if run.Status.IsActive() || run.Status == model.RunQueued {
+		if !prunable(run.Status) {
 			return nil, nil
 		}
 		if run.Status == model.RunParked && !params.IncludeParked {
@@ -750,6 +754,10 @@ func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRu
 		return run, fmt.Errorf("cannot clean up run %s while it is %s; suspend or close it first", run.ID, run.Status)
 	}
 
+	if run.Status == model.RunAwaitingMerge {
+		return run, fmt.Errorf("run %s is awaiting merge and keeps its worktree; close it to stop tracking its PR and return the worktree", run.ID)
+	}
+
 	dirtyRun := false
 	persistPartial := func() {
 		if !dirtyRun {
@@ -800,6 +808,7 @@ func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRu
 	run.WorktreePath = ""
 	run.PendingCleanup = false
 	run.PendingWorktreeCleanup = false
+	run.PendingCleanupHead = ""
 	if savedBranch != "" {
 		run.SavedBranch = savedBranch
 	}
