@@ -11,7 +11,7 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 	issue := mergeIssue(m.issue, m.detail)
 
 	glyph, colour := st.sourceMark(m.source)
-	heading := glyph + " " + model.IssueRef(m.source, issue.ID) + " · " + issueDetailSourceName(m.source, m.sourceName)
+	heading := glyph + " " + formatIssueBadge(m.source, issue.ID) + " · " + issueDetailSourceName(m.source, m.sourceName)
 	if m.project != "" {
 		heading += " · " + m.project
 	}
@@ -32,7 +32,7 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 		field("assignee", assignee.styled)
 	}
 	if byline := issueByline(issue); byline != "" {
-		field("opened", st.detailValue.Render(truncateText(byline, valueWidth)))
+		field("opened by", st.detailValue.Render(truncateText(byline, valueWidth)))
 	}
 	if url := strings.TrimSpace(issue.URL); url != "" {
 		field("link", issueLink(st, url, valueWidth))
@@ -71,6 +71,7 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 		body = append(body, issueCommentLines(st, m.detail.Comments, innerWidth)...)
 	}
 
+	m.overflow = len(body) > maxInt(1, height-len(headerLines))
 	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
 }
 

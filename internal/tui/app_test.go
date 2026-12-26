@@ -696,8 +696,8 @@ func TestStatusRenderingColorsAndUnnumberedIssues(t *testing.T) {
 	if !strings.Contains(failedIcon, "✗") {
 		t.Fatalf("expected a cross for failed, got %q", failedIcon)
 	}
-	if statusColorHex(model.RunFailed) != theme.Red || !strings.Contains(failedIcon, "195;64;67") {
-		t.Fatalf("expected failed status to use Kanagawa red %s, got %q", theme.Red, failedIcon)
+	if statusColorHex(model.RunFailed) != theme.Red || failedIcon != defaultStyles().statusStyle(model.RunFailed).Render("✗") {
+		t.Fatalf("expected failed status to use Kanagawa red %s with readable contrast, got %q", theme.Red, failedIcon)
 	}
 
 	workingIcon := renderStatusIcon(model.RunWorking, "⠙")
@@ -2350,7 +2350,7 @@ func TestFocusViewsRenderInWorkspaceTabWithoutMouseCapture(t *testing.T) {
 		t.Fatalf("expected exact height %d, got %d:\n%s", m.height, len(lines), view)
 	}
 	top := lines[0]
-	for _, want := range []string{"projects", "agents", "issues", "Issue #42"} {
+	for _, want := range []string{"projects", "agents", "issues", "Issue gh#42"} {
 		if !strings.Contains(top, want) {
 			t.Fatalf("expected focus view inside the two-column layout with %q on the tab line, got %q", want, top)
 		}

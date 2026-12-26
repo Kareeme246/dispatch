@@ -61,7 +61,7 @@ func TestInlineThreePaneVerticalDispatchAndIssueContext(t *testing.T) {
 	}
 }
 
-func TestShiftIExploresIssueWithClickableLinkAndSpaceIsNeverAnAction(t *testing.T) {
+func TestShiftIExploresIssueAndSpaceNeverTogglesSettingsHarness(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
 	m.width = 130
 	m.height = 36

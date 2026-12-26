@@ -1040,7 +1040,7 @@ func (m *Model) updateIssueEditorMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.refreshIssuesForCurrentProjectCmd()
 		}
 
-		ref := model.IssueRef(created.detail.Source, created.detail.ID)
+		ref := formatIssueBadge(created.detail.Source, created.detail.ID)
 		m.setToast("Created "+ref, false)
 
 		cacheKey := issuesCacheKey(created.project, created.source)

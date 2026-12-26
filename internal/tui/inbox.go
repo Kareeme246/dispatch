@@ -494,7 +494,8 @@ func (m *Model) buildInboxCard(run model.Run, number, width int, selected, full 
 	if number <= 9 {
 		num = fmt.Sprint(number)
 	}
-	head := []textSeg{{num + " ", st.syncTag}, runSourceMark(run, st), {formatRunIssueBadge(run), st.badgeIssue}}
+	statusGlyph, statusStyle := runStatusGlyphParts(st, run, m.spinner.View())
+	head := []textSeg{{statusGlyph + " ", statusStyle}, {num + " ", st.syncTag}, runSourceMark(run, st), {formatRunIssueBadge(run), st.badgeIssue}}
 	if label := waitingLabel(run); label != "" {
 		head = append(head, textSeg{" · " + label, st.tinted(st.theme.Peach)})
 	}
@@ -524,8 +525,12 @@ func (m *Model) buildInboxCard(run model.Run, number, width int, selected, full 
 		if !full && len(lines) > inboxPreviewLines {
 			lines = append(lines[:inboxPreviewLines-1], truncateText(strings.Join(lines[inboxPreviewLines-1:], " "), inner-2))
 		}
+		noteStyle := st.tinted(st.theme.Yellow)
+		if run.Status == model.RunFailed || run.WasInterrupted() {
+			noteStyle = st.errorLine
+		}
 		for _, line := range lines {
-			add("  " + st.detailValue.Render(line))
+			add("  " + noteStyle.Render(line))
 		}
 		if designPending {
 			m.addDesignPreview(add, run, inner, full)

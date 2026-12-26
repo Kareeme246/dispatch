@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -88,8 +89,15 @@ func FromTerminalPalette(name string, p TerminalPalette) Theme {
 	subtext0 := normalizeHexColor(p.ANSI[7], mixHexColor(fg, bg, 0.12))
 	overlay0 := normalizeHexColor(p.ANSI[8], mixHexColor(bg, fg, 0.45))
 	overlay1 := mixHexColor(overlay0, subtext0, 0.25)
-	blue := normalizeHexColor(p.ANSI[4], "#7e9cd8")
-	yellow := normalizeHexColor(p.ANSI[3], "#c0a36e")
+	light := relativeLuminance(bg) > 0.5
+	fallback := func(dark, pale string) string {
+		if light {
+			return pale
+		}
+		return dark
+	}
+	blue := normalizeHexColor(p.ANSI[4], fallback("#7e9cd8", "#255a9e"))
+	yellow := normalizeHexColor(p.ANSI[3], fallback("#c0a36e", "#7a5c16"))
 
 	return Theme{
 		Name:     strings.ToLower(strings.TrimSpace(name)),
@@ -101,12 +109,12 @@ func FromTerminalPalette(name string, p TerminalPalette) Theme {
 		Subtext0: subtext0,
 		Overlay1: overlay1,
 		Overlay0: overlay0,
-		Green:    normalizeHexColor(p.ANSI[2], "#76946a"),
-		Teal:     normalizeHexColor(p.ANSI[6], "#7fb4ca"),
+		Green:    normalizeHexColor(p.ANSI[2], fallback("#76946a", "#3a6b34")),
+		Teal:     normalizeHexColor(p.ANSI[6], fallback("#7fb4ca", "#266a70")),
 		Yellow:   yellow,
 		Peach:    normalizeHexColor(p.ANSI[11], yellow),
-		Mauve:    normalizeHexColor(p.ANSI[5], "#957fb8"),
-		Red:      normalizeHexColor(p.ANSI[1], "#c34043"),
+		Mauve:    normalizeHexColor(p.ANSI[5], fallback("#957fb8", "#6a4b91")),
+		Red:      normalizeHexColor(p.ANSI[1], fallback("#c34043", "#a32121")),
 		Blue:     blue,
 	}
 }
@@ -332,30 +340,46 @@ func stylesFromTheme(t Theme) styles {
 	panelBg := lipgloss.Color(t.PanelBg)
 	surface0 := lipgloss.Color(t.Surface0)
 	surface1 := lipgloss.Color(t.Surface1)
-	accent := lipgloss.Color(t.Accent)
-	text := lipgloss.Color(t.Text)
-	subtext := lipgloss.Color(t.Subtext0)
-	overlay1 := lipgloss.Color(t.Overlay1)
-	overlay0 := lipgloss.Color(t.Overlay0)
-	green := lipgloss.Color(t.Green)
-	teal := lipgloss.Color(t.Teal)
-	yellow := lipgloss.Color(t.Yellow)
-	peach := lipgloss.Color(t.Peach)
-	mauve := lipgloss.Color(t.Mauve)
-	red := lipgloss.Color(t.Red)
+	readOn := func(colour, background string) color.Color {
+		return lipgloss.Color(readableForeground(colour, t.Text, background))
+	}
+	accent := readOn(t.Accent, t.PanelBg)
+	text := readOn(t.Text, t.PanelBg)
+	subtext := readOn(t.Subtext0, t.PanelBg)
+	overlay1 := readOn(t.Overlay1, t.PanelBg)
+	overlay0 := readOn(t.Overlay0, t.PanelBg)
+	green := readOn(t.Green, t.PanelBg)
+	teal := readOn(t.Teal, t.PanelBg)
+	yellow := readOn(t.Yellow, t.PanelBg)
+	peach := readOn(t.Peach, t.PanelBg)
+	mauve := readOn(t.Mauve, t.PanelBg)
+	red := readOn(t.Red, t.PanelBg)
+
+	surfaceText := readOn(t.Text, t.Surface0)
+	surfaceSubtext := readOn(t.Subtext0, t.Surface0)
+	surfaceAccent := readOn(t.Accent, t.Surface0)
+	surfaceOverlay0 := readOn(t.Overlay0, t.Surface0)
+	surfaceOverlay1 := readOn(t.Overlay1, t.Surface0)
+	surfaceGreen := readOn(t.Green, t.Surface0)
+	surfaceTeal := readOn(t.Teal, t.Surface0)
+	surfaceMauve := readOn(t.Mauve, t.Surface0)
+	surfaceRed := readOn(t.Red, t.Surface0)
+	onAccent := readOn(t.PanelBg, t.Accent)
+	surface1Text := readOn(t.Text, t.Surface1)
+	surface1Accent := readOn(t.Accent, t.Surface1)
 
 	overlayInput := textinput.Styles{
 		Focused: textinput.StyleState{
-			Text:        lipgloss.NewStyle().Foreground(text).Background(surface0),
-			Placeholder: lipgloss.NewStyle().Foreground(overlay0).Background(surface0),
-			Suggestion:  lipgloss.NewStyle().Foreground(overlay1).Background(surface0),
-			Prompt:      lipgloss.NewStyle().Foreground(accent).Background(surface0),
+			Text:        lipgloss.NewStyle().Foreground(surfaceText).Background(surface0),
+			Placeholder: lipgloss.NewStyle().Foreground(surfaceOverlay0).Background(surface0),
+			Suggestion:  lipgloss.NewStyle().Foreground(surfaceOverlay1).Background(surface0),
+			Prompt:      lipgloss.NewStyle().Foreground(surfaceAccent).Background(surface0),
 		},
 		Blurred: textinput.StyleState{
-			Text:        lipgloss.NewStyle().Foreground(subtext).Background(surface0),
-			Placeholder: lipgloss.NewStyle().Foreground(overlay0).Background(surface0),
-			Suggestion:  lipgloss.NewStyle().Foreground(overlay0).Background(surface0),
-			Prompt:      lipgloss.NewStyle().Foreground(overlay0).Background(surface0),
+			Text:        lipgloss.NewStyle().Foreground(surfaceSubtext).Background(surface0),
+			Placeholder: lipgloss.NewStyle().Foreground(surfaceOverlay0).Background(surface0),
+			Suggestion:  lipgloss.NewStyle().Foreground(surfaceOverlay0).Background(surface0),
+			Prompt:      lipgloss.NewStyle().Foreground(surfaceOverlay0).Background(surface0),
 		},
 		Cursor: textinput.CursorStyle{
 			Color: accent,
@@ -366,20 +390,20 @@ func stylesFromTheme(t Theme) styles {
 
 	overlayTextarea := textarea.Styles{
 		Focused: textarea.StyleState{
-			Base:        lipgloss.NewStyle().Background(surface0).Foreground(text),
-			Text:        lipgloss.NewStyle().Background(surface0).Foreground(text),
-			CursorLine:  lipgloss.NewStyle().Background(surface0).Foreground(text),
-			Placeholder: lipgloss.NewStyle().Background(surface0).Foreground(overlay0),
+			Base:        lipgloss.NewStyle().Background(surface0).Foreground(surfaceText),
+			Text:        lipgloss.NewStyle().Background(surface0).Foreground(surfaceText),
+			CursorLine:  lipgloss.NewStyle().Background(surface0).Foreground(surfaceText),
+			Placeholder: lipgloss.NewStyle().Background(surface0).Foreground(surfaceOverlay0),
 			EndOfBuffer: lipgloss.NewStyle().Background(surface0).Foreground(surface0),
-			Prompt:      lipgloss.NewStyle().Background(surface0).Foreground(accent),
+			Prompt:      lipgloss.NewStyle().Background(surface0).Foreground(surfaceAccent),
 		},
 		Blurred: textarea.StyleState{
-			Base:        lipgloss.NewStyle().Background(surface0).Foreground(subtext),
-			Text:        lipgloss.NewStyle().Background(surface0).Foreground(subtext),
-			CursorLine:  lipgloss.NewStyle().Background(surface0).Foreground(subtext),
-			Placeholder: lipgloss.NewStyle().Background(surface0).Foreground(overlay0),
+			Base:        lipgloss.NewStyle().Background(surface0).Foreground(surfaceSubtext),
+			Text:        lipgloss.NewStyle().Background(surface0).Foreground(surfaceSubtext),
+			CursorLine:  lipgloss.NewStyle().Background(surface0).Foreground(surfaceSubtext),
+			Placeholder: lipgloss.NewStyle().Background(surface0).Foreground(surfaceOverlay0),
 			EndOfBuffer: lipgloss.NewStyle().Background(surface0).Foreground(surface0),
-			Prompt:      lipgloss.NewStyle().Background(surface0).Foreground(overlay0),
+			Prompt:      lipgloss.NewStyle().Background(surface0).Foreground(surfaceOverlay0),
 		},
 		Cursor: textarea.CursorStyle{
 			Color: accent,
@@ -399,7 +423,7 @@ func stylesFromTheme(t Theme) styles {
 		dividerMuted: lipgloss.NewStyle().
 			Foreground(surface0),
 		dividerActive: lipgloss.NewStyle().
-			Foreground(accent),
+			Foreground(lipgloss.Color(t.Accent)),
 		sectionLabel: lipgloss.NewStyle().
 			Bold(true).
 			Foreground(accent),
@@ -407,14 +431,14 @@ func stylesFromTheme(t Theme) styles {
 			Foreground(overlay0),
 		selectionPill: lipgloss.NewStyle().
 			Background(surface0).
-			Foreground(accent).
+			Foreground(surfaceAccent).
 			Bold(true).
 			Padding(0, 1),
 		rowNormal: lipgloss.NewStyle().
 			Foreground(text),
 		rowSelected: lipgloss.NewStyle().
 			Background(surface1).
-			Foreground(text).
+			Foreground(surface1Text).
 			Bold(true),
 		rowMuted: lipgloss.NewStyle().
 			Foreground(overlay1),
@@ -422,16 +446,16 @@ func stylesFromTheme(t Theme) styles {
 			Foreground(accent),
 		rowAddSelected: lipgloss.NewStyle().
 			Background(surface1).
-			Foreground(accent).
+			Foreground(surface1Accent).
 			Bold(true),
 		tabActive: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(panelBg).
-			Background(accent).
+			Foreground(onAccent).
+			Background(lipgloss.Color(t.Accent)).
 			Padding(0, 1),
 		tabActiveDim: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(text).
+			Foreground(surfaceText).
 			Background(surface0).
 			Padding(0, 1),
 		tabInactive: lipgloss.NewStyle().
@@ -479,21 +503,21 @@ func stylesFromTheme(t Theme) styles {
 			Foreground(teal),
 		toastInfoPill: lipgloss.NewStyle().
 			Background(surface0).
-			Foreground(green).
+			Foreground(surfaceGreen).
 			Bold(true).
 			Padding(0, 1),
 		toastErrPill: lipgloss.NewStyle().
 			Background(surface0).
-			Foreground(red).
+			Foreground(surfaceRed).
 			Bold(true).
 			Padding(0, 1),
 		toastCLIPill: lipgloss.NewStyle().
 			Background(surface0).
-			Foreground(teal).
+			Foreground(surfaceTeal).
 			Padding(0, 1),
 		overlayBox: lipgloss.NewStyle().
 			Border(lipgloss.NormalBorder()).
-			BorderForeground(accent).
+			BorderForeground(lipgloss.Color(t.Accent)).
 			BorderBackground(panelBg).
 			Background(panelBg).
 			Foreground(text),
@@ -516,8 +540,8 @@ func stylesFromTheme(t Theme) styles {
 			Foreground(overlay0),
 		overlayTabAct: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(panelBg).
-			Background(accent),
+			Foreground(onAccent).
+			Background(lipgloss.Color(t.Accent)),
 		overlayTabInact: lipgloss.NewStyle().
 			Background(panelBg).
 			Foreground(overlay1),
@@ -534,15 +558,15 @@ func stylesFromTheme(t Theme) styles {
 			Foreground(text),
 		overlayRowSel: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(panelBg).
-			Background(accent),
+			Foreground(surface1Accent).
+			Background(surface1),
 		overlayBtnPrim: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(panelBg).
-			Background(accent),
+			Foreground(onAccent).
+			Background(lipgloss.Color(t.Accent)),
 		overlayBtnSec: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(text).
+			Foreground(surfaceText).
 			Background(surface0),
 		overlayMuted: lipgloss.NewStyle().
 			Background(panelBg).
@@ -562,11 +586,11 @@ func stylesFromTheme(t Theme) styles {
 			Foreground(overlay0),
 		fieldFocused: lipgloss.NewStyle().
 			Background(surface0).
-			Foreground(text).
+			Foreground(surfaceText).
 			Padding(0, 1),
 		fieldBlurred: lipgloss.NewStyle().
 			Background(surface0).
-			Foreground(subtext).
+			Foreground(surfaceSubtext).
 			Padding(0, 1),
 		fieldBarActive: lipgloss.NewStyle().
 			Background(panelBg).
@@ -604,12 +628,12 @@ func stylesFromTheme(t Theme) styles {
 			Foreground(text),
 		detailIssuePill: lipgloss.NewStyle().
 			Background(surface0).
-			Foreground(mauve).
+			Foreground(surfaceMauve).
 			Bold(true).
 			Padding(0, 1),
 		detailProjectPill: lipgloss.NewStyle().
 			Background(surface0).
-			Foreground(subtext).
+			Foreground(surfaceSubtext).
 			Padding(0, 1),
 		detailAccentVal: lipgloss.NewStyle().
 			Foreground(teal).
@@ -643,34 +667,34 @@ func stylesFromTheme(t Theme) styles {
 
 func (s styles) paneInputBar(focused bool) lipgloss.Style {
 	if focused {
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(s.theme.Accent)).Bold(true)
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(s.readable(s.theme.Accent, s.theme.PanelBg))).Bold(true)
 	}
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(s.theme.Overlay0))
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(s.readable(s.theme.Overlay0, s.theme.PanelBg)))
 }
 
 func (s styles) statusStyle(status model.RunStatus) lipgloss.Style {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(s.statusColorHex(status)))
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(s.readable(s.statusColorHex(status), s.theme.PanelBg)))
 }
 
 func (s styles) detailStatusBadge(status model.RunStatus) lipgloss.Style {
 	return lipgloss.NewStyle().
 		Background(lipgloss.Color(s.theme.Surface0)).
-		Foreground(lipgloss.Color(s.statusColorHex(status))).
+		Foreground(lipgloss.Color(s.readable(s.statusColorHex(status), s.theme.Surface0))).
 		Bold(true).
 		Padding(0, 1)
 }
 
 func (s styles) prStateStyle(state string) lipgloss.Style {
+	colour := s.theme.Overlay1
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "merged":
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(s.theme.Green)).Bold(true)
+		colour = s.theme.Green
 	case "open":
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(s.theme.Teal)).Bold(true)
+		colour = s.theme.Teal
 	case "closed":
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(s.theme.Red)).Bold(true)
-	default:
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(s.theme.Overlay1)).Bold(true)
+		colour = s.theme.Red
 	}
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(s.readable(colour, s.theme.PanelBg))).Bold(true)
 }
 
 func (s styles) statusColorHex(status model.RunStatus) string {
@@ -708,17 +732,22 @@ func (s styles) markdownStyleConfig() ansi.StyleConfig {
 	cfg.Document.Margin = &zero
 	cfg.Document.BlockPrefix = ""
 	cfg.Document.BlockSuffix = ""
-	cfg.Document.Color = &s.theme.Subtext0
-	cfg.Heading.Color = &s.theme.Accent
-	cfg.H1.Color = &s.theme.Text
+	onPanel := func(colour string) *string {
+		resolved := s.readable(colour, s.theme.PanelBg)
+		return &resolved
+	}
+	codeColour := s.readable(s.theme.Peach, s.theme.Surface0)
+	cfg.Document.Color = onPanel(s.theme.Subtext0)
+	cfg.Heading.Color = onPanel(s.theme.Accent)
+	cfg.H1.Color = onPanel(s.theme.Text)
 	cfg.H1.BackgroundColor = nil
-	cfg.H2.Color = &s.theme.Accent
-	cfg.H3.Color = &s.theme.Teal
-	cfg.Code.Color = &s.theme.Peach
+	cfg.H2.Color = onPanel(s.theme.Accent)
+	cfg.H3.Color = onPanel(s.theme.Teal)
+	cfg.Code.Color = &codeColour
 	cfg.Code.BackgroundColor = &s.theme.Surface0
-	cfg.Link.Color = &s.theme.Accent
-	cfg.LinkText.Color = &s.theme.Accent
-	cfg.BlockQuote.Color = &s.theme.Overlay1
+	cfg.Link.Color = onPanel(s.theme.Accent)
+	cfg.LinkText.Color = onPanel(s.theme.Accent)
+	cfg.BlockQuote.Color = onPanel(s.theme.Overlay1)
 	return cfg
 }
 
@@ -767,6 +796,13 @@ func renderStatusIconWith(st styles, status model.RunStatus, spinnerView string)
 	return st.statusStyle(status).Render(statusGlyph(status, spinnerView))
 }
 
+func runStatusGlyphParts(st styles, run model.Run, spinnerView string) (string, lipgloss.Style) {
+	if run.WasInterrupted() {
+		return "⚠", st.statusStyle(model.RunFailed)
+	}
+	return statusGlyph(run.Status, spinnerView), st.statusStyle(run.Status)
+}
+
 func renderRunStatusIconWith(st styles, run model.Run, spinnerView string) string {
 	if run.WasInterrupted() {
 		return st.statusStyle(model.RunFailed).Render("⚠")
@@ -788,6 +824,22 @@ func renderRunStatusBadge(run model.Run, spinnerView string, st styles) string {
 		return icon + " " + bStyle.Render(badge)
 	}
 	return icon
+}
+
+func formatPRBadge(number int, state string) string {
+	label := fmt.Sprintf("PR #%d", number)
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "":
+		return label
+	case "merged":
+		return label + " ✓ merged"
+	case "open":
+		return label + " open"
+	case "closed":
+		return label + " closed"
+	default:
+		return label + " " + strings.ToLower(strings.TrimSpace(state))
+	}
 }
 
 func formatIssueBadge(source string, issueID string) string {

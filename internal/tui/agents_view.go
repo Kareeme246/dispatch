@@ -308,6 +308,9 @@ func runTitle(run model.Run) string {
 func waitingLabel(run model.Run) string {
 	act, ok := run.PendingAction()
 	if !ok {
+		if strings.TrimSpace(run.PRProblem) != "" {
+			return "PR problem"
+		}
 		return ""
 	}
 	switch act.Kind {
@@ -343,6 +346,9 @@ func agentMessage(run model.Run, g agentGroup) string {
 		case model.ActionOpenReview:
 			return "review is waiting at a gate"
 		}
+	}
+	if problem := strings.TrimSpace(run.PRProblem); problem != "" {
+		return problem
 	}
 	msg := runMessage(run)
 	switch {
@@ -405,11 +411,7 @@ func (m *Model) agentTag(run model.Run, g agentGroup) textSeg {
 	case g == groupDone && run.Status == model.RunFailed:
 		return textSeg{"failed", st.errorLine}
 	case g == groupDone && run.PRNumber > 0:
-		label := fmt.Sprintf("PR #%d", run.PRNumber)
-		if strings.EqualFold(run.PRState, "merged") {
-			label += " ✓"
-		}
-		return textSeg{label, st.prStateStyle(run.PRState)}
+		return textSeg{formatPRBadge(run.PRNumber, run.PRState), st.prStateStyle(run.PRState)}
 	}
 	return textSeg{}
 }
@@ -593,11 +595,7 @@ func (m *Model) historyRightSegs(run model.Run) []textSeg {
 		segs = append(segs, textSeg{"failed  ", st.errorLine})
 	}
 	if run.PRNumber > 0 {
-		label := fmt.Sprintf("PR #%d", run.PRNumber)
-		if state := prStateLabel(run.PRState); state != "" {
-			label += " " + state
-		}
-		segs = append(segs, textSeg{label + "  ", st.prStateStyle(run.PRState)})
+		segs = append(segs, textSeg{formatPRBadge(run.PRNumber, run.PRState) + "  ", st.prStateStyle(run.PRState)})
 	}
 	return segs
 }

@@ -242,7 +242,9 @@ func renderRunDiagnosticSection(m *runDetailView, st styles, innerWidth int, now
 		tailBudget := maxInt(10, innerWidth-4)
 		tailLines := strings.Split(tail, "\n")
 		if len(tailLines) > 8 {
+			omitted := len(tailLines) - 8
 			tailLines = tailLines[len(tailLines)-8:]
+			lines = append(lines, "    "+st.detailMutedVal.Render(fmt.Sprintf("... earlier output omitted (%d lines)", omitted)))
 		}
 		for _, tl := range tailLines {
 			for _, wl := range wrapText(tl, tailBudget) {

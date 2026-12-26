@@ -20,6 +20,7 @@ type runDetailView struct {
 	extraErr  string
 	showDebug bool
 	scroll    int
+	overflow  bool
 }
 
 type styledPart struct {
@@ -99,11 +100,13 @@ func (m *Model) handleRunDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 			m.runDetail = nil
 			return m, m.suspendRun(run)
 		}
+		m.setToast(fmt.Sprintf("Run %s (%s) cannot be suspended", run.ID, run.Status), true)
 	case actResume:
 		if m.runDetail.canResume() {
 			m.runDetail = nil
 			return m, m.resumeRun(run)
 		}
+		m.setToast(resumeUnavailableMessage(run), true)
 	case actClose:
 		m.runDetail = nil
 		return m, m.requestClose(run)
@@ -112,14 +115,14 @@ func (m *Model) handleRunDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 			m.runDetail = nil
 			return m, m.focusRunCmd(run.ID)
 		}
+		m.setToast(fmt.Sprintf("Run %s has no live Rex block (%s)", run.ID, run.Status), true)
 	case actStartReview:
-		if m.runDetail.canStartReview() {
-			return m, m.startReviewRun(run)
-		}
+		return m, m.startReviewRun(run)
 	case actOpenBrowser:
 		if m.runDetail.canOpenPR() {
 			return m, openExternalURLCmd(run.PRURL)
 		}
+		m.setToast(fmt.Sprintf("Run %s has no PR link to open", run.ID), true)
 	case actOpen:
 		return m, m.primaryDetailAction(run)
 	case actCopyError:
@@ -689,5 +692,6 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 		appendSection(m.renderErrorWithCopy(st, km, innerWidth))
 	}
 
+	m.overflow = len(body) > maxInt(1, height-len(headerLines))
 	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
 }

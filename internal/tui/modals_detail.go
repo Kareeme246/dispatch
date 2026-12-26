@@ -45,6 +45,7 @@ type issueDetailView struct {
 	errText                               string
 	unavailableReason                     string
 	scroll                                int
+	overflow                              bool
 }
 
 func newIssueDetailView(project, source, sourceName, cacheKey string, issue model.Issue, detail *model.IssueDetail, loading bool) *issueDetailView {
@@ -72,6 +73,7 @@ type projectInfoView struct {
 	queuedRuns int
 	totalRuns  int
 	scroll     int
+	overflow   bool
 }
 
 func newProjectInfoView(proj model.Project, runs []model.Run) *projectInfoView {
@@ -127,6 +129,7 @@ func (m *projectInfoView) render(st styles, _ keyMap, innerWidth int, height int
 		}
 	}
 
+	m.overflow = len(body) > maxInt(1, height-len(headerLines))
 	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
 }
 

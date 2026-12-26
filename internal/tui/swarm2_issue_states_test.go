@@ -484,7 +484,7 @@ func TestIssueExploreHeaderHidesListBadgesForCrumb(t *testing.T) {
 
 	m.openSelectedIssueDetail()
 	focusHeader := xansi.Strip(m.renderMainHeader(m.computeLayout(), true, 1))
-	if !strings.Contains(focusHeader, "› Issue #42") {
+	if !strings.Contains(focusHeader, "› Issue gh#42") {
 		t.Fatalf("expected focus breadcrumb in header, got %q", focusHeader)
 	}
 	for _, unwanted := range []string{"1 selected", "Linear unavailable", "syncing"} {

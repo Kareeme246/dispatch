@@ -74,8 +74,14 @@ func (m *Model) detailFooterHints() string {
 		if m.runDetail.canResume() {
 			h = append(h, m.keys.hint(ctxDetail, actResume, "resume"))
 		}
+		if m.runDetail.canStartReview() {
+			h = append(h, m.keys.hint(ctxDetail, actStartReview, "review"))
+		}
 		if m.runDetail.canOpenPR() {
 			h = append(h, m.keys.hint(ctxDetail, actOpenBrowser, "open PR"))
+		}
+		if m.runDetail.overflow {
+			h = append(h, m.keys.pairHint(ctxDetail, actScrollDown, actScrollUp, "scroll"))
 		}
 		debugLabel := "debug"
 		if m.runDetail.showDebug {
@@ -89,18 +95,30 @@ func (m *Model) detailFooterHints() string {
 		)
 		return joinHints(h...)
 	case m.issueDetail != nil:
-		return joinHints(
+		var h []string
+		if m.issueDetail.resolvedURL() != "" {
+			h = append(h, m.keys.hint(ctxDetail, actOpenBrowser, "open link"))
+		}
+		if m.issueDetail.overflow {
+			h = append(h, m.keys.pairHint(ctxDetail, actScrollDown, actScrollUp, "scroll"))
+		}
+		h = append(h,
 			m.keys.hint(ctxDetail, actDispatch, "dispatch"),
-			m.keys.hint(ctxDetail, actOpenBrowser, "open link"),
 			m.keys.hint(ctxDetail, actBack, "back"),
 			m.keys.hint(ctxMain, actHelp, "keys"),
 		)
+		return joinHints(h...)
 	case m.projectInfo != nil:
-		return joinHints(
+		var h []string
+		if m.projectInfo.overflow {
+			h = append(h, m.keys.pairHint(ctxDetail, actScrollDown, actScrollUp, "scroll"))
+		}
+		h = append(h,
 			m.keys.hint(ctxDetail, actSettings, "settings"),
 			m.keys.hint(ctxDetail, actBack, "back"),
 			m.keys.hint(ctxMain, actHelp, "keys"),
 		)
+		return joinHints(h...)
 	default:
 		return joinHints(m.keys.hint(ctxDetail, actBack, "back"), m.keys.hint(ctxMain, actHelp, "keys"))
 	}
