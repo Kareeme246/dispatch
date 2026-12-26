@@ -43,7 +43,7 @@ func checkUpdateCmdWithContext(ctx context.Context, source string, seq int, mgr 
 	}
 }
 
-func selfUpdateWithVersionCmd(source string, seq int, mgr *tools.Manager, version, cachePath string, ctx context.Context) tea.Cmd {
+func selfUpdateWithVersionCmd(ctx context.Context, source string, seq int, mgr *tools.Manager, version, cachePath string) tea.Cmd {
 	return func() tea.Msg {
 		if mgr == nil {
 			return toolActionDoneMsg{source: source, action: "self-update", err: fmt.Errorf("tool manager unavailable"), seq: seq}
@@ -191,7 +191,7 @@ func (m *harnessSettingsModal) triggerDispatchUpdate() tea.Cmd {
 	m.busy = true
 	m.busyText = "Updating dispatch..."
 	m.statusMsg = ""
-	return selfUpdateWithVersionCmd("settings", seq, m.toolMgr, m.dispatchVersion(), m.dispatchCachePath(), ctx)
+	return selfUpdateWithVersionCmd(ctx, "settings", seq, m.toolMgr, m.dispatchVersion(), m.dispatchCachePath())
 }
 
 func formatSelfUpdateResult(res *tools.SelfUpdateResult, err error) (string, string) {

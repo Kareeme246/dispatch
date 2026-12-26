@@ -2,7 +2,11 @@ package tui
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -10,12 +14,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"crypto/sha256"
-	"encoding/hex"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
-	"os"
-	"path/filepath"
 )
 
 const (
@@ -528,7 +528,7 @@ func (m *Model) buildInboxCard(run model.Run, number, width int, selected, full 
 			add("  " + st.detailValue.Render(line))
 		}
 		if designPending {
-			m.addDesignPreview(&card, add, run, inner, full)
+			m.addDesignPreview(add, run, inner, full)
 		}
 	}
 	switch {
@@ -575,7 +575,7 @@ func (m *Model) addPromptBox(card *inboxCard, add func(string), prompt string, i
 	add("  " + edge.Render("└"+strings.Repeat("─", boxW-2)+"┘"))
 }
 
-func (m *Model) addDesignPreview(card *inboxCard, add func(string), run model.Run, inner int, full bool) {
+func (m *Model) addDesignPreview(add func(string), run model.Run, inner int, full bool) {
 	st := m.styles
 	summary := runDesignSummary(run)
 	textW := maxInt(1, inner-4)

@@ -1,15 +1,15 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"context"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/worktree"
-	"time"
 )
 
 type runCloseMsg struct {
@@ -346,20 +346,6 @@ func (m *Model) finishRunRequest(runID string, seq int) bool {
 	delete(m.runRequests, runID)
 	delete(m.runPending, runID)
 	return true
-}
-
-func (m *Model) cancelRunRequest(runID string) {
-	st := m.runRequests[runID]
-	if st == nil {
-		return
-	}
-	if st.cancel != nil {
-		st.cancel()
-		st.cancel = nil
-	}
-	st.seq++
-	delete(m.runRequests, runID)
-	delete(m.runPending, runID)
 }
 
 func (m *Model) runPendingLabel(runID string) string {

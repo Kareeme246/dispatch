@@ -57,11 +57,6 @@ func (r *Registry) RefreshModels(ctx context.Context, harnessName string) ([]str
 	return r.CachedModels(harnessName), nil
 }
 
-func (r *Registry) probeModels(ctx context.Context, harnessName string, hc config.HarnessConfig) ([]string, bool) {
-	models, ok, _ := r.probeModelsWithErr(ctx, harnessName, hc)
-	return models, ok
-}
-
 func (r *Registry) probeModelsWithErr(ctx context.Context, harnessName string, hc config.HarnessConfig) ([]string, bool, error) {
 	binary := binaryName(harnessName, hc)
 	switch adapterName(harnessName, hc) {
@@ -78,11 +73,6 @@ func (r *Registry) probeModelsWithErr(ctx context.Context, harnessName string, h
 	default:
 		return nil, true, nil
 	}
-}
-
-func (r *Registry) listModels(ctx context.Context, binary, arg string, parse func([]byte) []string) ([]string, bool) {
-	models, ok, _ := r.listModelsWithErr(ctx, binary, arg, parse)
-	return models, ok
 }
 
 func (r *Registry) listModelsWithErr(ctx context.Context, binary, arg string, parse func([]byte) []string) ([]string, bool, error) {

@@ -111,7 +111,7 @@ func TestAddProjectBusyEscCancelsAndIgnoresStaleResult(t *testing.T) {
 	m, _, runner, _ := newTestHarnessModel(t)
 	started := make(chan struct{})
 	finished := make(chan tea.Msg, 1)
-	runner.runFn = func(ctx context.Context, _ string, name string, _ ...string) ([]byte, []byte, error) {
+	runner.runFn = func(ctx context.Context, _ string, _ string, _ ...string) ([]byte, []byte, error) {
 		close(started)
 		<-ctx.Done()
 		return nil, nil, ctx.Err()
@@ -265,7 +265,7 @@ type blockingCreateProvider struct {
 	release chan struct{}
 }
 
-func (p *blockingCreateProvider) Create(ctx context.Context, project model.Project, req issues.CreateIssueRequest) (*model.IssueDetail, error) {
+func (p *blockingCreateProvider) Create(ctx context.Context, _ model.Project, _ issues.CreateIssueRequest) (*model.IssueDetail, error) {
 	close(p.started)
 	<-ctx.Done()
 	return nil, ctx.Err()
@@ -308,7 +308,7 @@ type blockingScopeProvider struct {
 	release chan struct{}
 }
 
-func (p *blockingScopeProvider) ValidateScope(ctx context.Context, scope string) (string, error) {
+func (p *blockingScopeProvider) ValidateScope(ctx context.Context, _ string) (string, error) {
 	close(p.started)
 	<-ctx.Done()
 	return "", ctx.Err()
