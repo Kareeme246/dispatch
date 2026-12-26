@@ -395,6 +395,7 @@ func (d *Daemon) CloseRun(ctx context.Context, id string, force bool) (ipc.Close
 		}
 	case hasState && stateErr == nil && state.Delivered():
 		run = applyPR(run, state)
+		d.closeDispatchIssues(run, state)
 		run.Status = model.RunFinished
 		run.StatusMsg = "delivered: " + state.Summary()
 		run.ErrorMsg = ""
@@ -580,6 +581,7 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 		return ipc.FinishRunResult{Run: run}, uerr
 	}
 	run = updated
+	d.closeDispatchIssues(run, state)
 
 	_, _ = d.store.SyncRunArtifacts(run)
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{

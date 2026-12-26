@@ -208,7 +208,7 @@ func NewModel(cfg *config.Config, st *store.Store, runner execx.Runner, client *
 	if client != nil {
 		api = client
 	}
-	return newModelWithDeps(cfg, st, runner, api, issues.NewDefaultRegistry(runner, cfg))
+	return newModelWithDeps(cfg, st, runner, api, issues.NewDefaultRegistry(runner, cfg, st))
 }
 
 func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, api daemonAPI, issueReg *issues.Registry) *Model {
@@ -219,7 +219,7 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 		runner = execx.NewOSRunner()
 	}
 	if issueReg == nil {
-		issueReg = issues.NewDefaultRegistry(runner, cfg)
+		issueReg = issues.NewDefaultRegistry(runner, cfg, st)
 	}
 	harnessReg := harness.NewRegistry(cfg, runner)
 	rexClient := rex.NewClient(runner)
@@ -488,11 +488,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.toastCLI = cliCmd
 			return m, nil
 		}
-		m.clearProjectIssueSelection(msg.req.Project)
 		m.upsertRun(msg.run)
 		m.setToast(fmt.Sprintf("Dispatched %s (%s)", formatRunIssueBadge(msg.run), msg.run.Status), false)
 		m.toastCLI = cliCmd
-		return m, m.fetchSnapshotCmd()
+		return m, m.afterDispatchCmd(msg.req)
 
 	case runFocusedMsg:
 		if msg.err != nil {
@@ -862,6 +861,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case actNewAgent:
+		return m, m.openNewAgentWizard()
+
 	case actDispatch:
 		if m.activePane == paneMain && m.isIssuesTab() {
 			return m, m.openDispatchWizardForSelection()
@@ -941,7 +943,7 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmds...)
 
 	case actClose:
-		return m, m.closeSelectedRun()
+		return m, m.closeSelection()
 
 	case actOpen:
 		return m, m.triggerEnter()
@@ -1027,10 +1029,6 @@ func (m *Model) refreshIssuesForCurrentProjectCmd() tea.Cmd {
 		return nil
 	}
 	return m.loadIssuesCmd()
-}
-
-func (m *Model) openDispatchWizardForIssue(issue model.Issue) tea.Cmd {
-	return m.openDispatchWizardForIssues([]model.Issue{issue})
 }
 
 func (m *Model) openSelectedIssueDetail() tea.Cmd {
@@ -1803,7 +1801,7 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 		case m.issuesErrText() != "" && len(m.issues) == 0:
 			lines = append(lines, m.styles.errorLine.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.issuesErrText(), lay.mainInnerW)))
 		case len(m.issues) == 0:
-			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render("No open issues found."))
+			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.emptyIssuesText(), lay.mainInnerW)))
 		default:
 			end := minInt(len(m.issues), m.issueOffset+lay.issuesListRows)
 			for i := m.issueOffset; i < end; i++ {

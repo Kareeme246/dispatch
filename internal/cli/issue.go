@@ -16,8 +16,8 @@ import (
 func (a *app) newIssueCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "issue",
-		Short:   "Browse and create project issues",
-		Example: "dispatch issue ls --project app\ndispatch issue view 42 --project app\ndispatch issue create --project app --title \"Fix bug\"",
+		Short:   "Browse and create project issues, and close or reopen dispatch issues",
+		Example: "dispatch issue ls --project app\ndispatch issue view 42 --project app\ndispatch issue create --project app --title \"Fix bug\"\ndispatch issue close D-3 --project app",
 		Args:    groupArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.renderHelp(cmd)
@@ -130,7 +130,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 				}
 				allIssues = append(allIssues, list...)
 			}
-			if len(failures) == len(providers) {
+			if len(allIssues) == 0 && len(failures) > 0 && len(failures) >= len(issues.ConfigurableOnly(providers)) {
 				return runtimeError(errors.New(strings.Join(failures, "; ")), "Run 'dispatch connector ls' to check issue sources")
 			}
 
@@ -173,6 +173,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 				)
 			} else {
 				hints = append(hints,
+					fmt.Sprintf("Run 'dispatch run start --project %s --title \"...\" --harness claude' to start an agent without an existing issue", proj.Name),
 					fmt.Sprintf("Run 'dispatch issue ls --project %s --state all' to include closed issues", proj.Name),
 					fmt.Sprintf("Run 'dispatch project inspect %s' to verify repository metadata", proj.Name),
 				)
@@ -283,6 +284,74 @@ func (a *app) newIssueCmd() *cobra.Command {
 	viewCmd.Flags().StringVar(&viewProject, "project", "", "Registered project name (required)")
 	viewCmd.Flags().StringVar(&viewSource, "source", "", "Issue source such as github or linear (default: inferred from the ID)")
 
-	cmd.AddCommand(lsCmd, viewCmd, a.newIssueCreateCmd())
+	cmd.AddCommand(lsCmd, viewCmd, a.newIssueCreateCmd(), a.newIssueStateCmd(model.IssueStateClosed), a.newIssueStateCmd(model.IssueStateOpen))
 	return cmd
+}
+
+func (a *app) newIssueStateCmd(state string) *cobra.Command {
+	verb, done := "close", "closed"
+	short := "Close a dispatch issue (one kept by dispatch itself, like D-3)"
+	if state == model.IssueStateOpen {
+		verb, done = "reopen", "reopened"
+		short = "Reopen a closed dispatch issue"
+	}
+	var project string
+	c := &cobra.Command{
+		Use:     verb + " <id>",
+		Short:   short,
+		Example: fmt.Sprintf("dispatch issue %s D-3 --project app", verb),
+		Args: exactArgs(1, "missing required argument <id>",
+			"Run 'dispatch issue ls --project <name> --source dispatch --state all' to find dispatch issue IDs",
+		),
+		RunE: func(_ *cobra.Command, args []string) error {
+			if err := a.initRuntime(); err != nil {
+				return err
+			}
+			project = strings.TrimSpace(project)
+			if project == "" {
+				return usageError("missing required flag --project",
+					"Run 'dispatch project ls' to list registered projects",
+					fmt.Sprintf("Run 'dispatch issue %s %s --project <name>'", verb, args[0]),
+				)
+			}
+			if _, err := a.store.GetProject(project); err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					return runtimeError(fmt.Errorf("project %q not found", project), "Run 'dispatch project ls' to list registered projects")
+				}
+				return runtimeError(err, "Run 'dispatch project ls' to list registered projects")
+			}
+			id := strings.TrimSpace(args[0])
+			if p, ok := a.issues.Get(model.SourceDispatch); !ok || !p.MatchesID(id) {
+				return usageError(fmt.Sprintf("%q is not a dispatch issue ID (like D-3); close issues from other sources in their own tracker", id),
+					fmt.Sprintf("Run 'dispatch issue ls --project %s --source dispatch --state all' to list dispatch issues", project),
+				)
+			}
+			issue, err := a.store.SetIssueState(project, id, state)
+			if err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					return runtimeError(fmt.Errorf("dispatch issue %s not found in project %q", store.CanonicalIssueID(id), project),
+						fmt.Sprintf("Run 'dispatch issue ls --project %s --source dispatch --state all' to list dispatch issues", project),
+					)
+				}
+				return runtimeError(err)
+			}
+			if a.jsonOut {
+				return a.writeJSON(issue)
+			}
+			hint := fmt.Sprintf("Run 'dispatch issue reopen %s --project %s' to reopen it", issue.ID, project)
+			if state == model.IssueStateOpen {
+				hint = fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --harness claude' to dispatch an agent", project, issue.ID)
+			}
+			doc := axi.NewDoc().KV("result", "dispatch issue "+issue.ID+" "+done).Object("issue", [][2]any{
+				{"id", issue.ID},
+				{"source", model.SourceDispatch},
+				{"project", project},
+				{"title", issue.Title},
+				{"state", issue.State},
+			}).Help(hint)
+			return a.writeDoc(doc)
+		},
+	}
+	c.Flags().StringVar(&project, "project", "", "Registered project name (required)")
+	return c
 }

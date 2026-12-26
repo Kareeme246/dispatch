@@ -25,7 +25,7 @@ type resolvedDispatchIssue struct {
 func (d *Daemon) resolveDispatchIssues(project model.Project, req *model.DispatchRequest) ([]resolvedDispatchIssue, error) {
 	items := model.NormalizeDispatchIssues(*req)
 	if len(items) == 0 {
-		return nil, fmt.Errorf("issue_id is required")
+		return nil, fmt.Errorf("issue_id is required (or new_issue with a title to create a dispatch issue)")
 	}
 
 	resolved := make([]resolvedDispatchIssue, 0, len(items))

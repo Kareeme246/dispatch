@@ -224,8 +224,8 @@ func TestDefaultRegistryLoadsConfiguredConnectors(t *testing.T) {
 		"broken":  {Command: ""},
 		"bare":    {Command: "sh"},
 	}
-	reg := NewDefaultRegistry(&fakeRunner{}, cfg)
-	if strings.Join(reg.Names(), ",") != "github,linear,tracker" {
+	reg := NewDefaultRegistry(&fakeRunner{}, cfg, nil)
+	if strings.Join(reg.Names(), ",") != "github,linear,dispatch,tracker" {
 		t.Fatalf("expected built-ins first and invalid connectors skipped, got %v", reg.Names())
 	}
 	problems := strings.Join(reg.Problems(), "\n")

@@ -80,6 +80,7 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string
 
 	agentsSpecs := []helpRowSpec{
 		{ctx: ctxMain, actions: []keyAction{actOpen}, about: "Jump to agent or inspect run"},
+		{ctx: ctxMain, actions: []keyAction{actNewAgent}, about: "Start an agent without an issue"},
 		{ctx: ctxMain, actions: []keyAction{actJumpToBlock}, about: "Jump to the agent's Rex block"},
 		{ctx: ctxMain, actions: []keyAction{actSuspend}, about: "Suspend active run (keep worktree)"},
 		{ctx: ctxMain, actions: []keyAction{actResume}, about: "Resume parked run in kept worktree"},
@@ -93,6 +94,8 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string
 		{ctx: ctxMain, actions: []keyAction{actSelectIssue}, about: "Toggle issue for multi-issue dispatch"},
 		{ctx: ctxMain, actions: []keyAction{actOpen, actDispatch}, about: "Dispatch selected issue(s)"},
 		{ctx: ctxMain, actions: []keyAction{actCreateIssue}, about: "Create a new issue"},
+		{ctx: ctxMain, actions: []keyAction{actNewAgent}, about: "Start an agent without an issue"},
+		{ctx: ctxMain, actions: []keyAction{actClose}, about: "Close a dispatch issue"},
 		{ctx: ctxMain, actions: []keyAction{actExploreIssue}, about: "Explore issue in full workspace"},
 		{ctx: ctxMain, actions: []keyAction{actOpenBrowser}, about: "Open original issue in browser"},
 		{ctx: ctxMain, actions: []keyAction{actInfo}, about: "Show issue details"},
