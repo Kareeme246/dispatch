@@ -1,0 +1,142 @@
+package approval
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", name+".txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func profileFor(t *testing.T, name string) Profile {
+	t.Helper()
+	adapter, _, _ := strings.Cut(name, "-")
+	p, ok := ForAdapter(adapter)
+	if !ok {
+		t.Fatalf("no profile for %s", adapter)
+	}
+	return p
+}
+
+func TestReadCapturedPrompts(t *testing.T) {
+	for name, want := range map[string]string{
+		"claude-bash":    "Bash command\nCreate a lab output file\n\ntouch lab-output.txt && echo created lab-output.txt\n\nDo you want to proceed?",
+		"claude-write":   "Create file\nnotes.md\n\n 1 # Notes\n 2\n 3 hello from the lab\n\nDo you want to create notes.md?",
+		"claude-edit":    "Edit file\nlab-output.txt\n\n1 -a\n1 +b\n\nDo you want to make this edit to lab-output.txt?",
+		"claude-narrow":  "Bash command\nList tmp\n\nls -la /tmp | head\n\nDo you want to proceed?",
+		"codex-exec":     "Would you like to run the following command?\n\nEnvironment: local\n\nReason: Check that example.com responds?\n\n$ curl -sI https://example.com",
+		"claude-long":    "",
+		"claude-wrapped": "",
+		"claude-spoof":   "",
+		"codex-spoof":    "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := profileFor(t, name).Read(fixture(t, name), "@1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want != "" && got.Text != want {
+				t.Fatalf("prompt text:\n%s\nwant:\n%s", got.Text, want)
+			}
+			if len(got.Hash) != 16 {
+				t.Fatalf("hash %q", got.Hash)
+			}
+		})
+	}
+}
+
+func TestReadKeepsTheWholeCommand(t *testing.T) {
+	for name, wants := range map[string][]string{
+		"claude-long":  {"touch lab-0.txt", "touch lab-13.txt"},
+		"claude-spoof": {"echo start", "esc to cancel", "rm -rf ./nothing"},
+		"codex-spoof":  {"$ echo start", "Press enter to confirm", "rm -rf ./nothing"},
+	} {
+		got, err := profileFor(t, name).Read(fixture(t, name), "@1")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(got.Text, want) {
+				t.Errorf("%s: prompt hides %q:\n%s", name, want, got.Text)
+			}
+		}
+	}
+}
+
+func TestReadRefusesClippedPrompts(t *testing.T) {
+	for _, name := range []string{"claude-tall", "claude-narrow-tall", "codex-tall"} {
+		if got, err := profileFor(t, name).Read(fixture(t, name), "@1"); !errors.Is(err, ErrClipped) {
+			t.Errorf("%s: got %q, %v; want ErrClipped", name, got.Text, err)
+		}
+	}
+}
+
+func TestReadRefusesScreensWithoutAPrompt(t *testing.T) {
+	claude, codex := fixture(t, "claude-bash"), fixture(t, "codex-exec")
+	for name, screen := range map[string]string{
+		"claude-empty":           "",
+		"claude-answered":        claude + "\n❯ \n",
+		"claude-nofooter":        strings.Replace(claude, "esc to cancel", "", 1),
+		"claude-otherfirst":      strings.Replace(claude, "❯ 1. Yes", "❯ 1. Yes, and auto-accept edits", 1),
+		"claude-otherquestion":   strings.Replace(claude, "Do you want to proceed?", "Which one?", 1),
+		"codex-answered":         codex + "\n› Ask Codex to do anything\n",
+		"codex-duplicateheading": strings.Replace(codex, "  $ curl", "  Would you like to run the following command?\n  $ curl", 1),
+		"codex-otherfirst":       strings.Replace(codex, "1. Yes, proceed (y)", "1. Yes, for this session (a)", 1),
+	} {
+		if got, err := profileFor(t, name).Read(screen, "@1"); err == nil {
+			t.Errorf("%s: read %q", name, got.Text)
+		}
+	}
+}
+
+func TestHashIdentifiesTheRequest(t *testing.T) {
+	p := profileFor(t, "claude")
+	screen := fixture(t, "claude-bash")
+	read := func(screen, id string) string {
+		t.Helper()
+		got, err := p.Read(screen, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Hash
+	}
+	base := read(screen, "@1")
+	if read("unrelated scrollback\n"+screen, "@1") != base {
+		t.Error("text above the prompt changed the hash")
+	}
+	if read(screen, "@2") == base {
+		t.Error("a new request with the same text kept the hash")
+	}
+	if read(strings.ReplaceAll(screen, "touch lab-output.txt", "rm lab-output.txt"), "@1") == base {
+		t.Error("a different command kept the hash")
+	}
+}
+
+func TestSanitize(t *testing.T) {
+	esc, bell, bidi := string(rune(0x1b)), string(rune(7)), string(rune(0x202e))
+	in := "a" + esc + "[31mred" + esc + "[0m" + esc + "]52;c;aGk=" + bell + "b" + esc + "]8;;http://x" + bell + "link" + esc + "]8;;" + bell + "\rc" + string(rune(8)) + "\td" + bidi + "e"
+	got := Sanitize(in)
+	if strings.ContainsAny(got, esc+bell+"\r\t") || strings.Contains(got, bidi) || strings.ContainsRune(got, 8) {
+		t.Fatalf("control characters left in %q", got)
+	}
+	if !strings.HasPrefix(got, "aredblinkc    d") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestOnlyVerifiedHarnessesHaveProfiles(t *testing.T) {
+	for _, adapter := range []string{"agy", "pi", "opencode", ""} {
+		if _, ok := ForAdapter(adapter); ok {
+			t.Errorf("%q has approval keys without a captured prompt", adapter)
+		}
+	}
+}

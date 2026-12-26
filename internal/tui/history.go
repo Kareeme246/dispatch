@@ -109,10 +109,14 @@ func (m *Model) activeAgentCount() int {
 }
 
 func (m *Model) agentsTabLabel() string {
+	label := "agents"
 	if c := m.activeAgentCount(); c > 0 {
-		return fmt.Sprintf("agents %d", c)
+		label = fmt.Sprintf("agents %d", c)
 	}
-	return "agents"
+	if waiting := len(m.inboxRuns()); waiting > 0 && (!m.isAgentsTab() || m.hasFocusView()) {
+		label += fmt.Sprintf(" · ! %d", waiting)
+	}
+	return label
 }
 
 func (m *Model) runInScope(r model.Run) bool {
@@ -148,7 +152,7 @@ func (m *Model) visibleRuns() []model.Run {
 	if m.isHistoryTab() {
 		return m.historyRuns()
 	}
-	return m.liveRuns()
+	return m.agentRuns()
 }
 
 func runEndedAt(r model.Run) time.Time {
@@ -165,11 +169,20 @@ func (m *Model) emptyRunsText() string {
 	case m.inOverview():
 		return "No agents running. Select a project to browse its issues and dispatch one."
 	default:
+		if hint := strings.TrimSpace(m.keys.hint(ctxMain, actNewAgent, "")); hint != "" {
+			return "No agents running. Dispatch an issue from the Issues tab, or press " + hint + " to start one without an issue."
+		}
 		return "No agents running. Switch to the issues tab and press Enter to dispatch."
 	}
 }
 
 func runMessage(run model.Run) string {
+	if run.Status == model.RunDisconnected {
+		return formatDisconnectedRunMessage(run, time.Now())
+	}
+	if run.WasInterrupted() {
+		return formatInterruptedRunMessage(run)
+	}
 	msg := strings.TrimSpace(run.StatusMsg)
 	if run.Status == model.RunFailed && strings.TrimSpace(run.ErrorMsg) != "" {
 		msg = strings.TrimSpace(run.ErrorMsg)
@@ -200,34 +213,12 @@ func relativeAge(t time.Time, now time.Time) string {
 	}
 }
 
-func overviewSummary(runs []model.Run) string {
-	active, parked := 0, 0
-	projects := make(map[string]bool)
-	for _, r := range runs {
-		switch {
-		case r.Status == model.RunParked:
-			parked++
-		case r.Status.IsActive() || r.Status == model.RunQueued:
-			active++
-			projects[r.Project] = true
-		}
-	}
-	parts := make([]string, 0, 2)
-	if active > 0 {
-		parts = append(parts, fmt.Sprintf("%s running on %s", plural(active, "agent", "agents"), plural(len(projects), "project", "projects")))
-	}
-	if parked > 0 {
-		parts = append(parts, fmt.Sprintf("%d parked", parked))
-	}
-	return strings.Join(parts, " · ")
-}
-
 func (m *Model) noteRunTransition(run model.Run) {
 	prev, ok := m.findRunByID(run.ID)
 	if !ok || !prev.Status.IsLive() || run.Status.IsLive() {
 		return
 	}
-	note := fmt.Sprintf("%s %s: %s - moved to History", formatIssueBadge(run.Source, run.IssueID), run.Status, strings.TrimSpace(run.StatusMsg))
+	note := fmt.Sprintf("%s %s: %s - moved to History", formatRunIssueBadge(run), run.Status, strings.TrimSpace(run.StatusMsg))
 	m.setToast(note, run.Status == model.RunFailed)
 }
 
@@ -239,23 +230,12 @@ func (m *Model) selectedRun() (model.Run, bool) {
 	return runs[m.agentCursor], true
 }
 
-func hasCleanableWorktree(run model.Run) bool {
-	return run.Status == model.RunParked || (run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) != "")
-}
-
-func prSummary(run model.Run) string {
-	if run.PRNumber == 0 {
-		return ""
-	}
-	return strings.TrimSpace(fmt.Sprintf("#%d %s · %s", run.PRNumber, run.PRState, run.PRURL))
-}
-
-func cancelOrCleanupHint(km keyMap, run model.Run) string {
+func closeActionHint(km keyMap, run model.Run) string {
 	switch {
-	case hasCleanableWorktree(run):
-		return km.hint(ctxDetail, actCancelOrCleanup, "clean up worktree")
+	case run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) != "":
+		return km.hint(ctxDetail, actClose, "clean up worktree")
 	case !run.Status.IsTerminal():
-		return km.hint(ctxDetail, actCancelOrCleanup, "cancel")
+		return km.hint(ctxDetail, actClose, "close")
 	default:
 		return ""
 	}
@@ -263,12 +243,31 @@ func cancelOrCleanupHint(km keyMap, run model.Run) string {
 
 func (m *Model) runsTabActionHint() string {
 	run, ok := m.selectedRun()
-	switch {
-	case ok && hasCleanableWorktree(run):
-		return joinHints(m.keys.hint(ctxMain, actResume, "resume"), m.keys.hint(ctxMain, actCancelOrCleanup, "clean up"))
-	case m.isHistoryTab():
+	if m.isHistoryTab() || (ok && run.Status.IsTerminal()) {
+		if ok && strings.TrimSpace(run.WorktreePath) != "" {
+			return joinHints(m.keys.hint(ctxMain, actResume, "resume"), m.keys.hint(ctxMain, actClose, "clean up"))
+		}
 		return ""
+	}
+	if !ok {
+		return m.keys.hint(ctxMain, actJumpToBlock, "jump")
+	}
+	switch {
+	case run.Status == model.RunParked:
+		return joinHints(m.keys.hint(ctxMain, actResume, "resume"), m.keys.hint(ctxMain, actClose, "close"))
+	case run.Status == model.RunDisconnected:
+		return m.keys.hint(ctxMain, actClose, "close")
+	case run.Status == model.RunQueued:
+		return m.keys.hint(ctxMain, actClose, "close")
+	case run.Status == model.RunProvisioning:
+		return joinHints(m.keys.hint(ctxMain, actJumpToBlock, "jump"), m.keys.hint(ctxMain, actClose, "close"))
+	case run.Status.IsActive():
+		return joinHints(
+			m.keys.hint(ctxMain, actJumpToBlock, "jump"),
+			m.keys.hint(ctxMain, actSuspend, "suspend"),
+			m.keys.hint(ctxMain, actClose, "close"),
+		)
 	default:
-		return m.keys.hint(ctxMain, actJumpToBlock, "jump to block")
+		return m.keys.hint(ctxMain, actClose, "close")
 	}
 }

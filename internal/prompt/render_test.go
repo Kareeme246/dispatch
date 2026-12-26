@@ -179,7 +179,7 @@ func TestRenderDesignAndImplementTask(t *testing.T) {
 	}
 }
 
-func TestRenderSubagentTiersAndCustomNote(t *testing.T) {
+func TestRenderSubagentTiersAndContext(t *testing.T) {
 	cfg := config.DefaultConfig("/tmp/dispatch")
 
 	tiers := []struct {
@@ -195,14 +195,14 @@ func TestRenderSubagentTiersAndCustomNote(t *testing.T) {
 	note := "Keep one sub-agent dedicated to UI tests and another to backend migrations."
 	for _, tc := range tiers {
 		run := model.Run{
-			Project:       "dispatch",
-			Source:        "github",
-			IssueID:       "7",
-			IssueTitle:    "Refactor pipeline",
-			Task:          model.TaskImplement,
-			Branch:        "dispatch/7-refactor",
-			Subagents:     tc.tier,
-			SubagentsNote: note,
+			Project:    "dispatch",
+			Source:     "github",
+			IssueID:    "7",
+			IssueTitle: "Refactor pipeline",
+			Task:       model.TaskImplement,
+			Branch:     "dispatch/7-refactor",
+			Subagents:  tc.tier,
+			Context:    note,
 		}
 		out := Render(cfg, run, nil)
 		if !strings.Contains(out, tc.want) {
@@ -272,5 +272,105 @@ func TestRenderSystemContractAndTaskPromptSplit(t *testing.T) {
 	wantCombined := strings.TrimSpace(sys) + "\n\n" + strings.TrimSpace(task) + "\n"
 	if combined != wantCombined {
 		t.Errorf("Render should combine RenderSystemContract + RenderTaskPrompt")
+	}
+}
+
+func TestRenderCompletionAndAutoCloseSection(t *testing.T) {
+	cfg := config.DefaultConfig("/tmp/dispatch")
+
+	for _, method := range []string{"adversarial", "direct-pr"} {
+		run := model.Run{
+			ID:             "run-auto",
+			Project:        "dispatch",
+			Source:         "github",
+			IssueID:        "15",
+			Task:           model.TaskImplement,
+			Branch:         "dispatch/15-abcd",
+			DeliveryMethod: method,
+		}
+		out := RenderSystemContract(cfg, run)
+		for _, want := range []string{
+			"$DISPATCH_FINISH_SCRIPT",
+			"## Completion & Auto-Close",
+			"dispatch run finish --wait",
+			`sh "$DISPATCH_FINISH_SCRIPT" --wait`,
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("method %s: missing %q in contract:\n%s", method, want, out)
+			}
+		}
+	}
+
+	for _, method := range []string{"human-review", "no-mistakes", "my-custom-hook"} {
+		humanRun := model.Run{
+			ID:             "run-human",
+			Project:        "dispatch",
+			Source:         "github",
+			IssueID:        "15",
+			Task:           model.TaskImplement,
+			Branch:         "dispatch/15-efgh",
+			DeliveryMethod: method,
+		}
+		humanOut := RenderSystemContract(cfg, humanRun)
+		if !strings.Contains(humanOut, "## Completion & Auto-Close") || !strings.Contains(humanOut, "do not call `dispatch run finish`") {
+			t.Errorf("method %s: expected leave-open completion guidance, got:\n%s", method, humanOut)
+		}
+		if strings.Contains(humanOut, "After opening and merging your pull request") {
+			t.Errorf("method %s: must not be told to merge its own PR:\n%s", method, humanOut)
+		}
+	}
+}
+
+func TestRenderSplitReviewBlockDelivery(t *testing.T) {
+	baseRun := model.Run{
+		ID:             "run-split-rev",
+		Project:        "dispatch",
+		Source:         "linear",
+		IssueID:        "OFF-20",
+		Task:           model.TaskImplement,
+		Branch:         "dispatch/off-20-abcd",
+		DeliveryMethod: "adversarial",
+	}
+
+	disabledCfg := config.DefaultConfig("/tmp/dispatch")
+	disabledOut := RenderSystemContract(disabledCfg, baseRun)
+	if strings.Contains(disabledOut, "dispatch run review") || strings.Contains(disabledOut, "rex split") {
+		t.Fatalf("expected default adversarial prompt without split review instructions:\n%s", disabledOut)
+	}
+	if !strings.Contains(disabledOut, "load and follow the `no-mistakes` skill") {
+		t.Fatalf("expected original adversarial prompt preserved when disabled:\n%s", disabledOut)
+	}
+
+	cfgEnabled := config.DefaultConfig("/tmp/dispatch")
+	cfgEnabled.Hooks.SplitReviewBlock = true
+	for name, out := range map[string]string{
+		"via config": RenderSystemContract(cfgEnabled, baseRun),
+		"via run": func() string {
+			r := baseRun
+			r.SplitReviewBlock = true
+			return RenderSystemContract(disabledCfg, r)
+		}(),
+	} {
+		for _, want := range []string{
+			"split-screen Rex block",
+			"dispatch run review",
+			`rex split -b "$REX_BLOCK" --split=right --keep-open --label review --focus=false`,
+			"no-mistakes",
+		} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%s: expected %q in rendered contract:\n%s", name, want, out)
+			}
+		}
+		if strings.Contains(out, "load and follow the `no-mistakes` skill") {
+			t.Fatalf("%s: should replace inline skill instructions with split-screen instructions:\n%s", name, out)
+		}
+	}
+
+	humanRun := baseRun
+	humanRun.DeliveryMethod = "human-review"
+	humanRun.SplitReviewBlock = true
+	humanOut := RenderSystemContract(cfgEnabled, humanRun)
+	if strings.Contains(humanOut, "dispatch run review") || !strings.Contains(humanOut, "gh-axi pr create") {
+		t.Fatalf("non-adversarial delivery must stay unchanged even when split review is enabled:\n%s", humanOut)
 	}
 }

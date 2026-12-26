@@ -265,7 +265,7 @@ func TestDiscoverModelsDynamicAllAdaptersAndCache(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := config.DefaultConfig("")
+	cfg := config.DefaultConfig(t.TempDir())
 	cfg.Harnesses["agy"] = config.HarnessConfig{
 		Binary: "agy",
 		Models: []string{"user-pinned-agy"},
@@ -337,7 +337,7 @@ func TestDiscoverModelsDynamicAllAdaptersAndCache(t *testing.T) {
 		t.Errorf("agy models = %#v, want %#v", agyModels, wantAgy)
 	}
 
-	agyCached := reg.DiscoverModels(context.Background(), "agy")
+	agyCached := reg.CachedModels("agy")
 	if !reflect.DeepEqual(agyCached, wantAgy) {
 		t.Errorf("cached agy models = %#v, want %#v", agyCached, wantAgy)
 	}
@@ -390,7 +390,7 @@ func TestDiscoverModelsFallbacks(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
 
 	t.Run("default empty when nothing discovered", func(t *testing.T) {
-		cfg := config.DefaultConfig("")
+		cfg := config.DefaultConfig(t.TempDir())
 		runner := &fakeRunner{lookPath: map[string]string{}}
 		reg := NewRegistry(cfg, runner)
 		reg.SetHomeDir(emptyHome)
@@ -405,7 +405,7 @@ func TestDiscoverModelsFallbacks(t *testing.T) {
 		}
 	})
 
-	cfg := config.DefaultConfig("")
+	cfg := config.DefaultConfig(t.TempDir())
 	cfg.Harnesses["agy"] = config.HarnessConfig{
 		Binary: "agy",
 		Models: []string{"cfg-model-1", "cfg-model-2"},
@@ -464,7 +464,7 @@ func TestDiscoverModelsFallbacks(t *testing.T) {
 }
 
 func TestBuildInteractiveCommandAllHarnesses(t *testing.T) {
-	cfg := config.DefaultConfig("")
+	cfg := config.DefaultConfig(t.TempDir())
 	cfg.Harnesses["claude"] = config.HarnessConfig{
 		Binary:    "claude",
 		ExtraArgs: []string{"--permission-mode", "bypassPermissions"},
@@ -625,7 +625,7 @@ func TestBuildInteractiveCommandShellExecutionSafety(t *testing.T) {
 		t.Fatalf("write prompt file: %v", err)
 	}
 
-	cfg := config.DefaultConfig("")
+	cfg := config.DefaultConfig(t.TempDir())
 	cfg.Harnesses["agy"] = config.HarnessConfig{
 		Binary:    fakeBin,
 		ExtraArgs: []string{"--note", "hello; echo INJECTED"},

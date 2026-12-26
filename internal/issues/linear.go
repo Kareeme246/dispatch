@@ -35,7 +35,9 @@ var (
 const linearIssueFields = `identifier title url createdAt
       state { name type }
       creator { name displayName }
-      labels { nodes { name } }`
+      assignee { name displayName }
+      priority priorityLabel
+      labels { nodes { name color } }`
 
 const linearListQuery = `query DispatchIssues($filter: IssueFilter, $first: Int) {
   issues(filter: $filter, first: $first) {
@@ -73,7 +75,7 @@ const linearProjectsQuery = `query DispatchProjects($first: Int) {
       slugId
       state
       teams(first: 10) {
-        nodes { key name }
+        nodes { id key name }
       }
     }
   }
@@ -81,7 +83,7 @@ const linearProjectsQuery = `query DispatchProjects($first: Int) {
 
 const linearWorkspaceScopesQuery = `query DispatchWorkspaceScopes($first: Int) {
   teams(first: $first) {
-    nodes { key name }
+    nodes { id key name }
   }
   projects(first: $first) {
     nodes {
@@ -90,13 +92,14 @@ const linearWorkspaceScopesQuery = `query DispatchWorkspaceScopes($first: Int) {
       slugId
       state
       teams(first: 10) {
-        nodes { key name }
+        nodes { id key name }
       }
     }
   }
 }`
 
 type linearTeamNode struct {
+	ID   string `json:"id"`
 	Key  string `json:"key"`
 	Name string `json:"name"`
 }
@@ -668,9 +671,13 @@ type linearIssue struct {
 	Description string      `json:"description"`
 	State       linearState `json:"state"`
 	Creator     *linearUser `json:"creator"`
+	Assignee    *linearUser `json:"assignee"`
+	Priority    float64     `json:"priority"`
+	PriorityTag string      `json:"priorityLabel"`
 	Labels      struct {
 		Nodes []struct {
-			Name string `json:"name"`
+			Name  string `json:"name"`
+			Color string `json:"color"`
 		} `json:"nodes"`
 	} `json:"labels"`
 	Comments struct {
@@ -688,10 +695,18 @@ func (n linearIssue) toIssue(project model.Project, now time.Time) model.Issue {
 		Created: relativeTime(n.CreatedAt, now),
 		URL:     n.URL,
 		Project: project.Name,
+
+		Assignee:  n.Assignee.handle(),
+		Priority:  int(n.Priority),
+		StateType: n.State.Type,
+	}
+	if issue.Priority > 0 {
+		issue.PriorityLabel = n.PriorityTag
 	}
 	for _, label := range n.Labels.Nodes {
 		if name := strings.TrimSpace(label.Name); name != "" {
 			issue.Labels = append(issue.Labels, name)
+			setLabelColor(&issue, name, label.Color)
 		}
 	}
 	return issue

@@ -127,10 +127,17 @@ func TestAcquireAndReturnRemoteSSH(t *testing.T) {
 	if c.name != "ssh" {
 		t.Fatalf("expected ssh binary, got %q", c.name)
 	}
-	if len(c.args) != 6 || c.args[0] != "-o" || c.args[1] != "BatchMode=yes" || c.args[2] != "dev@worker1.local" || c.args[3] != "sh" || c.args[4] != "-lc" {
+	wantSSHPrefix := []string{
+		"-o", "BatchMode=yes",
+		"-o", "ConnectTimeout=10",
+		"-o", "ServerAliveInterval=5",
+		"-o", "ServerAliveCountMax=2",
+		"dev@worker1.local", "sh", "-lc",
+	}
+	if len(c.args) != len(wantSSHPrefix)+1 || !reflect.DeepEqual(c.args[:len(wantSSHPrefix)], wantSSHPrefix) {
 		t.Fatalf("unexpected ssh args prefix: %v", c.args)
 	}
-	remoteCmd := c.args[5]
+	remoteCmd := c.args[len(c.args)-1]
 	if !strings.Contains(remoteCmd, remotePathExport) {
 		t.Fatalf("expected PATH export in remote Acquire command: %s", remoteCmd)
 	}
@@ -153,8 +160,25 @@ func TestAcquireAndReturnRemoteSSH(t *testing.T) {
 		t.Fatalf("remote Return error: %v", err)
 	}
 	remoteRet := runner.calls[2]
-	if remoteRet.name != "ssh" || remoteRet.args[2] != "dev@worker1.local" || !strings.Contains(remoteRet.args[5], remotePathExport) || !strings.Contains(remoteRet.args[5], "treehouse return") {
+	remoteRetCmd := remoteRet.args[len(remoteRet.args)-1]
+	if remoteRet.name != "ssh" || remoteRet.args[8] != "dev@worker1.local" || !strings.Contains(remoteRetCmd, remotePathExport) || !strings.Contains(remoteRetCmd, "treehouse return") {
 		t.Fatalf("unexpected remote Return call: %+v", remoteRet)
+	}
+	if strings.Contains(remoteRetCmd, "--force") {
+		t.Fatalf("expected unforced remote return without --force: %s", remoteRetCmd)
+	}
+
+	if err := mgr.ReturnForce(context.Background(), "local", "", "/tmp/dev/repo", "/tmp/pool/s1/dispatch"); err != nil {
+		t.Fatalf("local ReturnForce error: %v", err)
+	}
+	if got := runner.calls[3]; !reflect.DeepEqual(got.args, []string{"return", "--force", "/tmp/pool/s1/dispatch"}) {
+		t.Fatalf("unexpected local ReturnForce call: %+v", got)
+	}
+	if err := mgr.ReturnForce(context.Background(), "worker1", "dev@worker1.local", "~/projects/dispatch", "/tmp/remote/pool/s1/dispatch"); err != nil {
+		t.Fatalf("remote ReturnForce error: %v", err)
+	}
+	if got := runner.calls[4]; !strings.Contains(got.args[len(got.args)-1], "treehouse return --force ") || !strings.Contains(got.args[len(got.args)-1], "/tmp/remote/pool/s1/dispatch") {
+		t.Fatalf("unexpected remote ReturnForce call: %+v", got)
 	}
 }
 
@@ -174,12 +198,13 @@ func TestSyncPromptToRemote(t *testing.T) {
 		t.Fatalf("expected 1 ssh call, got %d", len(runner.calls))
 	}
 	c := runner.calls[0]
-	if c.name != "ssh" || c.args[0] != "-o" || c.args[1] != "BatchMode=yes" || c.args[2] != "worker1.local" {
+	if c.name != "ssh" || c.args[0] != "-o" || c.args[1] != "BatchMode=yes" || c.args[8] != "worker1.local" {
 		t.Fatalf("unexpected ssh call: %+v", c)
 	}
 	encoded := base64.StdEncoding.EncodeToString(prompt)
-	if !strings.Contains(c.args[5], remotePathExport) || !strings.Contains(c.args[5], "mkdir -p") || !strings.Contains(c.args[5], "artifacts") || !strings.Contains(c.args[5], encoded) || !strings.Contains(c.args[5], "base64") {
-		t.Fatalf("expected PATH export + mkdir + artifacts + base64 payload in command: %s", c.args[5])
+	syncCmd := c.args[len(c.args)-1]
+	if !strings.Contains(syncCmd, remotePathExport) || !strings.Contains(syncCmd, "mkdir -p") || !strings.Contains(syncCmd, "artifacts") || !strings.Contains(syncCmd, encoded) || !strings.Contains(syncCmd, "base64") {
+		t.Fatalf("expected PATH export + mkdir + artifacts + base64 payload in command: %s", syncCmd)
 	}
 }
 
@@ -264,13 +289,13 @@ func TestAcquireFallbackUnknownFlagsRemote(t *testing.T) {
 	if len(runner.calls) != 3 {
 		t.Fatalf("expected 3 ssh calls (2 treehouse + 1 git checkout), got %d", len(runner.calls))
 	}
-	if strings.Contains(runner.calls[1].args[5], " -b ") {
-		t.Errorf("second remote treehouse call should omit -b: %s", runner.calls[1].args[5])
+	if strings.Contains(runner.calls[1].args[len(runner.calls[1].args)-1], " -b ") {
+		t.Errorf("second remote treehouse call should omit -b: %s", runner.calls[1].args[len(runner.calls[1].args)-1])
 	}
-	if !strings.Contains(runner.calls[1].args[5], "--lease-holder") {
-		t.Errorf("second remote treehouse call should retain --lease-holder: %s", runner.calls[1].args[5])
+	if !strings.Contains(runner.calls[1].args[len(runner.calls[1].args)-1], "--lease-holder") {
+		t.Errorf("second remote treehouse call should retain --lease-holder: %s", runner.calls[1].args[len(runner.calls[1].args)-1])
 	}
-	checkoutCmd := runner.calls[2].args[5]
+	checkoutCmd := runner.calls[2].args[len(runner.calls[2].args)-1]
 	if !strings.Contains(checkoutCmd, "git -C") || !strings.Contains(checkoutCmd, "/tmp/remote/pool/s2/dispatch") || !strings.Contains(checkoutCmd, "checkout -B") || !strings.Contains(checkoutCmd, "feat/fallback") {
 		t.Errorf("unexpected remote checkout command: %s", checkoutCmd)
 	}
@@ -314,5 +339,55 @@ func TestResolveRepoPath(t *testing.T) {
 	}
 	if got := ResolveRepoPath(proj, "mini", cfg); got != "~/projects/dispatch" {
 		t.Fatalf("collapsed home fallback: got %q, want ~/projects/dispatch", got)
+	}
+}
+
+func TestEnsureRemoteRepoClonesWhenMissing(t *testing.T) {
+	r := &fakeRunner{stdout: []byte("dispatch:cloned\n")}
+	m := NewManager(r)
+	cloned, err := m.EnsureRemoteRepo(context.Background(), "pro16", "pro16.local", "~/Code/Projects/dispatch", "git@github.com:o/dispatch.git")
+	if err != nil {
+		t.Fatalf("EnsureRemoteRepo: %v", err)
+	}
+	if !cloned {
+		t.Fatalf("expected cloned=true")
+	}
+	if len(r.calls) != 1 || r.calls[0].name != "ssh" {
+		t.Fatalf("expected one ssh call, got %+v", r.calls)
+	}
+	remoteCmd := r.calls[0].args[len(r.calls[0].args)-1]
+	for _, want := range []string{"test -e ~/", "git clone --quiet --", "git@github.com:o/dispatch.git", "Code/Projects/dispatch"} {
+		if !strings.Contains(remoteCmd, want) {
+			t.Fatalf("remote command missing %q: %s", want, remoteCmd)
+		}
+	}
+}
+
+func TestEnsureRemoteRepoExistingRepoIsNoop(t *testing.T) {
+	r := &fakeRunner{}
+	m := NewManager(r)
+	cloned, err := m.EnsureRemoteRepo(context.Background(), "pro16", "pro16.local", "~/Code/Projects/dispatch", "git@github.com:o/dispatch.git")
+	if err != nil || cloned {
+		t.Fatalf("expected no clone and no error, got cloned=%v err=%v", cloned, err)
+	}
+}
+
+func TestEnsureRemoteRepoLocalHostSkips(t *testing.T) {
+	r := &fakeRunner{}
+	m := NewManager(r)
+	if _, err := m.EnsureRemoteRepo(context.Background(), "local", "", "/tmp/x", "git@github.com:o/x.git"); err != nil {
+		t.Fatalf("EnsureRemoteRepo local: %v", err)
+	}
+	if len(r.calls) != 0 {
+		t.Fatalf("expected no commands for local host, got %+v", r.calls)
+	}
+}
+
+func TestEnsureRemoteRepoCloneFailureSurfaces(t *testing.T) {
+	r := &fakeRunner{err: errors.New("exit status 128"), stderr: []byte("Permission denied (publickey).")}
+	m := NewManager(r)
+	_, err := m.EnsureRemoteRepo(context.Background(), "pro16", "pro16.local", "~/Code/Projects/dispatch", "git@github.com:o/dispatch.git")
+	if err == nil || !strings.Contains(err.Error(), "remote git clone") || !strings.Contains(err.Error(), "publickey") {
+		t.Fatalf("expected clone error with stderr, got %v", err)
 	}
 }

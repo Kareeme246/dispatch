@@ -1,0 +1,48 @@
+ │ touch tall-7.txt && \
+ │ touch tall-8.txt && \
+ │ touch tall-9.txt && \
+ │ touch tall-10.txt && \
+ │ touch tall-11.txt && \
+ │ touch tall-12.txt && \
+ │ touch tall-13.txt && \
+ │ touch tall-14.txt && \
+ │ touch tall-15.txt && \
+ │ touch tall-16.txt && \
+ │ touch tall-17.txt && \
+ │ touch tall-18.txt && \
+ │ touch tall-19.txt && \
+ │ touch tall-20.txt && \
+ │ touch tall-21.txt && \
+ │ touch tall-22.txt && \
+ │ touch tall-23.txt && \
+ │ touch tall-24.txt && \
+ │ touch tall-25.txt && \
+ │ touch tall-26.txt && \
+ │ touch tall-27.txt && \
+ │ touch tall-28.txt && \
+ │ touch tall-29.txt && \
+ │ touch tall-30.txt && \
+ │ touch tall-31.txt && \
+ │ touch tall-32.txt && \
+ │ touch tall-33.txt && \
+ │ touch tall-34.txt && \
+ │ touch tall-35.txt && \
+ │ touch tall-36.txt && \
+ │ touch tall-37.txt && \
+ │ touch tall-38.txt && \
+ │ touch tall-39.txt && \
+ │ touch tall-40.txt && \
+ │ touch tall-41.txt && \
+ │ touch tall-42.txt && \
+ │ touch tall-43.txt && \
+ │ touch tall-44.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for touch tall-0.txt, touch tall-1.txt, touch tall-2.txt, touch tall-3.txt, and touch tall-4.txt commands in
+      /Users/dev/repo
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ ↑ 12 more lines
+ tab to amend · esc to cancel

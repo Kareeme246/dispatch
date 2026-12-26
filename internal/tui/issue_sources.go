@@ -89,7 +89,7 @@ func (m *Model) noIssueSourcesNote() string {
 	proj, hasProj := m.selectedProject()
 	notes := make([]string, 0, len(m.issueProviders))
 	configured := false
-	for _, p := range m.issueProviders {
+	for _, p := range issues.ConfigurableOnly(m.issueProviders) {
 		if hasProj && !p.Enabled(proj) {
 			continue
 		}
@@ -108,8 +108,7 @@ func (m *Model) noIssueSourcesNote() string {
 }
 
 const (
-	maxAlignedBadgeWidth  = 16
-	maxAlignedSourceWidth = 14
+	maxAlignedBadgeWidth = 16
 )
 
 func formatIssueSourceTag(source string) string {
@@ -118,18 +117,6 @@ func formatIssueSourceTag(source string) string {
 		src = model.SourceGitHub
 	}
 	return "(" + src + ")"
-}
-
-func (m *Model) alignedIssueSourceTag(issue model.Issue) string {
-	tag := formatIssueSourceTag(issue.Source)
-	widest := 0
-	for _, it := range m.issues {
-		widest = max(widest, lipgloss.Width(formatIssueSourceTag(it.Source)))
-	}
-	if pad := min(widest, maxAlignedSourceWidth) - lipgloss.Width(tag); pad > 0 {
-		tag += strings.Repeat(" ", pad)
-	}
-	return tag
 }
 
 func (m *Model) alignedIssueBadge(issue model.Issue) string {
@@ -153,4 +140,25 @@ func projectSourcesLabel(p model.Project) string {
 		parts = append(parts, summary)
 	}
 	return strings.Join(parts, " ")
+}
+
+func issueUID(issue model.Issue) string {
+	return strings.ToLower(strings.TrimSpace(issue.Source)) + ":" + strings.TrimPrefix(strings.TrimSpace(issue.ID), "#")
+}
+
+func issuesCacheKey(project, source string) string {
+	return project + "|" + strings.ToLower(strings.TrimSpace(source))
+}
+
+func issueDetailKey(project, source, id string) string {
+	return project + ":" + strings.ToLower(source) + ":" + id
+}
+
+func cloneIssues(src []model.Issue) []model.Issue {
+	if src == nil {
+		return nil
+	}
+	out := make([]model.Issue, len(src))
+	copy(out, src)
+	return out
 }

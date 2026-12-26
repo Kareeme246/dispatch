@@ -63,7 +63,7 @@ func newProjectSettingsState(proj model.Project, providers []issues.Provider) *p
 
 	return &projectSettingsState{
 		project:      proj.Normalized(),
-		providers:    append([]issues.Provider(nil), providers...),
+		providers:    issues.ConfigurableOnly(providers),
 		remoteScopes: make(map[string][]issues.ScopeOption),
 		loading:      make(map[string]bool),
 		loadErr:      make(map[string]string),
@@ -108,7 +108,7 @@ func (p *projectSettingsState) refreshProviders(providers []issues.Provider) tea
 	if p == nil {
 		return nil
 	}
-	p.providers = append([]issues.Provider(nil), providers...)
+	p.providers = issues.ConfigurableOnly(providers)
 	if p.providerCursor >= len(p.providers) {
 		p.providerCursor = maxInt(0, len(p.providers)-1)
 	}
@@ -589,6 +589,11 @@ func (m *Model) targetProjectForSettings() *model.Project {
 func (m *Model) openSettings() tea.Cmd {
 	target := m.targetProjectForSettings()
 	m.settingsModal = newSettingsModalWithConnectors(m.harnessReg, m.toolMgr, m.cfg, m.runner, m.issueReg, target, m.issueProviders)
+	if m.version != "" {
+		m.settingsModal.version = m.version
+	}
+	m.settingsModal.updateNotice = m.updateNotice
+	m.settingsModal.reloadTools()
 	return m.settingsModal.initCmd()
 }
 

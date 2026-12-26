@@ -19,7 +19,6 @@ import (
 
 const (
 	discoverTimeout  = 6 * time.Second
-	modelCacheTTL    = 60 * time.Second
 	remotePathExport = `export PATH="$HOME/.local/bin:$HOME/go/bin:/opt/homebrew/bin:$PATH"`
 )
 
@@ -40,17 +39,11 @@ type HarnessInfo struct {
 	Env          map[string]string `json:"env,omitempty"`
 }
 
-type modelCacheEntry struct {
-	models    []string
-	fetchedAt time.Time
-}
-
 type Registry struct {
-	cfg        *config.Config
-	runner     execx.Runner
-	homeDir    string
-	cacheMu    sync.RWMutex
-	modelCache map[string]modelCacheEntry
+	cfg     *config.Config
+	runner  execx.Runner
+	homeDir string
+	cacheMu sync.Mutex
 }
 
 func NewRegistry(cfg *config.Config, runner execx.Runner) *Registry {
@@ -60,26 +53,11 @@ func NewRegistry(cfg *config.Config, runner execx.Runner) *Registry {
 	if runner == nil {
 		runner = execx.NewOSRunner()
 	}
-	return &Registry{
-		cfg:        cfg,
-		runner:     runner,
-		modelCache: make(map[string]modelCacheEntry),
-	}
+	return &Registry{cfg: cfg, runner: runner}
 }
 
 func (r *Registry) SetHomeDir(dir string) {
 	r.homeDir = strings.TrimSpace(dir)
-	r.clearModelCache("")
-}
-
-func (r *Registry) clearModelCache(harnessName string) {
-	r.cacheMu.Lock()
-	defer r.cacheMu.Unlock()
-	if harnessName == "" {
-		r.modelCache = make(map[string]modelCacheEntry)
-		return
-	}
-	delete(r.modelCache, harnessName)
 }
 
 func (r *Registry) resolveHomeDir() string {
@@ -233,7 +211,6 @@ func (r *Registry) SetEnabled(name string, enabled bool) error {
 	}
 	hc.Disabled = !enabled
 	r.cfg.Harnesses[name] = hc
-	r.clearModelCache(name)
 	return r.cfg.Save()
 }
 
@@ -260,7 +237,6 @@ func (r *Registry) UpsertProfile(name string, hc config.HarnessConfig) error {
 		}
 	}
 	r.cfg.Harnesses[name] = resolved
-	r.clearModelCache(name)
 	return r.cfg.Save()
 }
 
@@ -373,108 +349,6 @@ func (r *Registry) DetectRemote(ctx context.Context, sshTarget string) ([]Harnes
 		})
 	}
 	return out, nil
-}
-
-func (r *Registry) DiscoverModels(ctx context.Context, harnessName string) []string {
-	harnessName = strings.TrimSpace(harnessName)
-	if r.cfg == nil || harnessName == "" {
-		return []string{}
-	}
-	hc, ok := r.Get(harnessName)
-	if !ok {
-		return []string{}
-	}
-	base := dedupeStrings(hc.Models)
-	if hc.Disabled {
-		if len(base) == 0 {
-			return []string{}
-		}
-		return base
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	if cached, hit := r.getCachedModels(harnessName); hit {
-		return nonNilStrings(mergeUniqueStrings(base, cached))
-	}
-
-	binary := binaryName(harnessName, hc)
-	adapter := adapterName(harnessName, hc)
-
-	var discovered []string
-	shouldCache := false
-
-	switch adapter {
-	case "agy":
-		if _, err := r.runner.LookPath(binary); err == nil {
-			discCtx, cancel := context.WithTimeout(ctx, discoverTimeout)
-			stdout, _, runErr := r.runner.Run(discCtx, "", binary, "models")
-			cancel()
-			if runErr == nil {
-				discovered = parseAgyModels(stdout)
-				shouldCache = true
-			}
-		}
-	case "pi":
-		if _, err := r.runner.LookPath(binary); err == nil {
-			discCtx, cancel := context.WithTimeout(ctx, discoverTimeout)
-			stdout, _, runErr := r.runner.Run(discCtx, "", binary, "--list-models")
-			cancel()
-			if runErr == nil {
-				discovered = parsePiModels(stdout)
-				shouldCache = true
-			}
-		}
-	case "opencode":
-		if _, err := r.runner.LookPath(binary); err == nil {
-			discCtx, cancel := context.WithTimeout(ctx, discoverTimeout)
-			stdout, _, runErr := r.runner.Run(discCtx, "", binary, "models")
-			cancel()
-			if runErr == nil {
-				discovered = parseOpencodeModels(stdout)
-				shouldCache = true
-			}
-		}
-	case "claude":
-		discovered = discoverClaudeConfigModels(hc, r.resolveHomeDir())
-		shouldCache = true
-	case "codex":
-		discovered = discoverCodexConfigModels(hc, r.resolveHomeDir())
-		shouldCache = true
-	default:
-		return nonNilStrings(base)
-	}
-
-	if shouldCache {
-		r.setCachedModels(harnessName, discovered)
-	}
-	return nonNilStrings(mergeUniqueStrings(base, discovered))
-}
-
-func (r *Registry) getCachedModels(harnessName string) ([]string, bool) {
-	r.cacheMu.RLock()
-	defer r.cacheMu.RUnlock()
-	if r.modelCache == nil {
-		return nil, false
-	}
-	entry, ok := r.modelCache[harnessName]
-	if !ok || time.Since(entry.fetchedAt) >= modelCacheTTL {
-		return nil, false
-	}
-	return cloneStrings(entry.models), true
-}
-
-func (r *Registry) setCachedModels(harnessName string, models []string) {
-	r.cacheMu.Lock()
-	defer r.cacheMu.Unlock()
-	if r.modelCache == nil {
-		r.modelCache = make(map[string]modelCacheEntry)
-	}
-	r.modelCache[harnessName] = modelCacheEntry{
-		models:    cloneStrings(models),
-		fetchedAt: time.Now(),
-	}
 }
 
 func nonNilStrings(in []string) []string {
@@ -618,198 +492,11 @@ func (r *Registry) BuildInteractiveCommand(harnessName string, modelName string,
 }
 
 func (r *Registry) BuildInteractiveCommandWithContract(harnessName, modelName, effort, systemPromptFile, taskPromptFile string, env map[string]string) ([]string, error) {
-	harnessName = strings.TrimSpace(harnessName)
-	modelName = effectiveModelFlag(modelName)
-	effort = strings.TrimSpace(effort)
-	systemPromptFile = strings.TrimSpace(systemPromptFile)
-	taskPromptFile = strings.TrimSpace(taskPromptFile)
-
-	if harnessName == "" {
-		return nil, fmt.Errorf("harness name is required")
-	}
-	if taskPromptFile == "" {
-		return nil, fmt.Errorf("prompt file path is required")
-	}
-	if r.cfg == nil {
-		return nil, fmt.Errorf("registry config is nil")
-	}
-
-	hc, ok := r.Get(harnessName)
-	if !ok {
-		return nil, fmt.Errorf("unknown harness %q", harnessName)
-	}
-	if hc.Disabled {
-		return nil, fmt.Errorf("harness %q is disabled", harnessName)
-	}
-
-	adapter := adapterName(harnessName, hc)
-	binary := binaryName(harnessName, hc)
-	parts := []string{"exec", shellQuote(binary)}
-
-	scriptSteps := []string{remotePathExport}
-	scriptSteps = append(scriptSteps, buildEnvExports(hc.Env, env)...)
-
-	switch adapter {
-	case "claude":
-		if modelName != "" {
-			parts = append(parts, "--model", shellQuote(modelName))
-		}
-		if effort != "" {
-			parts = append(parts, "--effort", shellQuote(effort))
-		}
-		if systemPromptFile != "" {
-			parts = append(parts, "--append-system-prompt-file", shellQuotePath(systemPromptFile))
-		}
-		for _, extra := range hc.ExtraArgs {
-			parts = append(parts, shellQuote(extra))
-		}
-		parts = append(parts, `"$PROMPT"`)
-		scriptSteps = append(scriptSteps, fmt.Sprintf("PROMPT=$(cat %s)", shellQuotePath(taskPromptFile)))
-
-	case "agy":
-		if modelName != "" {
-			parts = append(parts, "--model", shellQuote(modelName))
-		}
-		if effort != "" {
-			parts = append(parts, "--effort", shellQuote(effort))
-		}
-		for _, extra := range hc.ExtraArgs {
-			parts = append(parts, shellQuote(extra))
-		}
-		parts = append(parts, "-i", `"$PROMPT"`)
-		scriptSteps = append(scriptSteps, buildCombinedPromptStep(systemPromptFile, taskPromptFile))
-
-	case "codex":
-		if modelName != "" {
-			parts = append(parts, "-m", shellQuote(modelName))
-		}
-		if effort != "" {
-			parts = append(parts, "-c", shellQuote("model_reasoning_effort="+effort))
-		}
-		for _, extra := range hc.ExtraArgs {
-			parts = append(parts, shellQuote(extra))
-		}
-		parts = append(parts, `"$PROMPT"`)
-		scriptSteps = append(scriptSteps, buildCombinedPromptStep(systemPromptFile, taskPromptFile))
-
-	case "pi":
-		if modelName != "" {
-			parts = append(parts, "--model", shellQuote(modelName))
-		}
-		if effort != "" {
-			parts = append(parts, "--thinking", shellQuote(effort))
-		}
-		if systemPromptFile != "" {
-			scriptSteps = append(scriptSteps, fmt.Sprintf("SYS_PROMPT=$(cat %s)", shellQuotePath(systemPromptFile)))
-			parts = append(parts, "--append-system-prompt", `"$SYS_PROMPT"`)
-		}
-		for _, extra := range hc.ExtraArgs {
-			parts = append(parts, shellQuote(extra))
-		}
-		parts = append(parts, `"$PROMPT"`)
-		scriptSteps = append(scriptSteps, fmt.Sprintf("PROMPT=$(cat %s)", shellQuotePath(taskPromptFile)))
-
-	case "opencode":
-		if modelName != "" {
-			parts = append(parts, "--model", shellQuote(modelName))
-		}
-		for _, extra := range hc.ExtraArgs {
-			parts = append(parts, shellQuote(extra))
-		}
-		parts = append(parts, `"$PROMPT"`)
-		scriptSteps = append(scriptSteps, buildCombinedPromptStep(systemPromptFile, taskPromptFile))
-
-	default:
-		if modelName != "" {
-			parts = append(parts, "--model", shellQuote(modelName))
-		}
-		for _, extra := range hc.ExtraArgs {
-			parts = append(parts, shellQuote(extra))
-		}
-		parts = append(parts, `"$PROMPT"`)
-		scriptSteps = append(scriptSteps, buildCombinedPromptStep(systemPromptFile, taskPromptFile))
-	}
-
-	scriptSteps = append(scriptSteps, strings.Join(parts, " "))
-	return []string{"sh", "-lc", strings.Join(scriptSteps, " && ")}, nil
-}
-
-func (r *Registry) BuildResumeCommand(harnessName string, modelName string, effort string, env map[string]string) ([]string, error) {
-	harnessName = strings.TrimSpace(harnessName)
-	modelName = effectiveModelFlag(modelName)
-	effort = strings.TrimSpace(effort)
-
-	if harnessName == "" {
-		return nil, fmt.Errorf("harness name is required")
-	}
-	if r.cfg == nil {
-		return nil, fmt.Errorf("registry config is nil")
-	}
-
-	hc, ok := r.Get(harnessName)
-	if !ok {
-		return nil, fmt.Errorf("unknown harness %q", harnessName)
-	}
-	if hc.Disabled {
-		return nil, fmt.Errorf("harness %q is disabled", harnessName)
-	}
-
-	adapter := adapterName(harnessName, hc)
-	binary := binaryName(harnessName, hc)
-	parts := []string{"exec", shellQuote(binary)}
-
-	switch adapter {
-	case "claude":
-		parts = append(parts, "--continue")
-		if modelName != "" {
-			parts = append(parts, "--model", shellQuote(modelName))
-		}
-		if effort != "" {
-			parts = append(parts, "--effort", shellQuote(effort))
-		}
-		for _, extra := range hc.ExtraArgs {
-			parts = append(parts, shellQuote(extra))
-		}
-	case "agy":
-		parts = append(parts, "--continue")
-		if modelName != "" {
-			parts = append(parts, "--model", shellQuote(modelName))
-		}
-		if effort != "" {
-			parts = append(parts, "--effort", shellQuote(effort))
-		}
-		for _, extra := range hc.ExtraArgs {
-			parts = append(parts, shellQuote(extra))
-		}
-	case "codex":
-		parts = append(parts, "resume", "--last")
-		if modelName != "" {
-			parts = append(parts, "-m", shellQuote(modelName))
-		}
-		for _, extra := range hc.ExtraArgs {
-			parts = append(parts, shellQuote(extra))
-		}
-	case "pi":
-		parts = append(parts, "--continue")
-		if modelName != "" {
-			parts = append(parts, "--model", shellQuote(modelName))
-		}
-		if effort != "" {
-			parts = append(parts, "--thinking", shellQuote(effort))
-		}
-		for _, extra := range hc.ExtraArgs {
-			parts = append(parts, shellQuote(extra))
-		}
-	default:
-		for _, extra := range hc.ExtraArgs {
-			parts = append(parts, shellQuote(extra))
-		}
-	}
-
-	scriptSteps := []string{remotePathExport}
-	scriptSteps = append(scriptSteps, buildEnvExports(hc.Env, env)...)
-	scriptSteps = append(scriptSteps, strings.Join(parts, " "))
-	return []string{"sh", "-lc", strings.Join(scriptSteps, " && ")}, nil
+	return r.BuildInteractiveCommandWithOptions(harnessName, modelName, effort, InteractiveOptions{
+		SystemPromptFile: systemPromptFile,
+		TaskPromptFile:   taskPromptFile,
+		Env:              env,
+	})
 }
 
 func buildCombinedPromptStep(systemPromptFile, taskPromptFile string) string {
@@ -915,6 +602,7 @@ func cloneHarnessConfig(hc config.HarnessConfig) config.HarnessConfig {
 		Efforts:      cloneStrings(hc.Efforts),
 		ExtraArgs:    cloneStrings(hc.ExtraArgs),
 		Env:          cloneEnvMap(hc.Env),
+		Approval:     hc.Approval,
 		Disabled:     hc.Disabled,
 	}
 }
@@ -947,6 +635,7 @@ func mergeHarnessOverride(base, override config.HarnessConfig) config.HarnessCon
 			out.Env[k] = v
 		}
 	}
+	out.Approval = out.Approval.Merge(override.Approval)
 	out.Disabled = override.Disabled
 	return out
 }
@@ -965,6 +654,7 @@ func inheritAdapterDefaults(base, profile config.HarnessConfig) config.HarnessCo
 	if len(out.Efforts) == 0 {
 		out.Efforts = cloneStrings(base.Efforts)
 	}
+	out.Approval = base.Approval.Merge(out.Approval)
 	return out
 }
 

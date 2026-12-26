@@ -761,7 +761,7 @@ func TestDaemonRemoteLavishAutoOpenAndStatus(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("expected exactly 1 deduplicated rex forward open call, got %d", calls)
 	}
-	if len(firstCall) != 5 || firstCall[4] != boardURL {
+	if len(firstCall) != 7 || firstCall[5] != "sess-rem" || firstCall[6] != boardURL {
 		t.Fatalf("unexpected forward open args: %v", firstCall)
 	}
 }
@@ -790,7 +790,7 @@ func TestDaemonRexRestartRecoveryAndResumeRun(t *testing.T) {
 			}
 			if len(args) >= 2 && args[0] == "window" && args[1] == "new" {
 				joined := strings.Join(args, " ")
-				if strings.Contains(joined, "--continue") {
+				if strings.Contains(joined, "--resume") {
 					stateMu.Lock()
 					resumedCmd = joined
 					stateMu.Unlock()
@@ -844,8 +844,8 @@ func TestDaemonRexRestartRecoveryAndResumeRun(t *testing.T) {
 		t.Fatalf("poll unreachable: %v", err)
 	}
 	got, _ := st.GetRun(run.ID)
-	if got.Status != model.RunWorking || got.StatusMsg != "reconnecting to rex host..." {
-		t.Fatalf("expected run kept alive while unreachable, got status=%s msg=%q", got.Status, got.StatusMsg)
+	if got.Status != model.RunDisconnected || got.DisconnectedAt == nil || !strings.Contains(got.StatusMsg, "reconnecting") {
+		t.Fatalf("expected run marked disconnected while unreachable, got status=%s msg=%q", got.Status, got.StatusMsg)
 	}
 
 	stateMu.Lock()
@@ -874,8 +874,8 @@ func TestDaemonRexRestartRecoveryAndResumeRun(t *testing.T) {
 	stateMu.Lock()
 	gotCmd := resumedCmd
 	stateMu.Unlock()
-	if !strings.Contains(gotCmd, "--continue") || !strings.Contains(gotCmd, "DISPATCH_RUN_ID=") {
-		t.Fatalf("expected resume command with --continue and DISPATCH env, got: %s", gotCmd)
+	if !strings.Contains(gotCmd, "--resume '"+run.HarnessSessionID+"'") || !strings.Contains(gotCmd, "DISPATCH_RUN_ID=") {
+		t.Fatalf("expected resume command with --resume %s and DISPATCH env, got: %s", run.HarnessSessionID, gotCmd)
 	}
 
 	events, err := st.ReadEvents(resumed.RunDir)
@@ -1664,60 +1664,5 @@ func TestDaemonIdempotentLifecycleOperations(t *testing.T) {
 	gotPerm, _ := st.GetRun(permRun.ID)
 	if gotPerm.WorktreePath != "/tmp/wt-perm-504" {
 		t.Fatalf("expected WorktreePath preserved on real cleanup error, got %q", gotPerm.WorktreePath)
-	}
-}
-
-func TestFocusRunRecordsTheTabsNewSessionWhenBroughtToTheViewer(t *testing.T) {
-	_, st, runner, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
-		if name != "rex" {
-			return nil, nil, nil
-		}
-		switch {
-		case len(args) >= 2 && args[0] == "client" && args[1] == "ls":
-			return []byte(`{"clients":[{"client_id":"client:app","connection_state":"connected","info":{"kind":"app"}}]}`), nil, nil
-		case len(args) >= 3 && args[2] == "do":
-			return nil, []byte("Error: Rex.app is not accepting actions. Turn on Remote Control in its Settings under General."), errors.New("exit 1")
-		case len(args) >= 3 && args[0] == "block" && args[1] == "inspect" && args[2] == "block:viewer":
-			return []byte(`{"session_id":"session:viewer","block":{"window_id":"window:tui"}}`), nil, nil
-		case len(args) >= 3 && args[0] == "block" && args[1] == "inspect":
-			return []byte(`{"session_id":"session:agent","block":{"window_id":"window:agent"}}`), nil, nil
-		}
-		return nil, nil, nil
-	})
-	run, err := st.CreateRun(model.Run{
-		ID:           "run-focus",
-		Project:      "dispatch",
-		Source:       "github",
-		IssueID:      "7",
-		Status:       model.RunWorking,
-		RexSessionID: "session:agent",
-		RexWindowID:  "window:agent",
-		RexBlockID:   "block:agent",
-		CreatedAt:    time.Now(),
-		UpdatedAt:    time.Now(),
-	})
-	if err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-
-	res, err := d.FocusRun(context.Background(), run.ID, "block:viewer")
-	if err != nil || !res.BroughtToViewer {
-		t.Fatalf("expected the tab brought to the viewer, got %+v %v", res, err)
-	}
-	if !runner.hasCall(func(c runnerCall) bool {
-		return c.Name == "rex" && len(c.Args) >= 2 && c.Args[0] == "window" && c.Args[1] == "move"
-	}) {
-		t.Fatalf("expected rex window move")
-	}
-	got, err := st.GetRun(run.ID)
-	if err != nil {
-		t.Fatalf("get run: %v", err)
-	}
-	if got.RexSessionID != "session:viewer" || got.RexWindowID != "window:agent" {
-		t.Fatalf("expected the run to record its new session, got session=%q window=%q", got.RexSessionID, got.RexWindowID)
-	}
-
-	if _, err := d.FocusRun(context.Background(), run.ID, ""); err == nil || !strings.Contains(err.Error(), "remote control is off") {
-		t.Fatalf("expected the Remote Control error without a viewer block, got %v", err)
 	}
 }

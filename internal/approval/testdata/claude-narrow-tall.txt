@@ -1,0 +1,24 @@
+ │ touch tall-31.txt && \
+ │ touch tall-32.txt && \
+ │ touch tall-33.txt && \
+ │ touch tall-34.txt && \
+ │ touch tall-35.txt && \
+ │ touch tall-36.txt && \
+ │ touch tall-37.txt && \
+ │ touch tall-38.txt && \
+ │ touch tall-39.txt && \
+ │ touch tall-40.txt && \
+ │ touch tall-41.txt && \
+ │ touch tall-42.txt && \
+ │ touch tall-43.txt && \
+ │ touch tall-44.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for touch tall-0.txt, touch tall-1.txt, touch
+      tall-2.txt, touch tall-3.txt, and touch tall-4.txt commands in
+      /Users/dev/repo
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ ↑ 35 more lines
+ tab to amend · esc to cancel
