@@ -45,6 +45,31 @@ func newRunDetailView(run model.Run, _ *store.Store, extraErr string) *runDetail
 	}
 }
 
+func (m *Model) openRunDetail(run model.Run, extraErr string) {
+	m.closeFocusView()
+	m.runDetail = newRunDetailView(run, m.store, extraErr)
+	m.runDetail.hosts = m.hosts
+	m.activePane = paneMain
+}
+
+func (m *Model) syncRunDetail() {
+	if m.runDetail == nil {
+		return
+	}
+	m.runDetail.hosts = m.hosts
+	if run, ok := m.findRunByID(m.runDetail.run.ID); ok {
+		m.runDetail.run = run
+	}
+}
+
+func (m *Model) syncRunDetailRun(run model.Run) {
+	if m.runDetail == nil || m.runDetail.run.ID != run.ID {
+		return
+	}
+	m.runDetail.run = run
+	m.runDetail.hosts = m.hosts
+}
+
 func (m *runDetailView) canResume() bool {
 	return strings.TrimSpace(m.run.WorktreePath) != "" && !m.run.Status.IsActive() && m.run.Status != model.RunQueued
 }

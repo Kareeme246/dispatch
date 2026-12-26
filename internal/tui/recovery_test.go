@@ -6,9 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
+	xansi "github.com/charmbracelet/x/ansi"
 )
 
 type fakeStarterDaemon struct {
@@ -150,5 +152,55 @@ func TestTUIReconnectAutoRestartsDaemonWhenSupported(t *testing.T) {
 	}
 	if _, ok := msg.(subConnectedMsg); !ok {
 		t.Fatalf("expected subConnectedMsg, got %T", msg)
+	}
+}
+
+func TestOfflineCloseModalWrapsTextAndUsesConsistentWording(t *testing.T) {
+	disc := model.Run{
+		ID:           "run-offline-wrap",
+		Project:      "dispatch",
+		Source:       "linear",
+		IssueID:      "OFF-24",
+		AssignedHost: "pro16",
+		Status:       model.RunDisconnected,
+		WorktreePath: "/tmp/wt/off-24",
+	}
+
+	for _, sz := range []struct{ w, h int }{{160, 45}, {80, 24}} {
+		m, _, _, _ := newTestHarnessModel(t)
+		m.width = sz.w
+		m.height = sz.h
+		m.closeConfirm = newCloseConfirmModal(disc, offlineCloseKeepReason)
+
+		rendered := m.closeConfirm.view(m.styles, m.width)
+		lines := strings.Split(rendered, "\n")
+		if len(lines) > sz.h {
+			t.Fatalf("%dx%d: modal height %d exceeds viewport %d:\n%s", sz.w, sz.h, len(lines), sz.h, xansi.Strip(rendered))
+		}
+		for i, line := range lines {
+			if lw := lipgloss.Width(line); lw > sz.w {
+				t.Fatalf("%dx%d: modal line %d width %d exceeds %d: %q", sz.w, sz.h, i, lw, sz.w, xansi.Strip(line))
+			}
+		}
+
+		plain := xansi.Strip(rendered)
+		collapsed := strings.Join(strings.Fields(strings.ReplaceAll(plain, "│", " ")), " ")
+		for _, want := range []string{
+			"Cannot verify worktree or close remote terminal while host is offline.",
+			"Closing cancels locally now and cleans up remotely once the host reconnects.",
+			"Close locally & defer cleanup",
+			"enter/x close locally & defer cleanup",
+			"enter close locally & defer cleanup",
+		} {
+			if !strings.Contains(collapsed, want) {
+				t.Fatalf("%dx%d: expected %q in offline close modal:\n%s", sz.w, sz.h, want, plain)
+			}
+		}
+		if strings.Contains(strings.ToLower(plain), "close & discard") {
+			t.Fatalf("%dx%d: offline close modal must not say close & discard:\n%s", sz.w, sz.h, plain)
+		}
+		if strings.Contains(plain, "of…") || strings.Contains(plain, "host…") || strings.Contains(plain, "of...") || strings.Contains(plain, "host...") {
+			t.Fatalf("%dx%d: offline close modal truncated warning/consequence text:\n%s", sz.w, sz.h, plain)
+		}
 	}
 }

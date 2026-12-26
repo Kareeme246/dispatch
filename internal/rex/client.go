@@ -236,6 +236,9 @@ func (c *Client) OpenAgentWindow(ctx context.Context, rexHost, sessionID, window
 	if strings.TrimSpace(cwd) != "" {
 		args = append(args, "-c", cwd)
 	}
+	if len(command) > 0 {
+		args = append(args, "--keep-open")
+	}
 	args = append(args, "--focus=false", "--json")
 	if len(command) > 0 {
 		args = append(args, "--")

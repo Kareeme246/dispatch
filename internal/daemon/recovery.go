@@ -1,11 +1,9 @@
 package daemon
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -500,26 +498,16 @@ func (d *Daemon) watchRexEventsCtx(ctx context.Context, rexHost string) {
 		if isRemoteRexHost(rexHost) {
 			args = append([]string{"-S", strings.TrimSpace(rexHost)}, args...)
 		}
-		cmd := exec.CommandContext(ctx, "rex", args...)
-		stdout, err := cmd.StdoutPipe()
 		sawEvent := false
-		if err == nil {
-			if startErr := cmd.Start(); startErr == nil {
-				scanner := bufio.NewScanner(stdout)
-				buf := make([]byte, 0, 64*1024)
-				scanner.Buffer(buf, 1024*1024)
-				for scanner.Scan() {
-					if strings.TrimSpace(scanner.Text()) != "" {
-						if !sawEvent {
-							sawEvent = true
-							backoff = 2 * time.Second
-						}
-						d.triggerEventPoll()
-					}
+		streamCommandLines(ctx, "rex", args, func(line string) {
+			if strings.TrimSpace(line) != "" {
+				if !sawEvent {
+					sawEvent = true
+					backoff = 2 * time.Second
 				}
-				_ = cmd.Wait()
+				d.triggerEventPoll()
 			}
-		}
+		})
 		if ctx.Err() != nil {
 			return
 		}

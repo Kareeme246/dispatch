@@ -261,6 +261,10 @@ func (c *Config) PIDPath() string {
 	return filepath.Join(c.BaseDir, "daemon.pid")
 }
 
+func (c *Config) LockPath() string {
+	return filepath.Join(c.BaseDir, "daemon.lock")
+}
+
 func (c *Config) RunsDir() string {
 	return filepath.Join(c.BaseDir, "runs")
 }

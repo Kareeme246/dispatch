@@ -143,7 +143,7 @@ func TestOpenAgentWindow(t *testing.T) {
 	if winID != "window:w1" || blockID != "block:b1" {
 		t.Fatalf("unexpected ids: win=%q block=%q", winID, blockID)
 	}
-	wantLocal := []string{"window", "new", "issue-42", "-s", "session:s1", "-c", "/repo/wt", "--focus=false", "--json", "--", "claude", "--model", "opus"}
+	wantLocal := []string{"window", "new", "issue-42", "-s", "session:s1", "-c", "/repo/wt", "--keep-open", "--focus=false", "--json", "--", "claude", "--model", "opus"}
 	if !reflect.DeepEqual(runner.calls[0].args, wantLocal) {
 		t.Fatalf("expected %v, got %v", wantLocal, runner.calls[0].args)
 	}
@@ -155,7 +155,7 @@ func TestOpenAgentWindow(t *testing.T) {
 	if winID != "window:w2" || blockID != "block:b3" {
 		t.Fatalf("unexpected remote ids: win=%q block=%q", winID, blockID)
 	}
-	wantRemote := []string{"-S", "worker1", "window", "new", "issue-99", "-s", "session:s2", "-c", "~/wt", "--focus=false", "--json", "--", "codex"}
+	wantRemote := []string{"-S", "worker1", "window", "new", "issue-99", "-s", "session:s2", "-c", "~/wt", "--keep-open", "--focus=false", "--json", "--", "codex"}
 	if !reflect.DeepEqual(runner.calls[1].args, wantRemote) {
 		t.Fatalf("expected %v, got %v", wantRemote, runner.calls[1].args)
 	}

@@ -87,17 +87,36 @@ func (c *closeConfirmModal) view(st styles, maxWidth int) string {
 	}
 
 	description := worktree.DescribeKeepReason(c.reason)
-	title, warning, consequence, action := "worktree has unsaved work", strings.ToUpper(description[:1])+description[1:]+".", "Closing will discard this worktree and move the run to History.", "Close & discard worktree"
+	title := "worktree has unsaved work"
+	warning := strings.ToUpper(description[:1]) + description[1:] + "."
+	consequence := "Closing will discard this worktree and move the run to History."
+	action := "Close & discard worktree"
+	hintAction := "close & discard"
+	primaryLabel := " enter close & discard "
 	switch {
 	case c.run.Status == model.RunProvisioning:
-		title, warning, consequence, action = "run is still provisioning", "Run is still provisioning.", "Closing will cancel provisioning and move the run to History.", "Cancel provisioning & close"
+		title = "run is still provisioning"
+		warning = "Run is still provisioning."
+		consequence = "Closing will cancel provisioning and move the run to History."
+		action = "Cancel provisioning & close"
+		hintAction = "cancel & close"
+		primaryLabel = " enter cancel & close "
 	case c.reason == offlineCloseKeepReason || c.run.Status == model.RunDisconnected:
-		title, warning, consequence, action = "remote host is unreachable", "Cannot verify worktree or close remote terminal while host is offline.", "Closing cancels locally now and cleans up remotely once the host reconnects.", "Close locally & defer cleanup"
+		title = "remote host is unreachable"
+		warning = "Cannot verify worktree or close remote terminal while host is offline."
+		consequence = "Closing cancels locally now and cleans up remotely once the host reconnects."
+		action = "Close locally & defer cleanup"
+		hintAction = "close locally & defer cleanup"
+		primaryLabel = " enter close locally & defer cleanup "
 	}
-	body := []string{
-		st.overlayWarn.Render(" " + truncateText(warning, innerWidth-1)),
-		"",
-		st.overlayLine.Render(" " + truncateText(consequence, innerWidth-1)),
+	textBudget := maxInt(10, innerWidth-2)
+	body := make([]string, 0, 12)
+	for _, line := range wrapText(warning, textBudget) {
+		body = append(body, st.overlayWarn.Render(" "+line))
+	}
+	body = append(body, "")
+	for _, line := range wrapText(consequence, textBudget) {
+		body = append(body, st.overlayLine.Render(" "+line))
 	}
 	if strings.TrimSpace(c.run.WorktreePath) != "" {
 		body = append(body, st.overlayMuted.Render(" "+truncateText("Worktree: "+shortenHome(c.run.WorktreePath), innerWidth-1)))
@@ -120,7 +139,7 @@ func (c *closeConfirmModal) view(st styles, maxWidth int) string {
 		st.overlayLine.Render(" ")+st.overlayAuto.Render("Esc        ")+st.overlayLine.Render("Cancel"),
 	)
 
-	hintParts := []string{"enter/x close & discard"}
+	hintParts := []string{"enter/x " + hintAction}
 	if c.canSave {
 		hintParts = append(hintParts, "b save to branch")
 	}
@@ -135,7 +154,7 @@ func (c *closeConfirmModal) view(st styles, maxWidth int) string {
 		subtitle:     subtitle,
 		body:         body,
 		hint:         hint,
-		primaryLabel: " enter close & discard ",
+		primaryLabel: primaryLabel,
 		cancelLabel:  " esc cancel ",
 		minBodyLines: 8,
 		boxWidth:     boxWidth,

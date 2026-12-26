@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -120,19 +119,14 @@ func (d *Daemon) Start(ctx context.Context) error {
 		return fmt.Errorf("ensure dispatch dirs: %w", err)
 	}
 
-	sockPath := d.cfg.SocketPath()
-	if _, err := os.Stat(sockPath); err == nil {
-		conn, dialErr := net.DialTimeout("unix", sockPath, 500*time.Millisecond)
-		if dialErr == nil {
-			_ = conn.Close()
-			return fmt.Errorf("daemon already listening on %s", sockPath)
-		}
-		if remErr := os.Remove(sockPath); remErr != nil && !errors.Is(remErr, os.ErrNotExist) {
-			return fmt.Errorf("remove stale socket %s: %w", sockPath, remErr)
-		}
+	lock, err := acquireInstanceLock(ctx, d.cfg.LockPath(), daemonLockWait)
+	if err != nil {
+		return err
 	}
+	defer lock.Release()
 
-	ln, err := net.Listen("unix", sockPath)
+	sockPath := d.cfg.SocketPath()
+	ln, sockInfo, err := bindOwnedSocket(sockPath)
 	if err != nil {
 		d.logger.Log(debuglog.Entry{
 			Level:     "error",
@@ -141,14 +135,14 @@ func (d *Daemon) Start(ctx context.Context) error {
 			Error:     err.Error(),
 			Details:   map[string]any{"socket_path": sockPath},
 		})
-		return fmt.Errorf("listen unix %s: %w", sockPath, err)
+		return err
 	}
-	_ = os.Chmod(sockPath, 0o600)
 
 	pidPath := d.cfg.PIDPath()
-	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err != nil {
+	pidInfo, err := writeOwnedPIDFile(d.cfg.BaseDir, pidPath)
+	if err != nil {
 		_ = ln.Close()
-		_ = os.Remove(sockPath)
+		removeOwnedFile(sockPath, sockInfo)
 		d.logger.Log(debuglog.Entry{
 			Level:     "error",
 			Component: "daemon",
@@ -187,8 +181,8 @@ func (d *Daemon) Start(ctx context.Context) error {
 		d.mu.Lock()
 		d.running = false
 		d.mu.Unlock()
-		_ = os.Remove(sockPath)
-		_ = os.Remove(pidPath)
+		removeOwnedFile(sockPath, sockInfo)
+		removeOwnedFile(pidPath, pidInfo)
 		d.logger.Log(debuglog.Entry{
 			Level:     "info",
 			Component: "daemon",

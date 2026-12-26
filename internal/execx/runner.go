@@ -9,7 +9,10 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 )
+
+const defaultWaitDelay = 2 * time.Second
 
 type Runner interface {
 	Run(ctx context.Context, dir string, name string, args ...string) ([]byte, []byte, error)
@@ -20,10 +23,19 @@ type EnvRunner interface {
 	RunWithoutEnv(ctx context.Context, dir string, unset []string, name string, args ...string) ([]byte, []byte, error)
 }
 
-type OSRunner struct{}
+type OSRunner struct {
+	WaitDelay time.Duration
+}
 
 func NewOSRunner() *OSRunner {
-	return &OSRunner{}
+	return &OSRunner{WaitDelay: defaultWaitDelay}
+}
+
+func (r *OSRunner) waitDelay() time.Duration {
+	if r != nil && r.WaitDelay > 0 {
+		return r.WaitDelay
+	}
+	return defaultWaitDelay
 }
 
 func (r *OSRunner) Run(ctx context.Context, dir string, name string, args ...string) ([]byte, []byte, error) {
@@ -32,6 +44,7 @@ func (r *OSRunner) Run(ctx context.Context, dir string, name string, args ...str
 
 func (r *OSRunner) RunWithoutEnv(ctx context.Context, dir string, unset []string, name string, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = r.waitDelay()
 	if dir != "" {
 		cmd.Dir = dir
 	}
@@ -45,6 +58,9 @@ func (r *OSRunner) RunWithoutEnv(ctx context.Context, dir string, unset []string
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("%s interrupted: %w: %w", name, ctxErr, err)
+		}
+		if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+			return stdout.Bytes(), stderr.Bytes(), nil
 		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {

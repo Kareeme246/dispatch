@@ -331,6 +331,7 @@ func (m *Model) loadRunsFromStore() {
 		return
 	}
 	m.runs = runs
+	m.syncRunDetail()
 	m.clampAgentCursor()
 }
 
@@ -731,13 +732,6 @@ func (m *Model) closeFocusView() {
 	m.runDetail = nil
 	m.issueDetail = nil
 	m.projectInfo = nil
-}
-
-func (m *Model) openRunDetail(run model.Run, extraErr string) {
-	m.closeFocusView()
-	m.runDetail = newRunDetailView(run, m.store, extraErr)
-	m.runDetail.hosts = m.hosts
-	m.activePane = paneMain
 }
 
 func (m *Model) jumpToSelectedRunBlock() tea.Cmd {
@@ -1387,6 +1381,7 @@ func (m *Model) applySnapshot(snap *ipc.StateSnapshot) {
 		m.hosts = snap.Hosts
 	}
 	m.runs = snap.Runs
+	m.syncRunDetail()
 	m.clampAgentCursor()
 }
 
@@ -1398,10 +1393,12 @@ func (m *Model) upsertRun(run model.Run) {
 	for i := range m.runs {
 		if m.runs[i].ID == run.ID {
 			m.runs[i] = run
+			m.syncRunDetailRun(run)
 			return
 		}
 	}
 	m.runs = append([]model.Run{run}, m.runs...)
+	m.syncRunDetailRun(run)
 	m.clampAgentCursor()
 }
 
