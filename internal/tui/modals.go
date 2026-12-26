@@ -1517,6 +1517,7 @@ type issueDetailView struct {
 	detail                                *model.IssueDetail
 	loading                               bool
 	errText                               string
+	unavailableReason                     string
 	scroll                                int
 }
 
@@ -1548,11 +1549,15 @@ type projectInfoView struct {
 }
 
 func newProjectInfoView(proj model.Project, runs []model.Run) *projectInfoView {
-	active := 0
-	queued := 0
-	total := 0
+	v := &projectInfoView{project: proj}
+	v.updateCounts(runs)
+	return v
+}
+
+func (m *projectInfoView) updateCounts(runs []model.Run) {
+	active, queued, total := 0, 0, 0
 	for _, r := range runs {
-		if r.Project != proj.Name {
+		if r.Project != m.project.Name {
 			continue
 		}
 		total++
@@ -1562,12 +1567,7 @@ func newProjectInfoView(proj model.Project, runs []model.Run) *projectInfoView {
 			queued++
 		}
 	}
-	return &projectInfoView{
-		project:    proj,
-		activeRuns: active,
-		queuedRuns: queued,
-		totalRuns:  total,
-	}
+	m.activeRuns, m.queuedRuns, m.totalRuns = active, queued, total
 }
 
 func (m *projectInfoView) render(st styles, _ keyMap, innerWidth int, height int) []string {

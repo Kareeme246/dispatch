@@ -7,7 +7,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
-func (m *issueDetailView) render(st styles, _ keyMap, innerWidth int, height int, spinnerFrame string) []string {
+func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height int, spinnerFrame string) []string {
 	issue := mergeIssue(m.issue, m.detail)
 
 	glyph, colour := st.sourceMark(m.source)
@@ -39,7 +39,15 @@ func (m *issueDetailView) render(st styles, _ keyMap, innerWidth int, height int
 	}
 
 	if m.errText != "" {
-		body = append(body, "", st.errorLine.Render(truncateText("Detail fetch failed: "+m.errText, innerWidth)))
+		retry := issueDetailRetryHint(km)
+		warn := "▲ Detail fetch failed: " + m.errText
+		if retry != "" {
+			warn += " · " + retry
+		}
+		body = append(body, "")
+		for _, line := range wrapText(warn, innerWidth) {
+			body = append(body, st.errorLine.Render(line))
+		}
 	}
 
 	body = append(body, "", st.sectionLabel.Render("◆ DESCRIPTION"))
@@ -50,6 +58,10 @@ func (m *issueDetailView) render(st styles, _ keyMap, innerWidth int, height int
 		body = append(body, renderMarkdownWith(st, m.detail.Body, innerWidth)...)
 	case m.detail != nil:
 		body = append(body, st.rowMuted.Render("(No description)"))
+	case strings.TrimSpace(m.unavailableReason) != "":
+		for _, line := range wrapText("(Full description unavailable: "+strings.TrimSpace(m.unavailableReason)+")", innerWidth) {
+			body = append(body, st.rowMuted.Render(line))
+		}
 	default:
 		body = append(body, st.rowMuted.Render("(Full description unavailable)"))
 	}

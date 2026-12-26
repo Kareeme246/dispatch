@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"fmt"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Kareeme246/dispatch/internal/model"
@@ -144,16 +143,26 @@ func (m *Model) openDispatchWizardForIssues(selected []model.Issue) tea.Cmd {
 		}
 		prov := m.providerFor(issue.Source)
 		if prov == nil || !prov.Available() {
+			m.wizard.setIssueDetailUnavailable(key, m.issueUnavailableReason(issue.Source))
 			continue
 		}
-		iss := issue
-		k := key
-		cmds = append(cmds, func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-			defer cancel()
-			detail, err := prov.Get(ctx, proj, iss.ID)
-			return issueDetailLoadedMsg{key: k, detail: detail, err: err}
-		})
+		state := m.issueDetailState(key)
+		if state.unavailable {
+			m.wizard.setIssueDetailUnavailable(key, state.err)
+			continue
+		}
+		if state.err != "" {
+			m.wizard.setIssueDetailError(key, state.err)
+			continue
+		}
+		if state.loading {
+			m.wizard.setIssueDetailLoading(key)
+			continue
+		}
+		m.wizard.setIssueDetailLoading(key)
+		if cmd := m.issueDetailFetchCmd(proj, issue); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	}
 	if len(cmds) == 0 {
 		return nil

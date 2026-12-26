@@ -29,7 +29,7 @@ const (
 	groupCount
 )
 
-var agentGroupTitles = [groupCount]string{"NEEDS YOU", "WORKING", "QUEUED", "AWAITING MERGE", "PARKED", "DONE · last 24h"}
+var agentGroupTitles = [groupCount]string{"NEEDS YOU", "WORKING", "QUEUED", "AWAITING MERGE", "PARKED", "DONE / FAILED · last 24h"}
 
 func agentGroupOf(run model.Run, now time.Time) (agentGroup, bool) {
 	if run.Status.IsTerminal() {
@@ -130,6 +130,40 @@ func (m *Model) agentListRows(paneRows int) ([]agentListRow, int) {
 	return rows, line
 }
 
+func (m *Model) resourceErrLines(width int) []string {
+	warning := strings.TrimSpace(m.resourceErr)
+	if warning == "" || width <= 0 {
+		return nil
+	}
+	wrapped := wrapText("▲ "+warning, width)
+	out := make([]string, 0, len(wrapped))
+	for _, l := range wrapped {
+		out = append(out, m.styles.errorLine.Render(l))
+	}
+	return out
+}
+
+func (m *Model) runsPaneListWidth(lay layoutMetrics) int {
+	width := lay.mainInnerW
+	if m.inboxVisible() && lay.width >= inboxMinTerminalWidth {
+		width -= m.inboxWidth(width) + 3
+	}
+	return width
+}
+
+func (m *Model) runsViewportRows(lay layoutMetrics) int {
+	return maxInt(1, lay.paneInnerH-2-len(m.resourceErrLines(m.runsPaneListWidth(lay))))
+}
+
+func (m *Model) issuesViewportRows(lay layoutMetrics) int {
+	return maxInt(1, lay.issuesListRows-len(m.resourceErrLines(lay.mainInnerW)))
+}
+
+func (m *Model) clampAgentsAndIssues() {
+	m.clampAgentCursor()
+	m.clampIssueCursor()
+}
+
 func (m *Model) clampAgentCursor() {
 	total := len(m.visibleRuns())
 	if total == 0 {
@@ -139,11 +173,14 @@ func (m *Model) clampAgentCursor() {
 	}
 	m.agentCursor = maxInt(0, minInt(m.agentCursor, total-1))
 	lay := m.computeLayout()
+	visible := m.runsViewportRows(lay)
 	if !m.isAgentsTab() {
-		m.agentOffset = adjustOffset(m.agentCursor, m.agentOffset, lay.agentsListRows, total)
+		if m.isHistoryTab() {
+			visible = maxInt(1, visible/2)
+		}
+		m.agentOffset = adjustOffset(m.agentCursor, m.agentOffset, visible, total)
 		return
 	}
-	visible := lay.paneInnerH - 2
 	rows, lines := m.agentListRows(visible)
 	for i, row := range rows {
 		if row.run != m.agentCursor {
@@ -431,11 +468,7 @@ func (m *Model) renderAgentItem(run model.Run, g agentGroup, cols runColumns, wi
 func (m *Model) renderAgentList(width, rows int, focused bool) []string {
 	runs := m.agentRuns()
 	if len(runs) == 0 {
-		out := make([]string, 0, 2)
-		for _, line := range wrapText(m.emptyRunsText(), width) {
-			out = append(out, m.styles.rowMuted.Render(line))
-		}
-		return out[:minInt(len(out), rows)]
+		return m.renderEmptyRunsState(width, rows)
 	}
 	now := time.Now()
 	plan, total := m.agentListRows(rows)
@@ -491,32 +524,33 @@ func (m *Model) renderRunsPane(lay layoutMetrics, focused bool, divStyle lipglos
 		}
 	}
 
-	header := m.renderTabs(focused)
-	if !m.inOverview() && !m.filterAgentsByProject {
-		header += " " + m.styles.syncTag.Render("· all projects")
-	}
-	offline := renderDaemonOfflineTag(m.styles, m.daemonOnline, m.daemon != nil)
-	if m.isAgentsTab() {
-		header += m.agentCounts(width - lipgloss.Width(header) - lipgloss.Width(offline))
-	}
-	header += offline
+	offline := m.daemonStatusTag(width)
+	header := fitWorkspaceHeader(m.styles, width, offline, inboxW == 0, m.version, func(leftBudget int) string {
+		left := m.renderTabs(focused)
+		left = m.appendFilterHeaderTags(left, leftBudget)
+		if m.isAgentsTab() {
+			room := leftBudget - lipgloss.Width(left)
+			if room > 0 {
+				left += m.agentCounts(room)
+			}
+		}
+		return left
+	})
 	listDiv := divStyle
 	if m.inboxFocused() && inboxW > 0 {
 		listDiv = m.styles.dividerMuted
 	}
-	if inboxW == 0 {
-		header = renderTopRightHeader(m.styles, header, width, m.version)
-	}
 	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
-	rows := lay.paneInnerH - 2
 	lines := []string{clamp.Render(header), listDiv.Render(strings.Repeat("─", width))}
+	lines = append(lines, m.resourceErrLines(width)...)
+	rows := maxInt(1, lay.paneInnerH-len(lines))
 	switch {
 	case inboxOnly:
 		lines = append(lines, m.renderInbox(width, rows)...)
 	case m.isAgentsTab():
 		lines = append(lines, m.renderAgentList(width, rows, focused && !m.inboxFocused())...)
 	default:
-		lines = append(lines, m.renderOverviewHistory(width, lay.agentsListRows, focused)...)
+		lines = append(lines, m.renderOverviewHistory(width, rows, focused)...)
 	}
 	for len(lines) < lay.paneInnerH {
 		lines = append(lines, "")
@@ -530,16 +564,38 @@ func (m *Model) renderRunsPane(lay layoutMetrics, focused bool, divStyle lipglos
 }
 
 func (m *Model) renderOverviewHistory(width, rows int, focused bool) []string {
+	return m.renderHistoryList(width, rows, focused)
+}
+
+func (m *Model) renderHistoryList(width, rows int, focused bool) []string {
 	runs := m.historyRuns()
 	if len(runs) == 0 {
-		return []string{m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText(m.emptyRunsText(), width))}
+		return m.renderEmptyRunsState(width, rows)
 	}
+	visible := maxInt(1, rows/2)
+	offset := maxInt(0, minInt(m.agentOffset, maxInt(0, len(runs)-visible)))
 	var lines []string
 	cols := m.runColumns(runs, groupDone, time.Now())
-	for i := m.agentOffset; i < minInt(len(runs), m.agentOffset+rows); i++ {
+	for i := offset; i < len(runs) && i < offset+visible; i++ {
 		lines = append(lines, m.renderHistoryItem(runs[i], cols, width, i == m.agentCursor, focused)...)
 	}
-	return lines
+	return lines[:minInt(len(lines), rows)]
+}
+
+func (m *Model) historyRightSegs(run model.Run) []textSeg {
+	st := m.styles
+	var segs []textSeg
+	if run.Status == model.RunFailed {
+		segs = append(segs, textSeg{"failed  ", st.errorLine})
+	}
+	if run.PRNumber > 0 {
+		label := fmt.Sprintf("PR #%d", run.PRNumber)
+		if state := prStateLabel(run.PRState); state != "" {
+			label += " " + state
+		}
+		segs = append(segs, textSeg{label + "  ", st.prStateStyle(run.PRState)})
+	}
+	return segs
 }
 
 func (m *Model) renderHistoryItem(run model.Run, cols runColumns, width int, selected, focused bool) []string {
@@ -551,9 +607,13 @@ func (m *Model) renderHistoryItem(run model.Run, cols runColumns, width int, sel
 		highlight = st.highlighted
 	}
 	head := []textSeg{runSourceMark(run, st), {padRight(formatRunIssueBadge(run), cols.badge) + "  ", st.badgeIssue}, {runTitle(run), st.rowNormal}}
-	sub := []textSeg{{run.Project + " · " + runMessage(run), st.rowMuted}}
+	msg := runMessage(run)
+	if m.inOverview() || !m.filterAgentsByProject {
+		msg = run.Project + " · " + msg
+	}
+	sub := []textSeg{{msg, st.rowMuted}}
 	return []string{
-		glyph.style.Render(glyph.text) + st.cursorGap(selected && !focused) + renderSplitLine(head, nil, restW, highlight),
+		glyph.style.Render(glyph.text) + st.cursorGap(selected && !focused) + renderSplitLine(head, m.historyRightSegs(run), restW, highlight),
 		"  " + renderSplitLine(sub, nil, restW, highlight),
 	}
 }

@@ -103,8 +103,7 @@ func (m *Model) hasConnectedIssueSource() bool {
 }
 
 func (m *Model) emptyIssuesText() string {
-	newAgent := m.keys.hint(ctxMain, actNewAgent, "")
-	newAgent = strings.TrimSpace(newAgent)
+	newAgent := strings.TrimSpace(m.keys.hint(ctxMain, actNewAgent, ""))
 	if m.hasConnectedIssueSource() {
 		if newAgent == "" {
 			return "No open issues found."
@@ -114,7 +113,10 @@ func (m *Model) emptyIssuesText() string {
 	if newAgent == "" {
 		return m.noIssueSourcesNote()
 	}
-	return "No issues yet. Press " + newAgent + " to start an agent, or , to connect GitHub or Linear."
+	if key := m.settingsKeyDisplay(); key != "" {
+		return "No issues yet. Press " + newAgent + " to start an agent, or press " + key + " to connect GitHub or Linear."
+	}
+	return "No issues yet. Press " + newAgent + " to start an agent, or open Settings to connect GitHub or Linear."
 }
 
 func (m *Model) onDispatchIssue() bool {

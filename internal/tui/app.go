@@ -152,6 +152,7 @@ type Model struct {
 	hosts        []model.HostMetrics
 	daemonStatus model.DaemonStatus
 	daemonOnline bool
+	daemonTried  bool
 	resourceErr  string
 
 	issueProviders       []issues.Provider
@@ -165,6 +166,7 @@ type Model struct {
 	issueOffset          int
 	issuesCache          map[string][]model.Issue
 	issueDetailCache     map[string]*model.IssueDetail
+	issueDetailStates    map[string]issueDetailFetchState
 	selectedIssueByKey   map[string]string
 	selectedIssuesByProj map[string][]string
 
@@ -266,6 +268,7 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 		issueProviders:        issueReg.All(),
 		issuesCache:           make(map[string][]model.Issue),
 		issueDetailCache:      make(map[string]*model.IssueDetail),
+		issueDetailStates:     make(map[string]issueDetailFetchState),
 		selectedIssueByKey:    make(map[string]string),
 		selectedIssuesByProj:  make(map[string][]string),
 		issuesPending:         make(map[string]bool),
@@ -414,8 +417,10 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case snapshotLoadedMsg:
 		if msg.err != nil {
+			m.daemonTried = true
 			m.daemonOnline = false
 			m.resourceErr = msg.err.Error()
+			m.clampAgentsAndIssues()
 			return m, nil
 		}
 		m.applySnapshot(&msg.snapshot)
@@ -423,6 +428,7 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case subConnectedMsg:
 		if msg.err != nil {
+			m.daemonTried = true
 			m.daemonOnline = false
 			return m, m.scheduleReconnectCmd()
 		}
@@ -431,15 +437,18 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.subCh = msg.ch
 		m.subCancel = msg.cancel
+		m.daemonTried = true
 		m.daemonOnline = true
 		return m, waitSubEventCmd(m.subCh)
 
 	case subEventMsg:
 		if msg.closed {
 			m.subCh = nil
+			m.daemonTried = true
 			m.daemonOnline = false
 			return m, m.scheduleReconnectCmd()
 		}
+		m.daemonTried = true
 		m.daemonOnline = true
 		if msg.ev.Snapshot != nil {
 			m.applySnapshot(msg.ev.Snapshot)
@@ -483,22 +492,7 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.maybeLoadIssueDetailCmd()
 
 	case issueDetailLoadedMsg:
-		if msg.err == nil && msg.detail != nil {
-			m.issueDetailCache[msg.key] = msg.detail
-		}
-		if m.issueDetail != nil && m.issueDetail.cacheKey == msg.key {
-			m.issueDetail.loading = false
-			if msg.err != nil {
-				m.issueDetail.errText = msg.err.Error()
-			} else if msg.detail != nil {
-				m.issueDetail.detail = msg.detail
-				m.issueDetail.errText = ""
-			}
-		}
-		if m.wizard != nil && msg.err == nil && msg.detail != nil {
-			m.wizard.setIssueDetail(msg.key, msg.detail)
-		}
-		return m, nil
+		return m, m.handleIssueDetailLoadedMsg(msg)
 
 	case runStartedMsg:
 		cliCmd := formatDispatchCLI(msg.req)
@@ -868,7 +862,10 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		return m, m.jumpToInbox()
 
 	case actFocusInbox:
-		m.focusInbox()
+		if len(m.inboxRuns()) > 0 {
+			return m, m.jumpToInbox()
+		}
+		m.setToast("No agent needs you right now", false)
 		return m, nil
 
 	case actCreateIssue:
@@ -959,6 +956,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		return m, m.startReviewSelectedRun()
 
 	case actToggleFilter:
+		if !m.isAgentsTab() && !m.isHistoryTab() {
+			return m, nil
+		}
 		m.filterAgentsByProject = !m.filterAgentsByProject
 		m.agentCursor = 0
 		m.agentOffset = 0
@@ -977,9 +977,13 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		m.snapshotCurrentIssuesSelection()
 		m.setToast("Refreshing issues, hosts, and daemon snapshot...", false)
 		m.loadProjectsFromStore()
+		detailCmd := m.refreshIssueDetailsCmd()
 		cmds := []tea.Cmd{m.fetchSnapshotCmd()}
 		if cmd := m.refreshIssuesForCurrentProjectCmd(); cmd != nil {
 			cmds = append(cmds, cmd)
+		}
+		if detailCmd != nil {
+			cmds = append(cmds, detailCmd)
 		}
 		return m, tea.Batch(cmds...)
 
@@ -1079,22 +1083,26 @@ func (m *Model) openSelectedIssueDetail() tea.Cmd {
 	}
 	issue := m.issues[m.issueCursor]
 	proj, hasProj := m.selectedProject()
-	prov := m.providerFor(issue.Source)
 	key := issueDetailKey(proj.Name, issue.Source, issue.ID)
 	cached := m.issueDetailCache[key]
-	shouldFetch := cached == nil && hasProj && prov != nil && prov.Available()
+	state := m.issueDetailState(key)
+	unavailable := ""
+	if hasProj {
+		unavailable = m.issueUnavailableReason(issue.Source)
+	}
+	shouldFetch := cached == nil && state.err == "" && !state.loading && hasProj && unavailable == ""
 	m.closeFocusView()
 	m.activePane = paneMain
-	m.issueDetail = newIssueDetailView(proj.Name, issue.Source, m.sourceDisplayName(issue.Source), key, issue, cached, shouldFetch)
+	m.issueDetail = newIssueDetailView(proj.Name, issue.Source, m.sourceDisplayName(issue.Source), key, issue, cached, false)
+	m.issueDetail.unavailableReason = unavailable
+	if cached == nil {
+		m.issueDetail.errText = state.err
+		m.issueDetail.loading = state.loading || shouldFetch
+	}
 	if !shouldFetch {
 		return nil
 	}
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		detail, err := prov.Get(ctx, proj, issue.ID)
-		return issueDetailLoadedMsg{key: key, detail: detail, err: err}
-	}
+	return m.issueDetailFetchCmd(proj, issue)
 }
 
 func (m *Model) triggerEnter() tea.Cmd {
@@ -1223,6 +1231,7 @@ func (m *Model) rebuildIssueList() {
 	m.issues = merged
 	m.issuesProject = proj.Name
 	m.restoreIssueCursorByID(uid)
+	m.syncIssueDetailFromList()
 }
 
 func (m *Model) restoreIssueCursorByID(uid string) {
@@ -1294,12 +1303,11 @@ func (m *Model) maybeLoadIssueDetailCmd() tea.Cmd {
 	if _, exists := m.issueDetailCache[key]; exists {
 		return nil
 	}
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		detail, err := prov.Get(ctx, proj, issue.ID)
-		return issueDetailLoadedMsg{key: key, detail: detail, err: err}
+	state := m.issueDetailState(key)
+	if state.loading || state.err != "" || state.unavailable {
+		return nil
 	}
+	return m.issueDetailFetchCmd(proj, issue)
 }
 
 func (m *Model) startRunCmd(req model.DispatchRequest) tea.Cmd {
@@ -1350,6 +1358,7 @@ func (m *Model) applySnapshot(snap *ipc.StateSnapshot) {
 	if snap == nil {
 		return
 	}
+	m.daemonTried = true
 	m.daemonOnline = true
 	m.daemonStatus = snap.Daemon
 	m.resourceErr = snap.ResourceErr
@@ -1358,7 +1367,7 @@ func (m *Model) applySnapshot(snap *ipc.StateSnapshot) {
 	}
 	m.runs = snap.Runs
 	m.syncRunDetail()
-	m.clampAgentCursor()
+	m.clampAgentsAndIssues()
 }
 
 func (m *Model) upsertRun(run model.Run) {
@@ -1447,7 +1456,7 @@ func (m *Model) clampIssueCursor() {
 	if m.issueCursor >= total {
 		m.issueCursor = total - 1
 	}
-	rows := m.computeLayout().issuesListRows
+	rows := m.issuesViewportRows(m.computeLayout())
 	m.issueOffset = adjustOffset(m.issueCursor, m.issueOffset, rows, total)
 }
 
@@ -1504,9 +1513,6 @@ func (m *Model) computeLayout() layoutMetrics {
 	hostSectionRows := m.sidebarHostSectionRows(paneInnerH)
 	projectsListRows := maxInt(1, paneInnerH-2-hostSectionRows)
 	agentsListRows := maxInt(2, paneInnerH-2)
-	if m.inOverview() && m.isHistoryTab() {
-		agentsListRows = maxInt(1, (paneInnerH-2)/2)
-	}
 
 	previewRows := maxInt(5, paneInnerH/3)
 	issuesListRows := maxInt(2, paneInnerH-2-previewRows)
@@ -1631,7 +1637,11 @@ func (m *Model) renderProjectsPane(lay layoutMetrics) string {
 
 func (m *Model) renderMainPane(lay layoutMetrics) string {
 	if m.wizard != nil {
-		lines := m.wizard.renderMainWorkspace(m.styles, lay.mainInnerW, lay.paneInnerH, m.spinner.View())
+		retryHint := ""
+		if m.wizard.canRetryIssueDetails() {
+			retryHint = m.issueDetailRetryHint()
+		}
+		lines := m.wizard.renderMainWorkspace(m.styles, lay.mainInnerW, lay.paneInnerH, m.spinner.View(), retryHint)
 		for len(lines) < lay.paneInnerH {
 			lines = append(lines, "")
 		}
@@ -1648,75 +1658,55 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 		return m.renderRunsPane(lay, focused, divStyle)
 	}
 
-	_, hasProj := m.selectedProject()
 	sources := m.availableIssueSources()
 
-	tabs := m.renderTabs(focused)
-	tabLine := tabs
-	switch {
-	case m.isRunsTab() && !m.filterAgentsByProject:
-		tabLine += " " + m.styles.syncTag.Render("· all projects")
-	case m.isIssuesTab() && len(sources) > 0 && m.issuesLoading() && len(m.issues) > 0:
-		tabLine += " " + m.styles.syncTag.Render("· syncing")
-	case m.isIssuesTab() && m.issueSourceWarning() != "":
-		tabLine += " " + m.styles.errorLine.Render("· "+m.issueSourceWarning())
-	}
-	if m.isIssuesTab() {
-		if badge := m.issuesSelectionHeaderBadge(); badge != "" {
-			tabLine += " " + badge
-		}
-	}
-	offline := renderDaemonOfflineTag(m.styles, m.daemonOnline, m.daemon != nil)
-	if crumb := m.focusViewCrumb(); crumb != "" {
-		room := lay.mainInnerW - lipgloss.Width(tabs) - lipgloss.Width(offline) - 3
-		tabLine = tabs + " " + m.styles.syncTag.Render("›") + " " + m.styles.paneTitleAct.Render(truncateText(crumb, maxInt(1, room)))
-	}
-	tabLine += offline
+	header := m.renderMainHeader(lay, focused, len(sources))
 
 	lines := make([]string, 0, lay.paneInnerH)
-	lines = append(lines, lipgloss.NewStyle().MaxWidth(lay.mainInnerW).MaxHeight(1).Render(renderTopRightHeader(m.styles, tabLine, lay.mainInnerW, m.version)))
+	lines = append(lines, header)
 	lines = append(lines, divStyle.Render(strings.Repeat("─", lay.mainInnerW)))
+	lines = append(lines, m.resourceErrLines(lay.mainInnerW)...)
+	bodyRows := maxInt(1, lay.paneInnerH-len(lines))
 
 	if view := m.renderFocusView(lay.mainInnerW, lay.paneInnerH-len(lines)); view != nil {
 		lines = append(lines, view...)
 	} else if m.isRunsTab() {
-		runs := m.visibleRuns()
-		if len(runs) == 0 {
-			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.emptyRunsText(), lay.mainInnerW)))
+		if m.isHistoryTab() {
+			lines = append(lines, m.renderHistoryList(lay.mainInnerW, bodyRows, focused)...)
 		} else {
-			end := minInt(len(runs), m.agentOffset+lay.agentsListRows)
-			for i := m.agentOffset; i < end; i++ {
-				isCursor := i == m.agentCursor
-				lines = append(lines, m.renderAgentRow(runs[i], m.runColumns(runs, groupDone, time.Now()), lay.mainInnerW, focused && isCursor, !focused && isCursor))
+			runs := m.visibleRuns()
+			if len(runs) == 0 {
+				lines = append(lines, m.renderEmptyRunsState(lay.mainInnerW, lay.paneInnerH-len(lines))...)
+			} else {
+				end := minInt(len(runs), m.agentOffset+bodyRows)
+				cols := m.runColumns(runs, groupDone, time.Now())
+				for i := m.agentOffset; i < end; i++ {
+					isCursor := i == m.agentCursor
+					lines = append(lines, m.renderAgentRow(runs[i], cols, lay.mainInnerW, focused && isCursor, !focused && isCursor))
+				}
 			}
 		}
 	} else {
-		switch {
-		case !hasProj:
-			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText("Select + add project in the sidebar to browse issues.", lay.mainInnerW)))
-		case len(sources) == 0:
-			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.noIssueSourcesNote(), lay.mainInnerW)))
-		case m.issuesLoading() && len(m.issues) == 0:
-			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(m.spinner.View()+" Loading issues..."))
-		case m.issuesErrText() != "" && len(m.issues) == 0:
-			lines = append(lines, m.styles.errorLine.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.issuesErrText(), lay.mainInnerW)))
-		case len(m.issues) == 0:
-			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.emptyIssuesText(), lay.mainInnerW)))
-		default:
-			end := minInt(len(m.issues), m.issueOffset+lay.issuesListRows)
+		hasRow := len(sources) > 0 && len(m.issues) > 0 && m.issueCursor >= 0 && m.issueCursor < len(m.issues)
+		if !hasRow {
+			lines = append(lines, wrapEmptyStateLines(m.issueStateEntries(), lay.mainInnerW, lay.paneInnerH-len(lines))...)
+		} else {
+			headerCount := len(lines)
+			listRows := m.issuesViewportRows(lay)
+			end := minInt(len(m.issues), m.issueOffset+listRows)
 			for i := m.issueOffset; i < end; i++ {
 				isCursor := i == m.issueCursor
 				lines = append(lines, m.renderIssueRow(m.issues[i], lay.mainInnerW, focused && isCursor, !focused && isCursor))
 			}
+			for len(lines) < headerCount+listRows {
+				lines = append(lines, "")
+			}
+			previewLines := m.renderIssuePreview(lay.mainInnerW, lay.paneInnerH-len(lines)-1)
+			if len(previewLines) > 0 {
+				lines = append(lines, m.styles.dividerMuted.Render(strings.Repeat("─", lay.mainInnerW)))
+				lines = append(lines, previewLines...)
+			}
 		}
-
-		for len(lines) < 2+lay.issuesListRows {
-			lines = append(lines, "")
-		}
-
-		lines = append(lines, m.styles.dividerMuted.Render(strings.Repeat("─", lay.mainInnerW)))
-		previewLines := m.renderIssuePreview(lay.mainInnerW, lay.paneInnerH-len(lines))
-		lines = append(lines, previewLines...)
 	}
 
 	for len(lines) < lay.paneInnerH {
@@ -1745,6 +1735,7 @@ func (m *Model) renderFocusView(width, height int) []string {
 	case m.issueDetail != nil:
 		return m.issueDetail.render(m.styles, m.keys, width, height, m.spinner.View())
 	case m.projectInfo != nil:
+		m.projectInfo.updateCounts(m.runs)
 		return m.projectInfo.render(m.styles, m.keys, width, height)
 	}
 	return nil
@@ -1776,9 +1767,13 @@ func (m *Model) renderSidebarHost(h model.HostMetrics, width int) []string {
 	if alias == "" {
 		alias = h.Host
 	}
+	stale := m.daemonOffline()
 	verdict := h.Verdict
 	if verdict == "" {
 		verdict = "unknown"
+	}
+	if stale {
+		verdict = "stale"
 	}
 	vStyle := verdictStyle(verdict, m.styles)
 	nameBudget := maxInt(4, width-lipgloss.Width(verdict)-3)
@@ -1788,7 +1783,12 @@ func (m *Model) renderSidebarHost(h model.HostMetrics, width int) []string {
 		runsLabel = "1 run"
 	}
 	stats := runsLabel
-	if !strings.EqualFold(verdict, "unknown") || h.CPUPct != 0 || h.MemPct != 0 {
+	if stale {
+		stats = "metrics stale · " + runsLabel
+		if lipgloss.Width(stats) > width-2 {
+			stats = "metrics stale"
+		}
+	} else if !strings.EqualFold(verdict, "unknown") || h.CPUPct != 0 || h.MemPct != 0 {
 		for _, candidate := range []string{
 			fmt.Sprintf("CPU %.0f%% · MEM %.0f%% · %s", h.CPUPct, h.MemPct, runsLabel),
 			fmt.Sprintf("CPU %.0f%% MEM %.0f%% · %s", h.CPUPct, h.MemPct, runsLabel),

@@ -131,7 +131,51 @@ func issueHeadingPart(st styles, issue model.Issue) metaPart {
 	return st.issueIDPart(issue.Source, formatIssueBadge(issue.Source, issue.ID))
 }
 
+func issueDetailStatusLines(st styles, state issueDetailFetchState, unavailable, spinnerFrame, retryHint string, width int) []string {
+	width = maxInt(20, width)
+	switch {
+	case state.loading:
+		frame := strings.TrimSpace(spinnerFrame)
+		if frame == "" {
+			frame = "⠋"
+		}
+		return []string{st.rowMuted.Render(truncateText(frame+" loading details...", width))}
+	case state.unavailable:
+		text := "(full description unavailable"
+		if note := strings.TrimSpace(state.err); note != "" {
+			text += ": " + note
+		}
+		text += ")"
+		out := make([]string, 0, 2)
+		for _, l := range wrapText(text, width) {
+			out = append(out, st.rowMuted.Render(l))
+		}
+		return out
+	case state.err != "":
+		warn := "▲ details failed: " + state.err
+		if strings.TrimSpace(retryHint) != "" {
+			warn += " · " + strings.TrimSpace(retryHint)
+		}
+		out := make([]string, 0, 2)
+		for _, l := range wrapText(warn, width) {
+			out = append(out, st.badgeWarn.Render(l))
+		}
+		return out
+	case strings.TrimSpace(unavailable) != "":
+		out := make([]string, 0, 2)
+		for _, l := range wrapText("(full description unavailable: "+strings.TrimSpace(unavailable)+")", width) {
+			out = append(out, st.rowMuted.Render(l))
+		}
+		return out
+	}
+	return nil
+}
+
 func buildIssueContextLines(st styles, issue model.Issue, detail *model.IssueDetail, width int) []string {
+	return buildIssueContextLinesWithState(st, issue, detail, issueDetailFetchState{}, "", "", "", width)
+}
+
+func buildIssueContextLinesWithState(st styles, issue model.Issue, detail *model.IssueDetail, state issueDetailFetchState, unavailable, spinnerFrame, retryHint string, width int) []string {
 	width = maxInt(20, width)
 	issue = mergeIssue(issue, detail)
 
@@ -150,12 +194,17 @@ func buildIssueContextLines(st styles, issue model.Issue, detail *model.IssueDet
 		body = strings.TrimSpace(detail.Body)
 	}
 	if body == "" {
+		if detail == nil {
+			if status := issueDetailStatusLines(st, state, unavailable, spinnerFrame, retryHint, width); len(status) > 0 {
+				return append(lines, status...)
+			}
+		}
 		return append(lines, st.rowMuted.Render("(no description)"))
 	}
 	return append(lines, renderMarkdownWith(st, body, width)...)
 }
 
-func buildMultiIssueContextLines(st styles, list []model.Issue, details map[string]*model.IssueDetail, project string, width int) []string {
+func buildMultiIssueContextLinesWithState(st styles, list []model.Issue, details map[string]*model.IssueDetail, states map[string]issueDetailFetchState, project, spinnerFrame, retryHint string, width int) []string {
 	width = maxInt(20, width)
 	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
 	lines := []string{
@@ -178,7 +227,8 @@ func buildMultiIssueContextLines(st styles, list []model.Issue, details map[stri
 	}
 
 	for i, issue := range list {
-		detail := details[issueDetailKey(project, issue.Source, issue.ID)]
+		key := issueDetailKey(project, issue.Source, issue.ID)
+		detail := details[key]
 		merged := mergeIssue(issue, detail)
 		lines = append(lines, "", st.dividerMuted.Render(strings.Repeat("─", width)), clamp.Render(heading(i, merged).styled))
 		if merged.Title != "" {
@@ -192,6 +242,16 @@ func buildMultiIssueContextLines(st styles, list []model.Issue, details map[stri
 			body = strings.TrimSpace(detail.Body)
 		}
 		if body == "" {
+			if detail == nil {
+				state := issueDetailFetchState{}
+				if states != nil {
+					state = states[key]
+				}
+				if status := issueDetailStatusLines(st, state, "", spinnerFrame, retryHint, width); len(status) > 0 {
+					lines = append(lines, status...)
+					continue
+				}
+			}
 			lines = append(lines, st.rowMuted.Render("(no description)"))
 		} else {
 			lines = append(lines, renderMarkdownWith(st, body, width)...)
@@ -205,12 +265,14 @@ func (m *Model) renderIssuePreview(width int, maxLines int) []string {
 		return nil
 	}
 	if len(m.issues) == 0 || m.issueCursor < 0 || m.issueCursor >= len(m.issues) {
-		return []string{m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText("Select an issue: Enter to dispatch, Shift+I to explore, o to open link.", width))}
+		return nil
 	}
 	st := m.styles
 	selected := m.issues[m.issueCursor]
 	proj, _ := m.selectedProject()
-	detail := m.issueDetailCache[issueDetailKey(proj.Name, selected.Source, selected.ID)]
+	key := issueDetailKey(proj.Name, selected.Source, selected.ID)
+	detail := m.issueDetailCache[key]
+	state := m.issueDetailState(key)
 	issue := mergeIssue(selected, detail)
 
 	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
@@ -222,8 +284,21 @@ func (m *Model) renderIssuePreview(width int, maxLines int) []string {
 	for _, line := range issueOpenedLines(st, issue, width) {
 		out = append(out, clamp.Render(line))
 	}
-	if detail != nil && strings.TrimSpace(detail.Body) != "" {
+	switch {
+	case detail != nil && strings.TrimSpace(detail.Body) != "":
 		out = append(out, renderMarkdownWith(st, detail.Body, width)...)
+	case detail != nil:
+		out = append(out, clamp.Render(st.rowMuted.Render("(no description)")))
+	default:
+		unavailable := m.issueUnavailableReason(selected.Source)
+		if !state.loading && state.err == "" && !state.unavailable {
+			if prov := m.providerFor(selected.Source); prov != nil && prov.Available() {
+				unavailable = ""
+			}
+		}
+		for _, line := range issueDetailStatusLines(st, state, unavailable, m.spinner.View(), m.issueDetailRetryHint(), width) {
+			out = append(out, clamp.Render(line))
+		}
 	}
 	return out[:minInt(len(out), maxLines)]
 }

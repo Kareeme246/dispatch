@@ -163,16 +163,31 @@ func runEndedAt(r model.Run) time.Time {
 }
 
 func (m *Model) emptyRunsText() string {
+	filterHint := ""
+	if !m.inOverview() && m.filterAgentsByProject {
+		if hint := strings.TrimSpace(m.keys.hint(ctxMain, actToggleFilter, "to show all projects")); hint != "" {
+			filterHint = " Press " + hint + "."
+		}
+	}
 	switch {
 	case m.isHistoryTab():
+		if proj, ok := m.selectedProject(); ok && m.filterAgentsByProject {
+			return "No past runs for " + proj.Name + "." + filterHint + " Delivered, failed and cancelled runs land here."
+		}
 		return "No past runs yet. Delivered, failed and cancelled runs land here."
 	case m.inOverview():
 		return "No agents running. Select a project to browse its issues and dispatch one."
 	default:
-		if hint := strings.TrimSpace(m.keys.hint(ctxMain, actNewAgent, "")); hint != "" {
-			return "No agents running. Dispatch an issue from the Issues tab, or press " + hint + " to start one without an issue."
+		base := "No agents running."
+		if proj, ok := m.selectedProject(); ok && m.filterAgentsByProject {
+			base = "No agents running for " + proj.Name + "."
 		}
-		return "No agents running. Switch to the issues tab and press Enter to dispatch."
+		if hint := strings.TrimSpace(m.keys.hint(ctxMain, actNewAgent, "")); hint != "" {
+			base += " Dispatch an issue from the Issues tab, or press " + hint + " to start one without an issue."
+		} else {
+			base += " Switch to the issues tab and press Enter to dispatch."
+		}
+		return base + filterHint
 	}
 }
 
@@ -218,7 +233,18 @@ func (m *Model) noteRunTransition(run model.Run) {
 	if !ok || !prev.Status.IsLive() || run.Status.IsLive() {
 		return
 	}
-	note := fmt.Sprintf("%s %s: %s - moved to History", formatRunIssueBadge(run), run.Status, strings.TrimSpace(run.StatusMsg))
+	status := strings.TrimSpace(run.Status.Label())
+	if status == "" {
+		status = "finished"
+	}
+	detail := strings.TrimSpace(run.StatusMsg)
+	if detail == "" && run.Status == model.RunFailed {
+		detail = strings.TrimSpace(run.ErrorMsg)
+	}
+	note := fmt.Sprintf("%s %s - also in History", formatRunIssueBadge(run), status)
+	if detail != "" && !strings.EqualFold(detail, status) {
+		note = fmt.Sprintf("%s %s: %s - also in History", formatRunIssueBadge(run), status, detail)
+	}
 	m.setToast(note, run.Status == model.RunFailed)
 }
 

@@ -48,6 +48,14 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateIssueEditorMsg(msg)
 	}
 	if m.wizard != nil {
+		if keyMsg, ok := msg.(tea.KeyPressMsg); ok {
+			if m.wizard.canRetryIssueDetails() &&
+				m.keys.action(ctxMain, keyMsg.String()) == actRefresh {
+				if retryCmd := m.retryWizardIssueDetailsCmd(); retryCmd != nil {
+					return m, retryCmd
+				}
+			}
+		}
 		done, cancelled, req, cmd := m.wizard.update(msg)
 		if cancelled {
 			m.wizard = nil
