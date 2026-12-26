@@ -124,6 +124,7 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 		{ctx: ctxDetail, actions: []keyAction{actScrollDown, actScrollUp}, about: "Scroll down / up"},
 		{ctx: ctxDetail, actions: []keyAction{actPageDown, actPageUp}, about: "Page down / up"},
 		{ctx: ctxDetail, actions: []keyAction{actScrollTop, actScrollBottom}, about: "Scroll to top / bottom"},
+		{ctx: ctxDetail, actions: []keyAction{actOpen}, about: "Run: do what the agent waits for"},
 		{ctx: ctxDetail, actions: []keyAction{actJumpToBlock}, about: "Run: jump to Rex block"},
 		{ctx: ctxDetail, actions: []keyAction{actSuspend}, about: "Run: suspend (keep worktree)"},
 		{ctx: ctxDetail, actions: []keyAction{actResume}, about: "Run: resume"},
@@ -146,7 +147,7 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 	notes := func(width int) []string {
 		return []string{
 			st.overlayMuted.Render(truncateText(" override keys in ~/.dispatch/keys.toml", width)),
-			st.overlayMuted.Render(truncateText(" [keys.main] [keys.detail] [keys.inbox] · \"no_op\" to unbind", width)),
+			st.overlayMuted.Render(truncateText(" [keys.main] [keys.detail] [keys.inbox] · \"no_op\" unbinds", width)),
 		}
 	}
 

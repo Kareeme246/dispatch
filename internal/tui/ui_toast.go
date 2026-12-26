@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/Kareeme246/dispatch/internal/model"
 )
 
 const (
@@ -54,8 +55,12 @@ func (m *Model) detailFooterHints() string {
 	switch {
 	case m.runDetail != nil:
 		var h []string
-		if _, ok := m.runDetail.run.PendingAction(); ok {
-			h = append(h, m.keys.hint(ctxDetail, actOpen, "answer"))
+		if act, ok := m.runDetail.run.PendingAction(); ok {
+			label := "answer"
+			if act.Kind == model.ActionOpenBoard || act.Kind == model.ActionOpenReview {
+				label = act.Label
+			}
+			h = append(h, m.keys.hint(ctxDetail, actOpen, label))
 		}
 		if m.runDetail.canFocus() {
 			h = append(h, m.keys.hint(ctxDetail, actJumpToBlock, "jump to block"))
