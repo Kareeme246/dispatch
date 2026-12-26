@@ -3,6 +3,8 @@ package daemon
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -158,24 +160,39 @@ func bindOwnedSocket(sockPath string) (net.Listener, os.FileInfo, error) {
 			_ = conn.Close()
 			return nil, nil, fmt.Errorf("daemon already listening on %s", sockPath)
 		}
-		if remErr := os.Remove(sockPath); remErr != nil && !errors.Is(remErr, os.ErrNotExist) {
-			return nil, nil, fmt.Errorf("remove stale socket %s: %w", sockPath, remErr)
-		}
 	}
-	ln, err := net.Listen("unix", sockPath)
+	tmpPath, err := tempSocketPath(filepath.Dir(sockPath))
+	if err != nil {
+		return nil, nil, fmt.Errorf("allocate temp socket %s: %w", sockPath, err)
+	}
+	ln, err := net.Listen("unix", tmpPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listen unix %s: %w", sockPath, err)
 	}
 	if ul, ok := ln.(*net.UnixListener); ok {
 		ul.SetUnlinkOnClose(false)
 	}
-	_ = os.Chmod(sockPath, 0o600)
-	info, err := os.Lstat(sockPath)
+	_ = os.Chmod(tmpPath, 0o600)
+	info, err := os.Lstat(tmpPath)
 	if err != nil {
 		_ = ln.Close()
+		_ = os.Remove(tmpPath)
 		return nil, nil, fmt.Errorf("stat daemon socket %s: %w", sockPath, err)
 	}
+	if err := os.Rename(tmpPath, sockPath); err != nil {
+		_ = ln.Close()
+		_ = os.Remove(tmpPath)
+		return nil, nil, fmt.Errorf("install daemon socket %s: %w", sockPath, err)
+	}
 	return ln, info, nil
+}
+
+func tempSocketPath(dir string) (string, error) {
+	var buf [4]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "."+hex.EncodeToString(buf[:])), nil
 }
 
 func writeOwnedPIDFile(baseDir, pidPath string) (os.FileInfo, error) {

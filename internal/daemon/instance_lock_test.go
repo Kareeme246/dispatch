@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -146,6 +147,13 @@ func TestRemoveOwnedFilePreservesReplacementSocketAndPID(t *testing.T) {
 	}
 	defer removeOwnedFile(pidPath, pidInfo2)
 
+	if os.SameFile(sockInfo1, sockInfo2) {
+		t.Fatalf("expected replacement socket to have distinct file identity")
+	}
+	if os.SameFile(pidInfo1, pidInfo2) {
+		t.Fatalf("expected replacement pid file to have distinct file identity")
+	}
+
 	removeOwnedFile(sockPath, sockInfo1)
 	removeOwnedFile(pidPath, pidInfo1)
 
@@ -155,6 +163,12 @@ func TestRemoveOwnedFilePreservesReplacementSocketAndPID(t *testing.T) {
 	if _, err := os.Lstat(pidPath); err != nil {
 		t.Fatalf("stale removeOwnedFile deleted replacement pid file: %v", err)
 	}
+
+	conn, err := net.DialTimeout("unix", sockPath, time.Second)
+	if err != nil {
+		t.Fatalf("replacement socket not dialable after atomic install: %v", err)
+	}
+	_ = conn.Close()
 }
 
 func TestWaitUntilStoppedBlocksUntilLockReleasedOrTimesOut(t *testing.T) {
