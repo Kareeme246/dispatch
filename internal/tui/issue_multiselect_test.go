@@ -128,6 +128,7 @@ func TestMultiIssueWizardDispatchClearsSelectionAndPreservesSingleIssue(t *testi
 	}
 
 	sendKey(m, "2")
+	sendKey(m, "enter")
 	sendKey(m, "1")
 	sendKey(m, "1")
 	sendKey(m, "1")

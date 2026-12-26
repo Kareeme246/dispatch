@@ -26,6 +26,7 @@ func newFormTextarea(placeholder string, charLimit int, width int, height int) t
 	ta.EndOfBufferCharacter = ' '
 	ta.Placeholder = placeholder
 	ta.CharLimit = charLimit
+	ta.MaxHeight = 0
 	if width > 0 {
 		ta.SetWidth(width)
 	}
@@ -51,22 +52,29 @@ func renderOverlayFormField(st styles, in *textinput.Model, innerWidth int, focu
 }
 
 func renderOverlayTextareaField(st styles, ta *textarea.Model, innerWidth int, focused bool) []string {
-	ta.SetStyles(st.textareaStyles)
-	boxW := maxInt(16, innerWidth-6)
-	ta.SetWidth(maxInt(10, boxW-2))
 	bar := st.fieldBarInactive.Render("│")
-	fieldStyle := st.fieldBlurred
 	if focused {
 		bar = st.fieldBarActive.Render("┃")
-		fieldStyle = st.fieldFocused
 	}
-	rawLines := strings.Split(ta.View(), "\n")
-	out := make([]string, 0, len(rawLines))
-	for _, line := range rawLines {
-		rendered := fieldStyle.Width(boxW).Render(line)
-		out = append(out, overlayPadLine(st, st.overlayLine.Render("   ")+bar+rendered, innerWidth))
+	out := textareaFieldRows(st, ta, maxInt(16, innerWidth-6), bar, focused)
+	for i, row := range out {
+		out[i] = overlayPadLine(st, st.overlayLine.Render("   ")+row, innerWidth)
 	}
 	return out
+}
+
+func textareaFieldRows(st styles, ta *textarea.Model, boxW int, bar string, focused bool) []string {
+	ta.SetStyles(st.textareaStyles)
+	ta.SetWidth(maxInt(8, boxW-2))
+	fieldStyle := st.fieldBlurred
+	if focused {
+		fieldStyle = st.fieldFocused
+	}
+	rows := strings.Split(ta.View(), "\n")
+	for i, row := range rows {
+		rows[i] = bar + fieldStyle.Width(boxW).Render(row)
+	}
+	return rows
 }
 
 func renderPaneFormField(st styles, in *textinput.Model, width int, focused bool) string {
@@ -79,4 +87,13 @@ func renderPaneFormField(st styles, in *textinput.Model, width int, focused bool
 		fieldStyle = st.fieldFocused
 	}
 	return " " + bar + fieldStyle.Width(boxW).Render(in.View())
+}
+
+func renderPaneTextArea(st styles, ta *textarea.Model, width int, height int, focused bool) []string {
+	ta.SetHeight(maxInt(1, height))
+	out := textareaFieldRows(st, ta, maxInt(14, width-3), st.paneInputBar(focused).Render("┃"), focused)
+	for i, row := range out {
+		out[i] = "    " + row
+	}
+	return out
 }

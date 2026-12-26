@@ -109,6 +109,7 @@ func (r *Registry) BuildInteractiveCommandWithOptions(harnessName, modelName, ef
 	}
 
 	adapter := adapterName(harnessName, hc)
+	effort = r.launchEffort(harnessName, adapter, modelName, effort)
 	binary := binaryName(harnessName, hc)
 	parts := []string{"exec", shellQuote(binary)}
 

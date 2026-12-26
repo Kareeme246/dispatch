@@ -14,6 +14,24 @@ Or with Go:
 go install github.com/Kareeme246/dispatch/cmd/dispatch@latest
 ```
 
+### Updating
+
+```sh
+dispatch update --check        # Check for a newer release and show the command for your install method
+dispatch update                # Update in place, or print the command to run when dispatch must not do it itself
+```
+
+Dispatch displays the current version in the top-right of the TUI (with full build metadata in Settings → **about**), checks for newer releases in the background (cached for 24 hours in `~/.dispatch/update-check.json`), and surfaces a subtle notice in the TUI footer, Settings → **tools**, and `dispatch status` / `dispatch version` / `dispatch doctor`. It detects how `dispatch` was installed so updates never shadow an existing binary:
+
+- **Shell script (`install.sh`)**: updates the running binary's directory (`DISPATCH_INSTALL_DIR`) with the verified release archive (or prints the exact command if the directory is not writable).
+- **Go install (`go install`)**: runs `go install` for the latest release into the running binary's directory when `go` is on `PATH`, instead of dropping a second binary in `~/.local/bin`.
+- **Homebrew**: never overwrites Homebrew-managed Cellar files; reports the available version and prints `brew upgrade dispatch`.
+- **Anything else** (a source checkout, `go run`, a renamed binary): prints the command to run and changes nothing.
+
+Development builds never show update notices on their own; `dispatch update --check` still reports the latest release.
+
+To disable automatic background update checks, set `DISPATCH_NO_UPDATE_CHECK=1` or run `dispatch config set updates.check false`.
+
 ## Quick Start
 
 ```sh
@@ -29,7 +47,7 @@ Dispatch reads and creates issues across GitHub, Linear, and any tracker you con
 ```sh
 export LINEAR_API_KEY=lin_api_...                 # or linear.api_key in ~/.dispatch/config.yaml
 dispatch project set my-repo --source linear=ENG  # use Linear team ENG for this project
-dispatch issue ls --project my-repo               # GitHub and Linear issues together
+dispatch issue ls --project my-repo               # GitHub, Linear and dispatch issues together
 dispatch issue create --project my-repo --source linear --title "Add search" --priority high
 dispatch issue create --project my-repo --source linear --schema
 dispatch run start --project my-repo --issue ENG-42
@@ -39,7 +57,15 @@ dispatch run start --project my-repo --issue linear:ENG-42,github:12
 
 In the TUI, press `Space` on the **Issues** tab to toggle multiple issues into a selection (`Esc` clears the selection), then press `d` or `Enter` to dispatch all selected issues together to a single agent run. Press `Shift+N` on the **Issues** tab to open the internal issue editor with source tabs, markdown description editing, dynamic source-specific fields (GitHub labels/assignees/milestone/type, Linear priority/labels/assignee, or custom connector schema fields), `Ctrl+S` to create, and `Ctrl+D` to create and dispatch immediately.
 
-GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. Dispatch infers the source from the issue ID (`42` or `ENG-42`); pass `--source` to choose. `dispatch connector ls` shows which sources are ready.
+No issue yet? Describe the work and dispatch creates one for you:
+
+```sh
+dispatch run start --project my-repo --title "Bump lipgloss" --body "Fix sidebar widths"
+```
+
+In the TUI, press `c` in a project and the dispatch wizard asks for a title and description first. To file one without starting an agent, pick the **Dispatch** tab in the issue editor (`Shift+N`) or run `dispatch issue create --source dispatch`. These issues belong to dispatch itself: they show as `(dispatch) D-1` alongside GitHub and Linear issues, can be selected together with them (`--issue D-1,github:12`), go through the same run lifecycle, and close when their PR merges (or with `x` on the Issues tab, or `dispatch issue close D-1 --project my-repo`).
+
+GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. Dispatch infers the source from the issue ID (`42`, `ENG-42` or `D-1`); pass `--source` to choose. `dispatch connector ls` shows which sources are ready.
 
 To add another tracker, write a small executable that speaks the [connector protocol](docs/connectors.md) and register it with `dispatch connector add`. Connectors run without a shell, with a minimal environment, a timeout and capped output, and everything they return is validated and stripped of terminal escape sequences. The [security model](docs/connectors.md#security-model) has the details.
 
@@ -48,7 +74,7 @@ To add another tracker, write a small executable that speaks the [connector prot
 Every run gets four layers of context:
 
 1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ISSUES`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_DELIVERY_HOOK`, `$DISPATCH_BRANCH`, `$DISPATCH_REPO`, `$DISPATCH_FINISH_SCRIPT`, `$DISPATCH_HARNESS_SESSION_ID` (when set), and `$DISPATCH_SPLIT_REVIEW_BLOCK` (when enabled), plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
-2. **Workflow contract**: a thin system prompt that points the agent at the skills and CLIs it can use (`lavish-axi`, `no-mistakes`, `gh-axi`) and its sub-agent budget.
+2. **Workflow contract**: a thin system prompt that points the agent at the skills and CLIs it can use (`lavish-axi`, `no-mistakes`, `gh-axi`) and its sub-agent budget, plus any extra context you typed in the wizard or passed with `--context`.
 3. **Task**: a clean, issue-only `prompt.md`.
 4. **Telemetry and artifacts**: live status through `rex events`, remote Lavish boards opened with `rex -S <host> forward open`, and outputs indexed from `$DISPATCH_ARTIFACT_DIR/`.
 
@@ -92,6 +118,7 @@ dispatch run start \
   --issue 42 \
   --task design+implement \
   --design-hook lavish-axi \
+  --context "Reuse the existing settings modal" \
   --harness claude-work \
   --model opus \
   --effort high \

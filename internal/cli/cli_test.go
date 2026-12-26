@@ -191,7 +191,7 @@ func TestHelpTOONFormat(t *testing.T) {
 		"flags[",
 		"--project",
 		"--design-hook",
-		"--subagents-note",
+		"--context",
 		"--delivery",
 		"examples[",
 	} {
@@ -427,7 +427,7 @@ func TestRunStartAutomationAndValidation(t *testing.T) {
 	}
 	if implRun.Task != model.TaskImplement || implRun.DeliveryMethod != "adversarial" ||
 		implRun.Model != "" ||
-		implRun.Subagents != model.SubagentsSmall || implRun.SubagentsNote != "Split backend and frontend verification" ||
+		implRun.Subagents != model.SubagentsSmall || implRun.Context != "Split backend and frontend verification" ||
 		implRun.Priority != model.PriorityHigh {
 		t.Fatalf("unexpected implement run fields: %+v", implRun)
 	}
@@ -1453,124 +1453,6 @@ func TestToolsLsInstallAndUpdate(t *testing.T) {
 	code, out, _ = runCLI(t, baseDir, runner, nil, "tools", "update")
 	if code != 2 || !strings.Contains(out, "error:") {
 		t.Fatalf("expected exit 2 for bare tools update, got %d; out=%s", code, out)
-	}
-}
-
-func TestSelfUpdateCommand(t *testing.T) {
-	baseDir := t.TempDir()
-	runner := newFakeRunner()
-	runner.bins["gh"] = "/usr/local/bin/gh"
-	runner.handlers = func(dir, name string, args []string) ([]byte, []byte, error) {
-		if name == "gh" && len(args) >= 2 && args[0] == "api" {
-			return []byte("v0.2.0\n"), nil, nil
-		}
-		if name == "sh" && len(args) >= 2 && args[0] == "-c" && strings.Contains(args[1], "DISPATCH_VERSION=v0.2.0") {
-			return []byte("installed dispatch v0.2.0\n"), nil, nil
-		}
-		return runner.defaultHandle(dir, name, args)
-	}
-
-	code, out, _ := runCLI(t, baseDir, runner, nil, "update", "--check")
-	if code != 0 {
-		t.Fatalf("update --check failed (%d): %s", code, out)
-	}
-	for _, want := range []string{
-		"current_version: 0.1.0-test",
-		"latest_version: v0.2.0",
-		"update_available: true",
-		"updated: false",
-		"help[",
-		"Run 'dispatch update' to install the latest dispatch release",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("update --check output missing %q\nfull output:\n%s", want, out)
-		}
-	}
-
-	code, out, _ = runCLI(t, baseDir, runner, nil, "update", "--check", "--json")
-	if code != 0 {
-		t.Fatalf("update --check --json failed (%d): %s", code, out)
-	}
-	var checkRes tools.SelfUpdateResult
-	if err := json.Unmarshal([]byte(out), &checkRes); err != nil {
-		t.Fatalf("unmarshal update --check json: %v\nout=%s", err, out)
-	}
-	if checkRes.CurrentVersion != "0.1.0-test" || checkRes.LatestVersion != "v0.2.0" || !checkRes.UpdateAvail || checkRes.Updated {
-		t.Fatalf("unexpected update --check json: %+v", checkRes)
-	}
-
-	cfg, err := config.Load(baseDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(cfg.DBPath(), cfg.RunsDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
-
-	d := daemon.New(cfg, st, runner)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	doneCh := make(chan error, 1)
-	go func() {
-		doneCh <- d.Start(ctx)
-	}()
-
-	client := ipc.NewClient(cfg.SocketPath())
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if client.Ping(ctx) {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if !client.Ping(ctx) {
-		t.Fatalf("in-process daemon did not start listening")
-	}
-
-	code, out, _ = runCLI(t, baseDir, runner, nil, "update")
-	if code != 0 {
-		t.Fatalf("update failed (%d): %s", code, out)
-	}
-	for _, want := range []string{
-		"current_version: 0.1.0-test",
-		"latest_version: v0.2.0",
-		"update_available: true",
-		"updated: true",
-		"method: release-installer",
-		"output: installed dispatch v0.2.0",
-		"help[",
-		"Run 'dispatch daemon stop && dispatch daemon start' to restart the daemon with the new binary",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("update output missing %q\nfull output:\n%s", want, out)
-		}
-	}
-
-	code, out, _ = runCLI(t, baseDir, runner, nil, "update", "--json")
-	if code != 0 {
-		t.Fatalf("update --json failed (%d): %s", code, out)
-	}
-	var updRes tools.SelfUpdateResult
-	if err := json.Unmarshal([]byte(out), &updRes); err != nil {
-		t.Fatalf("unmarshal update json: %v\nout=%s", err, out)
-	}
-	if !updRes.Updated || updRes.Method != "release-installer" || updRes.LatestVersion != "v0.2.0" {
-		t.Fatalf("unexpected update json: %+v", updRes)
-	}
-
-	code, out, _ = runCLI(t, baseDir, runner, nil, "daemon", "stop")
-	if code != 0 {
-		t.Fatalf("daemon stop failed (%d): %s", code, out)
-	}
-	select {
-	case err := <-doneCh:
-		if err != nil {
-			t.Fatalf("daemon exited with error: %v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatalf("timed out waiting for daemon stop")
 	}
 }
 

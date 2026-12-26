@@ -58,6 +58,7 @@ type Daemon struct {
 	closedSubs   bool
 
 	dispatchMu       sync.Mutex
+	draftMu          sync.Mutex
 	schedMu          sync.Mutex
 	pollMu           sync.Mutex
 	unreachableCount map[string]int
@@ -83,7 +84,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 	rexClient := rex.NewClient(runner)
 	wtMgr := worktree.NewManager(runner)
 	harnessReg := harness.NewRegistry(cfg, runner)
-	issueReg := issues.NewDefaultRegistry(runner, cfg)
+	issueReg := issues.NewDefaultRegistry(runner, cfg, st)
 	hostsMgr := hosts.NewManager(cfg, runner, rexClient, resClient, harnessReg)
 	logger := debuglog.New(debuglog.DaemonLogPath(cfg.BaseDir))
 
@@ -379,7 +380,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		return model.Run{}, fmt.Errorf("load project %q: %w", req.Project, err)
 	}
 
-	resolvedIssues, err := d.resolveDispatchIssues(project, &req)
+	resolvedIssues, draft, err := d.dispatchTargets(project, &req)
 	if err != nil {
 		return model.Run{}, err
 	}
@@ -421,14 +422,10 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 	if hc.Disabled {
 		return model.Run{}, fmt.Errorf("harness %q is disabled", req.Harness)
 	}
-	req.Model = strings.TrimSpace(req.Model)
-	if strings.EqualFold(req.Model, "default") {
-		req.Model = ""
+	req.Model, req.Effort, err = d.harnesses.ResolveModelEffort(req.Harness, hc, req.Model, req.Effort)
+	if err != nil {
+		return model.Run{}, err
 	}
-	if req.Model == "" && !strings.EqualFold(strings.TrimSpace(hc.DefaultModel), "default") {
-		req.Model = strings.TrimSpace(hc.DefaultModel)
-	}
-	req.Effort = strings.TrimSpace(req.Effort)
 
 	req.DesignHook = strings.TrimSpace(req.DesignHook)
 	if (req.Task == model.TaskDesign || req.Task == model.TaskDesignImplement) && req.DesignHook == "" {
@@ -448,6 +445,19 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 	}
 
 	req.IdempotencyKey = strings.TrimSpace(req.IdempotencyKey)
+
+	if draft != nil {
+		d.draftMu.Lock()
+		defer d.draftMu.Unlock()
+		created, existing, err := d.createDraftIssue(ctx, project, &req, *draft)
+		if err != nil {
+			return model.Run{}, err
+		}
+		if existing != nil {
+			return *existing, nil
+		}
+		resolvedIssues = created
+	}
 
 	d.dispatchMu.Lock()
 	existing, dupReason, found, derr := d.findDuplicateRun(project.Name, req.Issues, req.Task, req.IdempotencyKey, req.Force)
@@ -492,7 +502,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		Model:            req.Model,
 		Effort:           req.Effort,
 		Subagents:        req.Subagents,
-		SubagentsNote:    req.SubagentsNote,
+		Context:          req.AdditionalContext(),
 		RequestedHost:    req.TargetHost,
 		Priority:         req.Priority,
 		DeliveryMethod:   req.DeliveryMethod,
@@ -545,50 +555,6 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 	d.broadcastEvent("run.updated", &run)
 	d.TriggerTick()
 	return run, nil
-}
-
-func (d *Daemon) findDuplicateRun(projectName string, reqIssues []model.RunIssue, task model.TaskType, idempotencyKey string, force bool) (model.Run, string, bool, error) {
-	runs, err := d.store.ListRuns(store.RunFilter{})
-	if err != nil {
-		return model.Run{}, "", false, err
-	}
-	if idempotencyKey != "" {
-		for _, r := range runs {
-			if r.IdempotencyKey == idempotencyKey {
-				return r, "idempotency_key", true, nil
-			}
-		}
-	}
-	if !force {
-		for _, r := range runs {
-			if r.Status.IsTerminal() {
-				continue
-			}
-			if r.Project == projectName && r.Task == task && sameRunIssueSet(r.AllIssues(), reqIssues) {
-				return r, "active_run", true, nil
-			}
-		}
-	}
-	return model.Run{}, "", false, nil
-}
-
-func (d *Daemon) logDeduplicatedRun(existing model.Run, reason string, req model.DispatchRequest) {
-	d.logger.LogRun(existing.RunDir, debuglog.Entry{
-		Level:     "info",
-		Component: "daemon",
-		RunID:     existing.ID,
-		Host:      existing.AssignedHost,
-		Action:    "run.deduplicated",
-		Details: map[string]any{
-			"reason":          reason,
-			"project":         existing.Project,
-			"source":          existing.Source,
-			"issue_id":        existing.IssueID,
-			"task":            string(existing.Task),
-			"status":          string(existing.Status),
-			"idempotency_key": req.IdempotencyKey,
-		},
-	})
 }
 
 func (d *Daemon) ReconcileInterruptedRuns(ctx context.Context) error {

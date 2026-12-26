@@ -387,6 +387,7 @@ func (d *Daemon) initWatchers(ctx context.Context, wg *sync.WaitGroup) {
 	if _, isOS := d.runner.(*execx.OSRunner); !isOS {
 		return
 	}
+	d.startUpdateCheckLoop(ctx, wg)
 	d.recovery.mu.Lock()
 	d.recovery.watcherCtx = ctx
 	d.recovery.watcherWG = wg

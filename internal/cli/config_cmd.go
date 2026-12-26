@@ -38,6 +38,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 				"hooks.split_review_block":    a.cfg.Hooks.SplitReviewBlock,
 				"recovery.disconnect_timeout": a.cfg.Recovery.DisconnectTimeoutDuration().String(),
 				"recovery.wake_grace":         a.cfg.Recovery.WakeGraceDuration().String(),
+				"updates.check":               a.cfg.Updates.CheckEnabled(),
 			}
 			doc := axi.NewDoc().Object("config", [][2]any{
 				{"config_path", axi.CollapseHome(a.cfg.ConfigPath())},
@@ -46,9 +47,11 @@ func (a *app) newConfigCmd() *cobra.Command {
 				{"hooks.split_review_block", a.cfg.Hooks.SplitReviewBlock},
 				{"recovery.disconnect_timeout", a.cfg.Recovery.DisconnectTimeoutDuration().String()},
 				{"recovery.wake_grace", a.cfg.Recovery.WakeGraceDuration().String()},
+				{"updates.check", a.cfg.Updates.CheckEnabled()},
 			}).Help(
 				"Run 'dispatch config set hooks.split_review_block true' to start review pipelines in a split Rex block",
 				"Run 'dispatch config set recovery.disconnect_timeout 5m' to tune remote disconnect escalation grace",
+				"Run 'dispatch config set updates.check false' to disable automatic update checks",
 			)
 			return a.writeOutput(payload, doc)
 		},
@@ -120,9 +123,20 @@ func (a *app) newConfigCmd() *cobra.Command {
 				}
 				a.cfg.Recovery.WakeGrace = dur.String()
 				normalized = dur.String()
+			case "updates.check":
+				parsed, err := strconv.ParseBool(strings.ToLower(val))
+				if err != nil {
+					return usageError(
+						fmt.Sprintf("invalid boolean value %q for %s (valid: true, false)", val, key),
+						"Run 'dispatch config set updates.check true'",
+						"Run 'dispatch config set updates.check false'",
+					)
+				}
+				a.cfg.Updates.Check = &parsed
+				normalized = parsed
 			default:
 				return usageError(
-					fmt.Sprintf("unknown config key %q (valid: hooks.split_review_block, hooks.default_delivery, hooks.default_design, recovery.disconnect_timeout, recovery.wake_grace)", key),
+					fmt.Sprintf("unknown config key %q (valid: hooks.split_review_block, hooks.default_delivery, hooks.default_design, recovery.disconnect_timeout, recovery.wake_grace, updates.check)", key),
 					"Run 'dispatch config show' to inspect configurable keys",
 				)
 			}

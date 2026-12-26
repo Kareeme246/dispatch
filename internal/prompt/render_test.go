@@ -179,7 +179,7 @@ func TestRenderDesignAndImplementTask(t *testing.T) {
 	}
 }
 
-func TestRenderSubagentTiersAndCustomNote(t *testing.T) {
+func TestRenderSubagentTiersAndContext(t *testing.T) {
 	cfg := config.DefaultConfig("/tmp/dispatch")
 
 	tiers := []struct {
@@ -195,14 +195,14 @@ func TestRenderSubagentTiersAndCustomNote(t *testing.T) {
 	note := "Keep one sub-agent dedicated to UI tests and another to backend migrations."
 	for _, tc := range tiers {
 		run := model.Run{
-			Project:       "dispatch",
-			Source:        "github",
-			IssueID:       "7",
-			IssueTitle:    "Refactor pipeline",
-			Task:          model.TaskImplement,
-			Branch:        "dispatch/7-refactor",
-			Subagents:     tc.tier,
-			SubagentsNote: note,
+			Project:    "dispatch",
+			Source:     "github",
+			IssueID:    "7",
+			IssueTitle: "Refactor pipeline",
+			Task:       model.TaskImplement,
+			Branch:     "dispatch/7-refactor",
+			Subagents:  tc.tier,
+			Context:    note,
 		}
 		out := Render(cfg, run, nil)
 		if !strings.Contains(out, tc.want) {

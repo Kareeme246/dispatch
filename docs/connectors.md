@@ -21,7 +21,7 @@ dispatch run start --project app --issue PROJ-12
 
 ## How dispatch picks a source
 
-`--source` always wins. Without it, dispatch asks every connector whether the ID looks like one of its issues (`42` is GitHub, `ENG-12` is Linear, external connectors declare an `id_pattern`). Connectors the project uses are asked first, and the others only when none of those match. If two still match, the one whose project scope prefixes the ID wins: `ENG-12` goes to the source scoped to `ENG`. If that still leaves a tie, dispatch asks you to pass `--source`.
+`--source` always wins. Without it, dispatch asks every connector whether the ID looks like one of its issues (`42` is GitHub, `ENG-12` is Linear, external connectors declare an `id_pattern`). An ID that already exists as a dispatch issue, such as `D-3`, is always that issue. Connectors the project uses are asked first, and the others only when none of those match. If two still match, the one whose project scope prefixes the ID wins: `ENG-12` goes to the source scoped to `ENG`. If that still leaves a tie, dispatch asks you to pass `--source`.
 
 ## Protocol version 1
 

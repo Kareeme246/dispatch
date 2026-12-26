@@ -36,10 +36,11 @@ dispatch issue create --project app --source linear --schema   # inspect source-
 dispatch connector ls        # issue sources (github, linear, external) and whether they are ready
 ```
 
-Issue IDs pick their source: `42` is a GitHub issue and `ENG-12` is a Linear
-issue. Pass `--source NAME` when an ID could belong to more than one source. A
-project uses Linear once it has a team: `dispatch project set app --source
-linear=ENG` (ask the user first).
+Issue IDs pick their source: `42` is a GitHub issue, `ENG-12` is a Linear
+issue and `D-3` is a dispatch issue (one kept by dispatch itself, see below).
+Pass `--source NAME` when an ID could belong to more than one source. A project
+uses Linear once it has a team: `dispatch project set app --source linear=ENG`
+(ask the user first).
 
 Dispatch works on registered projects. If the repository is missing, register
 it with `dispatch project add /path/to/repo` (ask the user first). Remote hosts
@@ -58,6 +59,8 @@ dispatch run start --project app --issue linear:ENG-12,github:42 --host auto
 - `--host`: a host alias from `dispatch host ls`, or `auto` (the default) to
   pick the host with the most headroom. Use the host the user named.
 - `--task`: `implement` (default), `design`, or `design+implement`.
+- `--context`: anything the user said that the issue does not. It is added to
+  the agent's prompt as guidance from the user.
 - `--harness`: the agent to run, such as `claude`, `codex` or `agy`; see
   `dispatch harness ls`. `--model` and `--effort` override its defaults.
 - `--delivery`: `adversarial` (default, reviewed by another agent),
@@ -66,6 +69,21 @@ dispatch run start --project app --issue linear:ENG-12,github:42 --host auto
   to run `no-mistakes` in a right split-screen Rex block instead of inline.
 - `--priority`: `critical`, `high`, `normal` (default) or `low`.
 - `--idempotency-key KEY`: makes retries safe; the same key returns the same run.
+
+When there is no issue for the work, describe it instead and dispatch creates
+one for the project (source `dispatch`, IDs `D-1`, `D-2`, ...):
+
+```sh
+dispatch run start --project app --title "Bump lipgloss" --body "Fix sidebar widths" --host pro16
+```
+
+`--body-file PATH` (or `-` for stdin) reads a longer description. A dispatch
+issue then behaves like any other: it shows in `dispatch issue ls`, can be
+dispatched again with `--issue D-1` or in a list (`--issue D-1,github:42`), and
+closes when its run's PR merges. `dispatch issue create --project app --source
+dispatch --title "..."` files one without starting a run, and
+`dispatch issue close D-1 --project app` or `dispatch issue reopen` changes its
+state by hand.
 
 Dispatch refuses a second live run for the same issue and task and returns the
 existing one. Pass `--force` only when the user wants a parallel attempt.
@@ -139,8 +157,11 @@ dispatch prune [--yes] [--older-than 7d] [--all] [--include-parked] [--save-prog
 dispatch run cancel RUN_ID              # stop a queued or live run (leaves worktree leased; an offline remote agent is stopped on reconnect)
 dispatch run focus RUN_ID               # show the agent's terminal to the user in Rex
 dispatch run proxy RUN_ID               # open a remote run's Lavish board or dev server locally
-dispatch config show                    # inspect hooks.split_review_block and defaults
+dispatch config show                    # inspect hooks.split_review_block, updates.check and defaults
 dispatch config set hooks.split_review_block true
+dispatch config set updates.check false # disable automatic 24h update checks (or set DISPATCH_NO_UPDATE_CHECK=1)
+dispatch update --check                 # check latest release and install-method update command
+dispatch update                         # self-update (install.sh / go install) or show Homebrew upgrade command
 dispatch queue ls                       # queued runs; dispatch queue reprioritize RUN_ID --priority high
 ```
 

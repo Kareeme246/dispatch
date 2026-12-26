@@ -117,16 +117,20 @@ type layoutMetrics struct {
 }
 
 type Model struct {
-	cfg         *config.Config
-	store       *store.Store
-	runner      execx.Runner
-	daemon      daemonAPI
-	issueReg    *issues.Registry
-	harnessReg  *harness.Registry
-	hostsMgr    *hosts.Manager
-	rexClient   *rex.Client
-	toolMgr     *tools.Manager
-	viewerBlock string
+	cfg          *config.Config
+	store        *store.Store
+	runner       execx.Runner
+	daemon       daemonAPI
+	issueReg     *issues.Registry
+	harnessReg   *harness.Registry
+	hostsMgr     *hosts.Manager
+	rexClient    *rex.Client
+	toolMgr      *tools.Manager
+	viewerBlock  string
+	version      string
+	updateNotice *tools.UpdateNotice
+
+	installedUpdate string
 
 	styles  styles
 	spinner spinner.Model
@@ -211,7 +215,7 @@ func NewModel(cfg *config.Config, st *store.Store, runner execx.Runner, client *
 	if client != nil {
 		api = client
 	}
-	return newModelWithDeps(cfg, st, runner, api, issues.NewDefaultRegistry(runner, cfg))
+	return newModelWithDeps(cfg, st, runner, api, issues.NewDefaultRegistry(runner, cfg, st))
 }
 
 func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, api daemonAPI, issueReg *issues.Registry) *Model {
@@ -222,7 +226,7 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 		runner = execx.NewOSRunner()
 	}
 	if issueReg == nil {
-		issueReg = issues.NewDefaultRegistry(runner, cfg)
+		issueReg = issues.NewDefaultRegistry(runner, cfg, st)
 	}
 	harnessReg := harness.NewRegistry(cfg, runner)
 	rexClient := rex.NewClient(runner)
@@ -246,6 +250,7 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 		rexClient:             rexClient,
 		toolMgr:               toolMgr,
 		viewerBlock:           strings.TrimSpace(os.Getenv("REX_BLOCK")),
+		version:               strings.TrimSpace(cfg.AppVersion),
 		styles:                stylesFromTheme(ResolveTheme(cfg.Theme, cfg.ThemesDir())),
 		spinner:               sp,
 		width:                 120,
@@ -365,6 +370,9 @@ func (m *Model) Init() tea.Cmd {
 		m.connectSubCmd(),
 	}
 	if cmd := m.refreshIssuesForCurrentProjectCmd(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
+	if cmd := m.checkUpdateOnInitCmd(); cmd != nil {
 		cmds = append(cmds, cmd)
 	}
 	return tea.Batch(cmds...)
@@ -492,11 +500,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.toastCLI = cliCmd
 			return m, nil
 		}
-		m.clearProjectIssueSelection(msg.req.Project)
 		m.upsertRun(msg.run)
 		m.setToast(fmt.Sprintf("Dispatched %s (%s)", formatRunIssueBadge(msg.run), msg.run.Status), false)
 		m.toastCLI = cliCmd
-		return m, m.fetchSnapshotCmd()
+		return m, m.afterDispatchCmd(msg.req)
 
 	case runFocusedMsg:
 		if msg.err != nil {
@@ -580,7 +587,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case updateCheckDoneMsg:
+		return m.handleUpdateCheckDone(msg)
+
 	case toolActionDoneMsg:
+		m.noteSelfUpdate(msg.selfUpdate)
 		if msg.source != "settings" && m.onboardingModal != nil {
 			_, _, cmd := m.onboardingModal.update(msg)
 			return m, cmd
@@ -865,6 +876,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case actNewAgent:
+		return m, m.openNewAgentWizard()
+
 	case actDispatch:
 		if m.activePane == paneMain && m.isIssuesTab() {
 			return m, m.openDispatchWizardForSelection()
@@ -944,7 +958,7 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmds...)
 
 	case actClose:
-		return m, m.closeSelectedRun()
+		return m, m.closeSelection()
 
 	case actOpen:
 		return m, m.triggerEnter()
@@ -1030,10 +1044,6 @@ func (m *Model) refreshIssuesForCurrentProjectCmd() tea.Cmd {
 		return nil
 	}
 	return m.loadIssuesCmd()
-}
-
-func (m *Model) openDispatchWizardForIssue(issue model.Issue) tea.Cmd {
-	return m.openDispatchWizardForIssues([]model.Issue{issue})
 }
 
 func (m *Model) openSelectedIssueDetail() tea.Cmd {
@@ -1732,7 +1742,7 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 	tabLine += offline
 
 	lines := make([]string, 0, lay.paneInnerH)
-	lines = append(lines, lipgloss.NewStyle().MaxWidth(lay.mainInnerW).MaxHeight(1).Render(tabLine))
+	lines = append(lines, lipgloss.NewStyle().MaxWidth(lay.mainInnerW).MaxHeight(1).Render(renderTopRightHeader(m.styles, tabLine, lay.mainInnerW, m.version)))
 	lines = append(lines, divStyle.Render(strings.Repeat("─", lay.mainInnerW)))
 
 	if view := m.renderFocusView(lay.mainInnerW, lay.paneInnerH-len(lines)); view != nil {
@@ -1759,7 +1769,7 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 		case m.issuesErrText() != "" && len(m.issues) == 0:
 			lines = append(lines, m.styles.errorLine.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.issuesErrText(), lay.mainInnerW)))
 		case len(m.issues) == 0:
-			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render("No open issues found."))
+			lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.emptyIssuesText(), lay.mainInnerW)))
 		default:
 			end := minInt(len(m.issues), m.issueOffset+lay.issuesListRows)
 			for i := m.issueOffset; i < end; i++ {
@@ -1796,7 +1806,7 @@ func (m *Model) renderOverviewPane(lay layoutMetrics, focused bool, divStyle lip
 	header += offline
 
 	lines := make([]string, 0, lay.paneInnerH)
-	lines = append(lines, lipgloss.NewStyle().MaxWidth(lay.mainInnerW).MaxHeight(1).Render(header))
+	lines = append(lines, lipgloss.NewStyle().MaxWidth(lay.mainInnerW).MaxHeight(1).Render(renderTopRightHeader(m.styles, header, lay.mainInnerW, m.version)))
 	lines = append(lines, divStyle.Render(strings.Repeat("─", lay.mainInnerW)))
 
 	listW := minInt(lay.mainInnerW, overviewListMaxWidth)
@@ -1957,12 +1967,6 @@ func (m *Model) renderSidebarHost(h model.HostMetrics, width int) []string {
 	}
 }
 
-func (m *Model) renderFooter(width int) string {
-	avail := maxInt(16, width-2)
-	bar := " " + renderFooterBar(m.styles, avail, m.footerHints(), m.toastText, m.toastErr, m.toastCLI)
-	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(bar)
-}
-
 func appendHostConfigIfMissing(hostsList []model.HostMetrics, hc config.HostConfig) []model.HostMetrics {
 	for i := range hostsList {
 		if strings.EqualFold(hostsList[i].Alias, hc.Alias) {
@@ -1978,18 +1982,4 @@ func appendHostConfigIfMissing(hostsList []model.HostMetrics, hc config.HostConf
 		RexHost: hc.RexHost,
 		Reason:  "configured (" + hc.Transport + ")",
 	})
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }

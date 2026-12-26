@@ -45,6 +45,7 @@ func (r *Registry) BuildResumeCommandWithRecovery(harnessName string, modelName 
 	}
 
 	adapter := adapterName(harnessName, hc)
+	effort = r.launchEffort(harnessName, adapter, modelName, effort)
 	binary := binaryName(harnessName, hc)
 
 	scriptSteps := []string{remotePathExport}

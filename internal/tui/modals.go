@@ -505,30 +505,9 @@ func updateInstalledToolsCmd(source string, mgr *tools.Manager) tea.Cmd {
 	}
 }
 
-func selfUpdateCmd(source string, mgr *tools.Manager) tea.Cmd {
-	return func() tea.Msg {
-		if mgr == nil {
-			return toolActionDoneMsg{source: source, action: "self-update", err: fmt.Errorf("tool manager unavailable")}
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		res, err := mgr.SelfUpdate(ctx, "dev", false)
-		return toolActionDoneMsg{source: source, action: "self-update", selfUpdate: &res, err: err}
-	}
-}
-
 func formatToolActionResult(msg toolActionDoneMsg) (string, string) {
 	if msg.selfUpdate != nil {
-		if msg.err != nil {
-			return "", fmt.Sprintf("dispatch update failed: %v", msg.err)
-		}
-		if msg.selfUpdate.Updated {
-			if msg.selfUpdate.LatestVersion != "" {
-				return fmt.Sprintf("Updated dispatch to %s (%s)", msg.selfUpdate.LatestVersion, msg.selfUpdate.Method), ""
-			}
-			return fmt.Sprintf("Updated dispatch (%s)", msg.selfUpdate.Method), ""
-		}
-		return "dispatch is up to date", ""
+		return formatSelfUpdateResult(msg.selfUpdate, msg.err)
 	}
 	if msg.err != nil {
 		return "", msg.err.Error()
@@ -860,8 +839,12 @@ func (m *onboardingModal) view(st styles, maxWidth int, spinnerFrame string) str
 }
 
 type harnessSettingsModal struct {
+	cfg                          *config.Config
 	reg                          *harness.Registry
 	toolMgr                      *tools.Manager
+	version                      string
+	installInfo                  tools.InstallInfo
+	updateNotice                 *tools.UpdateNotice
 	connectors                   *connectorSettingsState
 	project                      *projectSettingsState
 	workflow                     *workflowSettingsState
@@ -923,6 +906,7 @@ func (m *harnessSettingsModal) reloadTools() {
 		return
 	}
 	m.tools = m.toolMgr.CheckAll()
+	m.installInfo = m.toolMgr.DetectInstall(m.dispatchVersion())
 	if m.toolCursor > len(m.tools) {
 		m.toolCursor = len(m.tools)
 	}
@@ -1060,14 +1044,11 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 		if handleListNavKey(keyMsg.String(), &m.toolCursor, len(m.tools)+1) {
 			return false, false, false, nil
 		}
+		if cmd, handled := m.handleDispatchUpdateKey(keyMsg.String()); handled {
+			return false, false, false, cmd
+		}
 		switch keyMsg.String() {
 		case "enter":
-			if m.toolCursor == 0 {
-				m.busy = true
-				m.busyText = "Updating dispatch..."
-				m.statusMsg = ""
-				return false, false, false, selfUpdateCmd("settings", m.toolMgr)
-			}
 			idx := m.toolCursor - 1
 			if idx < 0 || idx >= len(m.tools) {
 				return false, false, false, nil
@@ -1088,7 +1069,7 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 			return false, false, false, updateToolCmd("settings", m.toolMgr, t.Name)
 		case "i":
 			if m.toolCursor == 0 {
-				m.statusMsg = "dispatch is already installed - press u to self-update"
+				m.statusMsg = "dispatch is already installed - press u to update or c to check"
 				return false, false, false, nil
 			}
 			idx := m.toolCursor - 1
@@ -1105,12 +1086,6 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 			m.statusMsg = ""
 			return false, false, false, installToolCmd("settings", m.toolMgr, t.Name)
 		case "u":
-			if m.toolCursor == 0 {
-				m.busy = true
-				m.busyText = "Updating dispatch..."
-				m.statusMsg = ""
-				return false, false, false, selfUpdateCmd("settings", m.toolMgr)
-			}
 			idx := m.toolCursor - 1
 			if idx < 0 || idx >= len(m.tools) {
 				return false, false, false, nil

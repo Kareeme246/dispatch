@@ -128,8 +128,12 @@ func (r RecoveryConfig) WakeGraceDuration() time.Duration {
 
 type Config struct {
 	BaseDir             string                     `yaml:"-" json:"base_dir"`
+	AppVersion          string                     `yaml:"-" json:"-"`
+	AppCommit           string                     `yaml:"-" json:"-"`
+	AppDate             string                     `yaml:"-" json:"-"`
 	Theme               string                     `yaml:"theme,omitempty" json:"theme,omitempty"`
 	OnboardingCompleted bool                       `yaml:"onboarding_completed,omitempty" json:"onboarding_completed,omitempty"`
+	Updates             UpdatesConfig              `yaml:"updates,omitempty" json:"updates,omitempty"`
 	Scheduler           SchedulerConfig            `yaml:"scheduler" json:"scheduler"`
 	Recovery            RecoveryConfig             `yaml:"recovery,omitempty" json:"recovery,omitempty"`
 	Hosts               []HostConfig               `yaml:"hosts,omitempty" json:"hosts,omitempty"`
@@ -269,6 +273,10 @@ func (c *Config) RunsDir() string {
 	return filepath.Join(c.BaseDir, "runs")
 }
 
+func (c *Config) ModelCachePath() string {
+	return filepath.Join(c.BaseDir, "cache", "models.json")
+}
+
 func (c *Config) LinearOAuthTokenPath() string {
 	return filepath.Join(c.BaseDir, "linear-oauth.json")
 }
@@ -320,6 +328,10 @@ func (c *Config) Save() error {
 func mergeConfig(dst, src *Config) {
 	if src.OnboardingCompleted {
 		dst.OnboardingCompleted = true
+	}
+	if src.Updates.Check != nil {
+		v := *src.Updates.Check
+		dst.Updates.Check = &v
 	}
 	if src.Scheduler.PollInterval != "" {
 		dst.Scheduler.PollInterval = src.Scheduler.PollInterval

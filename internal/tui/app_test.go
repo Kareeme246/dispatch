@@ -91,7 +91,7 @@ func (d *fakeDaemon) StartRun(_ context.Context, req model.DispatchRequest) (mod
 		Model:          req.Model,
 		Effort:         req.Effort,
 		Subagents:      req.Subagents,
-		SubagentsNote:  req.SubagentsNote,
+		Context:        req.Context,
 		RequestedHost:  req.TargetHost,
 		AssignedHost:   "local",
 		Priority:       req.Priority,
@@ -488,6 +488,7 @@ func TestDispatchWizardDesignNativePlan(t *testing.T) {
 		t.Fatalf("expected stepDesignHook for design task, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "2")
+	sendKey(m, "enter")
 	if m.wizard.currentStep() != stepHarness {
 		t.Fatalf("expected stepHarness, got %v", m.wizard.currentStep())
 	}
@@ -536,7 +537,7 @@ func TestDispatchWizardDesignNativePlan(t *testing.T) {
 	if strings.Contains(m.toastCLI, "--model") {
 		t.Fatalf("expected default model to omit --model from CLI, got %q", m.toastCLI)
 	}
-	if got.Subagents != model.SubagentsNone || got.SubagentsNote != "" {
+	if got.Subagents != model.SubagentsNone || got.Context != "" {
 		t.Fatalf("unexpected subagents: %+v", got)
 	}
 	if got.TargetHost != "auto" || got.Priority != model.PriorityHigh {
@@ -555,9 +556,10 @@ func TestDispatchWizardImplementAdversarial(t *testing.T) {
 
 	sendKey(m, "d")
 	sendKey(m, "2")
-	if m.wizard.currentStep() != stepHarness {
-		t.Fatalf("expected implement task to skip design hook and go to stepHarness, got %v", m.wizard.currentStep())
+	if m.wizard.currentStep() != stepContext {
+		t.Fatalf("expected implement task to skip design hook and go to stepContext, got %v", m.wizard.currentStep())
 	}
+	sendKey(m, "enter")
 	discCmd := sendKey(m, "3")
 	pumpCmd(m, discCmd)
 	sendKey(m, "2")
@@ -570,12 +572,8 @@ func TestDispatchWizardImplementAdversarial(t *testing.T) {
 	sendKey(m, "enter")
 	sendKey(m, "4")
 	sendKey(m, "2")
-	if !m.wizard.editingSubagentNote {
-		t.Fatalf("expected selecting 2-5 sub-agents to open inline note input")
-	}
-	sendKey(m, "enter")
 	if m.wizard.currentStep() != stepTargetHost {
-		t.Fatalf("expected enter on inline subagent note to advance to stepTargetHost, got %v", m.wizard.currentStep())
+		t.Fatalf("expected selecting 2-5 sub-agents to advance to stepTargetHost, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "2")
 	sendKey(m, "1")
@@ -612,11 +610,11 @@ func TestDispatchWizardImplementAdversarial(t *testing.T) {
 	}
 }
 
-func TestDispatchWizardDesignImplementLavishHumanReviewAndNote(t *testing.T) {
+func TestDispatchWizardDesignImplementLavishHumanReviewAndContext(t *testing.T) {
 	m, daemon, runner, _ := newTestHarnessModel(t)
 	runner.runFn = func(_ context.Context, _ string, name string, args ...string) ([]byte, []byte, error) {
 		if name == "agy" && len(args) == 1 && args[0] == "models" {
-			return []byte("gemini-3-pro\ngemini-3-flash\n"), nil, nil
+			return []byte("gemini-4-neon-xhigh\ngemini-4-neon-low\n"), nil, nil
 		}
 		return nil, nil, nil
 	}
@@ -630,20 +628,15 @@ func TestDispatchWizardDesignImplementLavishHumanReviewAndNote(t *testing.T) {
 		t.Fatalf("expected stepDesignHook for design+implement, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "1")
+	for _, key := range []string{"q", "u", "i", "ctrl+j", "1", "enter"} {
+		sendKey(m, key)
+	}
 	discCmd := sendKey(m, "2")
 	pumpCmd(m, discCmd)
 	sendKey(m, "2")
-	sendKey(m, "5")
 	sendKey(m, "3")
-	if !m.wizard.editingSubagentNote {
-		t.Fatalf("expected inline sub-agent note input open for 5-10 tier")
-	}
-	for _, ch := range "Split backend and UI" {
-		sendKey(m, string(ch))
-	}
-	sendKey(m, "enter")
 	if m.wizard.currentStep() != stepTargetHost {
-		t.Fatalf("expected stepTargetHost after note, got %v", m.wizard.currentStep())
+		t.Fatalf("expected stepTargetHost after sub-agents, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "3")
 	sendKey(m, "3")
@@ -666,14 +659,14 @@ func TestDispatchWizardDesignImplementLavishHumanReviewAndNote(t *testing.T) {
 	if got.DesignHook != "lavish-axi" {
 		t.Fatalf("expected lavish-axi design hook, got %q", got.DesignHook)
 	}
-	if got.Harness != "agy" || got.Model != "gemini-3-pro" || got.Effort != "xhigh" {
+	if got.Harness != "agy" || got.Model != "gemini-4-neon-xhigh" || got.Effort != "" {
 		t.Fatalf("unexpected harness/model/effort: %+v", got)
 	}
 	if got.Subagents != model.SubagentsMedium {
 		t.Fatalf("expected subagents 5-10, got %q", got.Subagents)
 	}
-	if got.SubagentsNote != "Split backend and UI" {
-		t.Fatalf("expected custom subagents note, got %q", got.SubagentsNote)
+	if got.Context != "qui\n1" {
+		t.Fatalf("expected multi-line context, got %q", got.Context)
 	}
 	if got.TargetHost != "mac-studio" || got.Priority != model.PriorityNormal {
 		t.Fatalf("unexpected host/priority: %+v", got)
@@ -911,14 +904,15 @@ func TestWizardBackNavigationAndDynamicModels(t *testing.T) {
 	m.mainTab = tabIssues
 	sendKey(m, "d")
 	sendKey(m, "2")
+	sendKey(m, "enter")
 	if m.wizard.currentStep() != stepHarness {
 		t.Fatalf("expected stepHarness, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "backspace")
-	if m.wizard.currentStep() != stepTask {
-		t.Fatalf("expected backspace to go back to stepTask, got %v", m.wizard.currentStep())
+	if m.wizard.currentStep() != stepContext {
+		t.Fatalf("expected backspace to go back to stepContext, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "2")
+	sendKey(m, "enter")
 	discCmd := sendKey(m, "2")
 	pumpCmd(m, discCmd)
 
@@ -1499,21 +1493,6 @@ func TestSettingsModalToolsAndUpdatesTab(t *testing.T) {
 	if m.settingsModal.toolCursor != 0 {
 		t.Fatalf("expected initial toolCursor 0 (dispatch), got %d", m.settingsModal.toolCursor)
 	}
-	selfCmd := sendKey(m, "u")
-	if selfCmd == nil || !m.settingsModal.busy {
-		t.Fatalf("expected u on dispatch row to start async self-update")
-	}
-	if !strings.Contains(viewRaw(m), "Updating dispatch...") {
-		t.Fatalf("expected 'Updating dispatch...' busy line in view")
-	}
-	pumpCmd(m, selfCmd)
-	if m.settingsModal.busy {
-		t.Fatalf("expected busy cleared after self-update")
-	}
-	if !strings.Contains(m.settingsModal.statusMsg, "Updated dispatch") {
-		t.Fatalf("expected Updated dispatch status message, got %q (err=%q)", m.settingsModal.statusMsg, m.settingsModal.errText)
-	}
-
 	ghRow := -1
 	for i, tool := range m.settingsModal.tools {
 		if tool.Name == "gh-axi" {
@@ -1958,6 +1937,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 	}
 
 	sendKey(m, "2")
+	sendKey(m, "enter")
 	discCmd := sendKey(m, "1")
 	pumpCmd(m, discCmd)
 
@@ -1965,8 +1945,8 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 		t.Fatalf("expected stepModel, got %v", m.wizard.currentStep())
 	}
 	modelOpts := m.wizard.optionsForStep(stepModel)
-	if len(modelOpts) != 2 || modelOpts[0].Label != "default" || modelOpts[0].Value != "" || modelOpts[1].Value != customModelOption {
-		t.Fatalf("expected ONLY default and Custom model... when no models configured/discovered, got %+v", modelOpts)
+	if len(modelOpts) != 2 || modelOpts[0].Label != "harness default" || modelOpts[0].Value != "" || modelOpts[1].Value != customModelOption {
+		t.Fatalf("expected ONLY harness default and Custom model... when no models configured/discovered, got %+v", modelOpts)
 	}
 
 	chainView := viewText(m)
@@ -1976,7 +1956,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 		"implement",
 		"claude",
 		"▾  model",
-		"default",
+		"harness default",
 		"Custom model...",
 		"dispatch run start",
 	} {
@@ -2024,8 +2004,8 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 	}
 
 	agyOpts := m.wizard.optionsForStep(stepModel)
-	if agyOpts[0].Label != "default" || agyOpts[len(agyOpts)-1].Value != customModelOption {
-		t.Fatalf("expected default first and Custom model... last, got %+v", agyOpts)
+	if agyOpts[0].Label != "harness default" || agyOpts[len(agyOpts)-1].Value != customModelOption {
+		t.Fatalf("expected harness default first and Custom model... last, got %+v", agyOpts)
 	}
 	foundLive := false
 	for _, opt := range agyOpts {
@@ -2045,7 +2025,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 	}
 	sendKey(m, "1")
 	if m.wizard.currentStep() != stepTargetHost {
-		t.Fatalf("expected picking 0 sub-agents to skip note and go straight to stepTargetHost, got %v", m.wizard.currentStep())
+		t.Fatalf("expected picking 0 sub-agents to go to stepTargetHost, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "1")
 	sendKey(m, "3")

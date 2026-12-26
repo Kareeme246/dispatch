@@ -215,8 +215,8 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 	if r.Effort != "" {
 		fields = append(fields, [2]any{"effort", r.Effort})
 	}
-	if r.SubagentsNote != "" {
-		fields = append(fields, [2]any{"subagents_note", r.SubagentsNote})
+	if extra := r.AdditionalContext(); extra != "" {
+		fields = append(fields, [2]any{"context", extra})
 	}
 	if r.AssignedHost != "" {
 		fields = append(fields, [2]any{"assigned_host", r.AssignedHost})

@@ -20,10 +20,12 @@ import (
 var ErrNotFound = errors.New("not found")
 
 type persistedState struct {
-	Version   int                       `json:"version"`
-	Projects  map[string]model.Project  `json:"projects"`
-	Runs      map[string]model.Run      `json:"runs"`
-	Artifacts map[string]model.Artifact `json:"artifacts"`
+	Version   int                                       `json:"version"`
+	Projects  map[string]model.Project                  `json:"projects"`
+	Runs      map[string]model.Run                      `json:"runs"`
+	Artifacts map[string]model.Artifact                 `json:"artifacts"`
+	Issues    map[string]map[string]model.InternalIssue `json:"issues,omitempty"`
+	IssueSeq  map[string]int                            `json:"issue_seq,omitempty"`
 }
 
 type Store struct {
@@ -70,6 +72,8 @@ func newEmptyState() *persistedState {
 		Projects:  map[string]model.Project{},
 		Runs:      map[string]model.Run{},
 		Artifacts: map[string]model.Artifact{},
+		Issues:    map[string]map[string]model.InternalIssue{},
+		IssueSeq:  map[string]int{},
 	}
 }
 
@@ -118,6 +122,12 @@ func (s *Store) readStateLocked() (*persistedState, error) {
 	}
 	if st.Artifacts == nil {
 		st.Artifacts = map[string]model.Artifact{}
+	}
+	if st.Issues == nil {
+		st.Issues = map[string]map[string]model.InternalIssue{}
+	}
+	if st.IssueSeq == nil {
+		st.IssueSeq = map[string]int{}
 	}
 	if st.Version == 0 {
 		st.Version = 1

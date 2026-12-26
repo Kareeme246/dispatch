@@ -39,6 +39,7 @@ const (
 	actOpenBrowser  keyAction = "open_browser"
 	actInfo         keyAction = "info"
 	actDispatch     keyAction = "dispatch"
+	actNewAgent     keyAction = "new_agent"
 	actJumpToBlock  keyAction = "jump_to_block"
 	actSuspend      keyAction = "suspend"
 	actResume       keyAction = "resume"
@@ -80,16 +81,17 @@ var keyBindingDocs = map[keyContext][]keyBindingDoc{
 		{actOpenBrowser, "Open the original GitHub or Linear issue in your browser"},
 		{actInfo, "Show details of the selection"},
 		{actDispatch, "Dispatch the selected issue"},
+		{actNewAgent, "Start an agent without an issue (creates a dispatch issue)"},
 		{actJumpToBlock, "Jump to the agent's Rex block"},
 		{actSuspend, "Suspend an active run and keep its worktree"},
 		{actResume, "Resume a parked run in its kept worktree"},
 		{actProxy, "Open a remote run's board or server locally"},
 		{actStartReview, "Open the no-mistakes review pipeline in a split Rex block"},
-		{actClose, "Close a run and clean up its worktree"},
+		{actClose, "Close a run and clean up its worktree, or close a dispatch issue"},
 		{actPrune, "Prune old runs, stale worktrees, pools, and logs"},
 		{actToggleFilter, "Show agents for this project or all projects"},
 		{actRefresh, "Refresh issues, hosts and daemon state"},
-		{actSettings, "Settings (project sources, harnesses, tools, connectors, workflow)"},
+		{actSettings, "Settings (project sources, harnesses, tools, connectors, workflow, about)"},
 		{actAddHost, "Add a host"},
 		{actHelp, "Show key bindings"},
 		{actQuit, "Quit"},
@@ -131,6 +133,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"o":      actOpenBrowser,
 		"i":      actInfo,
 		"d":      actDispatch,
+		"c":      actNewAgent,
 		"b":      actJumpToBlock,
 		"s":      actSuspend,
 		"u":      actResume,

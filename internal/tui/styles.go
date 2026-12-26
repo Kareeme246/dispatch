@@ -791,6 +791,10 @@ func formatIssueBadge(source string, issueID string) string {
 			return id
 		}
 		prefix = "lin"
+	case model.SourceDispatch:
+		if id := strings.TrimSpace(issueID); id != "" {
+			return id
+		}
 	}
 	id := strings.TrimPrefix(strings.TrimSpace(issueID), "#")
 	if id == "" {

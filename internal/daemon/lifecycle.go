@@ -144,6 +144,7 @@ func (d *Daemon) wrapUpDelivered(ctx context.Context, run model.Run, state deliv
 	run.PendingCleanup = d.canDeferOfflineClose(run, closeErr)
 
 	run = applyPR(run, state)
+	d.closeDispatchIssues(run, state)
 	kept := "agent terminal could not be closed"
 	if closeErr == nil {
 		kept = d.returnWorktreeIfSafe(ctx, &run, state.PRHeadOID)
@@ -381,6 +382,7 @@ func (d *Daemon) retireParkedRun(ctx context.Context, run *model.Run) {
 	run.FinishedAt = &now
 	if state, err := d.checkDelivery(ctx, *run); err == nil && state.Delivered() {
 		*run = applyPR(*run, state)
+		d.closeDispatchIssues(*run, state)
 		run.Status = model.RunFinished
 		run.StatusMsg = "delivered: " + state.Summary()
 		return

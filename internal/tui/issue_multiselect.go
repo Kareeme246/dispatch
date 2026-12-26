@@ -190,13 +190,14 @@ func (m *Model) issuesFooterHints() string {
 		m.keys.hint(ctxMain, actOpen, "dispatch"),
 		m.keys.hint(ctxMain, actSelectIssue, "select"),
 		m.keys.hint(ctxMain, actCreateIssue, "new issue"),
+		m.keys.hint(ctxMain, actNewAgent, "new agent"),
+		m.selectedDispatchIssueHint(),
 		m.keys.hint(ctxMain, actExploreIssue, "explore"),
-		m.keys.hint(ctxMain, actOpenBrowser, "open link"),
+		m.selectedIssueLinkHint(),
 		m.keys.pairHint(ctxMain, actPrevTab, actNextTab, "tabs"),
 		m.keys.hint(ctxMain, actBack, "projects"),
-		m.keys.hint(ctxMain, actSettings, "settings"),
-		m.keys.hint(ctxMain, actRefresh, "refresh"),
 		m.keys.hint(ctxMain, actHelp, "keys"),
+		m.keys.hint(ctxMain, actSettings, "settings"),
 		m.keys.hint(ctxMain, actQuit, "quit"),
 	)
 }
@@ -273,6 +274,9 @@ func formatWizardHeader(w *dispatchWizard) string {
 		return header
 	}
 	badge := formatIssueBadge(w.issue.Source, w.issue.ID)
+	if w.newIssue {
+		badge = "new issue"
+	}
 	header := fmt.Sprintf("dispatch · %s", badge)
 	if w.req.Project != "" {
 		header += " · " + w.req.Project
@@ -325,6 +329,9 @@ func buildMultiIssueContextLines(st styles, list []model.Issue, details map[stri
 }
 
 func formatDispatchCLIIssues(req model.DispatchRequest) []string {
+	if req.NewIssue != nil {
+		return formatNewIssueCLI(*req.NewIssue)
+	}
 	if len(req.Issues) <= 1 {
 		var parts []string
 		if req.Source != "" {

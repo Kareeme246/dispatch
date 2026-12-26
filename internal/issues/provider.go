@@ -80,7 +80,7 @@ func ValidConnectorName(name string) bool {
 
 func IsBuiltin(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case model.SourceGitHub, model.SourceLinear:
+	case model.SourceGitHub, model.SourceLinear, model.SourceDispatch:
 		return true
 	default:
 		return false
@@ -103,10 +103,11 @@ func NewRegistry(providers ...Provider) *Registry {
 	return r
 }
 
-func NewDefaultRegistry(runner execx.Runner, cfg *config.Config) *Registry {
+func NewDefaultRegistry(runner execx.Runner, cfg *config.Config, st IssueStore) *Registry {
 	r := NewRegistry(
 		NewGitHubProvider(runner),
 		NewLinearProvider(cfg),
+		NewDispatchProvider(st),
 	)
 	if cfg == nil {
 		return r
@@ -159,6 +160,30 @@ func (r *Registry) All() []Provider {
 	return out
 }
 
+func (r *Registry) Connectors() []Provider {
+	return ConfigurableOnly(r.All())
+}
+
+func ConfigurableOnly(providers []Provider) []Provider {
+	out := make([]Provider, 0, len(providers))
+	for _, p := range providers {
+		if !IsInternal(p.Name()) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func InternalLast(providers []Provider) []Provider {
+	out := ConfigurableOnly(providers)
+	for _, p := range providers {
+		if IsInternal(p.Name()) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func (r *Registry) ForProject(project model.Project) []Provider {
 	out := make([]Provider, 0, len(r.order))
 	for _, p := range r.All() {
@@ -192,6 +217,9 @@ func (r *Registry) Resolve(project model.Project, source, id string) (Provider, 
 		}
 	}
 	if len(enabled) > 1 {
+		if p := ownerMatch(project, enabled, id); p != nil {
+			return p, nil
+		}
 		if p := scopePrefixMatch(project, enabled, id); p != nil {
 			return p, nil
 		}
@@ -216,6 +244,25 @@ func (r *Registry) Resolve(project model.Project, source, id string) (Provider, 
 	default:
 		return nil, fmt.Errorf("%w %q; pass --source", ErrUnresolvedID, id)
 	}
+}
+
+type idOwner interface {
+	OwnsID(project model.Project, id string) bool
+}
+
+func ownerMatch(project model.Project, candidates []Provider, id string) Provider {
+	var found Provider
+	for _, p := range candidates {
+		owner, ok := Unwrap(p).(idOwner)
+		if !ok || !owner.OwnsID(project, strings.TrimSpace(id)) {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = p
+	}
+	return found
 }
 
 func scopePrefixMatch(project model.Project, candidates []Provider, id string) Provider {

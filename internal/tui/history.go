@@ -165,6 +165,9 @@ func (m *Model) emptyRunsText() string {
 	case m.inOverview():
 		return "No agents running. Select a project to browse its issues and dispatch one."
 	default:
+		if hint := strings.TrimSpace(m.keys.hint(ctxMain, actNewAgent, "")); hint != "" {
+			return "No agents running. Dispatch an issue from the Issues tab, or press " + hint + " to start one without an issue."
+		}
 		return "No agents running. Switch to the issues tab and press Enter to dispatch."
 	}
 }

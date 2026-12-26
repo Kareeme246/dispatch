@@ -36,6 +36,8 @@ func (m *harnessSettingsModal) dispatchSettingsTab(keyMsg tea.KeyMsg) (bool, boo
 	case settingsTabWorkflow:
 		c, ch, lo, cmd := m.updateWorkflowTab(keyMsg)
 		return c, ch, lo, cmd, true
+	case settingsTabAbout:
+		return false, false, false, nil, true
 	default:
 		return false, false, false, nil, false
 	}

@@ -11,7 +11,8 @@ import (
 func TestHerdrStyleSettingsNavigationAndActionButtons(t *testing.T) {
 	t.Setenv(config.LinearAPIKeyEnv, "")
 	t.Setenv(config.LinearOAuthClientIDEnv, "")
-	m, _, _, _ := newTestHarnessModel(t)
+	m, _, runner, _ := newTestHarnessModel(t)
+	useScriptInstall(m, runner, "v0.4.0")
 
 	sendKey(m, ",")
 	if m.settingsModal == nil {
@@ -20,7 +21,7 @@ func TestHerdrStyleSettingsNavigationAndActionButtons(t *testing.T) {
 	sendKey(m, "e")
 
 	harnessesView := viewText(m)
-	for _, want := range []string{"settings", "project", "harnesses", "tools", "connectors", "workflow", "↵ toggle", "esc close", "j/k select  q/e section"} {
+	for _, want := range []string{"settings", "project", "harnesses", "tools", "connectors", "workflow", "about", "↵ toggle", "esc close", "j/k select  q/e section"} {
 		if !strings.Contains(harnessesView, want) {
 			t.Fatalf("expected %q in harnesses settings view:\n%s", want, harnessesView)
 		}
@@ -53,8 +54,12 @@ func TestHerdrStyleSettingsNavigationAndActionButtons(t *testing.T) {
 
 	sendKey(m, "q")
 	sendKey(m, "q")
+	if m.settingsModal.tab != settingsTabAbout {
+		t.Fatalf("expected q wrap from project to switch to about tab, got %v", m.settingsModal.tab)
+	}
+	sendKey(m, "q")
 	if m.settingsModal.tab != settingsTabWorkflow {
-		t.Fatalf("expected q wrap from project to switch to workflow tab, got %v", m.settingsModal.tab)
+		t.Fatalf("expected q from about to switch to workflow tab, got %v", m.settingsModal.tab)
 	}
 	sendKey(m, "q")
 	if m.settingsModal.tab != settingsTabConnectors {

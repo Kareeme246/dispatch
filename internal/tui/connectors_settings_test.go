@@ -21,12 +21,16 @@ func TestSettingsConnectorsTabLinearAPIKeyAndOAuthBoilerplate(t *testing.T) {
 		t.Fatal("expected settingsModal open after ,")
 	}
 	sendKey(m, "q")
+	if m.settingsModal.tab != settingsTabAbout {
+		t.Fatalf("expected settingsTabAbout after q wrap from project, got %v", m.settingsModal.tab)
+	}
+	sendKey(m, "q")
 	if m.settingsModal.tab != settingsTabWorkflow {
-		t.Fatalf("expected settingsTabWorkflow after q wrap from project, got %v", m.settingsModal.tab)
+		t.Fatalf("expected settingsTabWorkflow after second q from project, got %v", m.settingsModal.tab)
 	}
 	sendKey(m, "q")
 	if m.settingsModal.tab != settingsTabConnectors {
-		t.Fatalf("expected settingsTabConnectors after second q from project, got %v", m.settingsModal.tab)
+		t.Fatalf("expected settingsTabConnectors after third q from project, got %v", m.settingsModal.tab)
 	}
 	view := viewText(m)
 	if !strings.Contains(view, "connectors") || !strings.Contains(view, "Linear") {
@@ -98,6 +102,7 @@ func TestSettingsConnectorsTabAcceptsBracketedPaste(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
 
 	sendKey(m, ",")
+	sendKey(m, "q")
 	sendKey(m, "q")
 	sendKey(m, "q")
 	for i, item := range m.settingsModal.connectors.items {
