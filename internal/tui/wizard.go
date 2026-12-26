@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
@@ -57,6 +58,9 @@ type dispatchWizard struct {
 	steps   []wizardStep
 	stepIdx int
 	cursor  int
+
+	lastEnterAt time.Time
+	now         func() time.Time
 
 	modelOptions []string
 	loadingModel bool
@@ -490,6 +494,9 @@ func (w *dispatchWizard) resolvedURL() string {
 }
 
 func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req model.DispatchRequest, cmd tea.Cmd) {
+	if keyMsg, ok := msg.(tea.KeyPressMsg); ok && keyMsg.String() == "enter" && w.currentStep() != stepConfirm {
+		w.enterRested()
+	}
 	if loaded, ok := msg.(wizardModelsLoadedMsg); ok {
 		w.handleModelsLoaded(loaded)
 		return false, false, model.DispatchRequest{}, nil
@@ -745,7 +752,7 @@ func (w *dispatchWizard) footerHint() string {
 	case w.stepIdx == 0:
 		hint = "j/k move · Enter/e/1-9 select · J/K scroll issue"
 	case w.currentStep() == stepConfirm:
-		hint = "y dispatch · q/Esc prev step · J/K scroll issue"
+		hint = "Enter/y dispatch · q/Esc prev step · J/K scroll issue"
 	}
 	if w.resolvedURL() != "" {
 		hint += " · o open link"

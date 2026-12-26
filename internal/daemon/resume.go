@@ -23,6 +23,7 @@ func (d *Daemon) maybeRetryProvisionError(ctx context.Context, run *model.Run, e
 	}
 	now := d.now()
 	run.ProvisionAttempts++
+	avoidFailedHost(run)
 	backoff := provisionRetryBackoff(run.ProvisionAttempts)
 	retryAt := now.Add(backoff)
 	run.NextRetryAt = &retryAt

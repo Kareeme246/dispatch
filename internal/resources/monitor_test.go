@@ -317,13 +317,35 @@ func TestSelectHostMaxConcurrencyAndThresholds(t *testing.T) {
 		t.Fatalf("expected max concurrency block, got ok=%v reason=%q", ok, reason)
 	}
 
-	chosen, _, ok := SelectHost(snap, "auto", model.PriorityNormal, map[string]int{"local": 1}, cfg, map[string]bool{"local": true})
+	chosen, _, ok := SelectHost(snap, "auto", model.PriorityNormal, map[string]int{"local": 1}, cfg, map[string]string{"worker1": "host worker1 is down"})
 	if !ok || chosen != "local" {
 		t.Fatalf("expected local to be selected with 1/2 active, got ok=%v chosen=%q", ok, chosen)
 	}
 
-	_, reason, ok = SelectHost(snap, "auto", model.PriorityNormal, map[string]int{"local": 0}, cfg, map[string]bool{"worker1": true})
+	_, reason, ok = SelectHost(snap, "auto", model.PriorityNormal, map[string]int{"local": 0}, cfg, map[string]string{"local": "host local is not eligible"})
 	if ok || !strings.Contains(reason, "not eligible") {
 		t.Fatalf("expected eligibleAliases gate to block local, got ok=%v reason=%q", ok, reason)
+	}
+}
+
+func TestSelectHostUsesPerHostLimits(t *testing.T) {
+	cfg := config.DefaultConfig("/tmp/dispatch-test")
+	cfg.Scheduler.HostLimits = map[string]int{"local": 0, "server": 6}
+	snap := &model.ResourceSnapshot{
+		Local: &model.HostMetrics{Host: "Mac", IsLocal: true, Verdict: "free"},
+		Hosts: []model.HostMetrics{
+			{Host: "server.local", Verdict: "free", CPUPct: 20, MemPct: 20},
+			{Host: "mini.local", Verdict: "free", CPUPct: 20, MemPct: 20},
+		},
+	}
+	chosen, _, ok := SelectHost(snap, "auto", model.PriorityNormal, map[string]int{"server.local": 2, "mini.local": 2}, cfg, nil)
+	if !ok || chosen != "server.local" {
+		t.Fatalf("the host with more free slots should win, got ok=%v chosen=%q", ok, chosen)
+	}
+	if _, reason, ok := SelectHost(snap, "local", model.PriorityCritical, nil, cfg, nil); ok || !strings.Contains(reason, "take no runs") {
+		t.Fatalf("a limit of 0 should drain the host, got ok=%v reason=%q", ok, reason)
+	}
+	if _, reason, ok := SelectHost(snap, "server", model.PriorityNormal, map[string]int{"server": 3, "server.local": 3}, cfg, nil); ok || !strings.Contains(reason, "6/6") {
+		t.Fatalf("runs recorded under either host name should count, got ok=%v reason=%q", ok, reason)
 	}
 }

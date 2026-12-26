@@ -1687,7 +1687,7 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 			end := minInt(len(runs), m.agentOffset+lay.agentsListRows)
 			for i := m.agentOffset; i < end; i++ {
 				isCursor := i == m.agentCursor
-				lines = append(lines, m.renderAgentRow(runs[i], lay.mainInnerW, focused && isCursor, !focused && isCursor))
+				lines = append(lines, m.renderAgentRow(runs[i], m.runColumns(runs, groupDone, time.Now()), lay.mainInnerW, focused && isCursor, !focused && isCursor))
 			}
 		}
 	} else {

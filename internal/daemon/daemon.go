@@ -57,6 +57,7 @@ type Daemon struct {
 	dispatchMu       sync.Mutex
 	draftMu          sync.Mutex
 	schedMu          sync.Mutex
+	placement        placementState
 	pollMu           sync.Mutex
 	unreachableCount map[string]int
 	provisioning     map[string]bool
@@ -281,21 +282,6 @@ func (d *Daemon) TriggerPoll() {
 	select {
 	case d.pollCh <- struct{}{}:
 	default:
-	}
-}
-
-func (d *Daemon) schedulerLoop(ctx context.Context) {
-	ticker := time.NewTicker(d.cfg.Scheduler.PollDuration())
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			_ = d.TickScheduler(ctx)
-		case <-d.tickCh:
-			_ = d.TickScheduler(ctx)
-		}
 	}
 }
 
@@ -554,157 +540,6 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 
 func (d *Daemon) ReconcileInterruptedRuns(ctx context.Context) error {
 	return d.reconcileInterruptedRuns(ctx)
-}
-
-func (d *Daemon) TickScheduler(ctx context.Context) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	d.schedMu.Lock()
-	defer d.schedMu.Unlock()
-
-	snapStart := time.Now()
-	snap, err := d.resources.Snapshot(ctx)
-	resErr := ""
-	if err != nil || snap == nil {
-		if err != nil {
-			resErr = err.Error()
-		} else {
-			resErr = "empty resource snapshot"
-		}
-		d.logger.Log(debuglog.Entry{
-			Level:      "warn",
-			Component:  "scheduler",
-			Action:     "resources.snapshot",
-			DurationMS: time.Since(snapStart).Milliseconds(),
-			Error:      resErr,
-			Details: map[string]any{
-				"fallback": "local",
-			},
-		})
-		snap = &model.ResourceSnapshot{
-			Local: &model.HostMetrics{
-				Host:    "local",
-				Alias:   "local",
-				IsLocal: true,
-				Verdict: "free",
-				Reason:  "fallback local host",
-			},
-		}
-	}
-
-	activeRuns, err := d.store.ListActiveRuns()
-	if err != nil {
-		return err
-	}
-	activeCounts := make(map[string]int)
-	for _, r := range activeRuns {
-		if !r.HoldsHostSlot() {
-			continue
-		}
-		host := strings.TrimSpace(r.AssignedHost)
-		if host == "" {
-			host = "local"
-		}
-		activeCounts[host]++
-	}
-
-	hostList := d.hosts.ListAll(ctx, snap, activeCounts)
-	d.syncHostWatchers(hostList)
-	d.mu.Lock()
-	d.lastSnapshot = snap
-	d.lastHosts = hostList
-	d.lastPollAt = time.Now().UTC()
-	d.resourceErr = resErr
-	d.mu.Unlock()
-
-	queued, err := d.store.ListQueuedRuns()
-	if err != nil {
-		return err
-	}
-
-	now := d.now()
-	for _, run := range queued {
-		if run.NextRetryAt != nil && now.Before(*run.NextRetryAt) {
-			continue
-		}
-		targetHost := run.RequestedHost
-		if strings.TrimSpace(run.WorktreePath) != "" && strings.TrimSpace(run.AssignedHost) != "" {
-			targetHost = run.AssignedHost
-		}
-		chosen, reason, ok := resources.SelectHost(snap, targetHost, run.Priority, activeCounts, d.cfg, nil)
-		if !ok {
-			msg := "queued: " + reason
-			if run.StatusMsg != msg {
-				d.logger.LogRun(run.RunDir, debuglog.Entry{
-					Level:     "info",
-					Component: "scheduler",
-					RunID:     run.ID,
-					Host:      run.RequestedHost,
-					Action:    "scheduler.wait",
-					Details: map[string]any{
-						"requested_host": run.RequestedHost,
-						"priority":       string(run.Priority),
-						"reason":         reason,
-					},
-				})
-				run.StatusMsg = msg
-				if d.saveIfStatus(&run, model.RunQueued) {
-					d.broadcastEvent("run.updated", &run)
-				}
-			}
-			continue
-		}
-
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:     "info",
-			Component: "scheduler",
-			RunID:     run.ID,
-			Host:      chosen,
-			Action:    "scheduler.select_host",
-			Details: map[string]any{
-				"requested_host": run.RequestedHost,
-				"assigned_host":  chosen,
-				"priority":       string(run.Priority),
-				"reason":         reason,
-			},
-		})
-
-		run.AssignedHost = chosen
-		run.NextRetryAt = nil
-		run.Status = model.RunProvisioning
-		run.StatusMsg = "provisioning on " + chosen
-		untrack := d.trackProvisioning(run.ID)
-		if !d.saveIfStatus(&run, model.RunQueued) {
-			untrack()
-			continue
-		}
-		activeCounts[chosen]++
-		_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-			Timestamp: time.Now().UTC(),
-			RunID:     run.ID,
-			Type:      "provisioning",
-			Status:    model.RunProvisioning,
-			Message:   reason,
-			Source:    "daemon",
-		})
-		d.broadcastEvent("run.updated", &run)
-
-		if !d.provisionAndStart(ctx, run) {
-			activeCounts[chosen]--
-			if activeCounts[chosen] < 0 {
-				activeCounts[chosen] = 0
-			}
-		}
-	}
-
-	updatedHosts := d.hosts.ListAll(ctx, snap, activeCounts)
-	d.mu.Lock()
-	d.lastHosts = updatedHosts
-	d.mu.Unlock()
-	d.broadcastEvent("snapshot", nil)
-
-	return nil
 }
 
 func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {

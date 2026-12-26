@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,11 +19,12 @@ type Thresholds struct {
 }
 
 type SchedulerConfig struct {
-	PollInterval         string     `yaml:"poll_interval" json:"poll_interval"`
-	StatusPollInterval   string     `yaml:"status_poll_interval" json:"status_poll_interval"`
-	MaxConcurrentPerHost int        `yaml:"max_concurrent_per_host" json:"max_concurrent_per_host"`
-	AllowBusyForCritical bool       `yaml:"allow_busy_for_critical" json:"allow_busy_for_critical"`
-	Thresholds           Thresholds `yaml:"thresholds" json:"thresholds"`
+	PollInterval         string         `yaml:"poll_interval" json:"poll_interval"`
+	StatusPollInterval   string         `yaml:"status_poll_interval" json:"status_poll_interval"`
+	MaxConcurrentPerHost int            `yaml:"max_concurrent_per_host" json:"max_concurrent_per_host"`
+	HostLimits           map[string]int `yaml:"host_limits,omitempty" json:"host_limits,omitempty"`
+	AllowBusyForCritical bool           `yaml:"allow_busy_for_critical" json:"allow_busy_for_critical"`
+	Thresholds           Thresholds     `yaml:"thresholds" json:"thresholds"`
 }
 
 func (s SchedulerConfig) PollDuration() time.Duration {
@@ -356,6 +358,9 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.Scheduler.MaxConcurrentPerHost > 0 {
 		dst.Scheduler.MaxConcurrentPerHost = src.Scheduler.MaxConcurrentPerHost
+	}
+	if len(src.Scheduler.HostLimits) > 0 {
+		dst.Scheduler.HostLimits = maps.Clone(src.Scheduler.HostLimits)
 	}
 	if src.Scheduler.Thresholds.MaxCPUPct > 0 {
 		dst.Scheduler.Thresholds.MaxCPUPct = src.Scheduler.Thresholds.MaxCPUPct
