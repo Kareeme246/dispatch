@@ -29,14 +29,23 @@ type tailscalePeer struct {
 }
 
 func (m *Manager) Discover(ctx context.Context, existingAliases []string) []Candidate {
+	out, _ := m.DiscoverWithError(ctx, existingAliases)
+	return out
+}
+
+func (m *Manager) DiscoverWithError(ctx context.Context, existingAliases []string) ([]Candidate, error) {
 	taken := make(map[string]bool, len(existingAliases))
 	for _, a := range existingAliases {
 		taken[normalizeAlias(a)] = true
 	}
 	var out []Candidate
+	var errs []string
 
 	if m.rexClient != nil {
-		if remotes, err := m.rexClient.Hosts(ctx); err == nil {
+		remotes, err := m.rexClient.Hosts(ctx)
+		if err != nil {
+			errs = append(errs, "rex: "+err.Error())
+		} else {
 			for _, h := range remotes {
 				alias := normalizeAlias(h.Label)
 				if alias == "" || taken[alias] || len(h.Endpoints) == 0 {
@@ -53,9 +62,13 @@ func (m *Manager) Discover(ctx context.Context, existingAliases []string) []Cand
 		}
 	}
 
-	if stdout, _, err := m.runner.Run(ctx, "", "tailscale", "status", "--json"); err == nil {
+	if stdout, _, err := m.runner.Run(ctx, "", "tailscale", "status", "--json"); err != nil {
+		errs = append(errs, "tailscale: "+err.Error())
+	} else {
 		var st tailscaleStatus
-		if json.Unmarshal(stdout, &st) == nil {
+		if jsonErr := json.Unmarshal(stdout, &st); jsonErr != nil {
+			errs = append(errs, "tailscale: invalid status output")
+		} else {
 			peers := make([]Candidate, 0, len(st.Peer))
 			for _, p := range st.Peer {
 				dns := strings.TrimSuffix(strings.TrimSpace(p.DNSName), ".")
@@ -80,7 +93,11 @@ func (m *Manager) Discover(ctx context.Context, existingAliases []string) []Cand
 			out = append(out, peers...)
 		}
 	}
-	return out
+	var err error
+	if len(errs) > 0 {
+		err = fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
+	return out, err
 }
 
 func isRexServiceNode(alias string) bool {

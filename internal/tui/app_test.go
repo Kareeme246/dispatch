@@ -514,9 +514,6 @@ func TestDispatchWizardDesignNativePlan(t *testing.T) {
 		t.Fatalf("expected stepPriority, got %v", m.wizard.currentStep())
 	}
 	finalCmd := approveDispatch(t, m, "2")
-	if m.wizard != nil {
-		t.Fatalf("expected wizard closed after priority step on design task (delivery skipped)")
-	}
 	pumpCmd(m, finalCmd)
 
 	if len(daemon.startedReqs) != 1 {
@@ -1369,12 +1366,18 @@ func TestFirstRunOnboardingFlowAndPersistence(t *testing.T) {
 	if m.addProjModal == nil {
 		t.Fatalf("expected Directory Explorer (addProjModal) opened immediately after Enter on step 3")
 	}
+	sendKey(m, "esc")
+	if m.addProjModal != nil || m.onboardingModal == nil || m.onboardingModal.step != onboardStepProject {
+		t.Fatalf("expected cancelling add-project to reopen onboarding at step 3, add=%v onboarding=%v", m.addProjModal, m.onboardingModal)
+	}
+	sendKey(m, "s")
+
 	reloadedDone, err := config.Load(tmpDir)
 	if err != nil {
 		t.Fatalf("reload config after completing onboarding: %v", err)
 	}
 	if !reloadedDone.OnboardingCompleted {
-		t.Fatalf("expected OnboardingCompleted=true persisted in config.yaml")
+		t.Fatalf("expected OnboardingCompleted=true persisted after explicit skip")
 	}
 
 	secondModel := newModelWithDeps(reloadedDone, st, runner, &fakeDaemon{}, nil)
@@ -2013,9 +2016,6 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 	sendKey(m, "3")
 	sendKey(m, "1")
 	finalCmd := approveDispatch(t, m, "1")
-	if m.wizard != nil {
-		t.Fatalf("expected wizard closed after final column")
-	}
 	pumpCmd(m, finalCmd)
 
 	if len(daemon.startedReqs) != 1 {

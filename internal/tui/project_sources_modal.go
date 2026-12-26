@@ -34,12 +34,14 @@ type projectScopesLoadedMsg struct {
 	source string
 	scopes []issues.ScopeOption
 	err    error
+	seq    int
 }
 
 type projectScopeValidatedMsg struct {
 	source string
 	scope  string
 	err    error
+	seq    int
 }
 
 type projectSettingsState struct {
@@ -54,6 +56,10 @@ type projectSettingsState struct {
 	loadErr        map[string]string
 	editing        bool
 	validating     bool
+	validateSeq    int
+	validateCancel context.CancelFunc
+	scopeSeq       map[string]int
+	scopeCancel    map[string]context.CancelFunc
 	input          textinput.Model
 	updatedProject *model.Project
 }
@@ -67,8 +73,43 @@ func newProjectSettingsState(proj model.Project, providers []issues.Provider) *p
 		remoteScopes: make(map[string][]issues.ScopeOption),
 		loading:      make(map[string]bool),
 		loadErr:      make(map[string]string),
+		scopeSeq:     make(map[string]int),
+		scopeCancel:  make(map[string]context.CancelFunc),
 		input:        in,
 	}
+}
+
+func (p *projectSettingsState) loadScopesCmd(prov issues.Provider) tea.Cmd {
+	if p == nil || prov == nil {
+		return nil
+	}
+	name := prov.Name()
+	if cancel := p.scopeCancel[name]; cancel != nil {
+		cancel()
+		delete(p.scopeCancel, name)
+	}
+	seq := nextRequestSeq()
+	p.scopeSeq[name] = seq
+	p.loading[name] = true
+	p.loadErr[name] = ""
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	p.scopeCancel[name] = cancel
+	pr := prov
+	return func() tea.Msg {
+		scopes, err := issues.ListProviderScopes(ctx, pr)
+		return projectScopesLoadedMsg{source: name, scopes: scopes, err: err, seq: seq}
+	}
+}
+
+func (p *projectSettingsState) retryScopesCmd() tea.Cmd {
+	prov := p.selectedProvider()
+	if prov == nil {
+		return nil
+	}
+	if _, ok := issues.Unwrap(prov).(issues.ScopeLister); !ok {
+		return nil
+	}
+	return p.loadScopesCmd(prov)
 }
 
 func (p *projectSettingsState) inSubView() bool {
@@ -87,16 +128,9 @@ func (p *projectSettingsState) initCmd() tea.Cmd {
 		if _, ok := issues.Unwrap(prov).(issues.ScopeLister); !ok {
 			continue
 		}
-		name := prov.Name()
-		pr := prov
-		p.loading[name] = true
-		p.loadErr[name] = ""
-		cmds = append(cmds, func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-			defer cancel()
-			scopes, err := issues.ListProviderScopes(ctx, pr)
-			return projectScopesLoadedMsg{source: name, scopes: scopes, err: err}
-		})
+		if cmd := p.loadScopesCmd(prov); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	}
 	if len(cmds) == 0 {
 		return nil
@@ -275,6 +309,13 @@ func (m *harnessSettingsModal) handleProjectAsyncMsg(msg tea.Msg) (handled bool,
 	}
 	switch msg := msg.(type) {
 	case projectScopesLoadedMsg:
+		if msg.seq != 0 && msg.seq != p.scopeSeq[msg.source] {
+			return true, false, nil
+		}
+		if cancel := p.scopeCancel[msg.source]; cancel != nil {
+			cancel()
+			delete(p.scopeCancel, msg.source)
+		}
 		p.loading[msg.source] = false
 		if msg.err != nil {
 			p.loadErr[msg.source] = msg.err.Error()
@@ -288,6 +329,13 @@ func (m *harnessSettingsModal) handleProjectAsyncMsg(msg tea.Msg) (handled bool,
 		return true, false, nil
 
 	case projectScopeValidatedMsg:
+		if msg.seq != 0 && msg.seq != p.validateSeq {
+			return true, false, nil
+		}
+		if p.validateCancel != nil {
+			p.validateCancel()
+			p.validateCancel = nil
+		}
 		p.validating = false
 		if msg.err != nil {
 			m.errText = msg.err.Error()
@@ -312,6 +360,7 @@ func (m *harnessSettingsModal) updateProjectSubView(msg tea.Msg) (bool, bool, bo
 		keyMsg, ok := msg.(tea.KeyMsg)
 		if !ok {
 			if !p.validating {
+				m.errText = ""
 				var tiCmd tea.Cmd
 				p.input, tiCmd = p.input.Update(msg)
 				return false, false, false, tiCmd
@@ -319,6 +368,16 @@ func (m *harnessSettingsModal) updateProjectSubView(msg tea.Msg) (bool, bool, bo
 			return false, false, false, nil
 		}
 		if p.validating {
+			if keyMsg.String() == "esc" {
+				if p.validateCancel != nil {
+					p.validateCancel()
+					p.validateCancel = nil
+				}
+				p.validateSeq = nextRequestSeq()
+				p.validating = false
+				m.errText = ""
+				m.statusMsg = "Canceled validating scope"
+			}
 			return false, false, false, nil
 		}
 		m.errText = ""
@@ -343,6 +402,12 @@ func (m *harnessSettingsModal) updateProjectSubView(msg tea.Msg) (bool, bool, bo
 	switch keyMsg.String() {
 	case "esc":
 		p.picking = false
+		return false, false, false, nil
+	case "r":
+		if cmd := p.retryScopesCmd(); cmd != nil {
+			m.statusMsg = ""
+			return false, false, false, cmd
+		}
 		return false, false, false, nil
 	case "/":
 		m.statusMsg = ""
@@ -428,13 +493,18 @@ func (m *harnessSettingsModal) submitProjectCustomScope() (bool, bool, bool, tea
 	}
 	name := prov.Name()
 	if name == model.SourceGitHub || prov.Available() {
+		if p.validateCancel != nil {
+			p.validateCancel()
+		}
 		p.validating = true
+		seq := nextRequestSeq()
+		p.validateSeq = seq
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		p.validateCancel = cancel
 		pr := prov
 		return false, false, false, func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-			defer cancel()
 			canonical, err := pr.ValidateScope(ctx, raw)
-			return projectScopeValidatedMsg{source: name, scope: canonical, err: err}
+			return projectScopeValidatedMsg{source: name, scope: canonical, err: err, seq: seq}
 		}
 	}
 	p.editing = false
@@ -519,10 +589,12 @@ func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidt
 			renderOverlayFormField(st, &p.input, innerWidth, true),
 		}
 		statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
+		hint, primaryLabel, cancelLabel := "paste or type  enter save", " ↵ save ", " esc back "
 		if p.validating {
 			statusLines = append([]string{st.overlayLine.Render(" ") + renderStatusIconWith(st, model.RunWorking, spinnerFrame) + st.overlayLine.Render(" ") + st.overlaySubtitle.Render("validating scope...")}, statusLines...)
+			hint, primaryLabel, cancelLabel = "validating scope...  esc cancel", "", " esc cancel "
 		}
-		return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "paste or type  enter save", " ↵ save ", " esc back ")
+		return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, hint, primaryLabel, cancelLabel)
 	}
 
 	subtitle := fmt.Sprintf(" choose a %s scope for %s", name, p.project.Name)
@@ -567,7 +639,11 @@ func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidt
 		))
 	}
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "j/k select  / custom", " ↵ apply ", " esc back ")
+	hint := "j/k select  / custom"
+	if p.loadErr[name] != "" {
+		hint += "  r retry"
+	}
+	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, hint, " ↵ apply ", " esc back ")
 }
 
 func (m *Model) targetProjectForSettings() *model.Project {
@@ -593,6 +669,7 @@ func (m *Model) openSettings() tea.Cmd {
 		m.settingsModal.version = m.version
 	}
 	m.settingsModal.updateNotice = m.updateNotice
+	m.settingsModal.copyText = m.copyText
 	m.settingsModal.reloadTools()
 	return m.settingsModal.initCmd()
 }

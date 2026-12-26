@@ -24,11 +24,13 @@ import (
 type projectAddedMsg struct {
 	project model.Project
 	err     error
+	seq     int
 }
 
 type hostRegisteredMsg struct {
 	result hosts.RegisterResult
 	err    error
+	seq    int
 }
 
 type toolActionDoneMsg struct {
@@ -37,6 +39,7 @@ type toolActionDoneMsg struct {
 	results    []tools.ActionResult
 	selfUpdate *tools.SelfUpdateResult
 	err        error
+	seq        int
 }
 
 type explorerEntryKind int
@@ -67,6 +70,7 @@ type addProjectModal struct {
 	store      *store.Store
 	busy       bool
 	errText    string
+	req        requestTracker
 }
 
 func newAddProjectModal(runner execx.Runner, st *store.Store) *addProjectModal {
@@ -112,11 +116,6 @@ func defaultExplorerDir() string {
 	return home
 }
 
-func isExistingDir(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && info.IsDir()
-}
-
 func isGitDir(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, ".git"))
 	return err == nil
@@ -141,10 +140,11 @@ func (m *addProjectModal) loadDir(dir string, focusName string) {
 
 	dirEntries, err := os.ReadDir(cleaned)
 	if err != nil {
+		m.currentDir = cleaned
+		m.entries = nil
+		m.cursor = 0
+		m.offset = 0
 		m.errText = fmt.Sprintf("Cannot read %s: %v", cleaned, err)
-		if m.currentDir == "" {
-			m.currentDir = cleaned
-		}
 		return
 	}
 
@@ -220,11 +220,12 @@ func (m *addProjectModal) submitPathCmd(rawPath string) tea.Cmd {
 	m.errText = ""
 	runner := m.runner
 	st := m.store
+	ctx, seq := m.req.begin(requestTimeoutQuick)
 	return func() tea.Msg {
 		expanded := expandTilde(rawPath)
-		info, err := gitinfo.Inspect(context.Background(), runner, expanded)
+		info, err := gitinfo.Inspect(ctx, runner, expanded)
 		if err != nil {
-			return projectAddedMsg{err: err}
+			return projectAddedMsg{err: err, seq: seq}
 		}
 		proj := model.Project{
 			Name:      info.Name,
@@ -237,17 +238,20 @@ func (m *addProjectModal) submitPathCmd(rawPath string) tea.Cmd {
 		if st != nil {
 			saved, saveErr := st.UpsertProject(proj)
 			if saveErr != nil {
-				return projectAddedMsg{err: saveErr}
+				return projectAddedMsg{err: saveErr, seq: seq}
 			}
 			proj = saved
 		}
-		return projectAddedMsg{project: proj}
+		return projectAddedMsg{project: proj, seq: seq}
 	}
 }
 
 func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project, cmd tea.Cmd) {
 	switch msg := msg.(type) {
 	case projectAddedMsg:
+		if msg.seq != 0 && !m.req.finish(msg.seq) {
+			return false, nil, nil
+		}
 		m.busy = false
 		if msg.err != nil {
 			m.errText = msg.err.Error()
@@ -257,6 +261,11 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 		return true, &p, nil
 	case tea.KeyPressMsg:
 		if m.busy {
+			if msg.String() == "esc" {
+				m.req.cancelNow()
+				m.busy = false
+				m.errText = ""
+			}
 			return false, nil, nil
 		}
 		if m.manualMode {
@@ -269,6 +278,7 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 			case "enter":
 				return false, nil, m.submitPathCmd(m.input.Value())
 			default:
+				m.errText = ""
 				var tiCmd tea.Cmd
 				m.input, tiCmd = m.input.Update(msg)
 				return false, nil, tiCmd
@@ -321,6 +331,7 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 		return false, nil, nil
 	}
 	if m.manualMode && !m.busy {
+		m.errText = ""
 		var tiCmd tea.Cmd
 		m.input, tiCmd = m.input.Update(msg)
 		return false, nil, tiCmd
@@ -333,10 +344,18 @@ func (m *addProjectModal) view(st styles, maxWidth int, maxHeight int) string {
 
 	var statusLines []string
 	if m.busy {
-		statusLines = append(statusLines, st.overlaySubtitle.Render(" inspecting git repository..."))
+		statusLines = append(statusLines, st.overlaySubtitle.Render(" ⠋ inspecting git repository..."))
 	}
 	if m.errText != "" {
 		statusLines = append(statusLines, st.overlayErr.Render(" "+truncateText(m.errText, maxInt(10, innerWidth-2))))
+	}
+	primaryLabel := " ↵ add project "
+	cancelLabel := " esc back "
+	hint := "paste or type  enter add  esc back"
+	if m.busy {
+		primaryLabel = ""
+		cancelLabel = " esc cancel "
+		hint = "inspecting repository...  esc cancel"
 	}
 
 	if m.manualMode {
@@ -352,9 +371,9 @@ func (m *addProjectModal) view(st styles, maxWidth int, maxHeight int) string {
 			tabs:         []tabItem{{label: "explorer", active: false}, {label: "manual path", active: true}},
 			body:         body,
 			statusLines:  statusLines,
-			hint:         "paste or type  enter add  esc back",
-			primaryLabel: " ↵ add project ",
-			cancelLabel:  " esc back ",
+			hint:         hint,
+			primaryLabel: primaryLabel,
+			cancelLabel:  cancelLabel,
 			minBodyLines: 9,
 			boxWidth:     boxWidth,
 			maxHeight:    maxHeight,
@@ -366,8 +385,15 @@ func (m *addProjectModal) view(st styles, maxWidth int, maxHeight int) string {
 		st.overlaySection.Render(" " + truncateText(pathDisplay, maxInt(10, innerWidth-2))),
 		"",
 	}
-	if len(m.entries) == 0 {
-		body = append(body, st.overlayMuted.Render("   (empty directory)"))
+	hasContent := false
+	for _, e := range m.entries {
+		if e.kind != entryParent {
+			hasContent = true
+			break
+		}
+	}
+	if !hasContent {
+		body = append(body, st.overlayMuted.Render("   (empty directory - no git repositories here)"))
 	} else {
 		end := minInt(len(m.entries), m.offset+explorerMaxRows)
 		for i := m.offset; i < end; i++ {
@@ -415,14 +441,21 @@ func (m *addProjectModal) view(st styles, maxWidth int, maxHeight int) string {
 	if m.cursor >= 0 && m.cursor < len(m.entries) && m.entries[m.cursor].kind == entryAddCurrent {
 		primary = " ↵ add project "
 	}
+	explorerHint := "j/k move  enter/l open  a add [git]  h/bksp up  q/e manual path"
+	explorerCancel := " esc close "
+	if m.busy {
+		primary = ""
+		explorerCancel = " esc cancel "
+		explorerHint = "inspecting repository...  esc cancel"
+	}
 	return renderOverlayFrame(st, overlaySpec{
 		title:        "add project",
 		tabs:         []tabItem{{label: "explorer", active: true}, {label: "manual path", active: false}},
 		body:         body,
 		statusLines:  statusLines,
-		hint:         "j/k move  enter/l open  a add [git]  h/bksp up  q/e manual path",
+		hint:         explorerHint,
 		primaryLabel: primary,
-		cancelLabel:  " esc close ",
+		cancelLabel:  explorerCancel,
 		minBodyLines: explorerMaxRows + 2,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
@@ -458,51 +491,43 @@ const (
 	onboardOpenAddProject
 )
 
-func installToolCmd(source string, mgr *tools.Manager, name string) tea.Cmd {
+func installToolCmd(ctx context.Context, source string, seq int, mgr *tools.Manager, name string) tea.Cmd {
 	return func() tea.Msg {
 		if mgr == nil {
-			return toolActionDoneMsg{source: source, action: "install", err: fmt.Errorf("tool manager unavailable")}
+			return toolActionDoneMsg{source: source, action: "install", err: fmt.Errorf("tool manager unavailable"), seq: seq}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
 		res := mgr.Install(ctx, name)
-		return toolActionDoneMsg{source: source, action: "install", results: []tools.ActionResult{res}}
+		return toolActionDoneMsg{source: source, action: "install", results: []tools.ActionResult{res}, seq: seq}
 	}
 }
 
-func updateToolCmd(source string, mgr *tools.Manager, name string) tea.Cmd {
+func updateToolCmd(ctx context.Context, source string, seq int, mgr *tools.Manager, name string) tea.Cmd {
 	return func() tea.Msg {
 		if mgr == nil {
-			return toolActionDoneMsg{source: source, action: "update", err: fmt.Errorf("tool manager unavailable")}
+			return toolActionDoneMsg{source: source, action: "update", err: fmt.Errorf("tool manager unavailable"), seq: seq}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
 		res := mgr.Update(ctx, name)
-		return toolActionDoneMsg{source: source, action: "update", results: []tools.ActionResult{res}}
+		return toolActionDoneMsg{source: source, action: "update", results: []tools.ActionResult{res}, seq: seq}
 	}
 }
 
-func installMissingToolsCmd(source string, mgr *tools.Manager) tea.Cmd {
+func installMissingToolsCmd(ctx context.Context, source string, seq int, mgr *tools.Manager) tea.Cmd {
 	return func() tea.Msg {
 		if mgr == nil {
-			return toolActionDoneMsg{source: source, action: "install-missing", err: fmt.Errorf("tool manager unavailable")}
+			return toolActionDoneMsg{source: source, action: "install-missing", err: fmt.Errorf("tool manager unavailable"), seq: seq}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
 		results := mgr.InstallMissing(ctx)
-		return toolActionDoneMsg{source: source, action: "install-missing", results: results}
+		return toolActionDoneMsg{source: source, action: "install-missing", results: results, seq: seq}
 	}
 }
 
-func updateInstalledToolsCmd(source string, mgr *tools.Manager) tea.Cmd {
+func updateInstalledToolsCmd(ctx context.Context, source string, seq int, mgr *tools.Manager) tea.Cmd {
 	return func() tea.Msg {
 		if mgr == nil {
-			return toolActionDoneMsg{source: source, action: "update-installed", err: fmt.Errorf("tool manager unavailable")}
+			return toolActionDoneMsg{source: source, action: "update-installed", err: fmt.Errorf("tool manager unavailable"), seq: seq}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
 		results := mgr.UpdateInstalled(ctx)
-		return toolActionDoneMsg{source: source, action: "update-installed", results: results}
+		return toolActionDoneMsg{source: source, action: "update-installed", results: results, seq: seq}
 	}
 }
 
@@ -560,6 +585,7 @@ type onboardingModal struct {
 	cfg           *config.Config
 	toolMgr       *tools.Manager
 	harnessReg    *harness.Registry
+	req           requestTracker
 	step          onboardingStep
 	tools         []tools.ToolStatus
 	toolCursor    int
@@ -570,18 +596,6 @@ type onboardingModal struct {
 	busyText      string
 	statusMsg     string
 	errText       string
-}
-
-func newOnboardingModal(cfg *config.Config, toolMgr *tools.Manager, harnessReg *harness.Registry) *onboardingModal {
-	m := &onboardingModal{
-		cfg:        cfg,
-		toolMgr:    toolMgr,
-		harnessReg: harnessReg,
-		step:       onboardStepTools,
-	}
-	m.reloadTools()
-	m.reloadHarnesses("")
-	return m
 }
 
 func (m *onboardingModal) reloadTools() {
@@ -618,15 +632,12 @@ func (m *onboardingModal) reloadHarnesses(focusName string) {
 	m.harnessOffset = clampScrollWindow(m.harnessCursor, m.harnessOffset, len(m.harnesses), settingsMaxRows)
 }
 
-func (m *onboardingModal) markCompleted() {
-	if m.cfg != nil {
-		_ = m.cfg.Update(func(c *config.Config) { c.OnboardingCompleted = true })
-	}
-}
-
 func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnessesChanged bool, cmd tea.Cmd) {
 	switch msg := msg.(type) {
 	case toolActionDoneMsg:
+		if msg.seq != 0 && !m.req.finish(msg.seq) {
+			return onboardNone, false, nil
+		}
 		m.busy = false
 		m.busyText = ""
 		m.reloadTools()
@@ -635,6 +646,13 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 
 	case tea.KeyPressMsg:
 		if m.busy {
+			if msg.String() == "esc" {
+				m.req.cancelNow()
+				m.busy = false
+				m.busyText = ""
+				m.statusMsg = "Canceled"
+				m.errText = ""
+			}
 			return onboardNone, false, nil
 		}
 		m.errText = ""
@@ -656,29 +674,33 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 					m.statusMsg = fmt.Sprintf("%s is already installed", t.Name)
 					return onboardNone, false, nil
 				}
+				ctx, seq := m.req.begin(requestTimeoutTool)
 				m.busy = true
 				m.busyText = fmt.Sprintf("Installing %s...", t.Name)
 				m.statusMsg = ""
-				return onboardNone, false, installToolCmd("onboarding", m.toolMgr, t.Name)
+				return onboardNone, false, installToolCmd(ctx, "onboarding", seq, m.toolMgr, t.Name)
 			case "u":
 				if m.toolCursor < 0 || m.toolCursor >= len(m.tools) {
 					return onboardNone, false, nil
 				}
 				t := m.tools[m.toolCursor]
+				ctx, seq := m.req.begin(requestTimeoutTool)
 				m.busy = true
 				m.busyText = fmt.Sprintf("Updating %s...", t.Name)
 				m.statusMsg = ""
-				return onboardNone, false, updateToolCmd("onboarding", m.toolMgr, t.Name)
+				return onboardNone, false, updateToolCmd(ctx, "onboarding", seq, m.toolMgr, t.Name)
 			case "I":
+				ctx, seq := m.req.begin(requestTimeoutTool)
 				m.busy = true
 				m.busyText = "Installing missing tools..."
 				m.statusMsg = ""
-				return onboardNone, false, installMissingToolsCmd("onboarding", m.toolMgr)
+				return onboardNone, false, installMissingToolsCmd(ctx, "onboarding", seq, m.toolMgr)
 			case "U":
+				ctx, seq := m.req.begin(requestTimeoutTool)
 				m.busy = true
 				m.busyText = "Updating installed tools..."
 				m.statusMsg = ""
-				return onboardNone, false, updateInstalledToolsCmd("onboarding", m.toolMgr)
+				return onboardNone, false, updateInstalledToolsCmd(ctx, "onboarding", seq, m.toolMgr)
 			case "enter", "l", "right", "e":
 				m.step = onboardStepHarnesses
 				m.statusMsg = ""
@@ -731,7 +753,6 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 		case onboardStepProject:
 			switch msg.String() {
 			case "enter":
-				m.markCompleted()
 				return onboardOpenAddProject, false, nil
 			case "s", "esc":
 				m.markCompleted()
@@ -814,6 +835,11 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 		cancel = " esc skip "
 	}
 
+	if m.busy {
+		primary = ""
+		cancel = " esc cancel "
+		hint = "working...  esc cancel"
+	}
 	var statusLines []string
 	if m.busy && m.busyText != "" {
 		statusLines = append(statusLines, st.overlayLine.Render(" ")+renderStatusIconWith(st, model.RunWorking, spinnerFrame)+st.overlayLine.Render(" ")+st.overlaySubtitle.Render(truncateText(m.busyText, maxInt(10, innerWidth-4))))
@@ -843,6 +869,10 @@ type harnessSettingsModal struct {
 	cfg                          *config.Config
 	reg                          *harness.Registry
 	toolMgr                      *tools.Manager
+	req                          requestTracker
+	copyText                     func(string) tea.Cmd
+	manualURL                    string
+	manualTool                   string
 	version                      string
 	installInfo                  tools.InstallInfo
 	updateNotice                 *tools.UpdateNotice
@@ -929,6 +959,9 @@ func (m *harnessSettingsModal) focusFormField() tea.Cmd {
 
 func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, launchOnboarding bool, cmd tea.Cmd) {
 	if doneMsg, ok := msg.(toolActionDoneMsg); ok {
+		if doneMsg.seq != 0 && !m.req.finish(doneMsg.seq) {
+			return false, false, false, nil
+		}
 		m.busy = false
 		m.busyText = ""
 		m.reloadTools()
@@ -946,6 +979,14 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 
 	if m.project.inSubView() {
 		return m.updateProjectSubView(msg)
+	}
+
+	if m.connectors != nil && m.connectors.confirmClear {
+		if km, ok := msg.(tea.KeyPressMsg); ok && km.String() != "x" {
+			m.connectors.confirmClear = false
+			m.statusMsg = "Canceled clearing Linear credentials"
+			return false, false, false, nil
+		}
 	}
 
 	keyMsg, ok := msg.(tea.KeyMsg)
@@ -966,6 +1007,13 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 	}
 
 	if m.busy {
+		if keyMsg.String() == "esc" {
+			m.req.cancelNow()
+			m.busy = false
+			m.busyText = ""
+			m.statusMsg = "Canceled"
+			m.errText = ""
+		}
 		return false, false, false, nil
 	}
 
@@ -1042,7 +1090,12 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 	}
 
 	if m.tab == settingsTabTools {
+		prevCursor := m.toolCursor
 		if handleListNavKey(keyMsg.String(), &m.toolCursor, len(m.tools)+1) {
+			if m.toolCursor != prevCursor {
+				m.manualURL = ""
+				m.manualTool = ""
+			}
 			return false, false, false, nil
 		}
 		if cmd, handled := m.handleDispatchUpdateKey(keyMsg.String()); handled {
@@ -1057,17 +1110,27 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 			t := m.tools[idx]
 			if !t.Installed {
 				if !t.CanInstall {
+					if url := strings.TrimSpace(t.ManualURL); url != "" {
+						m.manualURL = url
+						m.manualTool = t.Name
+						m.statusMsg = ""
+						m.errText = ""
+					} else {
+						m.errText = fmt.Sprintf("%s needs a manual install but no manual URL is configured", t.Name)
+					}
 					return false, false, false, nil
 				}
+				ctx, seq := m.req.begin(requestTimeoutTool)
 				m.busy = true
 				m.busyText = fmt.Sprintf("Installing %s...", t.Name)
 				m.statusMsg = ""
-				return false, false, false, installToolCmd("settings", m.toolMgr, t.Name)
+				return false, false, false, installToolCmd(ctx, "settings", seq, m.toolMgr, t.Name)
 			}
+			ctx, seq := m.req.begin(requestTimeoutTool)
 			m.busy = true
 			m.busyText = fmt.Sprintf("Updating %s...", t.Name)
 			m.statusMsg = ""
-			return false, false, false, updateToolCmd("settings", m.toolMgr, t.Name)
+			return false, false, false, updateToolCmd(ctx, "settings", seq, m.toolMgr, t.Name)
 		case "i":
 			if m.toolCursor == 0 {
 				m.statusMsg = "dispatch is already installed - press u to update or c to check"
@@ -1082,30 +1145,46 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 				m.statusMsg = fmt.Sprintf("%s is already installed", t.Name)
 				return false, false, false, nil
 			}
+			ctx, seq := m.req.begin(requestTimeoutTool)
 			m.busy = true
 			m.busyText = fmt.Sprintf("Installing %s...", t.Name)
 			m.statusMsg = ""
-			return false, false, false, installToolCmd("settings", m.toolMgr, t.Name)
+			return false, false, false, installToolCmd(ctx, "settings", seq, m.toolMgr, t.Name)
 		case "u":
 			idx := m.toolCursor - 1
 			if idx < 0 || idx >= len(m.tools) {
 				return false, false, false, nil
 			}
 			t := m.tools[idx]
+			ctx, seq := m.req.begin(requestTimeoutTool)
 			m.busy = true
 			m.busyText = fmt.Sprintf("Updating %s...", t.Name)
 			m.statusMsg = ""
-			return false, false, false, updateToolCmd("settings", m.toolMgr, t.Name)
+			return false, false, false, updateToolCmd(ctx, "settings", seq, m.toolMgr, t.Name)
 		case "I":
+			ctx, seq := m.req.begin(requestTimeoutTool)
 			m.busy = true
 			m.busyText = "Installing missing tools..."
 			m.statusMsg = ""
-			return false, false, false, installMissingToolsCmd("settings", m.toolMgr)
+			return false, false, false, installMissingToolsCmd(ctx, "settings", seq, m.toolMgr)
 		case "U":
+			ctx, seq := m.req.begin(requestTimeoutTool)
 			m.busy = true
 			m.busyText = "Updating installed tools..."
 			m.statusMsg = ""
-			return false, false, false, updateInstalledToolsCmd("settings", m.toolMgr)
+			return false, false, false, updateInstalledToolsCmd(ctx, "settings", seq, m.toolMgr)
+		case "y":
+			if m.manualURL == "" {
+				m.statusMsg = "Highlight a manual-only tool and press Enter to show its URL first"
+				return false, false, false, nil
+			}
+			return false, false, false, m.copyCommand(m.manualURL)
+		case "O":
+			if m.manualURL == "" {
+				m.statusMsg = "Highlight a manual-only tool and press Enter to show its URL first"
+				return false, false, false, nil
+			}
+			return false, false, false, openExternalURLCmd(m.manualURL)
 		case "o":
 			return true, false, true, nil
 		}
@@ -1170,6 +1249,18 @@ func (m *harnessSettingsModal) submitNewProfile() (closed bool, changed bool, cm
 		Adapter: adapter,
 		Env:     envMap,
 	}
+	if _, exists := m.reg.Get(name); exists {
+		m.errText = fmt.Sprintf("Harness profile %q already exists - choose another name", name)
+		m.formField = 0
+		return false, false, m.focusFormField()
+	}
+	for _, item := range m.items {
+		if strings.EqualFold(item.Name, name) {
+			m.errText = fmt.Sprintf("Harness profile %q already exists - choose another name", name)
+			m.formField = 0
+			return false, false, m.focusFormField()
+		}
+	}
 	if err := m.reg.UpsertProfile(name, hc); err != nil {
 		m.errText = err.Error()
 		return false, false, nil
@@ -1193,21 +1284,27 @@ const (
 
 type hostsDiscoveredMsg struct {
 	candidates []hosts.Candidate
+	err        error
+	seq        int
 }
 
 type registerHostModal struct {
-	mgr           *hosts.Manager
-	step          hostModalStep
-	candidates    []hosts.Candidate
-	discovering   bool
-	pickCursor    int
-	picked        bool
-	aliasInput    textinput.Model
-	endpointInput textinput.Model
-	rootInput     textinput.Model
-	setupRex      bool
-	busy          bool
-	errText       string
+	mgr             *hosts.Manager
+	req             requestTracker
+	discoverReq     requestTracker
+	existingAliases []string
+	discoverErr     string
+	step            hostModalStep
+	candidates      []hosts.Candidate
+	discovering     bool
+	pickCursor      int
+	picked          bool
+	aliasInput      textinput.Model
+	endpointInput   textinput.Model
+	rootInput       textinput.Model
+	setupRex        bool
+	busy            bool
+	errText         string
 }
 
 func newRegisterHostModal(mgr *hosts.Manager) *registerHostModal {
@@ -1247,17 +1344,21 @@ func (m *registerHostModal) focusCurrentInput() tea.Cmd {
 func (m *registerHostModal) discoverCmd(existing []string) tea.Cmd {
 	mgr := m.mgr
 	if mgr == nil {
+		m.discovering = false
+		m.discoverErr = "host manager unavailable"
 		return nil
 	}
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		return hostsDiscoveredMsg{candidates: mgr.Discover(ctx, existing)}
+	if len(existing) > 0 || m.existingAliases == nil {
+		m.existingAliases = append([]string(nil), existing...)
 	}
-}
-
-func (m *registerHostModal) pickRows() int {
-	return len(m.candidates) + 1
+	m.discovering = true
+	m.discoverErr = ""
+	ctx, seq := m.discoverReq.begin(10 * time.Second)
+	existing = append([]string(nil), m.existingAliases...)
+	return func() tea.Msg {
+		candidates, err := mgr.DiscoverWithError(ctx, existing)
+		return hostsDiscoveredMsg{candidates: candidates, err: err, seq: seq}
+	}
 }
 
 func (m *registerHostModal) updatePick(msg tea.KeyMsg) (closed bool, cmd tea.Cmd) {
@@ -1266,7 +1367,13 @@ func (m *registerHostModal) updatePick(msg tea.KeyMsg) (closed bool, cmd tea.Cmd
 	}
 	switch msg.String() {
 	case "esc":
+		m.discoverReq.cancelNow()
 		return true, nil
+	case "r":
+		if !m.discovering {
+			return false, m.discoverCmd(m.existingAliases)
+		}
+		return false, nil
 	case "enter":
 		if m.pickCursor < len(m.candidates) {
 			c := m.candidates[m.pickCursor]
@@ -1287,11 +1394,22 @@ func (m *registerHostModal) updatePick(msg tea.KeyMsg) (closed bool, cmd tea.Cmd
 func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.RegisterResult, cmd tea.Cmd) {
 	switch msg := msg.(type) {
 	case hostsDiscoveredMsg:
+		if msg.seq != 0 && !m.discoverReq.finish(msg.seq) {
+			return false, nil, nil
+		}
 		m.discovering = false
 		m.candidates = msg.candidates
+		if msg.err != nil {
+			m.discoverErr = msg.err.Error()
+		} else {
+			m.discoverErr = ""
+		}
 		m.pickCursor = minInt(m.pickCursor, m.pickRows()-1)
 		return false, nil, nil
 	case hostRegisteredMsg:
+		if msg.seq != 0 && !m.req.finish(msg.seq) {
+			return false, nil, nil
+		}
 		m.busy = false
 		if msg.err != nil {
 			m.errText = msg.err.Error()
@@ -1301,6 +1419,11 @@ func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.Regi
 		return true, &r, nil
 	case tea.KeyPressMsg:
 		if m.busy {
+			if msg.String() == "esc" {
+				m.req.cancelNow()
+				m.busy = false
+				m.errText = "Canceled adding host"
+			}
 			return false, nil, nil
 		}
 		m.errText = ""
@@ -1354,6 +1477,7 @@ func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.Regi
 			case "enter":
 				m.busy = true
 				mgr := m.mgr
+				ctx, seq := m.req.begin(requestTimeoutQuick)
 				req := hosts.RegisterRequest{
 					Alias:        strings.TrimSpace(m.aliasInput.Value()),
 					Transport:    "rex",
@@ -1364,10 +1488,10 @@ func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.Regi
 				}
 				return false, nil, func() tea.Msg {
 					if mgr == nil {
-						return hostRegisteredMsg{err: fmt.Errorf("host manager unavailable")}
+						return hostRegisteredMsg{err: fmt.Errorf("host manager unavailable"), seq: seq}
 					}
-					res, err := mgr.Register(context.Background(), req)
-					return hostRegisteredMsg{result: res, err: err}
+					res, err := mgr.Register(ctx, req)
+					return hostRegisteredMsg{result: res, err: err, seq: seq}
 				}
 			default:
 				return false, nil, m.updateInputMsg(msg)
@@ -1400,11 +1524,18 @@ func (m *registerHostModal) viewPick(st styles, innerWidth int, spinnerFrame str
 	}
 	if m.discovering {
 		body = append(body, st.overlayLine.Render("   ")+renderStatusIconWith(st, model.RunWorking, spinnerFrame)+st.overlayLine.Render(" ")+st.overlayMuted.Render("looking for machines on rex and tailscale..."))
-	} else if len(m.candidates) == 0 {
-		body = append(body, st.overlayMuted.Render("   no new machines found on rex or tailscale"))
+	} else {
+		if m.discoverErr != "" {
+			for _, line := range wrapText("discovery failed: "+m.discoverErr, maxInt(10, innerWidth-4)) {
+				body = append(body, st.overlayErr.Render("   "+line))
+			}
+			body = append(body, st.overlayMuted.Render("   press r to retry discovery"))
+		} else if len(m.candidates) == 0 {
+			body = append(body, st.overlayMuted.Render("   no new machines found on rex or tailscale"))
+		}
 	}
 	body = append(body, renderOverlayChoiceRow(st, innerWidth, "+ enter an address manually", m.pickCursor == len(m.candidates)))
-	return body, "j/k move  enter choose"
+	return body, "j/k move  enter choose  r retry"
 }
 
 func (m *registerHostModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame string) string {
@@ -1472,6 +1603,11 @@ func (m *registerHostModal) view(st styles, maxWidth int, maxHeight int, spinner
 		primary = " ↵ add host "
 	}
 
+	if m.busy {
+		primary = ""
+		cancel = " esc cancel "
+		hint = "adding host...  esc cancel"
+	}
 	var statusLines []string
 	if m.busy {
 		statusLines = append(statusLines, st.overlayLine.Render(" ")+renderStatusIconWith(st, model.RunWorking, spinnerFrame)+st.overlayLine.Render(" ")+st.overlaySubtitle.Render("adding host..."))
@@ -1494,146 +1630,10 @@ func (m *registerHostModal) view(st styles, maxWidth int, maxHeight int, spinner
 	})
 }
 
-func appendDetailField(body *[]string, st styles, width int, label string, val string, showEmpty bool) {
-	val = strings.TrimSpace(val)
-	if val == "" {
-		if !showEmpty {
-			return
-		}
-		val = "(none)"
+func (m *harnessSettingsModal) copyCommand(text string) tea.Cmd {
+	copyFn := m.copyText
+	if copyFn == nil {
+		copyFn = copyToClipboardCmd
 	}
-	prefix := fmt.Sprintf("%-*s", detailLabelWidth, label)
-	valBudget := maxInt(10, width-detailLabelWidth-1)
-	wrapped := wrapText(val, valBudget)
-	for i, line := range wrapped {
-		if i == 0 {
-			*body = append(*body, st.detailLabel.Render(prefix)+" "+st.detailValue.Render(line))
-		} else {
-			*body = append(*body, strings.Repeat(" ", detailLabelWidth+1)+st.detailValue.Render(line))
-		}
-	}
-}
-
-type issueDetailView struct {
-	project, source, sourceName, cacheKey string
-	issue                                 model.Issue
-	detail                                *model.IssueDetail
-	loading                               bool
-	errText                               string
-	unavailableReason                     string
-	scroll                                int
-}
-
-func newIssueDetailView(project, source, sourceName, cacheKey string, issue model.Issue, detail *model.IssueDetail, loading bool) *issueDetailView {
-	return &issueDetailView{
-		project:    project,
-		source:     source,
-		sourceName: sourceName,
-		cacheKey:   cacheKey,
-		issue:      issue,
-		detail:     detail,
-		loading:    loading,
-	}
-}
-
-func (m *issueDetailView) resolvedURL() string {
-	if m.detail != nil && strings.TrimSpace(m.detail.URL) != "" {
-		return strings.TrimSpace(m.detail.URL)
-	}
-	return strings.TrimSpace(m.issue.URL)
-}
-
-type projectInfoView struct {
-	project    model.Project
-	activeRuns int
-	queuedRuns int
-	totalRuns  int
-	scroll     int
-}
-
-func newProjectInfoView(proj model.Project, runs []model.Run) *projectInfoView {
-	v := &projectInfoView{project: proj}
-	v.updateCounts(runs)
-	return v
-}
-
-func (m *projectInfoView) updateCounts(runs []model.Run) {
-	active, queued, total := 0, 0, 0
-	for _, r := range runs {
-		if r.Project != m.project.Name {
-			continue
-		}
-		total++
-		if r.Status.IsActive() {
-			active++
-		} else if r.Status == model.RunQueued {
-			queued++
-		}
-	}
-	m.activeRuns, m.queuedRuns, m.totalRuns = active, queued, total
-}
-
-func (m *projectInfoView) render(st styles, _ keyMap, innerWidth int, height int) []string {
-	headerLines := []string{
-		st.paneTitleAct.Render(truncateText("project · "+m.project.Name, innerWidth)),
-		st.dividerMuted.Render(strings.Repeat("─", innerWidth)),
-	}
-
-	body := make([]string, 0, 20)
-	appendDetailField(&body, st, innerWidth, "Name", m.project.Name, true)
-	appendDetailField(&body, st, innerWidth, "Local Path", shortenHome(m.project.LocalPath), true)
-	appendDetailField(&body, st, innerWidth, "Repo Slug", m.project.RepoSlug(), true)
-	appendDetailField(&body, st, innerWidth, "Git Host", m.project.GitHost, true)
-	appendDetailField(&body, st, innerWidth, "Remote URL", m.project.RemoteURL, true)
-	if sources := projectSourcesLabel(m.project); sources != "" {
-		appendDetailField(&body, st, innerWidth, "Sources", sources, false)
-	}
-	appendDetailField(&body, st, innerWidth, "Runs", fmt.Sprintf("%d active · %d queued · %d total", m.activeRuns, m.queuedRuns, m.totalRuns), true)
-
-	body = append(body, "", st.dividerMuted.Render(strings.Repeat("─", innerWidth)), st.sectionLabel.Render("remote host paths"))
-	if len(m.project.HostPaths) == 0 {
-		body = append(body, st.rowMuted.Render("No remote host paths configured."))
-	} else {
-		aliases := make([]string, 0, len(m.project.HostPaths))
-		for k := range m.project.HostPaths {
-			aliases = append(aliases, k)
-		}
-		sort.Strings(aliases)
-		for _, alias := range aliases {
-			appendDetailField(&body, st, innerWidth, alias, m.project.HostPaths[alias], true)
-		}
-	}
-
-	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
-}
-
-func expandTilde(p string) string {
-	p = strings.TrimSpace(p)
-	if p == "~" {
-		if home, err := os.UserHomeDir(); err == nil {
-			return home
-		}
-		return p
-	}
-	if strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, p[2:])
-		}
-	}
-	return p
-}
-
-func shortenHome(p string) string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return p
-	}
-	if p == home {
-		return "~"
-	}
-	prefix := home + string(filepath.Separator)
-	if strings.HasPrefix(p, prefix) {
-		return "~/" + strings.TrimPrefix(p, prefix)
-	}
-	return p
+	return copyFn(text)
 }

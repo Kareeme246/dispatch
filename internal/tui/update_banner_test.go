@@ -58,7 +58,7 @@ func TestTUIUpdateBannerAndSettingsToolsDetail(t *testing.T) {
 		"0.2.0 → v0.4.0 available",
 		"dispatch update",
 		"run: brew upgrade dispatch",
-		"↵ command",
+		"↵ copy command",
 		"c check",
 	} {
 		if !strings.Contains(toolsView, want) {

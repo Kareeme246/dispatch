@@ -10,14 +10,17 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/issues"
 	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/store"
 )
 
 type issueEditorSchemaMsg struct {
 	source string
 	schema issues.CreateSchema
 	err    error
+	seq    int
 }
 
 type issueCreatedMsg struct {
@@ -26,6 +29,7 @@ type issueCreatedMsg struct {
 	detail        *model.IssueDetail
 	dispatchAfter bool
 	err           error
+	seq           int
 }
 
 type editorFocusKind int
@@ -56,15 +60,21 @@ type issueEditorModal struct {
 	schemas       map[string]issues.CreateSchema
 	schemaLoading map[string]bool
 	schemaErr     map[string]string
+	schemaReady   map[string]bool
+	schemaSeq     map[string]int
+	schemaCancel  map[string]context.CancelFunc
 	fieldDrafts   map[string]map[string]string
 
 	titleInput textinput.Model
 	bodyInput  textarea.Model
 	fields     []editorDynamicField
 
-	focusIdx   int
-	submitting bool
-	errText    string
+	focusIdx      int
+	submitting    bool
+	submitReq     requestTracker
+	errText       string
+	draftStore    *store.Store
+	draftRestored bool
 }
 
 func (m *Model) openIssueEditor() tea.Cmd {
@@ -93,6 +103,8 @@ func (m *Model) openIssueEditor() tea.Cmd {
 
 	m.closeFocusView()
 	m.issueEditor = newIssueEditorModal(proj, sources, preferredSource)
+	m.issueEditor.draftStore = m.store
+	m.issueEditor.restoreDraftFromStore()
 	return m.issueEditor.initCmd()
 }
 
@@ -131,6 +143,9 @@ func newIssueEditorModal(proj model.Project, sources []issues.Provider, preferre
 		schemas:       make(map[string]issues.CreateSchema, len(sources)),
 		schemaLoading: make(map[string]bool, len(sources)),
 		schemaErr:     make(map[string]string, len(sources)),
+		schemaReady:   make(map[string]bool, len(sources)),
+		schemaSeq:     make(map[string]int, len(sources)),
+		schemaCancel:  make(map[string]context.CancelFunc, len(sources)),
 		fieldDrafts:   make(map[string]map[string]string, len(sources)),
 		titleInput:    titleIn,
 		bodyInput:     bodyIn,
@@ -140,10 +155,13 @@ func newIssueEditorModal(proj model.Project, sources []issues.Provider, preferre
 		switch p.Name() {
 		case model.SourceGitHub:
 			m.schemas[p.Name()] = issues.DefaultGitHubCreateSchema()
+			m.schemaReady[p.Name()] = true
 		case model.SourceLinear:
 			m.schemas[p.Name()] = issues.DefaultLinearCreateSchema()
+			m.schemaReady[p.Name()] = true
 		case model.SourceDispatch:
 			m.schemas[p.Name()] = issues.DispatchCreateSchema()
+			m.schemaReady[p.Name()] = true
 		}
 	}
 
@@ -157,21 +175,51 @@ func newIssueEditorModal(proj model.Project, sources []issues.Provider, preferre
 	return m
 }
 
+func (e *issueEditorModal) loadSchemaCmd(prov issues.Provider) tea.Cmd {
+	if prov == nil {
+		return nil
+	}
+	src := prov.Name()
+	if cancel := e.schemaCancel[src]; cancel != nil {
+		cancel()
+	}
+	seq := nextRequestSeq()
+	e.schemaSeq[src] = seq
+	e.schemaLoading[src] = true
+	e.schemaErr[src] = ""
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	e.schemaCancel[src] = cancel
+	proj := e.project
+	return func() tea.Msg {
+		schema, err := issues.ProviderCreateSchema(ctx, prov, proj)
+		return issueEditorSchemaMsg{source: src, schema: schema, err: err, seq: seq}
+	}
+}
+
 func (e *issueEditorModal) initCmd() tea.Cmd {
 	cmds := []tea.Cmd{textinput.Blink}
-	proj := e.project
 	for _, p := range e.sources {
-		prov := p
-		src := prov.Name()
-		e.schemaLoading[src] = true
-		cmds = append(cmds, func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			schema, err := issues.ProviderCreateSchema(ctx, prov, proj)
-			return issueEditorSchemaMsg{source: src, schema: schema, err: err}
-		})
+		if cmd := e.loadSchemaCmd(p); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	}
 	return tea.Batch(cmds...)
+}
+
+func (e *issueEditorModal) retrySchemaCmd() tea.Cmd {
+	prov := e.activeSource()
+	if prov == nil {
+		return nil
+	}
+	e.errText = ""
+	return e.loadSchemaCmd(prov)
+}
+
+func (e *issueEditorModal) cancelSchemaRequests() {
+	for src, cancel := range e.schemaCancel {
+		cancel()
+		delete(e.schemaCancel, src)
+	}
 }
 
 func (e *issueEditorModal) activeSource() issues.Provider {
@@ -268,6 +316,66 @@ func (e *issueEditorModal) saveCurrentDrafts() {
 	}
 }
 
+func (e *issueEditorModal) saveDraftToStore() {
+	src := e.activeSourceName()
+	if e.draftStore == nil || src == "" {
+		return
+	}
+	e.saveCurrentDrafts()
+	meaningful := strings.TrimSpace(e.titleInput.Value()) != "" || strings.TrimSpace(e.bodyInput.Value()) != ""
+	for _, f := range e.fields {
+		val := f.value()
+		if val != "" && !strings.EqualFold(strings.TrimSpace(val), strings.TrimSpace(f.spec.Default)) {
+			meaningful = true
+			break
+		}
+	}
+	if !meaningful {
+		_ = e.draftStore.DeleteIssueDraft(e.project.Name, src)
+		return
+	}
+	rec := store.IssueDraftRecord{
+		Title: e.titleInput.Value(),
+		Body:  e.bodyInput.Value(),
+	}
+	if fields := e.fieldDrafts[src]; len(fields) > 0 {
+		cp := make(map[string]string, len(fields))
+		for k, v := range fields {
+			if strings.TrimSpace(v) != "" {
+				cp[k] = v
+			}
+		}
+		if len(cp) > 0 {
+			rec.Fields = cp
+		}
+	}
+	_ = e.draftStore.SaveIssueDraft(e.project.Name, src, rec)
+}
+
+func (e *issueEditorModal) restoreDraftFromStore() {
+	src := e.activeSourceName()
+	if e.draftStore == nil || src == "" {
+		return
+	}
+	rec, ok, err := e.draftStore.LoadIssueDraft(e.project.Name, src)
+	if err != nil || !ok {
+		return
+	}
+	e.titleInput.SetValue(rec.Title)
+	e.bodyInput.SetValue(rec.Body)
+	if len(rec.Fields) > 0 {
+		if e.fieldDrafts[src] == nil {
+			e.fieldDrafts[src] = make(map[string]string, len(rec.Fields))
+		}
+		for k, v := range rec.Fields {
+			e.fieldDrafts[src][k] = v
+		}
+	}
+	e.rebuildActiveFields()
+	e.draftRestored = true
+	e.syncFocus()
+}
+
 func (e *issueEditorModal) rebuildActiveFields() {
 	src := e.activeSourceName()
 	schema := e.schemas[src]
@@ -330,6 +438,7 @@ func (e *issueEditorModal) switchSource(delta int) {
 		return
 	}
 	e.saveCurrentDrafts()
+	e.saveDraftToStore()
 	e.sourceIdx = (e.sourceIdx + delta + len(e.sources)) % len(e.sources)
 	e.errText = ""
 	e.rebuildActiveFields()
@@ -340,6 +449,13 @@ func (e *issueEditorModal) switchSource(delta int) {
 }
 
 func (e *issueEditorModal) applySchemaMsg(msg issueEditorSchemaMsg) {
+	if msg.seq != 0 && msg.seq != e.schemaSeq[msg.source] {
+		return
+	}
+	if cancel := e.schemaCancel[msg.source]; cancel != nil {
+		cancel()
+		delete(e.schemaCancel, msg.source)
+	}
 	e.schemaLoading[msg.source] = false
 	if msg.err != nil {
 		if errors.Is(msg.err, issues.ErrUnsupported) {
@@ -354,6 +470,7 @@ func (e *issueEditorModal) applySchemaMsg(msg issueEditorSchemaMsg) {
 		e.saveCurrentDrafts()
 	}
 	e.schemas[msg.source] = msg.schema
+	e.schemaReady[msg.source] = true
 	if strings.EqualFold(msg.source, e.activeSourceName()) {
 		e.rebuildActiveFields()
 		e.syncFocus()
@@ -434,9 +551,21 @@ func (e *issueEditorModal) buildRequest() (issues.CreateIssueRequest, int, error
 }
 
 func (e *issueEditorModal) submit(dispatchAfter bool) tea.Cmd {
+	if e.submitting {
+		return nil
+	}
 	prov := e.activeSource()
 	if prov == nil {
 		e.errText = "No issue source selected"
+		return nil
+	}
+	src := prov.Name()
+	if e.schemaErr[src] != "" {
+		e.errText = "Source fields failed to load - press r to retry before creating"
+		return nil
+	}
+	if !e.schemaReady[src] && len(e.fields) == 0 {
+		e.errText = "Source fields are still loading - press r to retry before creating"
 		return nil
 	}
 	req, badFocus, err := e.buildRequest()
@@ -451,10 +580,8 @@ func (e *issueEditorModal) submit(dispatchAfter bool) tea.Cmd {
 	e.errText = ""
 	e.submitting = true
 	proj := e.project
-	src := prov.Name()
+	ctx, seq := e.submitReq.begin(requestTimeoutQuick)
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
 		detail, cerr := issues.CreateProjectIssue(ctx, prov, proj, req)
 		return issueCreatedMsg{
 			project:       proj.Name,
@@ -462,6 +589,7 @@ func (e *issueEditorModal) submit(dispatchAfter bool) tea.Cmd {
 			detail:        detail,
 			dispatchAfter: dispatchAfter,
 			err:           cerr,
+			seq:           seq,
 		}
 	}
 }
@@ -473,10 +601,19 @@ func (e *issueEditorModal) update(msg tea.Msg) (closed bool, cmd tea.Cmd) {
 		return false, nil
 
 	case tea.KeyPressMsg:
+		key := msg.String()
 		if e.submitting {
+			if key == "esc" {
+				e.submitReq.cancelNow()
+				e.submitting = false
+				e.errText = "Canceled creating issue"
+				return false, nil
+			}
 			return false, nil
 		}
-		key := msg.String()
+		if key == "ctrl+r" || (key == "r" && e.schemaErr[e.activeSourceName()] != "") {
+			return false, e.retrySchemaCmd()
+		}
 		switch key {
 		case "esc":
 			return true, nil
@@ -746,12 +883,26 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 	case e.errText != "":
 		statusLines = append(statusLines, st.overlayErr.Render(" ✗ "+truncateText(e.errText, innerWidth-4)))
 	case e.schemaErr[src] != "":
-		statusLines = append(statusLines, st.overlayWarn.Render(" ! "+truncateText(e.schemaErr[src], innerWidth-4)))
+		statusLines = append(statusLines, st.overlayWarn.Render(" ! "+truncateText(e.schemaErr[src]+" · r retry", innerWidth-4)))
 	case e.schemaLoading[src] && len(e.fields) == 0:
 		statusLines = append(statusLines, st.overlayMuted.Render(" "+spinnerView+" Loading source fields..."))
+	case len(e.fields) == 0 && !e.schemaLoading[src]:
+		statusLines = append(statusLines, st.overlayMuted.Render(" no dynamic fields for this source - title and description only"))
+	}
+	if e.draftRestored && !e.submitting {
+		statusLines = append(statusLines, st.overlayAuto.Render(" ↺ draft restored"))
 	}
 
 	hint := "tab next · ctrl+s create · ctrl+d create & dispatch · esc cancel"
+	primaryLabel := " ctrl+s create "
+	cancelLabel := " esc cancel "
+	if e.submitting {
+		hint = "creating issue... · esc cancel"
+		primaryLabel = ""
+		cancelLabel = " esc cancel "
+	} else if e.schemaErr[src] != "" {
+		hint = "r retry schema · esc cancel"
+	}
 	if target.kind == editorFocusField && target.fieldIndex >= 0 && target.fieldIndex < len(e.fields) && e.fields[target.fieldIndex].spec.Type == issues.FieldTypeSelect {
 		hint = "←/→ or h/l choose · tab next · ctrl+s create · esc cancel"
 	}
@@ -763,8 +914,8 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 		body:         body,
 		statusLines:  statusLines,
 		hint:         hint,
-		primaryLabel: " ctrl+s create ",
-		cancelLabel:  " esc cancel ",
+		primaryLabel: primaryLabel,
+		cancelLabel:  cancelLabel,
 		minBodyLines: 12,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
@@ -776,22 +927,77 @@ func renderSelectFieldRow(st styles, f *editorDynamicField, innerWidth int, focu
 	if focused {
 		bar = st.fieldBarActive.Render("┃")
 	}
+	prefix := st.overlayLine.Render("   ") + bar + st.overlayLine.Render(" ")
+	prefixW := lipgloss.Width(prefix)
 	if len(f.spec.Options) == 0 {
-		return overlayPadLine(st, st.overlayLine.Render("   ")+bar+st.overlayMuted.Render(" (no options)"), innerWidth)
+		return overlayPadLine(st, prefix+st.overlayMuted.Render(" (no options)"), innerWidth)
 	}
-	parts := make([]string, 0, len(f.spec.Options))
-	for i, opt := range f.spec.Options {
-		label := " " + opt.Label + " "
+	maxW := maxInt(4, innerWidth-prefixW)
+	selected := maxInt(0, minInt(f.optionIdx, len(f.spec.Options)-1))
+	labelFor := func(i int) string { return " " + f.spec.Options[i].Label + " " }
+	selectedLabel := truncateText(labelFor(selected), maxW)
+	start, end := selected, selected+1
+	used := lipgloss.Width(selectedLabel)
+	leftMark, rightMark := "", ""
+	for {
+		expanded := false
+		if start > 0 {
+			w := lipgloss.Width(labelFor(start - 1))
+			need := w + 1
+			if start-1 > 0 {
+				need += 2
+			}
+			if used+need <= maxW {
+				start--
+				used += need
+				expanded = true
+			}
+		}
+		if end < len(f.spec.Options) {
+			w := lipgloss.Width(labelFor(end))
+			need := w + 1
+			if end+1 < len(f.spec.Options) {
+				need += 2
+			}
+			if used+need <= maxW {
+				end++
+				used += need
+				expanded = true
+			}
+		}
+		if !expanded {
+			break
+		}
+	}
+	if start > 0 {
+		leftMark = "…"
+	}
+	if end < len(f.spec.Options) {
+		rightMark = "…"
+	}
+	parts := make([]string, 0, end-start+2)
+	if leftMark != "" {
+		parts = append(parts, st.overlayMuted.Render(leftMark))
+	}
+	for i := start; i < end; i++ {
+		label := labelFor(i)
+		if i == selected {
+			label = selectedLabel
+		}
 		switch {
-		case i == f.optionIdx && focused:
+		case i == selected && focused:
 			parts = append(parts, st.overlayRowSel.Render(label))
-		case i == f.optionIdx:
-			parts = append(parts, st.overlayAuto.Render("["+opt.Label+"]"))
+		case i == selected:
+			parts = append(parts, st.overlayAuto.Render("["+truncateText(f.spec.Options[i].Label, maxInt(1, maxW-2))+"]"))
 		default:
 			parts = append(parts, st.overlayMuted.Render(label))
 		}
 	}
-	row := st.overlayLine.Render("   ") + bar + st.overlayLine.Render(" ") + strings.Join(parts, st.overlayLine.Render(" "))
+	if rightMark != "" {
+		parts = append(parts, st.overlayMuted.Render(rightMark))
+	}
+	row := prefix + strings.Join(parts, st.overlayLine.Render(" "))
+	row = lipgloss.NewStyle().MaxWidth(innerWidth).MaxHeight(1).Render(row)
 	return overlayPadLine(st, row, innerWidth)
 }
 
@@ -812,11 +1018,22 @@ func renderOptionHintsLine(st styles, opts []issues.CreateFieldOption, innerWidt
 
 func (m *Model) updateIssueEditorMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if created, ok := msg.(issueCreatedMsg); ok {
+		if m.issueEditor == nil {
+			return m, nil
+		}
+		if created.seq != 0 && !m.issueEditor.submitReq.accepts(created.seq) {
+			return m, nil
+		}
+		m.issueEditor.submitReq.cancelNow()
 		if created.err != nil {
 			m.issueEditor.submitting = false
 			m.issueEditor.errText = created.err.Error()
 			return m, nil
 		}
+		if m.issueEditor.draftStore != nil {
+			_ = m.issueEditor.draftStore.DeleteIssueDraft(created.project, created.source)
+		}
+		m.issueEditor.cancelSchemaRequests()
 		m.issueEditor = nil
 		if created.detail == nil {
 			m.setToast("Issue created", false)
@@ -840,6 +1057,15 @@ func (m *Model) updateIssueEditorMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.issueDetailCache[issueDetailKey(created.project, created.source, created.detail.ID)] = created.detail
 		m.selectedIssueByKey[created.project] = uid
 
+		if sel, ok := m.selectedProject(); !ok || sel.Name != created.project {
+			for _, p := range m.projects {
+				if p.Name == created.project {
+					m.snapshotCurrentIssuesSelection()
+					m.selectProjectByName(created.project)
+					break
+				}
+			}
+		}
 		if sel, ok := m.selectedProject(); ok && sel.Name == created.project {
 			m.mainTab = tabIssues
 			m.activePane = paneMain
@@ -862,6 +1088,8 @@ func (m *Model) updateIssueEditorMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	closed, cmd := m.issueEditor.update(msg)
 	if closed {
+		m.issueEditor.saveDraftToStore()
+		m.issueEditor.cancelSchemaRequests()
 		m.issueEditor = nil
 		return m, nil
 	}

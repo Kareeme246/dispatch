@@ -297,3 +297,13 @@ func (m *Model) runsTabActionHint() string {
 		return m.keys.hint(ctxMain, actClose, "close")
 	}
 }
+
+func (m *Model) projectAttentionCounts(now time.Time) map[string]int {
+	counts := make(map[string]int)
+	for _, r := range m.runs {
+		if g, ok := agentGroupOf(r, now); ok && g == groupNeedsYou {
+			counts[r.Project]++
+		}
+	}
+	return counts
+}

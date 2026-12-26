@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Kareeme246/dispatch/internal/ipc"
@@ -12,6 +13,8 @@ import (
 )
 
 type runCloseMsg struct {
+	runID       string
+	seq         int
 	run         model.Run
 	needsForce  bool
 	keepReason  string
@@ -207,9 +210,10 @@ func (m *Model) suspendRun(run model.Run) tea.Cmd {
 	}
 	api := m.daemon
 	runID := run.ID
+	ctx, seq := m.beginRunRequest(runID, "suspending...", requestTimeoutRunAction)
 	return func() tea.Msg {
-		updated, err := api.SuspendRun(context.Background(), runID)
-		return runActionMsg{action: "Suspended", run: updated, err: err}
+		updated, err := api.SuspendRun(ctx, runID)
+		return runActionMsg{action: "Suspended", runID: runID, seq: seq, run: updated, err: err}
 	}
 }
 
@@ -240,17 +244,20 @@ func (m *Model) closeRunWithOptions(run model.Run, force bool, saveProgress bool
 	}
 	api := m.daemon
 	runID := run.ID
+	ctx, seq := m.beginRunRequest(runID, "closing...", requestTimeoutRunAction)
 	return func() tea.Msg {
 		var (
 			res ipc.CloseRunResult
 			err error
 		)
 		if saveProgress {
-			res, err = api.CloseRunWithOptions(context.Background(), ipc.CloseRunParams{ID: runID, SaveProgress: true})
+			res, err = api.CloseRunWithOptions(ctx, ipc.CloseRunParams{ID: runID, SaveProgress: true})
 		} else {
-			res, err = api.CloseRun(context.Background(), runID, force)
+			res, err = api.CloseRun(ctx, runID, force)
 		}
 		return runCloseMsg{
+			runID:       runID,
+			seq:         seq,
 			run:         res.Run,
 			needsForce:  res.NeedsForce,
 			keepReason:  res.KeepReason,
@@ -261,9 +268,23 @@ func (m *Model) closeRunWithOptions(run model.Run, force bool, saveProgress bool
 }
 
 func (m *Model) handleRunCloseMsg(msg runCloseMsg) (tea.Model, tea.Cmd) {
+	runID := msg.runID
+	if runID == "" {
+		runID = msg.run.ID
+	}
+	if msg.seq != 0 {
+		if !m.finishRunRequest(runID, msg.seq) {
+			return m, nil
+		}
+	} else {
+		delete(m.runPending, runID)
+	}
 	if msg.err != nil {
 		m.setToast(fmt.Sprintf("Close failed: %v", msg.err), true)
 		return m, nil
+	}
+	if msg.run.ID == "" && msg.runID != "" {
+		msg.run.ID = msg.runID
 	}
 	if msg.released {
 		return m.handleReleased(msg)
@@ -284,4 +305,52 @@ func (m *Model) handleRunCloseMsg(msg runCloseMsg) (tea.Model, tea.Cmd) {
 		m.setToast(fmt.Sprintf("Closed run %s (%s)", msg.run.ID, msg.run.Status), false)
 	}
 	return m, m.fetchSnapshotCmd()
+}
+
+type runRequestState struct {
+	seq    int
+	cancel context.CancelFunc
+}
+
+func (m *Model) beginRunRequest(runID, label string, timeout time.Duration) (context.Context, int) {
+	if m.runRequests == nil {
+		m.runRequests = make(map[string]*runRequestState)
+	}
+	if m.runPending == nil {
+		m.runPending = make(map[string]string)
+	}
+	st := m.runRequests[runID]
+	if st == nil {
+		st = &runRequestState{}
+		m.runRequests[runID] = st
+	}
+	if st.cancel != nil {
+		st.cancel()
+	}
+	st.seq++
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	st.cancel = cancel
+	m.runPending[runID] = label
+	return ctx, st.seq
+}
+
+func (m *Model) finishRunRequest(runID string, seq int) bool {
+	st := m.runRequests[runID]
+	if st == nil || seq == 0 || seq != st.seq {
+		return false
+	}
+	if st.cancel != nil {
+		st.cancel()
+		st.cancel = nil
+	}
+	delete(m.runRequests, runID)
+	delete(m.runPending, runID)
+	return true
+}
+
+func (m *Model) runPendingLabel(runID string) string {
+	if m.runPending == nil {
+		return ""
+	}
+	return m.runPending[runID]
 }

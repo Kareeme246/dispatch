@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,57 +27,66 @@ func (r *Registry) CachedModels(harnessName string) []string {
 }
 
 func (r *Registry) DiscoverModels(ctx context.Context, harnessName string) []string {
+	models, _ := r.RefreshModels(ctx, harnessName)
+	return models
+}
+
+func (r *Registry) RefreshModels(ctx context.Context, harnessName string) ([]string, error) {
 	harnessName = strings.TrimSpace(harnessName)
 	if r.cfg == nil || harnessName == "" {
-		return []string{}
+		return []string{}, nil
 	}
 	hc, ok := r.Get(harnessName)
 	if !ok {
-		return []string{}
+		return []string{}, nil
 	}
 	if hc.Disabled {
-		return nonNilStrings(dedupeStrings(hc.Models))
+		return nonNilStrings(dedupeStrings(hc.Models)), nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if discovered, ok := r.probeModels(ctx, harnessName, hc); ok {
-		_ = r.storeDiscoveredModels(harnessName, discovered)
-		return nonNilStrings(mergeUniqueStrings(hc.Models, discovered))
+	discovered, ok, err := r.probeModelsWithErr(ctx, harnessName, hc)
+	if err != nil {
+		return r.CachedModels(harnessName), err
 	}
-	return r.CachedModels(harnessName)
+	if ok {
+		_ = r.storeDiscoveredModels(harnessName, discovered)
+		return nonNilStrings(mergeUniqueStrings(hc.Models, discovered)), nil
+	}
+	return r.CachedModels(harnessName), nil
 }
 
-func (r *Registry) probeModels(ctx context.Context, harnessName string, hc config.HarnessConfig) ([]string, bool) {
+func (r *Registry) probeModelsWithErr(ctx context.Context, harnessName string, hc config.HarnessConfig) ([]string, bool, error) {
 	binary := binaryName(harnessName, hc)
 	switch adapterName(harnessName, hc) {
 	case agyAdapter:
-		return r.listModels(ctx, binary, "models", parseAgyModels)
+		return r.listModelsWithErr(ctx, binary, "models", parseAgyModels)
 	case "pi":
-		return r.listModels(ctx, binary, "--list-models", parsePiModels)
+		return r.listModelsWithErr(ctx, binary, "--list-models", parsePiModels)
 	case "opencode":
-		return r.listModels(ctx, binary, "models", parseOpencodeModels)
+		return r.listModelsWithErr(ctx, binary, "models", parseOpencodeModels)
 	case "claude":
-		return discoverClaudeConfigModels(hc, r.resolveHomeDir()), true
+		return discoverClaudeConfigModels(hc, r.resolveHomeDir()), true, nil
 	case "codex":
-		return discoverCodexConfigModels(hc, r.resolveHomeDir()), true
+		return discoverCodexConfigModels(hc, r.resolveHomeDir()), true, nil
 	default:
-		return nil, true
+		return nil, true, nil
 	}
 }
 
-func (r *Registry) listModels(ctx context.Context, binary, arg string, parse func([]byte) []string) ([]string, bool) {
+func (r *Registry) listModelsWithErr(ctx context.Context, binary, arg string, parse func([]byte) []string) ([]string, bool, error) {
 	if _, err := r.runner.LookPath(binary); err != nil {
-		return nil, false
+		return nil, false, fmt.Errorf("%s binary not found: %w", binary, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, discoverTimeout)
 	defer cancel()
 	stdout, _, err := r.runner.Run(ctx, "", binary, arg)
 	if err != nil {
-		return nil, false
+		return nil, false, fmt.Errorf("%s %s failed: %w", binary, arg, err)
 	}
 	models := parse(stdout)
-	return models, len(models) > 0
+	return models, len(models) > 0, nil
 }
 
 func (r *Registry) lastDiscoveredModels(harnessName string) []string {

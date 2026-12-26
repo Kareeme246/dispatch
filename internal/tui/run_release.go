@@ -74,9 +74,11 @@ func (m *Model) releaseRun(run model.Run, force bool) tea.Cmd {
 		return nil
 	}
 	api := m.daemon
+	runID := run.ID
+	ctx, seq := m.beginRunRequest(runID, "releasing...", requestTimeoutRunAction)
 	return func() tea.Msg {
-		res, err := api.ReleaseRun(context.Background(), ipc.ReleaseRunParams{ID: run.ID, Force: force})
-		return runCloseMsg{run: res.Run, needsForce: res.NeedsForce, keepReason: res.KeepReason, released: true, err: err}
+		res, err := api.ReleaseRun(ctx, ipc.ReleaseRunParams{ID: runID, Force: force})
+		return runCloseMsg{runID: runID, seq: seq, run: res.Run, needsForce: res.NeedsForce, keepReason: res.KeepReason, released: true, err: err}
 	}
 }
 
@@ -117,7 +119,7 @@ func (c *releaseConfirmModal) text() releaseText {
 			stop:    "Stop tracking PR & clean up worktree",
 			hint:    "enter/esc keep tracking · d stop tracking",
 			primary: " enter keep tracking ",
-			cancel:  " esc cancel ",
+			cancel:  "",
 		}
 	case c.run.Status == model.RunParked:
 		return releaseText{

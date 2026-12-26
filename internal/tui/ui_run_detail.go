@@ -179,6 +179,28 @@ func (m *runDetailView) renderHeader(st styles, innerWidth int, spinnerFrame str
 	return headerLines
 }
 
+func (m *runDetailView) renderDesignSection(st styles, innerWidth int) []string {
+	_, approveDesign := m.run.Action(model.ActionApproveDesign)
+	summary := runDesignSummary(m.run)
+	boardURL := runDesignBoardURL(m.run)
+	if !approveDesign && summary == "" && boardURL == "" {
+		return nil
+	}
+	indent := strings.Repeat(" ", detailIndentWidth)
+	out := []string{st.sectionLabel.Render("◆ DESIGN")}
+	if summary != "" {
+		for _, line := range wrapText(summary, maxInt(10, innerWidth-detailIndentWidth)) {
+			out = append(out, indent+st.detailValue.Render(line))
+		}
+	} else if approveDesign {
+		out = append(out, indent+st.detailMutedVal.Render("design-summary.md is not available on this machine"))
+	}
+	if boardURL != "" {
+		appendIndentedField(&out, st.detailLabel, st.detailAccentVal, innerWidth, "Board", boardURL)
+	}
+	return out
+}
+
 func (m *runDetailView) renderIssuesSection(st styles, innerWidth int) []string {
 	if !m.run.IsMultiIssue() {
 		return nil
@@ -657,6 +679,7 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 	}
 
 	appendSection(m.renderActionsSection(st, km, innerWidth))
+	appendSection(m.renderDesignSection(st, innerWidth))
 	appendSection(m.renderIssuesSection(st, innerWidth))
 	appendSection(m.renderExecutionSection(st, innerWidth, time.Now()))
 	appendSection(renderContextSection(st, m.run, innerWidth))

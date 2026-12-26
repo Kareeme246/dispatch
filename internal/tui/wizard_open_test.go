@@ -88,10 +88,13 @@ func TestNewAgentWizardCollectsIssueContextAndDispatches(t *testing.T) {
 		sendKey(m, k)
 	}
 	finalCmd := approveDispatch(t, m, "1")
-	if m.wizard != nil {
-		t.Fatalf("expected the wizard closed after approval")
+	if m.wizard == nil || !m.wizard.submitting {
+		t.Fatalf("expected the wizard to stay open while dispatch is pending")
 	}
 	pumpCmd(m, finalCmd)
+	if m.wizard != nil {
+		t.Fatalf("expected the wizard closed after dispatch succeeded")
+	}
 
 	if len(daemon.startedReqs) != 1 {
 		t.Fatalf("expected one StartRun call, got %d", len(daemon.startedReqs))

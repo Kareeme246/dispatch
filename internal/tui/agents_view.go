@@ -453,6 +453,10 @@ func (m *Model) renderAgentItem(run model.Run, g agentGroup, cols runColumns, wi
 			msgStyle = st.errorLine
 		}
 	}
+	if pending := m.runPendingLabel(run.ID); pending != "" {
+		msg = m.spinner.View() + " " + pending
+		msgStyle = st.tinted(st.theme.Yellow)
+	}
 	meta := ""
 	for _, variant := range m.agentMetaVariants(run) {
 		if variant != "" && restW-lipgloss.Width(variant)-3 >= minInt(lipgloss.Width(msg), agentMessageMin) {
@@ -610,6 +614,12 @@ func (m *Model) renderHistoryItem(run model.Run, cols runColumns, width int, sel
 	msg := runMessage(run)
 	if m.inOverview() || !m.filterAgentsByProject {
 		msg = run.Project + " · " + msg
+	}
+	if pending := m.runPendingLabel(run.ID); pending != "" {
+		msg = m.spinner.View() + " " + pending
+		if m.inOverview() || !m.filterAgentsByProject {
+			msg = run.Project + " · " + msg
+		}
 	}
 	sub := []textSeg{{msg, st.rowMuted}}
 	return []string{

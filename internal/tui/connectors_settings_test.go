@@ -89,6 +89,10 @@ func TestSettingsConnectorsTabLinearAPIKeyAndOAuthBoilerplate(t *testing.T) {
 		t.Fatalf("SaveLinearOAuthToken: %v", err)
 	}
 	sendKey(m, "x")
+	if m.cfg.Linear.APIKey == "" || !strings.Contains(m.settingsModal.statusMsg, "Press x again") {
+		t.Fatalf("expected first x to ask for confirmation before clearing, status=%q", m.settingsModal.statusMsg)
+	}
+	sendKey(m, "x")
 	if m.cfg.Linear.APIKey != "" {
 		t.Fatalf("expected linear.api_key cleared, got %q", m.cfg.Linear.APIKey)
 	}

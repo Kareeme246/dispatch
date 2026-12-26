@@ -44,7 +44,10 @@ func (m *Model) openNewAgentWizard() tea.Cmd {
 	}
 	m.closeFocusView()
 	m.activePane = paneMain
-	m.wizard = newIssueWizard(m.cfg, proj, m.harnesses, m.hosts, m.harnessReg)
+	w := newIssueWizard(m.cfg, proj, m.harnesses, m.hosts, m.harnessReg)
+	w.draftStore = m.store
+	w.restoreDraftFromStore()
+	m.wizard = w
 	return m.wizard.focusIssueField(false)
 }
 

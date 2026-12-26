@@ -26,6 +26,7 @@ type persistedState struct {
 	Artifacts map[string]model.Artifact                 `json:"artifacts"`
 	Issues    map[string]map[string]model.InternalIssue `json:"issues,omitempty"`
 	IssueSeq  map[string]int                            `json:"issue_seq,omitempty"`
+	Drafts    map[string]IssueDraftRecord               `json:"issue_drafts,omitempty"`
 }
 
 type Store struct {
@@ -74,6 +75,7 @@ func newEmptyState() *persistedState {
 		Artifacts: map[string]model.Artifact{},
 		Issues:    map[string]map[string]model.InternalIssue{},
 		IssueSeq:  map[string]int{},
+		Drafts:    map[string]IssueDraftRecord{},
 	}
 }
 
@@ -128,6 +130,9 @@ func (s *Store) readStateLocked() (*persistedState, error) {
 	}
 	if st.IssueSeq == nil {
 		st.IssueSeq = map[string]int{}
+	}
+	if st.Drafts == nil {
+		st.Drafts = map[string]IssueDraftRecord{}
 	}
 	if st.Version == 0 {
 		st.Version = 1

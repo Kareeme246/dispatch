@@ -66,10 +66,16 @@ func renderOverlayRule(st styles, innerWidth int) string {
 }
 
 func renderActionBar(st styles, innerWidth int, primaryLabel string, cancelLabel string) string {
-	cancelBtn := st.overlayBtnSec.Render(cancelLabel)
-	row := cancelBtn
-	if primaryLabel != "" {
-		row = st.overlayBtnPrim.Render(primaryLabel) + st.overlayLine.Render("  ") + cancelBtn
+	var row string
+	switch {
+	case primaryLabel != "" && cancelLabel != "":
+		row = st.overlayBtnPrim.Render(primaryLabel) + st.overlayLine.Render("  ") + st.overlayBtnSec.Render(cancelLabel)
+	case primaryLabel != "":
+		row = st.overlayBtnPrim.Render(primaryLabel)
+	case cancelLabel != "":
+		row = st.overlayBtnSec.Render(cancelLabel)
+	default:
+		return ""
 	}
 	rw := lipgloss.Width(row)
 	if rw >= innerWidth {
@@ -110,6 +116,9 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 		postLines++
 	}
 	if spec.primaryLabel != "" || spec.cancelLabel != "" {
+		postLines++
+	}
+	if st.overlayToast != "" {
 		postLines++
 	}
 
@@ -170,6 +179,15 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 		content = append(content, overlayPadLine(st, s, innerWidth))
 	}
 	lines = append(lines, content...)
+	if st.overlayToast != "" {
+		label := "✓ " + st.overlayToast
+		style := st.overlayDone
+		if st.overlayToastErr {
+			label = "✗ " + st.overlayToast
+			style = st.overlayErr
+		}
+		lines = append(lines, overlayPadLine(st, style.Render(" "+truncateText(label, maxInt(4, innerWidth-2))), innerWidth))
+	}
 
 	if spec.hint != "" {
 		lines = append(lines, overlayPadLine(st, st.overlayHint.Render(truncateText(" "+spec.hint, innerWidth)), innerWidth))

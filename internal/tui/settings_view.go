@@ -216,7 +216,13 @@ func (m *harnessSettingsModal) view(st styles, maxWidth int, maxHeight int, spin
 	}
 
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, hint, primaryLabel, " esc close ")
+	cancelLabel := " esc close "
+	if m.busy {
+		primaryLabel = ""
+		cancelLabel = " esc cancel "
+		hint = "working...  esc cancel"
+	}
+	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, hint, primaryLabel, cancelLabel)
 }
 
 func (m *harnessSettingsModal) renderHarnessesTab(st styles, innerWidth int) ([]string, string, string) {
@@ -250,20 +256,38 @@ func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]stri
 	primaryLabel := " ↵ update "
 	if m.toolCursor == 0 {
 		body = append(body, renderDispatchUpdateDetail(st, innerWidth, info)...)
-		if !info.CanSelfUpdate {
-			primaryLabel = " ↵ command "
+		switch {
+		case info.CanSelfUpdate:
+			primaryLabel = " ↵ update "
+		case strings.TrimSpace(info.UpdateCommand) != "":
+			primaryLabel = " ↵ copy command "
+		default:
+			primaryLabel = " ↵ info "
 		}
 	} else if m.toolCursor > 0 && m.toolCursor-1 < len(m.tools) {
 		sel := m.tools[m.toolCursor-1]
 		if !sel.Installed {
-			if sel.CanInstall {
+			switch {
+			case sel.CanInstall:
 				primaryLabel = " ↵ install "
-			} else {
-				primaryLabel = ""
+			case strings.TrimSpace(sel.ManualURL) != "":
+				primaryLabel = " ↵ show manual url "
+			default:
+				primaryLabel = " ↵ info "
 			}
 		}
 	}
-	return body, "j/k select  q/e section  c check  i install  u update  I/U all  o setup", primaryLabel
+	hint := "j/k select  q/e section  c check  i install  u update  I/U all  o setup"
+	if m.manualURL != "" {
+		body = append(body, "", st.overlaySection.Render(" manual install · "+m.manualTool))
+		urlWidth := maxInt(10, innerWidth-2)
+		for _, line := range wrapVerbatim(m.manualURL, urlWidth) {
+			body = append(body, st.overlayAuto.Render(" "+line))
+		}
+		body = append(body, st.overlayMuted.Render(" y copy url  O open url"))
+		hint += "  y copy url  O open url"
+	}
+	return body, hint, primaryLabel
 }
 
 func (m *harnessSettingsModal) renderConnectorsTab(st styles, innerWidth int) ([]string, string, string) {
@@ -293,8 +317,18 @@ func (m *harnessSettingsModal) renderConnectorsTab(st styles, innerWidth int) ([
 			st.overlaySection.Render(" linear auth"),
 			st.overlayMuted.Render(truncateText(" oauth client id: "+clientStatus+" · callback: "+oauth.RedirectURI, innerWidth)),
 		)
-		hint = "j/k select  q/e section  a api key  c client id  o oauth  x clear"
+		hint = "j/k select  q/e section  a api key  c client id  o oauth  y copy  O open  x clear"
 		primaryLabel = " ↵ api key "
+		if strings.TrimSpace(c.lastAuthorizeURL) != "" {
+			body = append(body, "", st.overlaySection.Render(" authorize url"))
+			for _, line := range wrapVerbatim(c.lastAuthorizeURL, maxInt(10, innerWidth-3)) {
+				body = append(body, " "+st.overlayAuto.Render(line))
+			}
+			body = append(body, st.overlayMuted.Render(" y copy url  O open url"))
+		}
+		if c.confirmClear {
+			body = append(body, st.overlayWarn.Render(" press x again to clear stored Linear credentials · Esc cancel"))
+		}
 	}
 	return body, hint, primaryLabel
 }

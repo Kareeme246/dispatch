@@ -10,9 +10,12 @@ import (
 func (w *dispatchWizard) loadModels() tea.Cmd {
 	w.modelOptions = nil
 	w.loadingModel = false
+	w.modelRefreshErr = false
+	w.modelEmpty = false
 	if w.harnessReg == nil {
 		if info, ok := w.selectedHarnessInfo(); ok {
 			w.modelOptions = filterModelList(info.Models)
+			w.modelEmpty = len(w.modelOptions) == 0
 		}
 		return nil
 	}
@@ -20,7 +23,8 @@ func (w *dispatchWizard) loadModels() tea.Cmd {
 	w.modelOptions = filterModelList(reg.CachedModels(name))
 	w.loadingModel = true
 	return func() tea.Msg {
-		return wizardModelsLoadedMsg{harness: name, models: reg.DiscoverModels(context.Background(), name)}
+		models, err := reg.RefreshModels(context.Background(), name)
+		return wizardModelsLoadedMsg{harness: name, models: models, err: err, empty: err == nil && len(filterModelList(models)) == 0}
 	}
 }
 
@@ -44,6 +48,8 @@ func (w *dispatchWizard) handleModelsLoaded(msg wizardModelsLoadedMsg) {
 	}
 	w.modelOptions = filterModelList(msg.models)
 	w.loadingModel = false
+	w.modelRefreshErr = msg.err != nil
+	w.modelEmpty = msg.empty && msg.err == nil
 
 	if step == stepModel {
 		idx := slices.IndexFunc(w.optionsForStep(stepModel), func(opt wizardOption) bool { return opt.Value == highlighted })

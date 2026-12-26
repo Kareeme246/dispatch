@@ -81,6 +81,7 @@ type runStartedMsg struct {
 	req model.DispatchRequest
 	run model.Run
 	err error
+	seq int
 }
 
 type runFocusedMsg struct {
@@ -90,6 +91,8 @@ type runFocusedMsg struct {
 
 type runActionMsg struct {
 	action string
+	runID  string
+	seq    int
 	run    model.Run
 	err    error
 }
@@ -99,6 +102,7 @@ type runProxiedMsg struct {
 	host   string
 	output string
 	err    error
+	seq    int
 }
 
 type layoutMetrics struct {
@@ -198,6 +202,11 @@ type Model struct {
 	messages       messageLog
 	inbox          inboxState
 	copyText       func(text string) tea.Cmd
+
+	runRequests          map[string]*runRequestState
+	runPending           map[string]string
+	dispatchReq          requestTracker
+	onboardingAddProject bool
 
 	subCh     <-chan ipc.Event
 	subCancel context.CancelFunc
@@ -495,11 +504,31 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleIssueDetailLoadedMsg(msg)
 
 	case runStartedMsg:
+		if msg.seq != 0 && !m.dispatchReq.accepts(msg.seq) {
+			return m, nil
+		}
+		if msg.seq != 0 {
+			m.dispatchReq.cancelNow()
+		}
 		cliCmd := formatDispatchCLI(msg.req)
 		if msg.err != nil {
-			m.setToast(fmt.Sprintf("Dispatch failed (daemon unavailable?): %v", msg.err), true)
+			cause := dispatchFailureCause(msg.err)
+			if m.wizard != nil {
+				m.wizard.submitting = false
+				m.wizard.submitErr = "Dispatch failed: " + cause
+			}
+			m.setToast("Dispatch failed: "+cause, true)
 			m.setToastCLI(cliCmd)
 			return m, nil
+		}
+		if m.wizard != nil {
+			if msg.req.NewIssue != nil {
+				m.wizard.clearStoredDraft()
+			} else if m.store != nil {
+				_ = m.store.DeleteIssueDraft(msg.req.Project, model.SourceDispatch)
+			}
+			m.wizard.submitting = false
+			m.wizard = nil
 		}
 		m.upsertRun(msg.run)
 		m.setToast(fmt.Sprintf("Dispatched %s (%s)", formatRunIssueBadge(msg.run), msg.run.Status), false)
@@ -518,6 +547,17 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case runActionMsg:
+		runID := msg.runID
+		if runID == "" {
+			runID = msg.run.ID
+		}
+		if msg.seq != 0 {
+			if !m.finishRunRequest(runID, msg.seq) {
+				return m, nil
+			}
+		} else {
+			delete(m.runPending, runID)
+		}
 		if msg.err != nil {
 			m.setToast(fmt.Sprintf("%s failed: %v", msg.action, msg.err), true)
 			return m, nil
@@ -559,6 +599,12 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.addProjModal = nil
 			}
 			if added != nil {
+				if m.onboardingAddProject {
+					m.onboardingAddProject = false
+					if m.cfg != nil {
+						_ = m.cfg.Update(func(c *config.Config) { c.OnboardingCompleted = true })
+					}
+				}
 				m.snapshotCurrentIssuesSelection()
 				m.loadProjectsFromStore()
 				m.selectProjectByName(added.Name)
@@ -633,6 +679,7 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.setToast("Onboarding completed", false)
 			case onboardOpenAddProject:
 				m.onboardingModal = nil
+				m.onboardingAddProject = true
 				if m.harnessReg != nil {
 					m.harnesses = m.harnessReg.DetectLocal(context.Background())
 				}
@@ -1168,9 +1215,10 @@ func (m *Model) resumeRun(run model.Run) tea.Cmd {
 	}
 	api := m.daemon
 	runID := run.ID
+	ctx, seq := m.beginRunRequest(runID, "resuming...", requestTimeoutRunAction)
 	return func() tea.Msg {
-		updated, err := api.ResumeRun(context.Background(), runID)
-		return runActionMsg{action: "Resumed", run: updated, err: err}
+		updated, err := api.ResumeRun(ctx, runID)
+		return runActionMsg{action: "Resumed", runID: runID, seq: seq, run: updated, err: err}
 	}
 }
 
@@ -1308,41 +1356,6 @@ func (m *Model) maybeLoadIssueDetailCmd() tea.Cmd {
 		return nil
 	}
 	return m.issueDetailFetchCmd(proj, issue)
-}
-
-func (m *Model) startRunCmd(req model.DispatchRequest) tea.Cmd {
-	cliCmd := formatDispatchCLI(req)
-	if m.daemon == nil {
-		m.setToast("Daemon unavailable - start dispatch daemon to run", true)
-		m.setToastCLI(cliCmd)
-		return nil
-	}
-	m.toastCLI = cliCmd
-	api := m.daemon
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		run, err := api.StartRun(ctx, req)
-		return runStartedMsg{req: req, run: run, err: err}
-	}
-}
-
-func (m *Model) focusRunCmd(runID string) tea.Cmd {
-	if m.daemon == nil {
-		m.setToast("Daemon unavailable - cannot focus Rex tab", true)
-		if run, ok := m.findRunByID(runID); ok {
-			m.openRunDetail(run, "Daemon unavailable - cannot focus Rex tab")
-		}
-		return nil
-	}
-	api := m.daemon
-	viewerBlock := m.viewerBlock
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		_, err := api.FocusRun(ctx, runID, viewerBlock)
-		return runFocusedMsg{runID: runID, err: err}
-	}
 }
 
 func (m *Model) findRunByID(runID string) (model.Run, bool) {
@@ -1585,6 +1598,7 @@ func (m *Model) renderProjectsPane(lay layoutMetrics) string {
 			activeCounts[r.Project]++
 		}
 	}
+	attentionCounts := m.projectAttentionCounts(time.Now())
 
 	lines := make([]string, 0, lay.paneInnerH)
 	lines = append(lines, titleStyle.MaxWidth(lay.leftInnerW).MaxHeight(1).Render(truncateText("projects", lay.leftInnerW)))
@@ -1608,6 +1622,9 @@ func (m *Model) renderProjectsPane(lay layoutMetrics) string {
 			marker = "• "
 		}
 		label := p.Name
+		if attentionCounts[p.Name] > 0 {
+			label += " ●"
+		}
 		if c := activeCounts[p.Name]; c > 0 {
 			label = fmt.Sprintf("%s (%d)", label, c)
 		}
@@ -1732,21 +1749,4 @@ func (m *Model) renderFocusView(width, height int) []string {
 		return m.projectInfo.render(m.styles, m.keys, width, height)
 	}
 	return nil
-}
-
-func appendHostConfigIfMissing(hostsList []model.HostMetrics, hc config.HostConfig) []model.HostMetrics {
-	for i := range hostsList {
-		if strings.EqualFold(hostsList[i].Alias, hc.Alias) {
-			hostsList[i].Host = hc.ResourceHost
-			hostsList[i].RexHost = hc.RexHost
-			return hostsList
-		}
-	}
-	return append(hostsList, model.HostMetrics{
-		Host:    hc.ResourceHost,
-		Alias:   hc.Alias,
-		Verdict: "unknown",
-		RexHost: hc.RexHost,
-		Reason:  "configured (" + hc.Transport + ")",
-	})
 }

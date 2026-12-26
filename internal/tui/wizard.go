@@ -13,6 +13,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/harness"
 	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/store"
 )
 
 type wizardStep int
@@ -47,6 +48,8 @@ type wizardOption struct {
 type wizardModelsLoadedMsg struct {
 	harness string
 	models  []string
+	err     error
+	empty   bool
 }
 
 type dispatchWizard struct {
@@ -62,14 +65,22 @@ type dispatchWizard struct {
 	lastEnterAt time.Time
 	now         func() time.Time
 
-	modelOptions []string
-	loadingModel bool
+	modelOptions    []string
+	loadingModel    bool
+	modelRefreshErr bool
+	modelEmpty      bool
 
 	editingCustomModel bool
 	customModelInput   textinput.Model
 	customModelErr     string
 
 	contextInput textarea.Model
+
+	submitting    bool
+	submitErr     string
+	cancelArmed   bool
+	draftStore    *store.Store
+	draftRestored bool
 
 	req               model.DispatchRequest
 	issue             model.Issue
@@ -504,6 +515,9 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 		w.handleModelsLoaded(loaded)
 		return false, false, model.DispatchRequest{}, nil
 	}
+	if w.submitting {
+		return false, false, model.DispatchRequest{}, nil
+	}
 	if w.currentStep() == stepIssue {
 		return w.updateIssueStep(msg)
 	}
@@ -553,13 +567,22 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 		}
 	}
 
+	key := keyMsg.String()
+	if w.cancelArmed && key != "x" {
+		w.cancelArmed = false
+	}
 	step := w.currentStep()
 	opts := w.optionsForStep(step)
-	if handleListNavKey(keyMsg.String(), &w.cursor, len(opts)) {
+	if handleListNavKey(key, &w.cursor, len(opts)) {
 		return false, false, model.DispatchRequest{}, nil
 	}
 
-	switch keyMsg.String() {
+	switch key {
+	case "x":
+		if w.cancelRequested() {
+			return false, true, model.DispatchRequest{}, nil
+		}
+		return false, false, model.DispatchRequest{}, nil
 	case "esc":
 		if w.stepIdx > 0 {
 			w.stepIdx--
@@ -745,7 +768,40 @@ func wizardShowsContext(mainWidth int) bool {
 	return mainWidth >= wizardContextMinWidth
 }
 
+func (w *dispatchWizard) wizardDirty() bool {
+	if w.stepIdx > 0 {
+		return true
+	}
+	return strings.TrimSpace(w.contextInput.Value()) != "" || strings.TrimSpace(w.customModelInput.Value()) != ""
+}
+
+func (w *dispatchWizard) cancelRequested() bool {
+	if w.newIssue || !w.wizardDirty() || w.cancelArmed {
+		w.cancelArmed = false
+		return true
+	}
+	w.cancelArmed = true
+	return false
+}
+
+func (w *dispatchWizard) modelHint() string {
+	switch {
+	case w.modelRefreshErr:
+		return "could not refresh models - showing cached"
+	case w.modelEmpty:
+		return "no models discovered - pick Custom model"
+	default:
+		return ""
+	}
+}
+
 func (w *dispatchWizard) footerHintFor(mainWidth int) string {
+	if w.submitting {
+		return "Starting run... · Esc cancel"
+	}
+	if w.cancelArmed {
+		return "Press x again to discard draft · Esc keep editing"
+	}
 	showContext := wizardShowsContext(mainWidth)
 	switch {
 	case w.currentStep() == stepIssue && w.bodyFocus:
@@ -761,12 +817,12 @@ func (w *dispatchWizard) footerHintFor(mainWidth int) string {
 		}
 		return hint + " · Esc back"
 	}
-	hint := "j/k move · Enter/e/1-9 select · q/Esc prev step"
+	hint := "j/k move · Enter/e/1-9 select · q/Esc prev step · x cancel"
 	switch {
 	case w.stepIdx == 0:
-		hint = "j/k move · Enter/e/1-9 select"
+		hint = "j/k move · Enter/e/1-9 select · x cancel"
 	case w.currentStep() == stepConfirm:
-		hint = "Enter/y dispatch · q/Esc prev step"
+		hint = "Enter/y dispatch · q/Esc prev step · x cancel"
 	}
 	if showContext {
 		hint += " · J/K scroll issue"
@@ -866,6 +922,16 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 	}
 	active := make([]string, 0, bodyH)
 	active = append(active, st.stepCurrent.Render(truncateText(curTitle, width)))
+	if w.submitting {
+		frame := strings.TrimSpace(spinnerFrame)
+		if frame == "" {
+			frame = "⠋"
+		}
+		active = append(active, "   "+st.overlayAuto.Render(frame+" Starting run..."))
+	}
+	if w.submitErr != "" {
+		active = append(active, "   "+st.errorLine.Render(truncateText(w.submitErr, maxInt(10, width-3))))
+	}
 
 	upcomingCount := maxInt(0, len(w.steps)-w.stepIdx-1)
 	if curStep == stepIssue {
@@ -890,14 +956,22 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 		}
 	}
 
+	modelHint := ""
+	if curStep == stepModel && !w.editingCustomModel {
+		modelHint = w.modelHint()
+	}
+	hintReserve := 0
+	if modelHint != "" {
+		hintReserve = 1
+	}
 	opts := w.optionsForStep(curStep)
 	if len(opts) > 0 {
 		minListRows := minInt(len(opts), 2)
-		maxCompleted := maxInt(0, bodyH-len(active)-len(customLines)-minListRows)
+		maxCompleted := maxInt(0, bodyH-len(active)-len(customLines)-hintReserve-minListRows)
 		if len(completed) > maxCompleted {
 			completed = completed[len(completed)-maxCompleted:]
 		}
-		listBudget := maxInt(1, bodyH-len(completed)-len(active)-len(customLines))
+		listBudget := maxInt(1, bodyH-len(completed)-len(active)-len(customLines)-hintReserve)
 		visibleOpts := len(opts)
 		showMore := false
 		if len(opts) > listBudget {
@@ -939,7 +1013,10 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 	}
 
 	if curStep == stepHarness && len(opts) == 0 {
-		active = append(active, "   "+st.errorLine.Render(truncateText("no installed harness - install or enable one", maxInt(10, width-3))))
+		active = append(active, "   "+st.errorLine.Render(truncateText("no installed harness - open settings (,) > harnesses", maxInt(10, width-3))))
+	}
+	if modelHint != "" {
+		active = append(active, "   "+st.overlayMuted.Render(truncateText(modelHint, maxInt(10, width-3))))
 	}
 	active = append(active, customLines...)
 
