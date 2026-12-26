@@ -99,7 +99,7 @@ func WaitUntilStopped(ctx context.Context, cfg *config.Config, pid int, wait tim
 
 	for {
 		locked := cfg != nil && IsLockHeld(cfg)
-		alive := pid > 0 && pid != os.Getpid() && isProcessAlive(pid)
+		alive := !locked && pid > 0 && pid != os.Getpid() && isProcessAlive(pid)
 		if !locked && !alive {
 			return nil
 		}
@@ -119,7 +119,24 @@ func WaitUntilStopped(ctx context.Context, cfg *config.Config, pid int, wait tim
 
 func isProcessAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	if err != nil && !errors.Is(err, syscall.EPERM) {
+		return false
+	}
+	return !isZombieProcess(pid)
+}
+
+func isZombieProcess(pid int) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return false
+	}
+	stat := strings.TrimSpace(string(out))
+	if stat == "" {
+		return true
+	}
+	return strings.HasPrefix(stat, "Z")
 }
 
 func readPIDFile(path string) int {

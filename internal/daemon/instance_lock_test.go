@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -33,6 +34,7 @@ func TestDaemonSingleInstanceLockRejectsConcurrentStartAndWaitsForRelease(t *tes
 	d1 := New(cfg, st, runner)
 
 	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
 	errCh1 := make(chan error, 1)
 	go func() {
 		errCh1 <- d1.Start(ctx1)
@@ -180,6 +182,32 @@ func TestWaitUntilStoppedBlocksUntilLockReleasedOrTimesOut(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed < 80*time.Millisecond || elapsed > 1500*time.Millisecond {
 		t.Fatalf("unexpected WaitUntilStopped duration: %v", elapsed)
+	}
+}
+
+func TestWaitUntilStoppedTreatsUnreapedZombieAsStopped(t *testing.T) {
+	cfg := config.DefaultConfig(shortTempDir(t))
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", "exit 0")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Wait() })
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if isZombieProcess(cmd.Process.Pid) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !isZombieProcess(cmd.Process.Pid) {
+		t.Fatalf("expected unreaped exited child pid %d to enter zombie state", cmd.Process.Pid)
+	}
+	if err := WaitUntilStopped(context.Background(), cfg, cmd.Process.Pid, 500*time.Millisecond); err != nil {
+		t.Fatalf("expected WaitUntilStopped to treat zombie pid %d as stopped, got %v", cmd.Process.Pid, err)
 	}
 }
 

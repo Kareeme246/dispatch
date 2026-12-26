@@ -558,7 +558,9 @@ func (c *Client) EnsureRunning(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("start daemon: %w", startErr)
 	}
 	if cmd.Process != nil {
-		_ = cmd.Process.Release()
+		go func() {
+			_ = cmd.Wait()
+		}()
 	}
 
 	deadline := time.NewTimer(4 * time.Second)
