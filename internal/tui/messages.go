@@ -215,15 +215,14 @@ func (m *Model) renderMessagesOverlay(maxWidth, maxHeight int) string {
 	body = body[offset:minInt(len(body), offset+rows)]
 
 	hint := "esc close"
-	switch {
-	case len(m.messages) == 0:
-		hint = "esc close"
-	case o.confirmClear:
-		hint = "press c again to clear · esc cancel"
-	default:
-		hint = "y copy · j/k move · c clear · esc close"
-		if maxScroll > 0 {
-			hint = "y copy · j/k move · J/K scroll · c clear · esc close"
+	if len(m.messages) > 0 {
+		if o.confirmClear {
+			hint = "press c again to clear · esc cancel"
+		} else {
+			hint = "y copy · j/k move · c clear · esc close"
+			if maxScroll > 0 {
+				hint = "y copy · j/k move · J/K scroll · c clear · esc close"
+			}
 		}
 	}
 	var status []string

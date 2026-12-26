@@ -282,7 +282,11 @@ func styleContrastFailures(st styles) []string {
 			continue
 		}
 		value := reflect.NewAt(field.Type, unsafe.Pointer(v.Field(i).UnsafeAddr())).Elem()
-		check(field.Name, value.Interface().(lipgloss.Style))
+		style, ok := value.Interface().(lipgloss.Style)
+		if !ok {
+			continue
+		}
+		check(field.Name, style)
 	}
 	for name, style := range map[string]lipgloss.Style{
 		"input.Focused.Text":           st.inputStyles.Focused.Text,
