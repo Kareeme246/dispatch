@@ -616,7 +616,7 @@ func TestDispatchWizardDesignImplementLavishHumanReviewAndNote(t *testing.T) {
 	m, daemon, runner, _ := newTestHarnessModel(t)
 	runner.runFn = func(_ context.Context, _ string, name string, args ...string) ([]byte, []byte, error) {
 		if name == "agy" && len(args) == 1 && args[0] == "models" {
-			return []byte("gemini-3-pro\ngemini-3-flash\n"), nil, nil
+			return []byte("gemini-4-neon-xhigh\ngemini-4-neon-low\n"), nil, nil
 		}
 		return nil, nil, nil
 	}
@@ -633,7 +633,6 @@ func TestDispatchWizardDesignImplementLavishHumanReviewAndNote(t *testing.T) {
 	discCmd := sendKey(m, "2")
 	pumpCmd(m, discCmd)
 	sendKey(m, "2")
-	sendKey(m, "5")
 	sendKey(m, "3")
 	if !m.wizard.editingSubagentNote {
 		t.Fatalf("expected inline sub-agent note input open for 5-10 tier")
@@ -666,7 +665,7 @@ func TestDispatchWizardDesignImplementLavishHumanReviewAndNote(t *testing.T) {
 	if got.DesignHook != "lavish-axi" {
 		t.Fatalf("expected lavish-axi design hook, got %q", got.DesignHook)
 	}
-	if got.Harness != "agy" || got.Model != "gemini-3-pro" || got.Effort != "xhigh" {
+	if got.Harness != "agy" || got.Model != "gemini-4-neon-xhigh" || got.Effort != "" {
 		t.Fatalf("unexpected harness/model/effort: %+v", got)
 	}
 	if got.Subagents != model.SubagentsMedium {
@@ -1965,8 +1964,8 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 		t.Fatalf("expected stepModel, got %v", m.wizard.currentStep())
 	}
 	modelOpts := m.wizard.optionsForStep(stepModel)
-	if len(modelOpts) != 2 || modelOpts[0].Label != "default" || modelOpts[0].Value != "" || modelOpts[1].Value != customModelOption {
-		t.Fatalf("expected ONLY default and Custom model... when no models configured/discovered, got %+v", modelOpts)
+	if len(modelOpts) != 2 || modelOpts[0].Label != "harness default" || modelOpts[0].Value != "" || modelOpts[1].Value != customModelOption {
+		t.Fatalf("expected ONLY harness default and Custom model... when no models configured/discovered, got %+v", modelOpts)
 	}
 
 	chainView := viewText(m)
@@ -1976,7 +1975,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 		"implement",
 		"claude",
 		"▾  model",
-		"default",
+		"harness default",
 		"Custom model...",
 		"dispatch run start",
 	} {
@@ -2024,8 +2023,8 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 	}
 
 	agyOpts := m.wizard.optionsForStep(stepModel)
-	if agyOpts[0].Label != "default" || agyOpts[len(agyOpts)-1].Value != customModelOption {
-		t.Fatalf("expected default first and Custom model... last, got %+v", agyOpts)
+	if agyOpts[0].Label != "harness default" || agyOpts[len(agyOpts)-1].Value != customModelOption {
+		t.Fatalf("expected harness default first and Custom model... last, got %+v", agyOpts)
 	}
 	foundLive := false
 	for _, opt := range agyOpts {

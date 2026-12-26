@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/textarea"
@@ -29,7 +30,10 @@ const (
 	stepDelivery
 )
 
-const customModelOption = "__custom_model__"
+const (
+	customModelOption   = "__custom_model__"
+	harnessDefaultLabel = "harness default"
+)
 
 type wizardOption struct {
 	Value       string
@@ -189,7 +193,7 @@ func (w *dispatchWizard) stepTitle(step wizardStep) string {
 	case stepTask:
 		return "task"
 	case stepDesignHook:
-		return "design/plan"
+		return "plan"
 	case stepHarness:
 		return "harness"
 	case stepModel:
@@ -214,14 +218,14 @@ func (w *dispatchWizard) chosenValue(step wizardStep) string {
 	case stepIssue:
 		return w.issueDraft().Title
 	case stepTask:
-		return string(w.req.Task)
+		return w.optionLabel(step, string(w.req.Task))
 	case stepDesignHook:
-		return w.req.DesignHook
+		return w.optionLabel(step, w.req.DesignHook)
 	case stepHarness:
 		return w.req.Harness
 	case stepModel:
 		if strings.TrimSpace(w.req.Model) == "" {
-			return "default"
+			return harnessDefaultLabel
 		}
 		return w.req.Model
 	case stepEffort:
@@ -245,19 +249,38 @@ func (w *dispatchWizard) chosenValue(step wizardStep) string {
 		}
 		return w.req.Priority.Badge() + " " + string(w.req.Priority)
 	case stepDelivery:
-		return w.req.DeliveryMethod
+		return w.optionLabel(step, w.req.DeliveryMethod)
 	default:
 		return ""
 	}
+}
+
+func (w *dispatchWizard) optionLabel(step wizardStep, value string) string {
+	for _, opt := range w.optionsForStep(step) {
+		if opt.Value == value {
+			return opt.Label
+		}
+	}
+	return value
+}
+
+func (w *dispatchWizard) syncEffortStep() {
+	w.steps = w.stepsForTask(w.req.Task)
+	info, ok := w.selectedHarnessInfo()
+	if !ok || info.EffortSelectable(w.req.Model, w.modelOptions) {
+		return
+	}
+	w.req.Effort = ""
+	w.steps = slices.DeleteFunc(w.steps, func(s wizardStep) bool { return s == stepEffort })
 }
 
 func (w *dispatchWizard) optionsForStep(step wizardStep) []wizardOption {
 	switch step {
 	case stepTask:
 		return []wizardOption{
-			{Value: string(model.TaskDesign), Label: "Design", Description: "Design or plan first"},
-			{Value: string(model.TaskImplement), Label: "Implement", Description: "Implement in worktree"},
-			{Value: string(model.TaskDesignImplement), Label: "Design + Implement", Description: "Design, implement, deliver"},
+			{Value: string(model.TaskDesign), Label: "Plan"},
+			{Value: string(model.TaskImplement), Label: "Implement"},
+			{Value: string(model.TaskDesignImplement), Label: "Plan + Implement"},
 		}
 	case stepDesignHook:
 		if w.cfg != nil && len(w.cfg.Hooks.Design) > 0 {
@@ -267,11 +290,7 @@ func (w *dispatchWizard) optionsForStep(step wizardStep) []wizardOption {
 				if label == "" {
 					label = h.Name
 				}
-				out = append(out, wizardOption{
-					Value:       h.Name,
-					Label:       label,
-					Description: h.Description,
-				})
+				out = append(out, wizardOption{Value: h.Name, Label: label})
 			}
 			return out
 		}
@@ -282,54 +301,18 @@ func (w *dispatchWizard) optionsForStep(step wizardStep) []wizardOption {
 	case stepHarness:
 		out := make([]wizardOption, 0, len(w.harnesses))
 		for _, h := range w.harnesses {
-			if !h.Enabled {
-				continue
+			if h.Enabled && h.Installed {
+				out = append(out, wizardOption{Value: h.Name, Label: h.Name})
 			}
-			badge := "not installed"
-			if h.Installed {
-				badge = "installed"
-			}
-			desc := ""
-			if h.Adapter != "" && h.Adapter != h.Name {
-				desc = h.Adapter
-			}
-			out = append(out, wizardOption{
-				Value:       h.Name,
-				Label:       fmt.Sprintf("%s [%s]", h.Name, badge),
-				Description: desc,
-			})
-		}
-		if len(out) == 0 {
-			for _, h := range w.harnesses {
-				badge := "not installed"
-				if h.Installed {
-					badge = "installed"
-				}
-				out = append(out, wizardOption{
-					Value: h.Name,
-					Label: fmt.Sprintf("%s [%s]", h.Name, badge),
-				})
-			}
-		}
-		if len(out) == 0 {
-			out = append(out, wizardOption{Value: "claude", Label: "claude"})
 		}
 		return out
 	case stepModel:
 		out := make([]wizardOption, 0, len(w.modelOptions)+2)
-		out = append(out, wizardOption{
-			Value:       "",
-			Label:       "default",
-			Description: "use harness default - omits --model",
-		})
+		out = append(out, wizardOption{Value: "", Label: harnessDefaultLabel})
 		for _, m := range w.modelOptions {
 			out = append(out, wizardOption{Value: m, Label: m})
 		}
-		out = append(out, wizardOption{
-			Value:       customModelOption,
-			Label:       "Custom model...",
-			Description: "enter any model ID",
-		})
+		out = append(out, wizardOption{Value: customModelOption, Label: "Custom model..."})
 		return out
 	case stepEffort:
 		efforts := []string{"low", "medium", "high"}
@@ -343,14 +326,14 @@ func (w *dispatchWizard) optionsForStep(step wizardStep) []wizardOption {
 		return out
 	case stepSubagents:
 		return []wizardOption{
-			{Value: string(model.SubagentsNone), Label: "0 (none)", Description: "Single agent"},
-			{Value: string(model.SubagentsSmall), Label: "2-5", Description: "Small team"},
-			{Value: string(model.SubagentsMedium), Label: "5-10", Description: "Medium fan-out"},
-			{Value: string(model.SubagentsLarge), Label: "10+", Description: "Large workflow"},
+			{Value: string(model.SubagentsNone), Label: "0 (none)"},
+			{Value: string(model.SubagentsSmall), Label: "2-5"},
+			{Value: string(model.SubagentsMedium), Label: "5-10"},
+			{Value: string(model.SubagentsLarge), Label: "10+"},
 		}
 	case stepTargetHost:
 		out := []wizardOption{
-			{Value: "auto", Label: "auto (best free host)", Description: "Scheduler selects best host"},
+			{Value: "auto", Label: "auto (best free host)"},
 		}
 		for _, h := range w.hosts {
 			alias := h.Alias
@@ -363,9 +346,8 @@ func (w *dispatchWizard) optionsForStep(step wizardStep) []wizardOption {
 			}
 			detail := fmt.Sprintf("%s CPU %.0f%% MEM %.0f%% %dr", verdict, h.CPUPct, h.MemPct, h.ActiveRuns)
 			out = append(out, wizardOption{
-				Value:       alias,
-				Label:       fmt.Sprintf("%s (%s)", alias, detail),
-				Description: h.Reason,
+				Value: alias,
+				Label: fmt.Sprintf("%s (%s)", alias, detail),
 			})
 		}
 		return out
@@ -384,11 +366,7 @@ func (w *dispatchWizard) optionsForStep(step wizardStep) []wizardOption {
 				if label == "" {
 					label = h.Name
 				}
-				out = append(out, wizardOption{
-					Value:       h.Name,
-					Label:       label,
-					Description: h.Description,
-				})
+				out = append(out, wizardOption{Value: h.Name, Label: label})
 			}
 			return out
 		}
@@ -589,6 +567,7 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 				return false, false, model.DispatchRequest{}, nil
 			}
 			w.req.Model = val
+			w.syncEffortStep()
 			w.editingCustomModel = false
 			w.customModelErr = ""
 			w.customModelInput.Blur()
@@ -672,7 +651,7 @@ func (w *dispatchWizard) selectOption(opt wizardOption) (done bool, cancelled bo
 	switch step {
 	case stepTask:
 		w.req.Task = model.TaskType(opt.Value)
-		w.steps = w.stepsForTask(w.req.Task)
+		w.syncEffortStep()
 		if w.req.Task == model.TaskImplement {
 			w.req.DesignHook = ""
 		}
@@ -692,6 +671,7 @@ func (w *dispatchWizard) selectOption(opt wizardOption) (done bool, cancelled bo
 		if info, ok := w.selectedHarnessInfo(); ok {
 			w.modelOptions = filterModelList(info.Models)
 		}
+		w.syncEffortStep()
 		if w.harnessReg != nil {
 			w.loadingModel = true
 			reg := w.harnessReg
@@ -709,6 +689,7 @@ func (w *dispatchWizard) selectOption(opt wizardOption) (done bool, cancelled bo
 			return false, false, model.DispatchRequest{}, textinput.Blink
 		}
 		w.req.Model = opt.Value
+		w.syncEffortStep()
 	case stepEffort:
 		w.req.Effort = opt.Value
 	case stepSubagents:
@@ -956,7 +937,7 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 			num = fmt.Sprintf("%d", i+1)
 		}
 		line := fmt.Sprintf("[%s] %s", num, opt.Label)
-		if opt.Description != "" && curStep != stepTargetHost {
+		if opt.Description != "" {
 			candidate := line + " · " + opt.Description
 			if len([]rune(candidate)) <= width-6 {
 				line = candidate
@@ -969,6 +950,10 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 		} else {
 			body = append(body, "   "+st.rowNormal.MaxHeight(1).Render(truncateText("  "+line, maxInt(10, width-3))))
 		}
+	}
+
+	if curStep == stepHarness && len(opts) == 0 {
+		body = append(body, "   "+st.errorLine.Render(truncateText("no installed harness - install or enable one in settings", maxInt(10, width-3))))
 	}
 
 	if curStep == stepModel && w.editingCustomModel {

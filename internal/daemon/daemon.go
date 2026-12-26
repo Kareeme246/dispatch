@@ -475,14 +475,10 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 	if hc.Disabled {
 		return model.Run{}, fmt.Errorf("harness %q is disabled", req.Harness)
 	}
-	req.Model = strings.TrimSpace(req.Model)
-	if strings.EqualFold(req.Model, "default") {
-		req.Model = ""
+	req.Model, req.Effort, err = harness.ResolveModelEffort(req.Harness, hc, req.Model, req.Effort)
+	if err != nil {
+		return model.Run{}, err
 	}
-	if req.Model == "" && !strings.EqualFold(strings.TrimSpace(hc.DefaultModel), "default") {
-		req.Model = strings.TrimSpace(hc.DefaultModel)
-	}
-	req.Effort = strings.TrimSpace(req.Effort)
 
 	req.DesignHook = strings.TrimSpace(req.DesignHook)
 	if (req.Task == model.TaskDesign || req.Task == model.TaskDesignImplement) && req.DesignHook == "" {
