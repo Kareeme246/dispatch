@@ -458,6 +458,7 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 	if !strings.Contains(viewRaw(m), "· all projects") {
 		t.Fatalf("expected the header to say when agents from all projects are shown")
 	}
+	selectAgentByID(t, m, "run-1")
 	pumpCmd(m, sendKey(m, "enter"))
 	if len(daemon.focusedIDs) != 1 || daemon.focusedIDs[0] != "run-1" {
 		t.Fatalf("expected FocusRun called for run-1, got %v", daemon.focusedIDs)
@@ -861,7 +862,7 @@ func TestCancelAndCleanupShortcut(t *testing.T) {
 	m, daemon, _, _ := newTestHarnessModel(t)
 	m.activePane = paneMain
 	m.mainTab = tabAgents
-	m.agentCursor = 0
+	selectAgentByID(t, m, "run-1")
 
 	cmd := sendKey(m, "x")
 	pumpCmd(m, cmd)
@@ -1174,13 +1175,7 @@ func TestHarnessSettingsModalToggleAndPersist(t *testing.T) {
 }
 
 func TestResumeAndProxyShortcuts(t *testing.T) {
-	m, daemon, runner, _ := newTestHarnessModel(t)
-	runner.runFn = func(_ context.Context, _ string, name string, args ...string) ([]byte, []byte, error) {
-		if name == "rex" && strings.Contains(strings.Join(args, " "), "forward open") {
-			return []byte("http://127.0.0.1:41234\n"), nil, nil
-		}
-		return nil, nil, nil
-	}
+	m, daemon, _, _ := newTestHarnessModel(t)
 
 	m.runs = []model.Run{
 		{
@@ -1214,20 +1209,11 @@ func TestResumeAndProxyShortcuts(t *testing.T) {
 
 	proxyCmd := sendKey(m, "p")
 	pumpCmd(m, proxyCmd)
-	if m.toastErr || !strings.Contains(m.toastText, "Proxied remote run run-interrupted") {
+	if m.toastErr || !strings.Contains(m.toastText, "Proxied run run-interrupted") {
 		t.Fatalf("expected proxy success toast, got err=%v text=%q", m.toastErr, m.toastText)
 	}
-	foundForward := false
-	runner.mu.Lock()
-	for _, cmdStr := range runner.commands {
-		if cmdStr == "rex -S mac-studio forward open blk-99" {
-			foundForward = true
-			break
-		}
-	}
-	runner.mu.Unlock()
-	if !foundForward {
-		t.Fatalf("expected rex -S mac-studio forward open blk-99 command, got %v", runner.commands)
+	if calls := daemon.actions().forwards; len(calls) != 1 || calls[0].ID != "run-interrupted" {
+		t.Fatalf("expected p to ask the daemon for a forward, got %+v", calls)
 	}
 
 	resumeCmd := sendKey(m, "u")
@@ -2087,8 +2073,8 @@ func TestAgentRowWorkingSelectedDoesNotWrapOrClipHeader(t *testing.T) {
 			t.Fatalf("cursor=%d: expected top line to retain projects/agents/issues, got %q", cursor, topLine)
 		}
 		if cursor == 0 {
-			workingRow := lines[2]
-			if !strings.Contains(workingRow, "gh#509") {
+			workingRow := lines[3]
+			if !strings.Contains(workingRow, "⠋ ◇ gh#509") {
 				t.Fatalf("expected working agent icon and gh#509 on the same line, got line2=%q line3=%q", lines[2], lines[3])
 			}
 		}
@@ -2146,8 +2132,8 @@ func TestSingleFocusHighlightInvariant(t *testing.T) {
 				bgLines++
 			}
 		}
-		if bgLines != 1 {
-			t.Fatalf("tab=%d paneMain: expected exactly 1 highlighted row across entire screen, got %d", tabIdx, bgLines)
+		if want := 2 - tabIdx; bgLines != want {
+			t.Fatalf("tab=%d paneMain: expected one highlighted item of %d lines across entire screen, got %d", tabIdx, want, bgLines)
 		}
 	}
 }
@@ -2311,7 +2297,7 @@ func TestInfoShortcutOnProjectAgentAndIssue(t *testing.T) {
 
 	m.activePane = paneMain
 	m.mainTab = tabAgents
-	m.agentCursor = 0
+	selectAgentByID(t, m, "run-1")
 	sendKey(m, "i")
 	if m.runDetail == nil || m.runDetail.run.ID != "run-1" {
 		t.Fatalf("expected i on highlighted agent to open runDetailView")
@@ -2646,7 +2632,7 @@ func TestOverviewListsEveryAgentWhenNoProjectIsSelected(t *testing.T) {
 	}
 
 	view := viewText(m)
-	for _, want := range []string{"agents 3", "history", "3 agents running on 2 projects", "gh#42", "alpha · Editing app.go", "beta · Queued"} {
+	for _, want := range []string{"agents 3", "history", "● 1 needs you  ● 1 working", "gh#42", "alpha · Editing app.go", "beta · Queued"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected overview to contain %q, got:\n%s", want, view)
 		}
@@ -2678,6 +2664,7 @@ func TestOverviewListsEveryAgentWhenNoProjectIsSelected(t *testing.T) {
 	if m.agentCursor != 1 {
 		t.Fatalf("expected j to select the second agent, got cursor %d", m.agentCursor)
 	}
+	selectAgentByID(t, m, "run-2")
 	pumpCmd(m, sendKey(m, "enter"))
 	if len(daemon.focusedIDs) != 1 || daemon.focusedIDs[0] != "run-2" {
 		t.Fatalf("expected enter in the overview to jump to run-2, got %v", daemon.focusedIDs)

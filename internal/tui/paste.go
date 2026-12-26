@@ -19,6 +19,9 @@ func (m *registerHostModal) updateInputMsg(msg tea.Msg) tea.Cmd {
 }
 
 func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.messagesOverlay != nil {
+		return m.updateMessagesOverlay(msg)
+	}
 	if m.pruneModal != nil {
 		return m.updatePruneModal(msg)
 	}
@@ -126,6 +129,9 @@ func (m *Model) openAddHost() tea.Cmd {
 }
 
 func (m *Model) renderActiveModal(lay layoutMetrics) (string, bool) {
+	if m.messagesOverlay != nil {
+		return renderOverlayCenter(lay.width, lay.height, m.renderMessagesOverlay(lay.width, lay.height)), true
+	}
 	if m.pruneModal != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.pruneModal.view(m.styles, lay.width, m.spinner.View())), true
 	}

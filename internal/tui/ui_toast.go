@@ -12,37 +12,41 @@ const (
 	toastDurationErr  = 8 * time.Second
 )
 
-func renderFooterBar(st styles, width int, hints string, toastText string, toastErr bool, toastCLI string) string {
+func renderFooterBar(st styles, width int, hints string, toastText string, toastErr bool, toastCLI string, detailsHint string) string {
 	if width <= 0 {
 		return ""
 	}
 	if toastText == "" {
 		return st.footerKeys.Width(width).MaxHeight(1).Render(fitHints(hints, width))
 	}
-
 	if toastErr {
-		return joinFooterPill(st, width, hints, st.toastErrPill, "✗ "+toastText)
+		return joinFooterPill(st, width, hints, st.toastErrPill, "✗ "+toastText, detailsHint, true)
 	}
 	label := "✓ " + toastText
 	if toastCLI != "" {
 		label += " · " + toastCLI
 	}
-	return joinFooterPill(st, width, hints, st.toastInfoPill, label)
+	return joinFooterPill(st, width, hints, st.toastInfoPill, label, detailsHint, false)
 }
 
-func joinFooterPill(st styles, width int, hints string, style lipgloss.Style, label string) string {
-	pill := style.Render(label)
-	pillW := lipgloss.Width(pill)
-	if pillW >= width-8 {
-		return style.Width(width).MaxHeight(1).Render(truncateText(label, maxInt(8, width-4)))
+func joinFooterPill(st styles, width int, hints string, style lipgloss.Style, label, detailsHint string, alwaysDetails bool) string {
+	details := ""
+	if detailsHint != "" {
+		details = " " + st.footerKeys.Render(detailsHint)
 	}
+	pill := style.Render(label)
+	if lipgloss.Width(pill)+lipgloss.Width(details) >= width-8 {
+		pillW := width - lipgloss.Width(details)
+		return style.Width(pillW).MaxHeight(1).Render(truncateText(label, maxInt(8, pillW-4))) + details
+	}
+	if alwaysDetails {
+		pill += details
+	}
+	pillW := lipgloss.Width(pill)
 
 	hintBudget := width - pillW - 2
 	left := st.footerKeys.Render(fitHints(hints, hintBudget))
-	gap := width - lipgloss.Width(left) - pillW
-	if gap < 1 {
-		gap = 1
-	}
+	gap := maxInt(1, width-lipgloss.Width(left)-pillW)
 	return left + strings.Repeat(" ", gap) + pill
 }
 
@@ -50,8 +54,14 @@ func (m *Model) detailFooterHints() string {
 	switch {
 	case m.runDetail != nil:
 		var h []string
+		if _, ok := m.runDetail.run.PendingAction(); ok {
+			h = append(h, m.keys.hint(ctxDetail, actOpen, "answer"))
+		}
 		if m.runDetail.canFocus() {
 			h = append(h, m.keys.hint(ctxDetail, actJumpToBlock, "jump to block"))
+		}
+		if m.runDetail.errorText() != "" {
+			h = append(h, m.keys.hint(ctxDetail, actCopyError, "copy error"))
 		}
 		if m.runDetail.canSuspend() {
 			h = append(h, m.keys.hint(ctxDetail, actSuspend, "suspend"))
@@ -110,18 +120,26 @@ func (m *Model) footerHints() string {
 		)
 	case m.isIssuesTab():
 		return m.issuesFooterHints()
+	case m.inboxFocused():
+		return m.inboxFooterHints()
 	default:
+		inboxHint := ""
+		if m.inboxVisible() {
+			inboxHint = m.keys.hint(ctxMain, actFocusInbox, "needs you")
+		}
 		tabsHint := ""
 		if !m.inOverview() {
 			tabsHint = m.keys.pairHint(ctxMain, actPrevTab, actNextTab, "tabs")
 		}
 		return joinHints(
+			inboxHint,
 			m.keys.hint(ctxMain, actOpen, "open"),
 			m.runsTabActionHint(),
 			m.agentsNewAgentHint(),
 			m.keys.hint(ctxMain, actPrune, "prune"),
 			m.keys.hint(ctxMain, actInfo, "info"),
 			tabsHint,
+			m.keys.hint(ctxMain, actMessages, "messages"),
 			m.keys.hint(ctxMain, actBack, "projects"),
 			m.keys.hint(ctxMain, actSettings, "settings"),
 			m.keys.hint(ctxMain, actRefresh, "refresh"),

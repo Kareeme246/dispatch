@@ -1,0 +1,557 @@
+package tui
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"charm.land/lipgloss/v2"
+
+	"github.com/Kareeme246/dispatch/internal/model"
+)
+
+const (
+	doneWindow         = 24 * time.Hour
+	agentMessageMin    = 24
+	groupSpacingMinRow = 20
+)
+
+type agentGroup int
+
+const (
+	groupNeedsYou agentGroup = iota
+	groupWorking
+	groupQueued
+	groupParked
+	groupDone
+	groupCount
+)
+
+var agentGroupTitles = [groupCount]string{"NEEDS YOU", "WORKING", "QUEUED", "PARKED", "DONE · last 24h"}
+
+func agentGroupOf(run model.Run, now time.Time) (agentGroup, bool) {
+	if run.Status.IsTerminal() {
+		if run.Status == model.RunCancelled || now.Sub(runEndedAt(run)) > doneWindow {
+			return 0, false
+		}
+		if run.NeedsUser() {
+			return groupNeedsYou, true
+		}
+		return groupDone, true
+	}
+	switch {
+	case run.NeedsUser():
+		return groupNeedsYou, true
+	case run.Status == model.RunQueued:
+		return groupQueued, true
+	case run.Status == model.RunParked:
+		return groupParked, true
+	default:
+		return groupWorking, true
+	}
+}
+
+func groupRuns(runs []model.Run, now time.Time) [groupCount][]model.Run {
+	var groups [groupCount][]model.Run
+	for _, r := range runs {
+		if g, ok := agentGroupOf(r, now); ok {
+			groups[g] = append(groups[g], r)
+		}
+	}
+	sort.SliceStable(groups[groupNeedsYou], func(i, j int) bool {
+		return groups[groupNeedsYou][i].WaitingSince().Before(groups[groupNeedsYou][j].WaitingSince())
+	})
+	sort.SliceStable(groups[groupQueued], func(i, j int) bool {
+		a, b := groups[groupQueued][i], groups[groupQueued][j]
+		if a.Priority.Rank() != b.Priority.Rank() {
+			return a.Priority.Rank() < b.Priority.Rank()
+		}
+		return a.CreatedAt.Before(b.CreatedAt)
+	})
+	sort.SliceStable(groups[groupDone], func(i, j int) bool {
+		return runEndedAt(groups[groupDone][i]).After(runEndedAt(groups[groupDone][j]))
+	})
+	return groups
+}
+
+func (m *Model) agentGroups() [groupCount][]model.Run {
+	runs := make([]model.Run, 0, len(m.runs))
+	for _, r := range m.runs {
+		if m.runInScope(r) {
+			runs = append(runs, r)
+		}
+	}
+	return groupRuns(runs, time.Now())
+}
+
+func (m *Model) agentRuns() []model.Run {
+	groups := m.agentGroups()
+	var out []model.Run
+	for _, g := range groups {
+		out = append(out, g...)
+	}
+	return out
+}
+
+type agentListRow struct {
+	group  agentGroup
+	run    int
+	start  int
+	height int
+}
+
+func (m *Model) agentListRows(paneRows int) ([]agentListRow, int) {
+	groups := m.agentGroups()
+	var rows []agentListRow
+	line, run := 0, 0
+	for g, runs := range groups {
+		if len(runs) == 0 {
+			continue
+		}
+		if line > 0 && paneRows >= groupSpacingMinRow {
+			line++
+		}
+		rows = append(rows, agentListRow{group: agentGroup(g), run: -1, start: line, height: 1})
+		line++
+		height := 2
+		if agentGroup(g) == groupDone {
+			height = 1
+		}
+		for range runs {
+			rows = append(rows, agentListRow{group: agentGroup(g), run: run, start: line, height: height})
+			line += height
+			run++
+		}
+	}
+	return rows, line
+}
+
+func (m *Model) clampAgentCursor() {
+	total := len(m.visibleRuns())
+	if total == 0 {
+		m.agentCursor = 0
+		m.agentOffset = 0
+		return
+	}
+	m.agentCursor = maxInt(0, minInt(m.agentCursor, total-1))
+	lay := m.computeLayout()
+	if !m.isAgentsTab() {
+		m.agentOffset = adjustOffset(m.agentCursor, m.agentOffset, lay.agentsListRows, total)
+		return
+	}
+	visible := lay.paneInnerH - 2
+	rows, lines := m.agentListRows(visible)
+	for i, row := range rows {
+		if row.run != m.agentCursor {
+			continue
+		}
+		top := row.start
+		if i > 0 && rows[i-1].run < 0 {
+			top = rows[i-1].start
+		}
+		m.agentOffset = adjustOffset(row.start+row.height-1, m.agentOffset, visible, lines)
+		m.agentOffset = minInt(m.agentOffset, top)
+	}
+}
+
+func (s styles) groupStyle(g agentGroup) lipgloss.Style {
+	switch g {
+	case groupNeedsYou:
+		return s.tinted(s.theme.Peach)
+	case groupWorking:
+		return s.tinted(s.theme.Teal)
+	case groupQueued:
+		return s.tinted(s.theme.Yellow)
+	case groupDone:
+		return s.tinted(s.theme.Green)
+	default:
+		return s.tinted(s.theme.Overlay1)
+	}
+}
+
+type textSeg struct {
+	text  string
+	style lipgloss.Style
+}
+
+func segsWidth(segs []textSeg) int {
+	w := 0
+	for _, s := range segs {
+		w += lipgloss.Width(s.text)
+	}
+	return w
+}
+
+func renderSegs(segs []textSeg, width int, override *lipgloss.Style) string {
+	var b strings.Builder
+	for _, s := range segs {
+		if width <= 0 {
+			break
+		}
+		text := truncateText(s.text, width)
+		width -= lipgloss.Width(text)
+		style := s.style
+		if override != nil {
+			style = *override
+		}
+		b.WriteString(style.Render(text))
+	}
+	return b.String()
+}
+
+func renderSplitLine(left, right []textSeg, width int, override *lipgloss.Style) string {
+	rightW := segsWidth(right)
+	leftRoom := width
+	if rightW > 0 {
+		leftRoom = maxInt(1, width-rightW-1)
+	}
+	line := renderSegs(left, leftRoom, override)
+	gap := strings.Repeat(" ", maxInt(0, width-minInt(segsWidth(left), leftRoom)-rightW))
+	if override != nil {
+		gap = override.Render(gap)
+	}
+	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(line + gap + renderSegs(right, rightW, override))
+}
+
+func shortDuration(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "<1m"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	}
+}
+
+func sinceText(t, now time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return shortDuration(now.Sub(t))
+}
+
+func runElapsed(run model.Run, g agentGroup, now time.Time) string {
+	switch {
+	case g == groupNeedsYou:
+		return sinceText(run.WaitingSince(), now)
+	case g == groupDone:
+		return sinceText(runEndedAt(run), now)
+	case g == groupParked:
+		return sinceText(run.UpdatedAt, now)
+	case run.StartedAt != nil && g != groupQueued:
+		return sinceText(*run.StartedAt, now)
+	default:
+		return sinceText(run.CreatedAt, now)
+	}
+}
+
+func runSourceMark(run model.Run, st styles) textSeg {
+	source := run.Source
+	if all := run.AllIssues(); len(all) > 0 {
+		source = all[0].Source
+	}
+	glyph, colour := st.sourceMark(source)
+	return textSeg{glyph + " ", st.tinted(colour)}
+}
+
+func runTitle(run model.Run) string {
+	if title := strings.TrimSpace(run.IssueTitle); title != "" {
+		return title
+	}
+	return string(run.Task)
+}
+
+func waitingLabel(run model.Run) string {
+	act, ok := run.PendingAction()
+	if !ok {
+		return ""
+	}
+	switch act.Kind {
+	case model.ActionApprove, model.ActionDeny:
+		return "permission"
+	case model.ActionApproveDesign:
+		return "design approval"
+	case model.ActionOpenBoard:
+		return "Lavish review"
+	case model.ActionOpenReview:
+		return "review gate"
+	default:
+		if run.BlockedOn != "" {
+			return run.BlockedOn
+		}
+		return "waiting for you"
+	}
+}
+
+func agentMessage(run model.Run, g agentGroup) string {
+	if act, ok := run.PendingAction(); ok {
+		switch act.Kind {
+		case model.ActionApprove:
+			return "permission: " + strings.TrimPrefix(strings.TrimSpace(run.StatusMsg), "approve ")
+		case model.ActionApproveDesign:
+			return "design is ready for your approval"
+		case model.ActionOpenBoard:
+			return "awaiting Lavish review"
+		case model.ActionOpenReview:
+			return "review is waiting at a gate"
+		}
+	}
+	msg := runMessage(run)
+	switch {
+	case g == groupQueued && (msg == "" || msg == string(model.RunQueued)):
+		return "waiting for a free host"
+	case run.Status == model.RunIdle && msg == string(model.RunIdle):
+		msg = "done, waiting for you"
+	}
+	if run.Status == model.RunIdle && run.PRNumber > 0 {
+		return fmt.Sprintf("PR #%d open · %s", run.PRNumber, msg)
+	}
+	return msg
+}
+
+func (m *Model) agentMetaVariants(run model.Run) []string {
+	name := strings.TrimSpace(run.Harness)
+	host := strings.TrimSpace(run.AssignedHost)
+	if host != "" {
+		host = model.HostDisplayName(host, m.hosts)
+	}
+	join := func(parts ...string) string {
+		kept := make([]string, 0, len(parts))
+		for _, part := range parts {
+			if part != "" {
+				kept = append(kept, part)
+			}
+		}
+		return strings.Join(kept, " · ")
+	}
+	full := strings.TrimSpace(name + " " + strings.TrimSpace(run.Model))
+	return []string{join(full, host), join(name, host), name}
+}
+
+func (m *Model) agentGlyph(run model.Run, g agentGroup) textSeg {
+	st := m.styles
+	if g == groupNeedsYou && (run.Status == model.RunBlocked || run.Status == model.RunIdle || run.Status == model.RunWorking) {
+		return textSeg{"!", st.tinted(st.theme.Peach).Bold(true)}
+	}
+	if run.WasInterrupted() {
+		return textSeg{"⚠", st.statusStyle(model.RunFailed)}
+	}
+	return textSeg{statusGlyph(run.Status, m.spinner.View()), st.statusStyle(run.Status)}
+}
+
+func (m *Model) agentRightSegs(run model.Run, g agentGroup, now time.Time) []textSeg {
+	st := m.styles
+	var segs []textSeg
+	switch {
+	case g == groupQueued && run.Priority != "":
+		style := st.badgePriority
+		switch run.Priority {
+		case model.PriorityCritical:
+			style = st.badgeP0
+		case model.PriorityHigh:
+			style = st.badgeP1
+		}
+		segs = append(segs, textSeg{run.Priority.Badge() + "  ", style})
+	case g == groupDone && run.Status == model.RunFailed:
+		segs = append(segs, textSeg{"failed  ", st.errorLine})
+	case g == groupDone && run.PRNumber > 0:
+		label := fmt.Sprintf("PR #%d", run.PRNumber)
+		if strings.EqualFold(run.PRState, "merged") {
+			label += " ✓"
+		}
+		segs = append(segs, textSeg{label + "  ", st.prStateStyle(run.PRState)})
+	}
+	if elapsed := runElapsed(run, g, now); elapsed != "" {
+		segs = append(segs, textSeg{elapsed, st.rowMuted})
+	}
+	return segs
+}
+
+func (m *Model) renderAgentItem(run model.Run, g agentGroup, width int, selected, focused bool, now time.Time) []string {
+	st := m.styles
+	glyph := m.agentGlyph(run, g)
+	restW := maxInt(1, width-2)
+	var override *lipgloss.Style
+	marker := ""
+	if selected && focused {
+		override = &st.rowSelected
+	} else if selected {
+		marker = "› "
+	}
+
+	badge := textSeg{formatRunIssueBadge(run) + "  ", st.badgeIssue}
+	head := []textSeg{{marker, st.rowMuted}, runSourceMark(run, st), badge, {runTitle(run), st.rowNormal}}
+	first := glyph.style.Render(glyph.text) + " " + renderSplitLine(head, m.agentRightSegs(run, g, now), restW, override)
+	if g == groupDone {
+		return []string{first}
+	}
+
+	msg := agentMessage(run, g)
+	if m.inOverview() || !m.filterAgentsByProject {
+		msg = run.Project + " · " + msg
+	}
+	msgStyle := st.rowMuted
+	if g == groupNeedsYou {
+		msgStyle = st.tinted(st.theme.Yellow)
+		if run.Status == model.RunFailed || run.WasInterrupted() {
+			msgStyle = st.errorLine
+		}
+	}
+	room := maxInt(1, restW-lipgloss.Width(marker))
+	meta := ""
+	for _, variant := range m.agentMetaVariants(run) {
+		if variant != "" && room-lipgloss.Width(variant)-3 >= minInt(lipgloss.Width(msg), agentMessageMin) {
+			meta = " · " + variant
+			break
+		}
+	}
+	msg = truncateText(msg, maxInt(1, room-lipgloss.Width(meta)))
+	sub := []textSeg{{strings.Repeat(" ", lipgloss.Width(marker)), st.rowMuted}, {msg, msgStyle}, {meta, st.syncTag}}
+	return []string{first, "  " + renderSplitLine(sub, nil, restW, override)}
+}
+
+func (m *Model) renderAgentList(width, rows int, focused bool) []string {
+	runs := m.agentRuns()
+	if len(runs) == 0 {
+		out := make([]string, 0, 2)
+		for _, line := range wrapText(m.emptyRunsText(), width) {
+			out = append(out, m.styles.rowMuted.Render(line))
+		}
+		return out[:minInt(len(out), rows)]
+	}
+	now := time.Now()
+	plan, total := m.agentListRows(rows)
+	lines := make([]string, total)
+	groups := m.agentGroups()
+	for _, row := range plan {
+		if row.run < 0 {
+			title := m.styles.groupStyle(row.group).Bold(true).Render(agentGroupTitles[row.group])
+			lines[row.start] = title + m.styles.syncTag.Render(fmt.Sprintf(" %d", len(groups[row.group])))
+			continue
+		}
+		copy(lines[row.start:], m.renderAgentItem(runs[row.run], row.group, width, row.run == m.agentCursor, focused, now))
+	}
+	offset := maxInt(0, minInt(m.agentOffset, total-rows))
+	return lines[offset:minInt(total, offset+rows)]
+}
+
+func (m *Model) agentCounts(width int) string {
+	groups := m.agentGroups()
+	labels := [groupCount]string{"needs you", "working", "queued", "parked", ""}
+	out, used := "", 0
+	for g, label := range labels {
+		if label == "" || len(groups[g]) == 0 {
+			continue
+		}
+		if agentGroup(g) == groupNeedsYou && len(groups[g]) > 1 {
+			label = "need you"
+		}
+		text := fmt.Sprintf("● %d %s", len(groups[g]), label)
+		if used+2+lipgloss.Width(text) > width {
+			break
+		}
+		out += "  " + m.styles.groupStyle(agentGroup(g)).Render(text)
+		used += 2 + lipgloss.Width(text)
+	}
+	return out
+}
+
+func (m *Model) renderRunsPane(lay layoutMetrics, focused bool, divStyle lipgloss.Style) string {
+	width := lay.mainInnerW
+	inboxW := 0
+	inboxOnly := false
+	if m.inboxVisible() {
+		if m.inboxWide() {
+			inboxW = m.inboxWidth(width)
+			width -= inboxW + 3
+		} else {
+			inboxOnly = m.inboxFocused()
+		}
+	}
+
+	header := m.renderTabs(focused)
+	if !m.inOverview() && !m.filterAgentsByProject {
+		header += " " + m.styles.syncTag.Render("· all projects")
+	}
+	offline := renderDaemonOfflineTag(m.styles, m.daemonOnline, m.daemon != nil)
+	if m.isAgentsTab() {
+		header += m.agentCounts(width - lipgloss.Width(header) - lipgloss.Width(offline))
+	}
+	header += offline
+	listDiv := divStyle
+	if m.inboxFocused() && inboxW > 0 {
+		listDiv = m.styles.dividerMuted
+	}
+	if inboxW == 0 {
+		header = renderTopRightHeader(m.styles, header, width, m.version)
+	}
+	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
+	rows := lay.paneInnerH - 2
+	lines := []string{clamp.Render(header), listDiv.Render(strings.Repeat("─", width))}
+	switch {
+	case inboxOnly:
+		lines = append(lines, m.renderInbox(width, rows)...)
+	case m.isAgentsTab():
+		lines = append(lines, m.renderAgentList(width, rows, focused && !m.inboxFocused())...)
+	default:
+		lines = append(lines, m.renderOverviewHistory(width, lay.agentsListRows, focused)...)
+	}
+	for len(lines) < lay.paneInnerH {
+		lines = append(lines, "")
+	}
+	lines = lines[:lay.paneInnerH]
+	if inboxW > 0 {
+		m.joinInbox(lines, width, inboxW)
+	}
+	content := strings.Join(lines, "\n")
+	return lipgloss.NewStyle().Padding(0, paneGutter).Width(lay.mainOuterW).MaxWidth(lay.mainOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
+}
+
+func (m *Model) renderOverviewHistory(width, rows int, focused bool) []string {
+	runs := m.historyRuns()
+	if len(runs) == 0 {
+		return []string{m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText(m.emptyRunsText(), width))}
+	}
+	var lines []string
+	for i := m.agentOffset; i < minInt(len(runs), m.agentOffset+rows); i++ {
+		lines = append(lines, m.renderHistoryItem(runs[i], width, i == m.agentCursor, focused)...)
+	}
+	return lines
+}
+
+func (m *Model) renderHistoryItem(run model.Run, width int, selected, focused bool) []string {
+	st := m.styles
+	glyph := textSeg{statusGlyph(run.Status, ""), st.statusStyle(run.Status)}
+	restW := maxInt(1, width-2)
+	var override *lipgloss.Style
+	marker := ""
+	if selected && focused {
+		override = &st.rowSelected
+	} else if selected {
+		marker = "› "
+	}
+	head := []textSeg{{marker, st.rowMuted}, runSourceMark(run, st), {formatRunIssueBadge(run) + "  ", st.badgeIssue}, {runTitle(run), st.rowNormal}}
+	sub := []textSeg{{strings.Repeat(" ", lipgloss.Width(marker)), st.rowMuted}, {run.Project + " · " + runMessage(run), st.rowMuted}}
+	return []string{
+		glyph.style.Render(glyph.text) + " " + renderSplitLine(head, nil, restW, override),
+		"  " + renderSplitLine(sub, nil, restW, override),
+	}
+}
+
+func (m *Model) renderAgentRow(run model.Run, width int, highlighted bool, cursorMark bool) string {
+	statusBadge := renderRunStatusBadge(run, m.spinner.View(), m.styles)
+	rest := formatRunIssueBadge(run) + "  " + runMessage(run)
+	restW := maxInt(1, width-lipgloss.Width(statusBadge)-1)
+	var override *lipgloss.Style
+	marker := ""
+	if highlighted {
+		override = &m.styles.rowSelected
+	} else if cursorMark && restW > 2 {
+		marker = "› "
+	}
+	return statusBadge + " " + renderSplitLine([]textSeg{{marker, m.styles.rowMuted}, {rest, m.styles.rowNormal}}, nil, restW, override)
+}

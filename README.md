@@ -78,7 +78,7 @@ Every run gets four layers of context:
 1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ISSUES`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_DELIVERY_HOOK`, `$DISPATCH_BRANCH`, `$DISPATCH_REPO`, `$DISPATCH_FINISH_SCRIPT`, `$DISPATCH_HARNESS_SESSION_ID` (when set), and `$DISPATCH_SPLIT_REVIEW_BLOCK` (when enabled), plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
 2. **Workflow contract**: a thin system prompt that points the agent at the skills and CLIs it can use (`lavish-axi`, `no-mistakes`, `gh-axi`) and its sub-agent budget, plus any extra context you typed in the wizard or passed with `--context`.
 3. **Task**: a clean, issue-only `prompt.md`.
-4. **Telemetry and artifacts**: live status through `rex events`, remote Lavish boards opened with `rex -S <host> forward open`, and outputs indexed from `$DISPATCH_ARTIFACT_DIR/`.
+4. **Telemetry and artifacts**: live status through `rex events`, Lavish boards on any host opened with `dispatch run act <run-id> open-board`, and outputs indexed from `$DISPATCH_ARTIFACT_DIR/`.
 
 Each run's prompts, events and artifacts are kept in `~/.dispatch/runs/<project>/<run-id>/`.
 
@@ -155,6 +155,19 @@ You can also toggle it in the TUI Settings modal (`,` -> `workflow`), override p
 
 Run `dispatch --headless` or `dispatch status` for a text dashboard instead of the TUI.
 
+## Answering Agents
+
+The **Agents** tab groups runs by what needs you. Everything that waits for you (a permission prompt, a design to approve, a Lavish board, a review gate, a crashed or unreachable agent) also shows as a card in the **Needs you** inbox with its full prompt. Press `!` from any tab to go there, `a` to approve, `n` to deny, `Enter` to open the board or review, and `b` to jump to the agent. On terminals under 110 columns the inbox is a count in the header, and `!` opens it full width. Press `m` for the message log of this session, and `y` there or on a failed run to copy the text.
+
+```sh
+dispatch run actions                              # agents waiting for you and what each accepts
+dispatch run actions <run-id>                     # read a permission prompt in full, with its hash
+dispatch run act <run-id> approve --prompt <hash> # or deny
+dispatch run act <run-id> open-board              # also: approve-design, open-review, jump
+```
+
+Approve and deny send a key only when the agent reports that it is blocked on a permission. Dispatch reads the terminal again just before it sends, and sends nothing if the prompt changed, is cut off or cannot be read. They work for Claude Code and for Codex command prompts; for other harnesses, jump to the terminal. Change the keys with `harnesses.<name>.approval.approve` and `.deny` in `~/.dispatch/config.yaml`, or turn them off with `harnesses.<name>.approval.disabled: true`.
+
 ## Daemon and Recovery Lifecycle
 
 - **Auto-start**: `dispatch` and `dispatch run start` start `dispatch daemon` in the background (logs in `~/.dispatch/daemon.log`).
@@ -164,7 +177,7 @@ Run `dispatch --headless` or `dispatch status` for a text dashboard instead of t
 - **Close a run**: `dispatch run close <run-id>`, or `x` in the TUI (stops the agent, returns the worktree and moves the run to History; asks for `--force` or confirmation if work would be lost, provisioning is active, or a remote host is offline — offline `--force` cancels locally and defers remote cleanup until the host reconnects)
 - **Resume parked runs**: `dispatch run resume <run-id>` (or `--interrupted` / `--all` to bulk-resume after a crash or sleep/reboot; stores a per-run `harness_session_id` so resume targets the exact run session deterministically with recovery context, falling back to `--continue` / original prompt when no saved session exists)
 - **Configure disconnect / wake grace**: `dispatch config set recovery.disconnect_timeout 5m` and `dispatch config set recovery.wake_grace 15s`
-- **Proxy a remote board or server**: `dispatch run proxy <run-id>`
+- **Proxy a remote board or server**: `dispatch run proxy <run-id>`, or `p` in the TUI (the daemon keeps the forward open; without a daemon the command holds it until `Ctrl+C`)
 - **Clean up a worktree**: `dispatch run cleanup <run-id>` (discards a parked run's work, or pass `--save-progress` to snapshot uncommitted/unpushed changes onto a `dispatch/saved/...` git branch before returning the worktree; also supported by `dispatch run close <run-id> --save-progress` and `b` in the TUI close modal)
 - **Prune old storage & worktrees**: `dispatch prune` (dry-run by default; pass `--yes` to remove old terminal runs and local/remote run dirs, return safe retained worktrees, prune unused `treehouse` pools locally and on reachable remote hosts, and trim `~/.dispatch/daemon.log`; pass `--save-progress` to snapshot dirty/unpushed worktrees to `dispatch/saved/...` branches instead of skipping or discarding them; also available in the TUI via `Shift+P`)
 

@@ -177,10 +177,18 @@ func (m *Model) handleRunProxiedMsg(msg runProxiedMsg) (tea.Model, tea.Cmd) {
 		m.setToast(fmt.Sprintf("Proxy failed for %s: %v", msg.runID, msg.err), true)
 		return m, nil
 	}
-	note := fmt.Sprintf("Proxied remote run %s on %s", msg.runID, msg.host)
+	note := fmt.Sprintf("Proxied run %s on %s", msg.runID, msg.host)
 	if strings.TrimSpace(msg.output) != "" {
 		note += " - " + strings.TrimSpace(msg.output)
 	}
 	m.setToast(note, false)
+	if isWebLink(msg.output) {
+		return m, m.openURLCmd(strings.TrimSpace(msg.output))
+	}
 	return m, nil
+}
+
+func isWebLink(text string) bool {
+	text = strings.TrimSpace(text)
+	return strings.HasPrefix(text, "http://") || strings.HasPrefix(text, "https://")
 }

@@ -115,7 +115,7 @@ func TestSuspendAndCloseHintsAndFlows(t *testing.T) {
 	m, daemon, _, _ := newTestHarnessModel(t)
 	m.activePane = paneMain
 	m.mainTab = tabAgents
-	m.agentCursor = 0
+	selectAgentByID(t, m, "run-1")
 
 	view := viewText(m)
 	if !strings.Contains(view, "b jump · s suspend · x close") {
@@ -135,7 +135,7 @@ func TestCloseConfirmModalDiscardSuspendAndCancel(t *testing.T) {
 	m, daemon, _, _ := newTestHarnessModel(t)
 	m.activePane = paneMain
 	m.mainTab = tabAgents
-	m.agentCursor = 0
+	selectAgentByID(t, m, "run-1")
 	daemon.sessionState().needsForce = true
 	daemon.sessionState().keepReason = "uncommitted changes"
 

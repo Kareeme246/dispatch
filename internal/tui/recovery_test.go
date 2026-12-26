@@ -73,13 +73,18 @@ func TestDisconnectedAndCrashedVisualIndicators(t *testing.T) {
 		t.Fatalf("expected manually suspended run to show ‖, got %q", suspBadge)
 	}
 
-	sum := overviewSummary([]model.Run{
-		{Project: "a", Status: model.RunWorking},
-		disc,
-		suspended,
-	})
-	if !strings.Contains(sum, "1 disconnected") || !strings.Contains(sum, "1 parked") {
-		t.Fatalf("expected overview summary to count disconnected separately, got %q", sum)
+	for name, tc := range map[string]struct {
+		run  model.Run
+		want agentGroup
+	}{
+		"reconnecting": {model.Run{Status: model.RunDisconnected}, groupWorking},
+		"unreachable":  {model.Run{Status: model.RunDisconnected, DisconnectEscalated: true}, groupNeedsYou},
+		"crashed":      {model.Run{Status: model.RunParked, StopReason: model.StopReasonProcessCrashed}, groupNeedsYou},
+		"suspended":    {suspended, groupParked},
+	} {
+		if got, ok := agentGroupOf(tc.run, now); !ok || got != tc.want {
+			t.Errorf("%s run is in group %d, want %d", name, got, tc.want)
+		}
 	}
 }
 

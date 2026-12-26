@@ -109,10 +109,14 @@ func (m *Model) activeAgentCount() int {
 }
 
 func (m *Model) agentsTabLabel() string {
+	label := "agents"
 	if c := m.activeAgentCount(); c > 0 {
-		return fmt.Sprintf("agents %d", c)
+		label = fmt.Sprintf("agents %d", c)
 	}
-	return "agents"
+	if waiting := len(m.inboxRuns()); waiting > 0 && (!m.isAgentsTab() || m.hasFocusView()) {
+		label += fmt.Sprintf(" · ! %d", waiting)
+	}
+	return label
 }
 
 func (m *Model) runInScope(r model.Run) bool {
@@ -148,7 +152,7 @@ func (m *Model) visibleRuns() []model.Run {
 	if m.isHistoryTab() {
 		return m.historyRuns()
 	}
-	return m.liveRuns()
+	return m.agentRuns()
 }
 
 func runEndedAt(r model.Run) time.Time {
@@ -209,33 +213,6 @@ func relativeAge(t time.Time, now time.Time) string {
 	}
 }
 
-func overviewSummary(runs []model.Run) string {
-	active, disconnected, parked := 0, 0, 0
-	projects := make(map[string]bool)
-	for _, r := range runs {
-		switch {
-		case r.Status == model.RunDisconnected:
-			disconnected++
-		case r.Status == model.RunParked:
-			parked++
-		case r.Status.IsActive() || r.Status == model.RunQueued:
-			active++
-			projects[r.Project] = true
-		}
-	}
-	parts := make([]string, 0, 3)
-	if active > 0 {
-		parts = append(parts, fmt.Sprintf("%s running on %s", plural(active, "agent", "agents"), plural(len(projects), "project", "projects")))
-	}
-	if disconnected > 0 {
-		parts = append(parts, fmt.Sprintf("%d disconnected", disconnected))
-	}
-	if parked > 0 {
-		parts = append(parts, fmt.Sprintf("%d parked", parked))
-	}
-	return strings.Join(parts, " · ")
-}
-
 func (m *Model) noteRunTransition(run model.Run) {
 	prev, ok := m.findRunByID(run.ID)
 	if !ok || !prev.Status.IsLive() || run.Status.IsLive() {
@@ -266,7 +243,7 @@ func closeActionHint(km keyMap, run model.Run) string {
 
 func (m *Model) runsTabActionHint() string {
 	run, ok := m.selectedRun()
-	if m.isHistoryTab() {
+	if m.isHistoryTab() || (ok && run.Status.IsTerminal()) {
 		if ok && strings.TrimSpace(run.WorktreePath) != "" {
 			return joinHints(m.keys.hint(ctxMain, actResume, "resume"), m.keys.hint(ctxMain, actClose, "clean up"))
 		}

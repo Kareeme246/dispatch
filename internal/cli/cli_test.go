@@ -806,7 +806,7 @@ func TestRunProxyAndInspectHint(t *testing.T) {
 	if len(rexCalls) != 1 {
 		t.Fatalf("expected 1 rex forward call, got %d", len(rexCalls))
 	}
-	wantArgs := []string{"-S", "worker1", "forward", "open", "--url-only", "blk-remote-42"}
+	wantArgs := []string{"-S", "worker1", "forward", "open", "--url-only", "-s", "sess-remote-1", "blk-remote-42"}
 	if strings.Join(rexCalls[0], " ") != strings.Join(wantArgs, " ") {
 		t.Fatalf("expected rex args %v, got %v", wantArgs, rexCalls[0])
 	}
@@ -830,7 +830,7 @@ func TestRunProxyAndInspectHint(t *testing.T) {
 	if len(rexCalls) != 2 {
 		t.Fatalf("expected 2 rex forward calls, got %d", len(rexCalls))
 	}
-	wantTargetArgs := []string{"-S", "worker1", "forward", "open", "4387"}
+	wantTargetArgs := []string{"-S", "worker1", "forward", "open", "-s", "sess-remote-1", "4387"}
 	if strings.Join(rexCalls[1], " ") != strings.Join(wantTargetArgs, " ") {
 		t.Fatalf("expected rex args %v, got %v", wantTargetArgs, rexCalls[1])
 	}

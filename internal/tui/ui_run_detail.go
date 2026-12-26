@@ -116,6 +116,12 @@ func (m *Model) handleRunDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 		if m.runDetail.canOpenPR() {
 			return m, openExternalURLCmd(run.PRURL)
 		}
+	case actOpen:
+		return m, m.primaryDetailAction(run)
+	case actCopyError:
+		return m, m.copyRunError()
+	case actMessages:
+		m.openMessages()
 	case actSettings:
 		return m, m.openSettings()
 	}
@@ -164,25 +170,9 @@ func (m *runDetailView) renderHeader(st styles, innerWidth int, spinnerFrame str
 		}
 	}
 
-	if !hasErr {
-		if statusMsg := strings.TrimSpace(m.run.StatusMsg); statusMsg != "" {
-			msgBudget := maxInt(10, innerWidth-2)
-			for i, line := range wrapText(statusMsg, msgBudget) {
-				if i == 0 {
-					headerLines = append(headerLines, st.statusStyle(m.run.Status).Render("↳")+" "+st.detailMutedVal.Render(line))
-				} else {
-					headerLines = append(headerLines, "  "+st.detailMutedVal.Render(line))
-				}
-			}
-		}
-	}
-
+	headerLines = append(headerLines, m.renderStatusLines(st, innerWidth, hasErr)...)
 	headerLines = append(headerLines, st.dividerMuted.Render(strings.Repeat("─", innerWidth)))
 	return headerLines
-}
-
-func (m *runDetailView) renderErrorSection(st styles, innerWidth int) []string {
-	return renderRunDiagnosticSection(m, st, innerWidth, time.Now())
 }
 
 func (m *runDetailView) renderIssuesSection(st styles, innerWidth int) []string {
@@ -661,14 +651,15 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 		body = append(body, section...)
 	}
 
-	if hasErr {
-		appendSection(m.renderErrorSection(st, innerWidth))
-	}
+	appendSection(m.renderActionsSection(st, km, innerWidth))
 	appendSection(m.renderIssuesSection(st, innerWidth))
 	appendSection(m.renderExecutionSection(st, innerWidth, time.Now()))
 	appendSection(renderContextSection(st, m.run, innerWidth))
 	appendSection(m.renderDeliverySection(st, innerWidth))
 	appendSection(m.renderDebugSection(st, km, innerWidth))
+	if hasErr {
+		appendSection(m.renderErrorWithCopy(st, km, innerWidth))
+	}
 
 	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
 }

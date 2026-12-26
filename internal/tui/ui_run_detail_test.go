@@ -186,8 +186,8 @@ func TestRunDetailViewErrorCalloutProminence(t *testing.T) {
 
 	errIdx := strings.Index(plain, "▲ ERROR")
 	execIdx := strings.Index(plain, "◆ EXECUTION")
-	if errIdx < 0 || execIdx < 0 || errIdx > execIdx {
-		t.Fatalf("expected ERROR callout to appear above EXECUTION section:\n%s", plain)
+	if errIdx < 0 || execIdx < 0 || errIdx < execIdx {
+		t.Fatalf("expected ERROR callout to appear below EXECUTION section:\n%s", plain)
 	}
 }
 

@@ -42,6 +42,8 @@ type daemonAPI interface {
 	ResumeRun(ctx context.Context, id string) (model.Run, error)
 	StartReview(ctx context.Context, params ipc.StartReviewParams) (ipc.StartReviewResult, error)
 	Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneResult, error)
+	RunAction(ctx context.Context, params ipc.RunActionParams) (ipc.RunActionResult, error)
+	ForwardRun(ctx context.Context, params ipc.ForwardRunParams) (ipc.ForwardRunResult, error)
 	Subscribe(ctx context.Context) (<-chan ipc.Event, error)
 	Tick(ctx context.Context) error
 }
@@ -180,6 +182,7 @@ type Model struct {
 	settingsModal   *harnessSettingsModal
 	closeConfirm    *closeConfirmModal
 	pruneModal      *pruneModal
+	messagesOverlay *messagesOverlay
 	showHelp        bool
 	helpScroll      int
 
@@ -191,6 +194,9 @@ type Model struct {
 	toastErr       bool
 	toastCLI       string
 	toastExpiresAt time.Time
+	messages       messageLog
+	inbox          inboxState
+	copyText       func(text string) tea.Cmd
 
 	subCh     <-chan ipc.Event
 	subCancel context.CancelFunc
@@ -269,6 +275,7 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 		harnesses:             harnessReg.DetectLocal(context.Background()),
 	}
 
+	m.copyText = copyToClipboardCmd
 	m.loadProjectsFromStore()
 	m.loadRunsFromStore()
 	m.seedHostsFallback()
@@ -379,7 +386,7 @@ func (m *Model) Init() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case externalURLOpenedMsg:
 		if msg.err != nil {
@@ -498,12 +505,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cliCmd := formatDispatchCLI(msg.req)
 		if msg.err != nil {
 			m.setToast(fmt.Sprintf("Dispatch failed (daemon unavailable?): %v", msg.err), true)
-			m.toastCLI = cliCmd
+			m.setToastCLI(cliCmd)
 			return m, nil
 		}
 		m.upsertRun(msg.run)
 		m.setToast(fmt.Sprintf("Dispatched %s (%s)", formatRunIssueBadge(msg.run), msg.run.Status), false)
-		m.toastCLI = cliCmd
+		m.setToastCLI(cliCmd)
 		return m, m.afterDispatchCmd(msg.req)
 
 	case runFocusedMsg:
@@ -535,6 +542,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case runReviewMsg:
 		return m.handleRunReviewMsg(msg)
+
+	case runActedMsg:
+		return m.handleRunActedMsg(msg)
+
+	case copiedMsg:
+		return m.handleCopiedMsg(msg)
 
 	case runProxiedMsg:
 		return m.handleRunProxiedMsg(msg)
@@ -652,11 +665,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *Model) handleFocusViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
-	if action := m.keys.action(ctxDetail, key); action != "" {
+	if action := m.keys.action(ctxDetail, key); action != "" && m.detailHandles(action) {
 		return m.runDetailAction(action)
 	}
 	switch action := m.keys.action(ctxMain, key); action {
-	case actHelp, actQuit, actRefresh, actSettings, actAddHost:
+	case actHelp, actQuit, actRefresh, actSettings, actAddHost, actMessages, actInbox:
 		return m.runMainAction(action)
 	case actPrevTab, actNextTab:
 		m.closeFocusView()
@@ -730,7 +743,7 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) hasOpenModal() bool {
-	return m.onboardingModal != nil || m.wizard != nil || m.issueEditor != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.pruneModal != nil || m.showHelp
+	return m.onboardingModal != nil || m.wizard != nil || m.issueEditor != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.pruneModal != nil || m.messagesOverlay != nil || m.showHelp
 }
 
 func (m *Model) hasFocusView() bool {
@@ -764,6 +777,11 @@ func (m *Model) openProjectInfo(proj model.Project) {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.inboxFocused() {
+		if handled, cmd := m.handleInboxKey(msg.String()); handled {
+			return m, cmd
+		}
+	}
 	return m.runMainAction(m.keys.action(ctxMain, msg.String()))
 }
 
@@ -842,6 +860,17 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 
 	case actPrune:
 		return m, m.openPruneModal()
+
+	case actMessages:
+		m.openMessages()
+		return m, nil
+
+	case actInbox:
+		return m, m.jumpToInbox()
+
+	case actFocusInbox:
+		m.focusInbox()
+		return m, nil
 
 	case actCreateIssue:
 		return m, m.openIssueEditor()
@@ -1138,66 +1167,6 @@ func (m *Model) resumeRun(run model.Run) tea.Cmd {
 	}
 }
 
-func (m *Model) proxySelectedRun() tea.Cmd {
-	runs := m.visibleRuns()
-	if len(runs) == 0 || m.agentCursor < 0 || m.agentCursor >= len(runs) {
-		m.setToast("No agent run selected", true)
-		return nil
-	}
-	run := runs[m.agentCursor]
-	rexHost := strings.TrimSpace(run.RexHost)
-	if rexHost == "" && strings.TrimSpace(run.AssignedHost) != "" && !strings.EqualFold(run.AssignedHost, "local") && m.hostsMgr != nil {
-		_, rexHost = m.hostsMgr.ResolveTarget(run.AssignedHost)
-	}
-	boardURL := readBoardURL(run.ArtifactDir)
-	if rexHost == "" {
-		if boardURL != "" && m.rexClient != nil {
-			rc := m.rexClient
-			runID := run.ID
-			return func() tea.Msg {
-				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-				defer cancel()
-				out, err := rc.ForwardOpen(ctx, "", boardURL, false)
-				return runProxiedMsg{runID: runID, host: "local", output: out, err: err}
-			}
-		}
-		m.setToast(fmt.Sprintf("Run %s is local (no remote Rex host to proxy)", run.ID), true)
-		return nil
-	}
-	target := strings.TrimSpace(run.RexBlockID)
-	if target == "" {
-		target = boardURL
-	}
-	if target == "" {
-		m.setToast(fmt.Sprintf("Remote run %s has no Rex block or board URL to proxy", run.ID), true)
-		return nil
-	}
-	if m.rexClient == nil {
-		m.setToast("Rex client unavailable", true)
-		return nil
-	}
-	rc := m.rexClient
-	runID := run.ID
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		out, err := rc.ForwardOpen(ctx, rexHost, target, false)
-		return runProxiedMsg{runID: runID, host: rexHost, output: out, err: err}
-	}
-}
-
-func readBoardURL(artifactDir string) string {
-	dir := strings.TrimSpace(artifactDir)
-	if dir == "" {
-		return ""
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "board-url.txt"))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(data))
-}
-
 func (m *Model) fetchSnapshotCmd() tea.Cmd {
 	if m.daemon == nil {
 		return nil
@@ -1336,12 +1305,12 @@ func (m *Model) maybeLoadIssueDetailCmd() tea.Cmd {
 
 func (m *Model) startRunCmd(req model.DispatchRequest) tea.Cmd {
 	cliCmd := formatDispatchCLI(req)
-	m.toastCLI = cliCmd
 	if m.daemon == nil {
-		m.toastText = "Daemon unavailable - start dispatch daemon to run"
-		m.toastErr = true
+		m.setToast("Daemon unavailable - start dispatch daemon to run", true)
+		m.setToastCLI(cliCmd)
 		return nil
 	}
+	m.toastCLI = cliCmd
 	api := m.daemon
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1444,21 +1413,6 @@ func (m *Model) selectProjectByName(name string) {
 	m.clampProjectCursor()
 }
 
-func (m *Model) setToast(text string, isErr bool) {
-	m.toastText = text
-	m.toastErr = isErr
-	m.toastCLI = ""
-	if text == "" {
-		m.toastExpiresAt = time.Time{}
-		return
-	}
-	d := toastDurationInfo
-	if isErr {
-		d = toastDurationErr
-	}
-	m.toastExpiresAt = time.Now().Add(d)
-}
-
 func (m *Model) clampAllOffsets() {
 	m.clampProjectCursor()
 	m.clampAgentCursor()
@@ -1479,23 +1433,6 @@ func (m *Model) clampProjectCursor() {
 	rows := m.computeLayout().projectsListRows
 	listCursor := minInt(m.projectCursor, len(m.projects))
 	m.projectOffset = adjustOffset(listCursor, m.projectOffset, rows, len(m.projects)+1)
-}
-
-func (m *Model) clampAgentCursor() {
-	total := len(m.visibleRuns())
-	if total == 0 {
-		m.agentCursor = 0
-		m.agentOffset = 0
-		return
-	}
-	if m.agentCursor < 0 {
-		m.agentCursor = 0
-	}
-	if m.agentCursor >= total {
-		m.agentCursor = total - 1
-	}
-	rows := m.computeLayout().agentsListRows
-	m.agentOffset = adjustOffset(m.agentCursor, m.agentOffset, rows, total)
 }
 
 func (m *Model) clampIssueCursor() {
@@ -1568,7 +1505,7 @@ func (m *Model) computeLayout() layoutMetrics {
 	hostSectionRows := m.sidebarHostSectionRows(paneInnerH)
 	projectsListRows := maxInt(1, paneInnerH-2-hostSectionRows)
 	agentsListRows := maxInt(2, paneInnerH-2)
-	if m.inOverview() {
+	if m.inOverview() && m.isHistoryTab() {
 		agentsListRows = maxInt(1, (paneInnerH-2)/2)
 	}
 
@@ -1590,8 +1527,6 @@ func (m *Model) computeLayout() layoutMetrics {
 		issuesListRows:   issuesListRows,
 	}
 }
-
-const overviewListMaxWidth = 72
 
 const issuesTabLabel = "issues"
 
@@ -1710,8 +1645,8 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 	if focused {
 		divStyle = m.styles.dividerActive
 	}
-	if m.inOverview() && !m.hasFocusView() {
-		return m.renderOverviewPane(lay, focused, divStyle)
+	if !m.hasFocusView() && (m.inOverview() || m.isAgentsTab()) {
+		return m.renderRunsPane(lay, focused, divStyle)
 	}
 
 	_, hasProj := m.selectedProject()
@@ -1792,82 +1727,6 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 	return lipgloss.NewStyle().Padding(0, paneGutter).Width(lay.mainOuterW).MaxWidth(lay.mainOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
 }
 
-func (m *Model) renderOverviewPane(lay layoutMetrics, focused bool, divStyle lipgloss.Style) string {
-	runs := m.visibleRuns()
-	header := m.renderTabs(focused)
-	offline := renderDaemonOfflineTag(m.styles, m.daemonOnline, m.daemon != nil)
-	if summary := overviewSummary(m.liveRuns()); summary != "" && m.isAgentsTab() {
-		if room := lay.mainInnerW - lipgloss.Width(header) - lipgloss.Width(offline) - 2; room > 0 {
-			header += "  " + m.styles.syncTag.Render(truncateText(summary, room))
-		}
-	}
-	header += offline
-
-	lines := make([]string, 0, lay.paneInnerH)
-	lines = append(lines, lipgloss.NewStyle().MaxWidth(lay.mainInnerW).MaxHeight(1).Render(renderTopRightHeader(m.styles, header, lay.mainInnerW, m.version)))
-	lines = append(lines, divStyle.Render(strings.Repeat("─", lay.mainInnerW)))
-
-	listW := minInt(lay.mainInnerW, overviewListMaxWidth)
-	if len(runs) == 0 {
-		lines = append(lines, m.styles.rowMuted.MaxWidth(lay.mainInnerW).MaxHeight(1).Render(truncateText(m.emptyRunsText(), lay.mainInnerW)))
-	} else {
-		end := minInt(len(runs), m.agentOffset+lay.agentsListRows)
-		for i := m.agentOffset; i < end; i++ {
-			isCursor := i == m.agentCursor
-			lines = append(lines, m.renderOverviewAgent(runs[i], listW, focused && isCursor, !focused && isCursor)...)
-		}
-	}
-
-	for len(lines) < lay.paneInnerH {
-		lines = append(lines, "")
-	}
-	content := strings.Join(lines[:lay.paneInnerH], "\n")
-	return lipgloss.NewStyle().Padding(0, paneGutter).Width(lay.mainOuterW).MaxWidth(lay.mainOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return fmt.Sprintf("%d %s", n, many)
-}
-
-func (m *Model) renderOverviewAgent(run model.Run, width int, highlighted bool, cursorMark bool) []string {
-	statusBadge := renderRunStatusBadge(run, m.spinner.View(), m.styles)
-	badgeW := lipgloss.Width(statusBadge)
-	restW := maxInt(1, width-badgeW-1)
-
-	title := strings.TrimSpace(run.IssueTitle)
-	if title == "" {
-		title = string(run.Task)
-	}
-	head := formatRunIssueBadge(run)
-	if title != "" {
-		head += "  " + title
-	}
-
-	sub := run.Project + " · " + runMessage(run)
-
-	indent := strings.Repeat(" ", badgeW+1)
-	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
-	switch {
-	case highlighted:
-		return []string{
-			statusBadge + " " + m.styles.rowSelected.Width(restW).MaxWidth(restW).MaxHeight(1).Render(truncateText(head, restW)),
-			indent + m.styles.rowSelected.Width(restW).MaxWidth(restW).MaxHeight(1).Render(truncateText(sub, restW)),
-		}
-	case cursorMark && restW > 2:
-		return []string{
-			clamp.Render(statusBadge + " " + m.styles.rowMuted.Render("› ") + m.styles.rowNormal.Render(truncateText(head, restW-2))),
-			clamp.Render(indent + "  " + m.styles.rowMuted.Render(truncateText(sub, restW-2))),
-		}
-	}
-	return []string{
-		clamp.Render(statusBadge + " " + m.styles.rowNormal.Render(truncateText(head, restW))),
-		clamp.Render(indent + m.styles.rowMuted.Render(truncateText(sub, restW))),
-	}
-}
-
 func (m *Model) focusViewCrumb() string {
 	switch {
 	case m.runDetail != nil:
@@ -1890,22 +1749,6 @@ func (m *Model) renderFocusView(width, height int) []string {
 		return m.projectInfo.render(m.styles, m.keys, width, height)
 	}
 	return nil
-}
-
-func (m *Model) renderAgentRow(run model.Run, width int, highlighted bool, cursorMark bool) string {
-	statusBadge := renderRunStatusBadge(run, m.spinner.View(), m.styles)
-	rest := formatRunIssueBadge(run) + "  " + runMessage(run)
-	badgeW := lipgloss.Width(statusBadge)
-	restW := maxInt(1, width-badgeW-1)
-	trimmedRest := truncateText(rest, restW)
-
-	if highlighted {
-		return statusBadge + " " + m.styles.rowSelected.Width(restW).MaxWidth(restW).MaxHeight(1).Render(trimmedRest)
-	}
-	if cursorMark && restW > 2 {
-		return statusBadge + " " + m.styles.rowMuted.Render("› ") + m.styles.rowNormal.MaxWidth(restW-2).MaxHeight(1).Render(truncateText(rest, restW-2))
-	}
-	return statusBadge + " " + m.styles.rowNormal.MaxWidth(restW).MaxHeight(1).Render(trimmedRest)
 }
 
 func (m *Model) renderSidebarHosts(width int, rows int) []string {

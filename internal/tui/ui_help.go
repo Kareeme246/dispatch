@@ -76,6 +76,7 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 		{ctx: ctxMain, actions: []keyAction{actRefresh}, about: "Refresh issues, hosts and daemon"},
 		{ctx: ctxMain, actions: []keyAction{actSettings}, about: "Settings"},
 		{ctx: ctxMain, actions: []keyAction{actAddHost}, about: "Add a host"},
+		{ctx: ctxMain, actions: []keyAction{actMessages}, about: "Message log"},
 		{ctx: ctxMain, actions: []keyAction{actHelp}, about: "Show key bindings"},
 		{ctx: ctxMain, actions: []keyAction{actQuit}, about: "Quit"},
 	}
@@ -90,6 +91,14 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 		{ctx: ctxMain, actions: []keyAction{actProxy}, about: "Open remote run's board or server"},
 		{ctx: ctxMain, actions: []keyAction{actToggleFilter}, about: "Filter this project or all projects"},
 		{ctx: ctxMain, actions: []keyAction{actInfo}, about: "Show run details"},
+	}
+
+	inboxSpecs := []helpRowSpec{
+		{ctx: ctxMain, actions: []keyAction{actInbox, actFocusInbox}, about: "Go to the agents that need you"},
+		{literal: "1-9", about: "Select a card"},
+		{ctx: ctxInbox, actions: []keyAction{actApprove, actDeny}, about: "Approve / deny the prompt shown"},
+		{ctx: ctxInbox, actions: []keyAction{actOpen}, about: "Open board or review, or jump"},
+		{ctx: ctxInbox, actions: []keyAction{actScrollDown, actScrollUp}, about: "Scroll a long prompt"},
 	}
 
 	issuesSpecs := []helpRowSpec{
@@ -120,6 +129,7 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 		{ctx: ctxDetail, actions: []keyAction{actResume}, about: "Run: resume"},
 		{ctx: ctxDetail, actions: []keyAction{actClose}, about: "Run: close & clean up worktree"},
 		{ctx: ctxDetail, actions: []keyAction{actToggleDebug}, about: "Run: toggle debug details"},
+		{ctx: ctxDetail, actions: []keyAction{actCopyError}, about: "Run: copy the error"},
 		{ctx: ctxDetail, actions: []keyAction{actDispatch}, about: "Issue: dispatch"},
 		{ctx: ctxDetail, actions: []keyAction{actOpenBrowser}, about: "Issue: open URL in browser"},
 		{ctx: ctxDetail, actions: []keyAction{actSettings}, about: "Open settings"},
@@ -136,7 +146,7 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 	notes := func(width int) []string {
 		return []string{
 			st.overlayMuted.Render(truncateText(" override keys in ~/.dispatch/keys.toml", width)),
-			st.overlayMuted.Render(truncateText(" [keys.main] or [keys.detail] · \"no_op\" to unbind", width)),
+			st.overlayMuted.Render(truncateText(" [keys.main] [keys.detail] [keys.inbox] · \"no_op\" to unbind", width)),
 		}
 	}
 
@@ -154,6 +164,8 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 		left := renderHelpSection(st, km, "workspace", workspaceSpecs, keyCol, colWidth)
 		left = append(left, "")
 		left = append(left, renderHelpSection(st, km, "agents", agentsSpecs, keyCol, colWidth)...)
+		left = append(left, "")
+		left = append(left, renderHelpSection(st, km, "needs you", inboxSpecs, keyCol, colWidth)...)
 		left = append(left, "")
 		left = append(left, renderHelpSection(st, km, "issues", issuesSpecs, keyCol, colWidth)...)
 
@@ -181,6 +193,8 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 		body = append(body, renderHelpSection(st, km, "workspace", workspaceSpecs, keyCol, innerWidth)...)
 		body = append(body, "")
 		body = append(body, renderHelpSection(st, km, "agents", agentsSpecs, keyCol, innerWidth)...)
+		body = append(body, "")
+		body = append(body, renderHelpSection(st, km, "needs you", inboxSpecs, keyCol, innerWidth)...)
 		body = append(body, "")
 		body = append(body, renderHelpSection(st, km, "issues", issuesSpecs, keyCol, innerWidth)...)
 		body = append(body, "")
