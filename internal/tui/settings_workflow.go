@@ -48,7 +48,7 @@ func (m *harnessSettingsModal) updateWorkflowTab(keyMsg tea.KeyMsg) (bool, bool,
 	if w == nil {
 		return false, false, false, nil
 	}
-	if handleListNavKey(keyMsg.String(), &w.cursor, 1) {
+	if handleListNavKey(keyMsg.String(), &w.cursor, workflowRows) {
 		return false, false, false, nil
 	}
 	switch keyMsg.String() {
@@ -56,6 +56,9 @@ func (m *harnessSettingsModal) updateWorkflowTab(keyMsg tea.KeyMsg) (bool, bool,
 		if w.cfg == nil {
 			m.errText = "No dispatch config loaded"
 			return false, false, false, nil
+		}
+		if w.cursor == workflowRowIssueMeta {
+			return false, m.toggleIssueMetaStyle(), false, nil
 		}
 		w.cfg.Hooks.SplitReviewBlock = !w.cfg.Hooks.SplitReviewBlock
 		if err := w.cfg.Save(); err != nil {
@@ -106,6 +109,11 @@ func (m *harnessSettingsModal) renderWorkflowTab(st styles, innerWidth int) ([]s
 		),
 		"",
 		st.overlayMuted.Render(truncateText(" runs no-mistakes in a right split pane alongside the agent block", innerWidth)),
+		"",
+		st.overlaySection.Render(" appearance"),
+		renderIssueMetaRow(st, innerWidth, m.workflow != nil && m.workflow.cfg != nil && m.workflow.cfg.UI.IssueMetaStyle == config.IssueMetaLabel, cursor == workflowRowIssueMeta),
+		"",
+		st.overlayMuted.Render(truncateText(" ui.issue_meta_style: badge fills chips, label colors glyph and text", innerWidth)),
 	)
 	return body, "j/k select  q/e section  o setup", " ↵ toggle "
 }

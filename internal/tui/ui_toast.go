@@ -17,7 +17,7 @@ func renderFooterBar(st styles, width int, hints string, toastText string, toast
 		return ""
 	}
 	if toastText == "" {
-		return st.footerKeys.Width(width).MaxHeight(1).Render(truncateText(hints, width))
+		return st.footerKeys.Width(width).MaxHeight(1).Render(fitHints(hints, width))
 	}
 
 	if toastErr {
@@ -38,7 +38,7 @@ func joinFooterPill(st styles, width int, hints string, style lipgloss.Style, la
 	}
 
 	hintBudget := width - pillW - 2
-	left := st.footerKeys.Render(truncateText(hints, hintBudget))
+	left := st.footerKeys.Render(fitHints(hints, hintBudget))
 	gap := width - lipgloss.Width(left) - pillW
 	if gap < 1 {
 		gap = 1

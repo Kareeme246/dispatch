@@ -182,6 +182,7 @@ func (g *guardedProvider) cleanIssue(it model.Issue, project model.Project) (mod
 			out.Labels = append(out.Labels, clean)
 		}
 	}
+	cleanIssueMeta(&out, it)
 	return out, true
 }
 

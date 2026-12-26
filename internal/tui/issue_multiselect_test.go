@@ -114,9 +114,9 @@ func TestMultiIssueWizardDispatchClearsSelectionAndPreservesSingleIssue(t *testi
 	for _, want := range []string{
 		"dispatch · 3 issues (OFF-19 +2) · alpha",
 		"3 issues",
-		"1. (linear) OFF-19",
-		"2. (linear) OFF-20",
-		"3. (github) gh#42",
+		"◆ OFF-19",
+		"◆ OFF-20",
+		"◇ gh#42",
 		"linear:OFF-19 --issue linear:OFF-20 --issue github:42",
 	} {
 		if !strings.Contains(wizardView, want) {

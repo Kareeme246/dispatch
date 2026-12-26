@@ -148,7 +148,7 @@ func (m *Model) renderActiveModal(lay layoutMetrics) (string, bool) {
 		return renderOverlayCenter(lay.width, lay.height, m.addHostModal.view(m.styles, lay.width, m.spinner.View())), true
 	}
 	if m.showHelp {
-		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height)), true
+		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height, &m.helpScroll)), true
 	}
 	return "", false
 }

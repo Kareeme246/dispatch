@@ -57,6 +57,8 @@ dispatch run start --project my-repo --issue linear:ENG-42,github:12
 
 In the TUI, press `Space` on the **Issues** tab to toggle multiple issues into a selection (`Esc` clears the selection), then press `d` or `Enter` to dispatch all selected issues together to a single agent run. Press `Shift+N` on the **Issues** tab to open the internal issue editor with source tabs, markdown description editing, dynamic source-specific fields (GitHub labels/assignees/milestone/type, Linear priority/labels/assignee, or custom connector schema fields), `Ctrl+S` to create, and `Ctrl+D` to create and dispatch immediately.
 
+Issue rows show the state, source, ID, title, first label and assignee, and `Shift+I` opens the full issue. State, priority and labels render as filled badges by default. Switch to colored text under Settings > workflow, or set `ui.issue_meta_style: label` in `config.yaml`. GitHub assignees and label colors are read with `gh`.
+
 No issue yet? Describe the work and dispatch creates one for you:
 
 ```sh

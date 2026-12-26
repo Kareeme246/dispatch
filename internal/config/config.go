@@ -126,6 +126,15 @@ func (r RecoveryConfig) WakeGraceDuration() time.Duration {
 	return d
 }
 
+const (
+	IssueMetaBadge = "badge"
+	IssueMetaLabel = "label"
+)
+
+type UIConfig struct {
+	IssueMetaStyle string `yaml:"issue_meta_style,omitempty" json:"issue_meta_style,omitempty"`
+}
+
 type Config struct {
 	BaseDir             string                     `yaml:"-" json:"base_dir"`
 	AppVersion          string                     `yaml:"-" json:"-"`
@@ -140,6 +149,7 @@ type Config struct {
 	Harnesses           map[string]HarnessConfig   `yaml:"harnesses,omitempty" json:"harnesses,omitempty"`
 	Hooks               HooksConfig                `yaml:"hooks" json:"hooks"`
 	Linear              LinearConfig               `yaml:"linear,omitempty" json:"linear,omitempty"`
+	UI                  UIConfig                   `yaml:"ui,omitempty" json:"ui,omitempty"`
 	Connectors          map[string]ConnectorConfig `yaml:"connectors,omitempty" json:"connectors,omitempty"`
 }
 
@@ -417,6 +427,12 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.Linear.OAuthRedirectURI != "" {
 		dst.Linear.OAuthRedirectURI = src.Linear.OAuthRedirectURI
+	}
+	if src.UI.IssueMetaStyle != "" {
+		dst.UI.IssueMetaStyle = src.UI.IssueMetaStyle
+	}
+	if src.Theme != "" {
+		dst.Theme = src.Theme
 	}
 	if len(src.Connectors) > 0 {
 		dst.Connectors = make(map[string]ConnectorConfig, len(src.Connectors))

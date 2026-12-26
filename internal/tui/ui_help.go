@@ -5,6 +5,8 @@ import (
 	"strings"
 )
 
+const helpPageRows = 8
+
 type helpRowSpec struct {
 	ctx     keyContext
 	actions []keyAction
@@ -61,7 +63,7 @@ func renderHelpSection(st styles, km keyMap, title string, specs []helpRowSpec, 
 	return rows
 }
 
-func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string {
+func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll *int) string {
 	const keyCol = 15
 
 	workspaceSpecs := []helpRowSpec{
@@ -191,17 +193,38 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int) string
 		body = append(body, notes(innerWidth)...)
 	}
 
-	maxBody := maxHeight - 8
-	if maxBody > 6 && len(body) > maxBody {
-		body = append(body[:maxBody-1], st.overlayMuted.Render(" ... widen or heighten terminal to see all bindings"))
+	hint := "esc or ? to close"
+	maxBody := maxInt(4, maxHeight-8)
+	if len(body) > maxBody {
+		*scroll = maxInt(0, minInt(*scroll, len(body)-maxBody))
+		hint = fmt.Sprintf("↕ j/k scroll · %d-%d of %d · esc or ? to close", *scroll+1, *scroll+maxBody, len(body))
+		body = body[*scroll : *scroll+maxBody]
+	} else {
+		*scroll = 0
 	}
 
 	return renderOverlayFrame(st, overlaySpec{
 		title:        "key bindings",
 		body:         body,
-		hint:         "esc or ? to close",
+		hint:         hint,
 		cancelLabel:  " esc close ",
 		minBodyLines: 10,
 		boxWidth:     boxWidth,
 	})
+}
+
+func (m *Model) updateHelp(key string) {
+	action := m.keys.action(ctxMain, key)
+	switch {
+	case key == "esc" || key == "enter" || action == actHelp:
+		m.showHelp, m.helpScroll = false, 0
+	case action == actMoveDown:
+		m.helpScroll++
+	case action == actMoveUp:
+		m.helpScroll--
+	case key == "pgdown" || key == "ctrl+d":
+		m.helpScroll += helpPageRows
+	case key == "pgup" || key == "ctrl+u":
+		m.helpScroll -= helpPageRows
+	}
 }

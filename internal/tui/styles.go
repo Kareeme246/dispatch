@@ -13,6 +13,7 @@ import (
 	"charm.land/glamour/v2/ansi"
 	glamourstyles "charm.land/glamour/v2/styles"
 	"charm.land/lipgloss/v2"
+	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
@@ -234,6 +235,7 @@ const paneGutter = 1
 
 type styles struct {
 	theme             Theme
+	cfg               *config.Config
 	paneTitleAct      lipgloss.Style
 	paneTitleInact    lipgloss.Style
 	dividerMuted      lipgloss.Style

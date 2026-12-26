@@ -279,6 +279,12 @@ type Issue struct {
 	Labels  []string `json:"labels,omitempty"`
 	URL     string   `json:"url,omitempty"`
 	Project string   `json:"project,omitempty"`
+
+	Assignee      string            `json:"assignee,omitempty"`
+	Priority      int               `json:"priority,omitempty"`
+	PriorityLabel string            `json:"priority_label,omitempty"`
+	StateType     string            `json:"state_type,omitempty"`
+	LabelColors   map[string]string `json:"label_colors,omitempty"`
 }
 
 type IssueComment struct {

@@ -810,16 +810,7 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 		st.dividerActive.Render(strings.Repeat("─", width)),
 	}
 
-	preview := w.previewRequest()
-	if preview.Context != "" {
-		preview.Context = truncateText(contextSummary(preview.Context), contextPreviewRunes)
-	}
-	cliStr := formatDispatchCLI(preview)
-	cliWrapped := wrapText("cli: "+cliStr, width)
-	if len(cliWrapped) > 3 {
-		cliWrapped = cliWrapped[:3]
-		cliWrapped[2] = truncateText(cliWrapped[2], width)
-	}
+	cliWrapped := w.cliPreview(width, height-len(header))
 	footer := make([]string, 0, len(cliWrapped)+1)
 	footer = append(footer, st.dividerMuted.Render(strings.Repeat("─", width)))
 	for i, cl := range cliWrapped {
