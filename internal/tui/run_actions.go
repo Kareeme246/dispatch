@@ -79,7 +79,7 @@ func (c *closeConfirmModal) update(msg tea.Msg) (closeConfirmOutcome, bool) {
 	}
 }
 
-func (c *closeConfirmModal) view(st styles, maxWidth int) string {
+func (c *closeConfirmModal) view(st styles, maxWidth int, maxHeight int) string {
 	boxWidth, innerWidth := resolveOverlayWidths(overlayWidthCompact, maxWidth)
 	issueLabel := formatRunIssueBadge(c.run)
 	subtitle := c.run.ID
@@ -159,6 +159,7 @@ func (c *closeConfirmModal) view(st styles, maxWidth int) string {
 		cancelLabel:  " esc cancel ",
 		minBodyLines: 8,
 		boxWidth:     boxWidth,
+		maxHeight:    maxHeight,
 	})
 }
 

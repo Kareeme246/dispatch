@@ -156,7 +156,7 @@ func (c *releaseConfirmModal) warning() string {
 	}
 }
 
-func (c *releaseConfirmModal) view(st styles, maxWidth int) string {
+func (c *releaseConfirmModal) view(st styles, maxWidth int, maxHeight int) string {
 	boxWidth, innerWidth := resolveOverlayWidths(overlayWidthCompact, maxWidth)
 	text := c.text()
 	textBudget := maxInt(10, innerWidth-2)
@@ -194,5 +194,6 @@ func (c *releaseConfirmModal) view(st styles, maxWidth int) string {
 		cancelLabel:  text.cancel,
 		minBodyLines: 8,
 		boxWidth:     boxWidth,
+		maxHeight:    maxHeight,
 	})
 }

@@ -63,6 +63,7 @@ func (m *harnessSettingsModal) settingsTabItems() []tabItem {
 func (m *harnessSettingsModal) renderSettingsOverlay(
 	st styles,
 	boxWidth int,
+	maxHeight int,
 	body []string,
 	statusLines []string,
 	hint string,
@@ -79,6 +80,7 @@ func (m *harnessSettingsModal) renderSettingsOverlay(
 		cancelLabel:  cancelLabel,
 		minBodyLines: settingsMinBodyLines,
 		boxWidth:     boxWidth,
+		maxHeight:    maxHeight,
 	})
 }
 
@@ -181,17 +183,17 @@ func (m *harnessSettingsModal) settingsStatusLines(st styles, innerWidth int, sp
 	return out
 }
 
-func (m *harnessSettingsModal) view(st styles, maxWidth int, spinnerFrame string) string {
+func (m *harnessSettingsModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame string) string {
 	boxWidth, innerWidth := resolveOverlayWidths(settingsModalWidth, maxWidth)
 
 	if m.adding {
-		return m.viewAddHarnessForm(st, boxWidth, innerWidth, spinnerFrame)
+		return m.viewAddHarnessForm(st, boxWidth, innerWidth, maxHeight, spinnerFrame)
 	}
 	if m.connectors.editing() {
-		return m.viewConnectorsForm(st, boxWidth, innerWidth, spinnerFrame)
+		return m.viewConnectorsForm(st, boxWidth, innerWidth, maxHeight, spinnerFrame)
 	}
 	if m.project.inSubView() {
-		return m.viewProjectSubView(st, boxWidth, innerWidth, spinnerFrame)
+		return m.viewProjectSubView(st, boxWidth, innerWidth, maxHeight, spinnerFrame)
 	}
 
 	var body []string
@@ -214,7 +216,7 @@ func (m *harnessSettingsModal) view(st styles, maxWidth int, spinnerFrame string
 	}
 
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	return m.renderSettingsOverlay(st, boxWidth, body, statusLines, hint, primaryLabel, " esc close ")
+	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, hint, primaryLabel, " esc close ")
 }
 
 func (m *harnessSettingsModal) renderHarnessesTab(st styles, innerWidth int) ([]string, string, string) {
@@ -297,7 +299,7 @@ func (m *harnessSettingsModal) renderConnectorsTab(st styles, innerWidth int) ([
 	return body, hint, primaryLabel
 }
 
-func (m *harnessSettingsModal) viewAddHarnessForm(st styles, boxWidth, innerWidth int, spinnerFrame string) string {
+func (m *harnessSettingsModal) viewAddHarnessForm(st styles, boxWidth, innerWidth int, maxHeight int, spinnerFrame string) string {
 	adapterItems := make([]tabItem, 0, len(baseAdapterChoices))
 	for i, a := range baseAdapterChoices {
 		adapterItems = append(adapterItems, tabItem{label: a, active: i == m.adapterIdx})
@@ -323,16 +325,16 @@ func (m *harnessSettingsModal) viewAddHarnessForm(st styles, boxWidth, innerWidt
 		renderOverlayFormField(st, &m.nameInput, innerWidth, m.formField == 0),
 		"",
 		adapterLbl,
-		st.overlayLine.Render("   ") + renderOverlayTabBar(st, adapterItems),
+		st.overlayLine.Render("   ") + renderOverlayTabBar(st, adapterItems, maxInt(8, innerWidth-3)),
 		"",
 		envLbl,
 		renderOverlayFormField(st, &m.envInput, innerWidth, m.formField == 2),
 	}
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	return m.renderSettingsOverlay(st, boxWidth, body, statusLines, "tab field  enter next/save", " ↵ save ", " esc back ")
+	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "tab field  enter next/save", " ↵ save ", " esc back ")
 }
 
-func (m *harnessSettingsModal) viewConnectorsForm(st styles, boxWidth, innerWidth int, spinnerFrame string) string {
+func (m *harnessSettingsModal) viewConnectorsForm(st styles, boxWidth, innerWidth int, maxHeight int, spinnerFrame string) string {
 	c := m.connectors
 	var title, subtitle, label string
 	switch c.editMode {
@@ -357,7 +359,7 @@ func (m *harnessSettingsModal) viewConnectorsForm(st styles, boxWidth, innerWidt
 		renderOverlayFormField(st, &c.input, innerWidth, true),
 	}
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	return m.renderSettingsOverlay(st, boxWidth, body, statusLines, "paste or type  enter save", " ↵ save ", " esc back ")
+	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "paste or type  enter save", " ↵ save ", " esc back ")
 }
 
 func parseEnvOverrides(raw string) (map[string]string, error) {

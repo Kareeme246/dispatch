@@ -211,6 +211,7 @@ func (m *Model) renderMessagesOverlay(maxWidth, maxHeight int) string {
 		hint:         hint,
 		minBodyLines: rows,
 		boxWidth:     boxWidth,
+		maxHeight:    maxHeight,
 	})
 }
 

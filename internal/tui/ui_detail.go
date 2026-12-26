@@ -59,10 +59,12 @@ func renderScrolledColumn(lines []string, scroll int, height int, st styles) ([]
 	if height <= 0 {
 		return nil, 0
 	}
-	maxScroll := len(lines) - height
-	if maxScroll < 0 {
-		maxScroll = 0
+	visible := height
+	showIndicator := len(lines) > height && height > 1
+	if showIndicator {
+		visible = height - 1
 	}
+	maxScroll := maxInt(0, len(lines)-visible)
 	if scroll > maxScroll {
 		scroll = maxScroll
 	}
@@ -70,13 +72,13 @@ func renderScrolledColumn(lines []string, scroll int, height int, st styles) ([]
 		scroll = 0
 	}
 
-	end := minInt(len(lines), scroll+height)
+	end := minInt(len(lines), scroll+visible)
 	out := make([]string, 0, height)
 	out = append(out, lines[scroll:end]...)
 	for len(out) < height {
 		out = append(out, "")
 	}
-	if maxScroll > 0 && height > 1 {
+	if showIndicator {
 		indicator := st.syncTag.Render(fmt.Sprintf("↕ %d/%d", scroll+1, maxScroll+1))
 		out[height-1] = indicator
 	}

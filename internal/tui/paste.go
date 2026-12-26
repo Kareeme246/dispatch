@@ -144,28 +144,28 @@ func (m *Model) renderActiveModal(lay layoutMetrics) (string, bool) {
 		return renderOverlayCenter(lay.width, lay.height, m.renderMessagesOverlay(lay.width, lay.height)), true
 	}
 	if m.pruneModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.pruneModal.view(m.styles, lay.width, m.spinner.View())), true
+		return renderOverlayCenter(lay.width, lay.height, m.pruneModal.view(m.styles, lay.width, lay.height, m.spinner.View())), true
 	}
 	if m.closeConfirm != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.closeConfirm.view(m.styles, lay.width)), true
+		return renderOverlayCenter(lay.width, lay.height, m.closeConfirm.view(m.styles, lay.width, lay.height)), true
 	}
 	if m.releaseConfirm != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.releaseConfirm.view(m.styles, lay.width)), true
+		return renderOverlayCenter(lay.width, lay.height, m.releaseConfirm.view(m.styles, lay.width, lay.height)), true
 	}
 	if m.issueEditor != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.issueEditor.view(m.styles, lay.width, lay.height, m.spinner.View())), true
 	}
 	if m.onboardingModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.onboardingModal.view(m.styles, lay.width, m.spinner.View())), true
+		return renderOverlayCenter(lay.width, lay.height, m.onboardingModal.view(m.styles, lay.width, lay.height, m.spinner.View())), true
 	}
 	if m.addProjModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.addProjModal.view(m.styles, lay.width)), true
+		return renderOverlayCenter(lay.width, lay.height, m.addProjModal.view(m.styles, lay.width, lay.height)), true
 	}
 	if m.settingsModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.settingsModal.view(m.styles, lay.width, m.spinner.View())), true
+		return renderOverlayCenter(lay.width, lay.height, m.settingsModal.view(m.styles, lay.width, lay.height, m.spinner.View())), true
 	}
 	if m.addHostModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.addHostModal.view(m.styles, lay.width, m.spinner.View())), true
+		return renderOverlayCenter(lay.width, lay.height, m.addHostModal.view(m.styles, lay.width, lay.height, m.spinner.View())), true
 	}
 	if m.showHelp {
 		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height, &m.helpScroll)), true

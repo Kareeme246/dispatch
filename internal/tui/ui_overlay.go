@@ -1,16 +1,17 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	xansi "github.com/charmbracelet/x/ansi"
 )
 
 const (
 	overlayWidthCompact  = 68
 	overlayWidthStandard = 76
 	overlayWidthWide     = 96
-	overlayMinWidth      = 44
 )
 
 type overlaySpec struct {
@@ -24,6 +25,8 @@ type overlaySpec struct {
 	cancelLabel  string
 	minBodyLines int
 	boxWidth     int
+	maxHeight    int
+	scroll       *int
 }
 
 func resolveOverlayWidths(preferred int, maxWidth int) (int, int) {
@@ -32,16 +35,22 @@ func resolveOverlayWidths(preferred int, maxWidth int) (int, int) {
 		boxWidth = overlayWidthStandard
 	}
 	if maxWidth > 0 && maxWidth-4 < boxWidth {
-		boxWidth = maxWidth - 4
+		boxWidth = maxInt(1, maxWidth-4)
 	}
-	if boxWidth < overlayMinWidth {
-		boxWidth = overlayMinWidth
-	}
-	return boxWidth, boxWidth - 2
+	return boxWidth, maxInt(1, boxWidth-2)
 }
 
 func overlayPadLine(st styles, line string, innerWidth int) string {
+	if innerWidth <= 0 {
+		return ""
+	}
+	line = strings.ReplaceAll(line, "\r\n", " ")
+	line = strings.ReplaceAll(line, "\n", " ")
 	w := lipgloss.Width(line)
+	if w > innerWidth {
+		line = xansi.Truncate(line, innerWidth, "…")
+		w = lipgloss.Width(line)
+	}
 	if w >= innerWidth {
 		return line
 	}
@@ -64,7 +73,7 @@ func renderActionBar(st styles, innerWidth int, primaryLabel string, cancelLabel
 	}
 	rw := lipgloss.Width(row)
 	if rw >= innerWidth {
-		return row
+		return overlayPadLine(st, row, innerWidth)
 	}
 	left := (innerWidth - rw) / 2
 	right := innerWidth - rw - left
@@ -73,10 +82,10 @@ func renderActionBar(st styles, innerWidth int, primaryLabel string, cancelLabel
 
 func renderOverlayFrame(st styles, spec overlaySpec) string {
 	boxWidth := spec.boxWidth
-	if boxWidth < overlayMinWidth {
+	if boxWidth <= 0 {
 		boxWidth = overlayWidthStandard
 	}
-	innerWidth := boxWidth - 2
+	innerWidth := maxInt(1, boxWidth-2)
 	minBody := spec.minBodyLines
 	if minBody <= 0 {
 		minBody = 8
@@ -90,24 +99,70 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 		lines = append(lines, overlayPadLine(st, st.overlaySubtitle.Render(" "+truncateText(spec.subtitle, innerWidth-1)), innerWidth))
 	}
 	if len(spec.tabs) > 0 {
-		lines = append(lines, overlayPadLine(st, renderOverlayTabBar(st, spec.tabs), innerWidth))
+		lines = append(lines, overlayPadLine(st, renderOverlayTabBar(st, spec.tabs, innerWidth), innerWidth))
 	}
 	lines = append(lines, renderOverlayRule(st, innerWidth))
 	lines = append(lines, overlayBlankLine(st, innerWidth))
 
-	content := make([]string, 0, maxInt(minBody, len(spec.body)+len(spec.statusLines)))
-	for _, b := range spec.body {
+	preLines := len(lines)
+	postLines := 0
+	if spec.hint != "" {
+		postLines++
+	}
+	if spec.primaryLabel != "" || spec.cancelLabel != "" {
+		postLines++
+	}
+
+	bodyLines := spec.body
+	statusLines := spec.statusLines
+	available := maxInt(minBody, len(bodyLines)+len(statusLines))
+	if spec.maxHeight > 0 {
+		available = maxInt(1, spec.maxHeight-2-preLines-postLines)
+		if len(statusLines) > 0 && len(statusLines) >= available {
+			if available > 1 {
+				statusLines = statusLines[:available-1]
+			} else {
+				statusLines = nil
+			}
+		}
+	}
+	bodyAvailable := maxInt(1, available-len(statusLines))
+	padTarget := minInt(minBody-len(statusLines), bodyAvailable)
+	if padTarget < 0 {
+		padTarget = 0
+	}
+
+	visibleBody := bodyAvailable
+	showIndicator := false
+	if len(bodyLines) > bodyAvailable && bodyAvailable > 1 {
+		visibleBody = bodyAvailable - 1
+		showIndicator = true
+	}
+	scroll := 0
+	if spec.scroll != nil {
+		maxScroll := maxInt(0, len(bodyLines)-visibleBody)
+		scroll = maxInt(0, minInt(*spec.scroll, maxScroll))
+		*spec.scroll = scroll
+	}
+	end := minInt(len(bodyLines), scroll+visibleBody)
+
+	content := make([]string, 0, maxInt(minBody, len(bodyLines)+len(statusLines)))
+	for _, b := range bodyLines[scroll:end] {
 		if b == "" {
 			content = append(content, overlayBlankLine(st, innerWidth))
 			continue
 		}
 		content = append(content, overlayPadLine(st, b, innerWidth))
 	}
-	padTarget := minBody - len(spec.statusLines)
-	for len(content) < padTarget {
-		content = append(content, overlayBlankLine(st, innerWidth))
+	if showIndicator {
+		indicator := st.syncTag.Render(fmt.Sprintf("↕ lines %d-%d of %d", scroll+1, end, len(bodyLines)))
+		content = append(content, overlayPadLine(st, indicator, innerWidth))
+	} else {
+		for len(content) < padTarget {
+			content = append(content, overlayBlankLine(st, innerWidth))
+		}
 	}
-	for _, s := range spec.statusLines {
+	for _, s := range statusLines {
 		if s == "" {
 			content = append(content, overlayBlankLine(st, innerWidth))
 			continue
@@ -123,6 +178,12 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 		lines = append(lines, renderActionBar(st, innerWidth, spec.primaryLabel, spec.cancelLabel))
 	}
 
+	if spec.maxHeight > 0 {
+		maxContent := maxInt(1, spec.maxHeight-2)
+		if len(lines) > maxContent {
+			lines = lines[:maxContent]
+		}
+	}
 	return st.overlayBox.Width(boxWidth).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
 }
 

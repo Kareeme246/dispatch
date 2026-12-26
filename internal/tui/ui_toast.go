@@ -109,7 +109,7 @@ func (m *Model) detailFooterHints() string {
 func (m *Model) footerHints() string {
 	switch {
 	case m.wizard != nil:
-		return m.wizard.footerHint()
+		return m.wizard.footerHintFor(m.computeLayout().mainInnerW)
 	case m.hasFocusView():
 		return m.detailFooterHints()
 	case m.activePane == paneProjects:

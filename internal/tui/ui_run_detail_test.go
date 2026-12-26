@@ -337,9 +337,12 @@ func TestRunDetailRefreshesOnRunEventsAndSnapshotsKeepingScrollAndDebug(t *testi
 	m.openRunDetail(crashed, "")
 	m.runDetail.showDebug = true
 
-	m.runDetail.scroll = 99
+	if !m.runDetail.hasErrorSection() {
+		t.Fatalf("expected error section present for crashed run")
+	}
+	m.runDetail.scroll = 0
 	before := viewText(m)
-	if !strings.Contains(before, "PROCESS CRASHED") || !strings.Contains(before, "parked") {
+	if !strings.Contains(before, "crashed (exit 137)") || !strings.Contains(before, "parked") {
 		t.Fatalf("expected crashed parked state initially:\n%s", before)
 	}
 	m.runDetail.scroll = 3
@@ -371,9 +374,13 @@ func TestRunDetailRefreshesOnRunEventsAndSnapshotsKeepingScrollAndDebug(t *testi
 	if m.runDetail.run.RexBlockID != "blk-resumed-55" {
 		t.Fatalf("expected runDetail.run.RexBlockID updated to blk-resumed-55, got %q", m.runDetail.run.RexBlockID)
 	}
-	m.runDetail.scroll = 99
-	if strings.Contains(viewText(m), "PROCESS CRASHED") {
-		t.Fatalf("expected PROCESS CRASHED cleared after resume:\n%s", viewText(m))
+	if m.runDetail.hasErrorSection() {
+		t.Fatalf("expected error section cleared after resume, run=%+v", m.runDetail.run)
+	}
+	m.runDetail.scroll = 0
+	afterResumeTop := viewText(m)
+	if strings.Contains(afterResumeTop, "crashed") || strings.Contains(afterResumeTop, "PROCESS CRASHED") {
+		t.Fatalf("expected crashed state cleared after resume:\n%s", afterResumeTop)
 	}
 
 	crashedAgain := resumed
@@ -392,9 +399,12 @@ func TestRunDetailRefreshesOnRunEventsAndSnapshotsKeepingScrollAndDebug(t *testi
 	if m.runDetail == nil || !m.runDetail.showDebug || m.runDetail.scroll != 2 {
 		t.Fatalf("expected showDebug and scroll preserved across snapshot reload, detail=%+v", m.runDetail)
 	}
+	if !m.runDetail.hasErrorSection() {
+		t.Fatalf("expected error section restored after snapshot crash reload")
+	}
 	m.runDetail.scroll = 99
 	afterCrash := viewText(m)
-	if !strings.Contains(afterCrash, "PROCESS CRASHED") || !strings.Contains(afterCrash, "Exit code: 7") {
+	if !strings.Contains(afterCrash, "crashed (exit 7)") {
 		t.Fatalf("expected detail view refreshed to crashed on snapshot reload:\n%s", afterCrash)
 	}
 }

@@ -149,6 +149,7 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 			st.overlayMuted.Render(truncateText(" override keys in ~/.dispatch/keys.toml", width)),
 			st.overlayMuted.Render(truncateText(" in [keys.main] [keys.detail] [keys.inbox]", width)),
 			st.overlayMuted.Render(truncateText(" set an action to \"no_op\" to unbind it", width)),
+			st.overlayMuted.Render(truncateText(" needs a terminal of at least 60x14", width)),
 		}
 	}
 
@@ -226,6 +227,7 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 		cancelLabel:  " esc close ",
 		minBodyLines: 10,
 		boxWidth:     boxWidth,
+		maxHeight:    maxHeight,
 	})
 }
 
