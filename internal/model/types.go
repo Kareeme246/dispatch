@@ -93,16 +93,17 @@ func ValidSubagentTier(v SubagentTier) bool {
 type RunStatus string
 
 const (
-	RunQueued       RunStatus = "queued"
-	RunProvisioning RunStatus = "provisioning"
-	RunWorking      RunStatus = "working"
-	RunBlocked      RunStatus = "blocked"
-	RunIdle         RunStatus = "idle"
-	RunDisconnected RunStatus = "disconnected"
-	RunParked       RunStatus = "parked"
-	RunFinished     RunStatus = "finished"
-	RunFailed       RunStatus = "failed"
-	RunCancelled    RunStatus = "cancelled"
+	RunQueued        RunStatus = "queued"
+	RunProvisioning  RunStatus = "provisioning"
+	RunWorking       RunStatus = "working"
+	RunBlocked       RunStatus = "blocked"
+	RunIdle          RunStatus = "idle"
+	RunDisconnected  RunStatus = "disconnected"
+	RunParked        RunStatus = "parked"
+	RunAwaitingMerge RunStatus = "awaiting-merge"
+	RunFinished      RunStatus = "finished"
+	RunFailed        RunStatus = "failed"
+	RunCancelled     RunStatus = "cancelled"
 )
 
 const (
@@ -130,20 +131,24 @@ func (s RunStatus) IsActive() bool {
 	}
 }
 
+func (s RunStatus) Label() string {
+	return strings.ReplaceAll(string(s), "-", " ")
+}
+
 func (s RunStatus) IsLive() bool {
 	return s != "" && !s.IsTerminal()
 }
 
 func ValidRunStatus(s RunStatus) bool {
 	switch s {
-	case RunQueued, RunProvisioning, RunWorking, RunBlocked, RunIdle, RunDisconnected, RunParked, RunFinished, RunFailed, RunCancelled:
+	case RunQueued, RunProvisioning, RunWorking, RunBlocked, RunIdle, RunDisconnected, RunParked, RunAwaitingMerge, RunFinished, RunFailed, RunCancelled:
 		return true
 	default:
 		return false
 	}
 }
 
-var AllRunStatuses = []RunStatus{RunQueued, RunProvisioning, RunWorking, RunBlocked, RunIdle, RunDisconnected, RunParked, RunFinished, RunFailed, RunCancelled}
+var AllRunStatuses = []RunStatus{RunQueued, RunProvisioning, RunWorking, RunBlocked, RunIdle, RunDisconnected, RunParked, RunAwaitingMerge, RunFinished, RunFailed, RunCancelled}
 
 type Project struct {
 	Name             string            `json:"name"`
@@ -374,6 +379,8 @@ type DispatchRequest struct {
 	TargetHost       string       `json:"target_host"`
 	Priority         Priority     `json:"priority"`
 	DeliveryMethod   string       `json:"delivery_method"`
+	ReviewMethod     string       `json:"review_method,omitempty"`
+	MergePolicy      MergePolicy  `json:"merge_policy,omitempty"`
 	SplitReviewBlock *bool        `json:"split_review_block,omitempty"`
 	IdempotencyKey   string       `json:"idempotency_key,omitempty"`
 	Force            bool         `json:"force,omitempty"`
@@ -401,6 +408,8 @@ type Run struct {
 	AssignedHost           string       `json:"assigned_host,omitempty"`
 	Priority               Priority     `json:"priority"`
 	DeliveryMethod         string       `json:"delivery_method"`
+	ReviewMethod           string       `json:"review_method,omitempty"`
+	MergePolicy            MergePolicy  `json:"merge_policy,omitempty"`
 	SplitReviewBlock       bool         `json:"split_review_block,omitempty"`
 	Status                 RunStatus    `json:"status"`
 	StatusMsg              string       `json:"status_msg,omitempty"`
@@ -418,11 +427,13 @@ type Run struct {
 	NextRetryAt            *time.Time   `json:"next_retry_at,omitempty"`
 	PendingCleanup         bool         `json:"pending_cleanup,omitempty"`
 	PendingWorktreeCleanup bool         `json:"pending_worktree_cleanup,omitempty"`
+	PendingCleanupHead     string       `json:"pending_cleanup_head,omitempty"`
 	Branch                 string       `json:"branch,omitempty"`
 	SavedBranch            string       `json:"saved_branch,omitempty"`
 	PRNumber               int          `json:"pr_number,omitempty"`
 	PRURL                  string       `json:"pr_url,omitempty"`
 	PRState                string       `json:"pr_state,omitempty"`
+	PRProblem              string       `json:"pr_problem,omitempty"`
 	WorktreePath           string       `json:"worktree_path,omitempty"`
 	WorktreeAcquiredAt     *time.Time   `json:"worktree_acquired_at,omitempty"`
 	RexHost                string       `json:"rex_host,omitempty"`
@@ -455,7 +466,7 @@ func (r Run) WasInterrupted() bool {
 
 func (r Run) NeedsAttention() bool {
 	switch r.Status {
-	case RunBlocked, RunIdle, RunParked:
+	case RunBlocked, RunIdle, RunParked, RunAwaitingMerge:
 		return true
 	case RunDisconnected:
 		return r.DisconnectEscalated

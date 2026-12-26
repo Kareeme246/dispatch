@@ -27,7 +27,8 @@ const (
 	stepSubagents
 	stepTargetHost
 	stepPriority
-	stepDelivery
+	stepReview
+	stepMerge
 )
 
 const (
@@ -172,8 +173,8 @@ func stepsForTask(task model.TaskType) []wizardStep {
 		stepTargetHost,
 		stepPriority,
 	)
-	if task == model.TaskImplement || task == model.TaskDesignImplement {
-		steps = append(steps, stepDelivery)
+	if task.Delivers() {
+		steps = append(steps, stepReview, stepMerge)
 	}
 	return steps
 }
@@ -207,8 +208,10 @@ func (w *dispatchWizard) stepTitle(step wizardStep) string {
 		return "host"
 	case stepPriority:
 		return "priority"
-	case stepDelivery:
-		return "delivery"
+	case stepReview:
+		return "review"
+	case stepMerge:
+		return "merge"
 	default:
 		return "dispatch"
 	}
@@ -242,8 +245,10 @@ func (w *dispatchWizard) chosenValue(step wizardStep) string {
 		return w.req.TargetHost
 	case stepPriority:
 		return w.optionLabel(step, string(w.req.Priority))
-	case stepDelivery:
-		return w.optionLabel(step, w.req.DeliveryMethod)
+	case stepReview:
+		return w.optionLabel(step, w.req.ReviewMethod)
+	case stepMerge:
+		return w.optionLabel(step, string(w.req.MergePolicy))
 	default:
 		return ""
 	}
@@ -355,23 +360,10 @@ func (w *dispatchWizard) optionsForStep(step wizardStep) []wizardOption {
 			{Value: string(model.PriorityNormal), Label: "P2 Normal", Description: "Default priority"},
 			{Value: string(model.PriorityLow), Label: "P3 Low", Description: "Runs when hosts free"},
 		}
-	case stepDelivery:
-		if w.cfg != nil && len(w.cfg.Hooks.Delivery) > 0 {
-			out := make([]wizardOption, 0, len(w.cfg.Hooks.Delivery))
-			for _, h := range w.cfg.Hooks.Delivery {
-				label := h.Label
-				if label == "" {
-					label = h.Name
-				}
-				out = append(out, wizardOption{Value: h.Name, Label: label})
-			}
-			return out
-		}
-		return []wizardOption{
-			{Value: "adversarial", Label: "Adversarial Review (no-mistakes)"},
-			{Value: "human-review", Label: "Human Review (Open PR)"},
-			{Value: "direct-pr", Label: "Direct PR (merge when CI passes)"},
-		}
+	case stepReview:
+		return w.reviewOptions()
+	case stepMerge:
+		return mergeOptions()
 	default:
 		return nil
 	}
@@ -475,11 +467,8 @@ func (w *dispatchWizard) syncCursorForCurrentStep() {
 		desired = w.req.TargetHost
 	case stepPriority:
 		desired = string(w.req.Priority)
-	case stepDelivery:
-		desired = w.req.DeliveryMethod
-		if desired == "" && w.cfg != nil {
-			desired = w.cfg.Hooks.DefaultDelivery
-		}
+	case stepReview, stepMerge:
+		desired = w.desiredDelivery(step)
 	}
 	for i, opt := range opts {
 		if opt.Value == desired {
@@ -605,7 +594,7 @@ func (w *dispatchWizard) selectOption(opt wizardOption) (done bool, cancelled bo
 			w.req.DesignHook = ""
 		}
 		if w.req.Task == model.TaskDesign {
-			w.req.DeliveryMethod = ""
+			w.req.ReviewMethod, w.req.MergePolicy = "", ""
 		}
 	case stepDesignHook:
 		w.req.DesignHook = opt.Value
@@ -635,8 +624,10 @@ func (w *dispatchWizard) selectOption(opt wizardOption) (done bool, cancelled bo
 		w.req.TargetHost = opt.Value
 	case stepPriority:
 		w.req.Priority = model.Priority(opt.Value)
-	case stepDelivery:
-		w.req.DeliveryMethod = opt.Value
+	case stepReview:
+		w.req.ReviewMethod = opt.Value
+	case stepMerge:
+		w.req.MergePolicy = model.MergePolicy(opt.Value)
 	}
 
 	done, cancelled, req, advCmd := w.advance()
@@ -645,6 +636,7 @@ func (w *dispatchWizard) selectOption(opt wizardOption) (done bool, cancelled bo
 
 func (w *dispatchWizard) advance() (done bool, cancelled bool, req model.DispatchRequest, cmd tea.Cmd) {
 	if w.stepIdx+1 >= len(w.steps) {
+		w.req.DeliveryMethod = model.Delivery{Review: w.req.ReviewMethod, Merge: w.req.MergePolicy}.LegacyMethod()
 		return true, false, w.req, nil
 	}
 	w.stepIdx++
@@ -688,8 +680,10 @@ func (w *dispatchWizard) previewRequest() model.DispatchRequest {
 			req.TargetHost = w.req.TargetHost
 		case stepPriority:
 			req.Priority = w.req.Priority
-		case stepDelivery:
-			req.DeliveryMethod = w.req.DeliveryMethod
+		case stepReview:
+			req.ReviewMethod = w.req.ReviewMethod
+		case stepMerge:
+			req.MergePolicy = w.req.MergePolicy
 		}
 	}
 
@@ -724,8 +718,10 @@ func (w *dispatchWizard) previewRequest() model.DispatchRequest {
 		req.TargetHost = curOpt.Value
 	case stepPriority:
 		req.Priority = model.Priority(curOpt.Value)
-	case stepDelivery:
-		req.DeliveryMethod = curOpt.Value
+	case stepReview:
+		req.ReviewMethod = curOpt.Value
+	case stepMerge:
+		req.MergePolicy = model.MergePolicy(curOpt.Value)
 	}
 	return req
 }
@@ -953,8 +949,11 @@ func formatDispatchCLI(req model.DispatchRequest) string {
 	if req.Priority != "" {
 		parts = append(parts, "--priority", cliQuote(string(req.Priority)))
 	}
-	if req.DeliveryMethod != "" {
-		parts = append(parts, "--delivery", cliQuote(req.DeliveryMethod))
+	if req.ReviewMethod != "" {
+		parts = append(parts, "--review", cliQuote(req.ReviewMethod))
+	}
+	if req.MergePolicy != "" {
+		parts = append(parts, "--merge", cliQuote(string(req.MergePolicy)))
 	}
 	return strings.Join(parts, " ")
 }

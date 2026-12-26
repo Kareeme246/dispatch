@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kareeme246/dispatch/internal/model"
 	"gopkg.in/yaml.v3"
 )
 
@@ -87,11 +88,15 @@ type HookConfig struct {
 }
 
 type HooksConfig struct {
-	DefaultDesign    string       `yaml:"default_design" json:"default_design"`
-	DefaultDelivery  string       `yaml:"default_delivery" json:"default_delivery"`
-	SplitReviewBlock bool         `yaml:"split_review_block,omitempty" json:"split_review_block,omitempty"`
-	Design           []HookConfig `yaml:"design,omitempty" json:"design,omitempty"`
-	Delivery         []HookConfig `yaml:"delivery,omitempty" json:"delivery,omitempty"`
+	DefaultDesign    string            `yaml:"default_design" json:"default_design"`
+	DefaultReview    string            `yaml:"default_review" json:"default_review"`
+	DefaultMerge     model.MergePolicy `yaml:"default_merge" json:"default_merge"`
+	SplitReviewBlock bool              `yaml:"split_review_block,omitempty" json:"split_review_block,omitempty"`
+	Design           []HookConfig      `yaml:"design,omitempty" json:"design,omitempty"`
+	Review           []HookConfig      `yaml:"review,omitempty" json:"review,omitempty"`
+
+	LegacyDefaultDelivery string       `yaml:"default_delivery,omitempty" json:"-"`
+	LegacyDelivery        []HookConfig `yaml:"delivery,omitempty" json:"-"`
 }
 
 const (
@@ -233,8 +238,9 @@ func DefaultConfig(baseDir string) *Config {
 			},
 		},
 		Hooks: HooksConfig{
-			DefaultDesign:   "lavish-axi",
-			DefaultDelivery: "adversarial",
+			DefaultDesign: "lavish-axi",
+			DefaultReview: model.ReviewAdversarial,
+			DefaultMerge:  model.MergeYolo,
 			Design: []HookConfig{
 				{
 					Name:        "lavish-axi",
@@ -249,26 +255,7 @@ func DefaultConfig(baseDir string) *Config {
 					Prompt:      "Use your native planning mode/workflow to research the codebase and produce a thorough implementation plan for the user. Stop and wait for explicit user approval in this session, then save the finalized plan as `plan.md` inside `$DISPATCH_ARTIFACT_DIR` ({{ARTIFACT_DIR}}).",
 				},
 			},
-			Delivery: []HookConfig{
-				{
-					Name:        "adversarial",
-					Label:       "Adversarial Review (no-mistakes)",
-					Description: "Commit changes on the worktree branch and run the no-mistakes validation pipeline",
-					Prompt:      "When implementation is complete, commit all changes cleanly on the current feature branch and load and follow the `no-mistakes` skill to validate and deliver the branch through all required gates.",
-				},
-				{
-					Name:        "human-review",
-					Label:       "Human Review (Open PR)",
-					Description: "Commit, push branch, and open a pull request for human review",
-					Prompt:      "When implementation is complete, run relevant tests, commit cleanly on the current feature branch, push the branch, and use the `gh-axi` skill (`gh-axi pr create`) to open a pull request for human review without merging.",
-				},
-				{
-					Name:        "direct-pr",
-					Label:       "Direct PR (merge when CI passes)",
-					Description: "Commit, push, open a pull request and merge it once CI is green, with no review step",
-					Prompt:      "When implementation is complete, run relevant tests, commit cleanly on the current feature branch, push the branch, and use the `gh-axi` skill (`gh-axi pr create`) to open a pull request. Do not wait for a code review. Watch the pull request's CI checks, fix and push any failures until every check passes, then merge it with the repository's allowed merge method and delete the branch. If branch protection or a required review blocks the merge, leave the pull request open and report what is blocking it.",
-				},
-			},
+			Review: defaultReviewHooks(),
 		},
 	}
 }
@@ -336,6 +323,9 @@ func Load(baseDir string) (*Config, error) {
 		return nil, err
 	}
 	mergeConfig(cfg, &userCfg)
+	if err := cfg.mergeReviewHooks(userCfg.Hooks); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
 
@@ -423,17 +413,11 @@ func mergeConfig(dst, src *Config) {
 	if src.Hooks.DefaultDesign != "" {
 		dst.Hooks.DefaultDesign = src.Hooks.DefaultDesign
 	}
-	if src.Hooks.DefaultDelivery != "" {
-		dst.Hooks.DefaultDelivery = src.Hooks.DefaultDelivery
-	}
 	if src.Hooks.SplitReviewBlock {
 		dst.Hooks.SplitReviewBlock = true
 	}
 	if len(src.Hooks.Design) > 0 {
 		dst.Hooks.Design = mergeHooks(dst.Hooks.Design, src.Hooks.Design)
-	}
-	if len(src.Hooks.Delivery) > 0 {
-		dst.Hooks.Delivery = mergeHooks(dst.Hooks.Delivery, src.Hooks.Delivery)
 	}
 	if src.Linear.APIKey != "" {
 		dst.Linear.APIKey = src.Linear.APIKey
@@ -511,18 +495,6 @@ func (c *Config) FindDesignHook(name string) (HookConfig, bool) {
 		name = c.Hooks.DefaultDesign
 	}
 	for _, h := range c.Hooks.Design {
-		if h.Name == name {
-			return h, true
-		}
-	}
-	return HookConfig{}, false
-}
-
-func (c *Config) FindDeliveryHook(name string) (HookConfig, bool) {
-	if name == "" {
-		name = c.Hooks.DefaultDelivery
-	}
-	for _, h := range c.Hooks.Delivery {
 		if h.Name == name {
 			return h, true
 		}

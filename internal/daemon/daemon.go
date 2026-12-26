@@ -432,16 +432,8 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		req.DesignHook = d.cfg.Hooks.DefaultDesign
 	}
 
-	req.DeliveryMethod = strings.TrimSpace(req.DeliveryMethod)
-	if req.DeliveryMethod == "" {
-		if req.Task == model.TaskDesign {
-			req.DeliveryMethod = req.DesignHook
-			if req.DeliveryMethod == "" {
-				req.DeliveryMethod = d.cfg.Hooks.DefaultDesign
-			}
-		} else {
-			req.DeliveryMethod = d.cfg.Hooks.DefaultDelivery
-		}
+	if err := d.normalizeDelivery(&req); err != nil {
+		return model.Run{}, err
 	}
 
 	req.IdempotencyKey = strings.TrimSpace(req.IdempotencyKey)
@@ -506,6 +498,8 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		RequestedHost:    req.TargetHost,
 		Priority:         req.Priority,
 		DeliveryMethod:   req.DeliveryMethod,
+		ReviewMethod:     req.ReviewMethod,
+		MergePolicy:      req.MergePolicy,
 		SplitReviewBlock: d.resolveSplitReviewBlock(req),
 		Status:           model.RunQueued,
 		StatusMsg:        "queued",
@@ -547,7 +541,8 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 			"effort":         run.Effort,
 			"priority":       string(run.Priority),
 			"design_hook":    run.DesignHook,
-			"delivery":       run.DeliveryMethod,
+			"review":         run.ReviewMethod,
+			"merge":          string(run.MergePolicy),
 			"requested_host": run.RequestedHost,
 		},
 	})

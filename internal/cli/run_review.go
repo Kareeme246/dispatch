@@ -191,8 +191,10 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 		{"subagents", string(r.Subagents)},
 		{"requested_host", r.RequestedHost},
 		{"priority", string(r.Priority)},
-		{"delivery", r.DeliveryMethod},
 		{"status", string(r.Status)},
+	}
+	if chosen := r.Delivery(); chosen.Review != "" {
+		fields = append(fields, [2]any{"review", chosen.Review}, [2]any{"merge", string(chosen.Merge)})
 	}
 	if r.IsMultiIssue() {
 		fields = append(fields, [2]any{"issues", strings.Join(r.IssueRefs(), ", ")})
@@ -253,6 +255,9 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 	}
 	if r.PRNumber != 0 {
 		fields = append(fields, [2]any{"pr", strings.TrimSpace(prLabel(r) + " " + r.PRURL)})
+	}
+	if r.PRProblem != "" {
+		fields = append(fields, [2]any{"pr_problem", r.PRProblem})
 	}
 	if r.WorktreePath != "" {
 		fields = append(fields, [2]any{"worktree", axi.CollapseHome(r.WorktreePath)})

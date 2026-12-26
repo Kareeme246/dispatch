@@ -80,7 +80,7 @@ func TestRenderDesignTask(t *testing.T) {
 
 func TestRenderImplementTaskAndDeliveryHooks(t *testing.T) {
 	cfg := config.DefaultConfig("/tmp/dispatch")
-	cfg.Hooks.Delivery = append(cfg.Hooks.Delivery, config.HookConfig{
+	cfg.Hooks.Review = append(cfg.Hooks.Review, config.HookConfig{
 		Name:   "custom-ship",
 		Label:  "Custom Shipper",
 		Prompt: "Run custom release script on {{BRANCH}} and archive logs in {{ARTIFACT_DIR}}.",
@@ -104,7 +104,7 @@ func TestRenderImplementTaskAndDeliveryHooks(t *testing.T) {
 		{
 			name:           "direct pr",
 			deliveryMethod: "direct-pr",
-			wantSnippet:    "Do not wait for a code review",
+			wantSnippet:    "You are allowed to merge this pull request yourself",
 		},
 		{
 			name:           "custom hook",

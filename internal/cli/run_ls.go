@@ -31,7 +31,7 @@ func (a *app) newRunLsCmd() *cobra.Command {
 	)
 	lsCmd := &cobra.Command{
 		Use:     "ls",
-		Short:   "List live agent runs (queued, running, waiting or parked); --history for finished ones",
+		Short:   "List live agent runs (queued, running, waiting, parked or awaiting merge); --history for finished ones",
 		Example: "dispatch run ls\ndispatch run ls --history\ndispatch run ls --all --project app\ndispatch run ls --status parked --fields id,project,issue,status,msg",
 		Args:    exactArgs(0, "dispatch run ls accepts no positional arguments", "Run 'dispatch run ls'"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -174,11 +174,13 @@ func runNextSteps(r model.Run) []string {
 			fmt.Sprintf("Run 'dispatch run resume %s' to restart the agent in its preserved worktree", r.ID),
 			fmt.Sprintf("Run 'dispatch run close %s' to close the run and clean up its worktree", r.ID),
 		}
+	case model.RunAwaitingMerge:
+		return awaitingMergeSteps(r)
 	case model.RunBlocked, model.RunIdle:
-		return []string{
+		return append([]string{
 			fmt.Sprintf("Run 'dispatch run focus %s' to jump to the agent's terminal", r.ID),
 			fmt.Sprintf("Run 'dispatch run close %s' to close and clean up the run", r.ID),
-		}
+		}, releaseHints(r)...)
 	case model.RunDisconnected:
 		return []string{
 			fmt.Sprintf("Run 'dispatch run inspect %s' to inspect disconnect duration and host status", r.ID),
@@ -227,7 +229,7 @@ func (a *app) newRunWaitCmd() *cobra.Command {
 	)
 	waitCmd := &cobra.Command{
 		Use:   "wait <run-id>",
-		Short: "Block until a run needs attention (waiting, parked or ended) or, with --until done, until it ends",
+		Short: "Block until a run needs attention (waiting, parked, awaiting merge or ended) or, with --until done, until it ends",
 		Example: "dispatch run wait <run-id>\n" +
 			"dispatch run wait <run-id> --until done --timeout 2h",
 		Args: exactArgs(1, "dispatch run wait requires a run ID", "Run 'dispatch run ls' to find run IDs"),
@@ -272,7 +274,7 @@ func (a *app) newRunWaitCmd() *cobra.Command {
 			}
 		},
 	}
-	waitCmd.Flags().StringVar(&until, "until", "attention", "Stop condition: attention (blocked, idle, parked or ended) or done (finished, failed or cancelled)")
+	waitCmd.Flags().StringVar(&until, "until", "attention", "Stop condition: attention (blocked, idle, parked, awaiting merge or ended) or done (finished, failed or cancelled)")
 	waitCmd.Flags().DurationVar(&timeout, "timeout", 0, "Give up after this long, e.g. 30m (default: wait forever)")
 	waitCmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "How often to check the run")
 	return waitCmd

@@ -21,6 +21,11 @@ func (d *Daemon) buildRunDispatchEnv(run model.Run, project model.Project, artif
 	if repo := delivery.RepoArg(project); repo != "" {
 		env["DISPATCH_REPO"] = repo
 	}
+	if run.Task.Delivers() {
+		chosen := d.cfg.RunDelivery(run)
+		env["DISPATCH_REVIEW_HOOK"] = chosen.Review
+		env["DISPATCH_MERGE_POLICY"] = string(chosen.Merge)
+	}
 	if refs := run.IssueRefs(); len(refs) > 0 {
 		env["DISPATCH_ISSUES"] = strings.Join(refs, ",")
 	}

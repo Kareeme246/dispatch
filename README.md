@@ -75,7 +75,7 @@ To add another tracker, write a small executable that speaks the [connector prot
 
 Every run gets four layers of context:
 
-1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ISSUES`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_DELIVERY_HOOK`, `$DISPATCH_BRANCH`, `$DISPATCH_REPO`, `$DISPATCH_FINISH_SCRIPT`, `$DISPATCH_HARNESS_SESSION_ID` (when set), and `$DISPATCH_SPLIT_REVIEW_BLOCK` (when enabled), plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
+1. **Environment**: `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ISSUES`, `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_REVIEW_HOOK`, `$DISPATCH_MERGE_POLICY`, `$DISPATCH_BRANCH`, `$DISPATCH_REPO`, `$DISPATCH_FINISH_SCRIPT`, `$DISPATCH_HARNESS_SESSION_ID` (when set), and `$DISPATCH_SPLIT_REVIEW_BLOCK` (when enabled), plus harness profile variables such as `CLAUDE_CONFIG_DIR`.
 2. **Workflow contract**: a thin system prompt that points the agent at the skills and CLIs it can use (`lavish-axi`, `no-mistakes`, `gh-axi`) and its sub-agent budget, plus any extra context you typed in the wizard or passed with `--context`.
 3. **Task**: a clean, issue-only `prompt.md`.
 4. **Telemetry and artifacts**: live status through `rex events`, Lavish boards on any host opened with `dispatch run act <run-id> open-board`, and outputs indexed from `$DISPATCH_ARTIFACT_DIR/`.
@@ -90,6 +90,7 @@ Each run's prompts, events and artifacts are kept in `~/.dispatch/runs/<project>
 | `working`, `blocked`, `idle` | The agent is live: working, waiting on you, or done with its turn. |
 | `disconnected` | The run's remote Rex host is unreachable. Dispatch probes with per-host backoff and auto-reconciles when it returns; after `recovery.disconnect_timeout` (default `5m`), it escalates for attention and frees concurrency accounting. |
 | `parked` | The agent stopped before delivering (you suspended it, its harness crashed/exited, or its terminal closed). Crash output and exit code are captured, the dead terminal is cleared, and the worktree is kept for manual resume or close. |
+| `awaiting-merge` | You closed the agent of a run whose PR is open. Its host slot is free and its worktree is kept while dispatch tracks the PR: it finishes and cleans up when the PR merges, and becomes `cancelled` when the PR is closed unmerged. |
 | `finished` | Delivered: its PR merged, its issue closed, or the agent reported it finished. |
 | `failed`, `cancelled` | It could not run, or someone cancelled it, closed it before delivery or discarded its work. |
 
@@ -141,9 +142,23 @@ dispatch run start \
   --subagents 2-5 \
   --host auto \
   --priority high \
-  --delivery adversarial \
+  --review adversarial \
+  --merge human \
   --split-review
 ```
+
+Delivery has two independent choices for runs that implement something. New runs start from `hooks.default_review` and `hooks.default_merge`, which you can also change in Settings (`,` -> `workflow`):
+
+| Flag | Values |
+| --- | --- |
+| `--review` | `adversarial` (default, the `no-mistakes` pipeline), `self` (the agent reviews its own diff), or the name of a hook you add under `hooks.review`. |
+| `--merge` | `yolo` (default, the agent merges once review and CI pass) or `human` (the PR stays open for you). |
+
+```sh
+dispatch config set hooks.default_merge human
+```
+
+Configs written before this split keep their meaning: `hooks.default_delivery` and custom `hooks.delivery` entries are read as review hooks, and `--delivery adversarial|human-review|direct-pr` still works.
 
 To launch adversarial (`no-mistakes`) review pipelines in a split-screen Rex block on the right of the agent's terminal by default, enable `hooks.split_review_block`:
 
@@ -157,7 +172,7 @@ Run `dispatch --headless` or `dispatch status` for a text dashboard instead of t
 
 ## Answering Agents
 
-The **Agents** tab groups runs by what needs you. Everything that waits for you (a permission prompt, a design to approve, a Lavish board, a review gate, a crashed or unreachable agent) also shows as a card in the **Needs you** inbox with its full prompt. Press `!` from any tab to go there, `a` to approve, `n` to deny, `Enter` to open the board or review, and `b` to jump to the agent. On terminals under 110 columns the inbox is a count in the header, and `!` opens it full width. Press `m` for the message log of this session, and `y` there or on a failed run to copy the text.
+The **Agents** tab groups runs by what needs you. Runs whose agent is closed while their PR waits for you sit in their own **Awaiting merge** group, and move to **Needs you** only when the PR has failing checks or conflicts. Everything that waits for you (a permission prompt, a design to approve, a Lavish board, a review gate, a crashed or unreachable agent) also shows as a card in the **Needs you** inbox with its full prompt. Press `!` from any tab to go there, `a` to approve, `n` to deny, `Enter` to open the board or review, and `b` to jump to the agent. On terminals under 110 columns the inbox is a count in the header, and `!` opens it full width. Press `m` for the message log of this session, and `y` there or on a failed run to copy the text.
 
 ```sh
 dispatch run actions                              # agents waiting for you and what each accepts
@@ -175,6 +190,7 @@ Approve and deny send a key only when the agent reports that it is blocked on a 
 - **Stop**: `dispatch daemon stop`
 - **Suspend a run**: `dispatch run suspend <run-id>`, or `s` in the TUI (stops the agent, frees its host slot and keeps the worktree)
 - **Close a run**: `dispatch run close <run-id>`, or `x` in the TUI (stops the agent, returns the worktree and moves the run to History; asks for `--force` or confirmation if work would be lost, provisioning is active, or a remote host is offline — offline `--force` cancels locally and defers remote cleanup until the host reconnects)
+- **Release an agent while its PR waits for you**: `dispatch run release <run-id>`, or `x` then `Enter` in the TUI on a run with human merge and an open PR (closes the agent, keeps the worktree and tracks the PR; `dispatch run resume <run-id>` brings the agent back to answer review comments, and `dispatch run close <run-id>` stops tracking)
 - **Resume parked runs**: `dispatch run resume <run-id>` (or `--interrupted` / `--all` to bulk-resume after a crash or sleep/reboot; stores a per-run `harness_session_id` so resume targets the exact run session deterministically with recovery context, falling back to `--continue` / original prompt when no saved session exists)
 - **Configure disconnect / wake grace**: `dispatch config set recovery.disconnect_timeout 5m` and `dispatch config set recovery.wake_grace 15s`
 - **Proxy a remote board or server**: `dispatch run proxy <run-id>`, or `p` in the TUI (the daemon keeps the forward open; without a daemon the command holds it until `Ctrl+C`)

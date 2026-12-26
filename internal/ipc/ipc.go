@@ -81,6 +81,11 @@ type CloseRunResult struct {
 	SavedBranch string    `json:"saved_branch,omitempty"`
 }
 
+type ReleaseRunParams struct {
+	ID    string `json:"id"`
+	Force bool   `json:"force,omitempty"`
+}
+
 type CleanupRunParams struct {
 	ID           string `json:"id"`
 	SaveProgress bool   `json:"save_progress,omitempty"`
@@ -420,6 +425,14 @@ func (c *Client) CloseRunWithOptions(ctx context.Context, params CloseRunParams)
 	ctx, cancel := withDefaultTimeout(ctx, runActionTimeout)
 	defer cancel()
 	err := c.call(ctx, "run.close", params, &out)
+	return out, err
+}
+
+func (c *Client) ReleaseRun(ctx context.Context, params ReleaseRunParams) (CloseRunResult, error) {
+	var out CloseRunResult
+	ctx, cancel := withDefaultTimeout(ctx, runActionTimeout)
+	defer cancel()
+	err := c.call(ctx, "run.release", params, &out)
 	return out, err
 }
 

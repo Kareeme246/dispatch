@@ -63,8 +63,12 @@ dispatch run start --project app --issue linear:ENG-12,github:42 --host auto
   the agent's prompt as guidance from the user.
 - `--harness`: the agent to run, such as `claude`, `codex` or `agy`; see
   `dispatch harness ls`. `--model` and `--effort` override its defaults.
-- `--delivery`: `adversarial` (default, reviewed by another agent),
-  `human-review`, or `direct-pr` (merge once CI passes).
+- `--review`: `adversarial` (reviewed by the `no-mistakes` pipeline), `self`
+  (the agent reviews its own diff), or a custom `hooks.review` name.
+- `--merge`: `yolo` (the agent merges once review and CI pass) or `human` (the
+  PR stays open for the user). Omit both to use the user's defaults
+  (`hooks.default_review` and `hooks.default_merge`); pass `--merge human` when
+  the user wants to look at the PR first.
 - `--split-review` / `--no-split-review`: override `hooks.split_review_block`
   to run `no-mistakes` in a right split-screen Rex block instead of inline.
 - `--priority`: `critical`, `high`, `normal` (default) or `low`.
@@ -103,7 +107,8 @@ dispatch run ls --history                # finished, failed and cancelled runs
 ```
 
 `run wait` returns when the run is waiting for someone (`blocked`, `idle`),
-`parked`, `disconnected` past `recovery.disconnect_timeout`, or ended. Tell the user what it needs; don't answer an agent's
+`parked`, `awaiting-merge`, `disconnected` past `recovery.disconnect_timeout`, or
+ended. With `--until done` it waits for the merge. Tell the user what it needs; don't answer an agent's
 questions for the user.
 
 ## Lifecycle
@@ -117,6 +122,7 @@ questions for the user.
 | `idle` | The agent finished a turn and waits for the user. |
 | `disconnected` | The remote Rex host is unreachable. Dispatch probes with host-coalesced backoff and auto-reconciles on reconnect; after `recovery.disconnect_timeout` (default `5m`), `run wait` unblocks for attention. |
 | `parked` | The agent stopped before delivering (user suspended it, its harness crashed/exited, or its terminal closed). Its worktree is kept and it can be resumed manually. |
+| `awaiting-merge` | The agent is closed while its open PR waits for a human to merge it. No host slot is used and the worktree is kept. |
 | `finished` | Delivered: its PR merged, its issue closed, or the agent reported it finished. |
 | `failed` | It could not run, and nothing is left to resume. |
 | `cancelled` | Someone cancelled it, closed it before delivery or discarded its work. |
@@ -131,22 +137,25 @@ Dispatch checks delivery right after an agent goes from working or blocked to
 idle, and again every 45 seconds, so a session closes on its own soon after its
 PR merges.
 
-How a run finishes depends on its delivery method:
+How a run finishes depends on its merge policy:
 
-- Auto-merging methods (`direct-pr`, `adversarial`): once the agent has opened
-  and merged its PR, it runs `dispatch run finish --wait`, or
-  `sh "$DISPATCH_FINISH_SCRIPT" --wait` when `dispatch` is not on `PATH`. The
-  command checks that the worktree is clean, that CI checks pass and that the PR
-  merged, then closes the session. A non-zero exit means something still blocks
-  the merge: fix it and run the command again.
-- `human-review`: the agent leaves the PR open and does not call `run finish`
-  or `$DISPATCH_FINISH_SCRIPT`. Dispatch closes the session once a human merges
-  the PR.
+- `yolo`: once the agent has opened and merged its PR, it runs
+  `dispatch run finish --wait`, or `sh "$DISPATCH_FINISH_SCRIPT" --wait` when
+  `dispatch` is not on `PATH`. The command checks that the worktree is clean,
+  that CI checks pass and that the PR merged, then closes the session. A
+  non-zero exit means something still blocks the merge: fix it and run the
+  command again.
+- `human`: the agent leaves the PR open and does not call `run finish` or
+  `$DISPATCH_FINISH_SCRIPT`. Dispatch closes the session once a human merges
+  the PR. `dispatch run release RUN_ID` closes the agent earlier and keeps
+  tracking the PR as `awaiting-merge`: the run finishes and its worktree is
+  returned on merge, and it becomes `cancelled` if the PR is closed unmerged.
 
 ## Act on runs
 
 ```sh
 dispatch run suspend RUN_ID             # stop the agent terminal, keep its worktree (parked)
+dispatch run release RUN_ID             # close the agent of a run with an open PR, keep its worktree, track the PR until it merges (resume brings the agent back)
 dispatch run close RUN_ID [--force|--save-progress] # stop the agent, return its worktree, move to history (--save-progress snapshots dirty/unpushed work to a dispatch/saved/... git branch first; offline --force defers remote cleanup)
 dispatch run review [RUN_ID] [--intent TEXT] [--yes]  # start no-mistakes in a right split Rex block
 dispatch run finish [RUN_ID] [--wait]   # verify clean worktree + merged PR/CI, then close out
@@ -168,7 +177,7 @@ dispatch update                         # self-update (install.sh / go install) 
 dispatch queue ls                       # queued runs; dispatch queue reprioritize RUN_ID --priority high
 ```
 
-Ask before suspending, closing, finishing, cancelling, cleaning up or resuming
+Ask before suspending, releasing, closing, finishing, cancelling, cleaning up or resuming
 a run you didn't start: these act on someone else's work. `--force` on
 `run close` or `run finish` discards uncommitted and unpushed work, so use it
 only when the user agrees to lose that work. Never use `run act` to `approve`,

@@ -135,6 +135,7 @@ func TestMultiIssueWizardDispatchClearsSelectionAndPreservesSingleIssue(t *testi
 	sendKey(m, "1")
 	sendKey(m, "1")
 	sendKey(m, "1")
+	sendKey(m, "1")
 	cmd := sendKey(m, "1")
 	pumpCmd(m, cmd)
 

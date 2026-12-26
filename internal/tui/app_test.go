@@ -578,13 +578,11 @@ func TestDispatchWizardImplementAdversarial(t *testing.T) {
 	}
 	sendKey(m, "2")
 	sendKey(m, "1")
-	if m.wizard.currentStep() != stepDelivery {
-		t.Fatalf("expected stepDelivery for implement task, got %v", m.wizard.currentStep())
+	if m.wizard.currentStep() != stepReview {
+		t.Fatalf("expected stepReview for implement task, got %v", m.wizard.currentStep())
 	}
+	sendKey(m, "1")
 	finalCmd := sendKey(m, "1")
-	if m.wizard != nil {
-		t.Fatalf("expected wizard closed after delivery step")
-	}
 	pumpCmd(m, finalCmd)
 
 	if len(daemon.startedReqs) != 1 {
@@ -606,8 +604,8 @@ func TestDispatchWizardImplementAdversarial(t *testing.T) {
 	if got.TargetHost != "local" || got.Priority != model.PriorityCritical {
 		t.Fatalf("unexpected host/priority: %+v", got)
 	}
-	if got.DeliveryMethod != "adversarial" {
-		t.Fatalf("expected adversarial delivery, got %q", got.DeliveryMethod)
+	if got.ReviewMethod != "adversarial" || got.MergePolicy != model.MergeYolo || got.DeliveryMethod != "adversarial" {
+		t.Fatalf("expected adversarial review with YOLO merge, got %+v", got)
 	}
 }
 
@@ -641,13 +639,11 @@ func TestDispatchWizardDesignImplementLavishHumanReviewAndContext(t *testing.T) 
 	}
 	sendKey(m, "3")
 	sendKey(m, "3")
-	if m.wizard.currentStep() != stepDelivery {
-		t.Fatalf("expected stepDelivery, got %v", m.wizard.currentStep())
+	sendKey(m, "1")
+	if m.wizard.currentStep() != stepMerge {
+		t.Fatalf("expected stepMerge, got %v", m.wizard.currentStep())
 	}
 	finalCmd := sendKey(m, "2")
-	if m.wizard != nil {
-		t.Fatalf("expected wizard closed")
-	}
 	pumpCmd(m, finalCmd)
 
 	if len(daemon.startedReqs) != 1 {
@@ -672,10 +668,10 @@ func TestDispatchWizardDesignImplementLavishHumanReviewAndContext(t *testing.T) 
 	if got.TargetHost != "mac-studio" || got.Priority != model.PriorityNormal {
 		t.Fatalf("unexpected host/priority: %+v", got)
 	}
-	if got.DeliveryMethod != "human-review" {
-		t.Fatalf("expected human-review delivery, got %q", got.DeliveryMethod)
+	if got.ReviewMethod != "adversarial" || got.MergePolicy != model.MergeHuman || got.DeliveryMethod != "human-review" {
+		t.Fatalf("expected adversarial review with a human merge, got %+v", got)
 	}
-	if !strings.Contains(m.toastCLI, "dispatch run start") || !strings.Contains(m.toastCLI, "--delivery human-review") {
+	if !strings.Contains(m.toastCLI, "dispatch run start") || !strings.Contains(m.toastCLI, "--review adversarial --merge human") {
 		t.Fatalf("expected equivalent CLI command in toastCLI, got %q", m.toastCLI)
 	}
 }
@@ -2015,6 +2011,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 	}
 	sendKey(m, "1")
 	sendKey(m, "3")
+	sendKey(m, "1")
 	finalCmd := sendKey(m, "1")
 	if m.wizard != nil {
 		t.Fatalf("expected wizard closed after final column")

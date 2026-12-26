@@ -23,12 +23,13 @@ const (
 	groupNeedsYou agentGroup = iota
 	groupWorking
 	groupQueued
+	groupAwaitingMerge
 	groupParked
 	groupDone
 	groupCount
 )
 
-var agentGroupTitles = [groupCount]string{"NEEDS YOU", "WORKING", "QUEUED", "PARKED", "DONE · last 24h"}
+var agentGroupTitles = [groupCount]string{"NEEDS YOU", "WORKING", "QUEUED", "AWAITING MERGE", "PARKED", "DONE · last 24h"}
 
 func agentGroupOf(run model.Run, now time.Time) (agentGroup, bool) {
 	if run.Status.IsTerminal() {
@@ -45,6 +46,8 @@ func agentGroupOf(run model.Run, now time.Time) (agentGroup, bool) {
 		return groupNeedsYou, true
 	case run.Status == model.RunQueued:
 		return groupQueued, true
+	case run.Status == model.RunAwaitingMerge:
+		return groupAwaitingMerge, true
 	case run.Status == model.RunParked:
 		return groupParked, true
 	default:
@@ -163,7 +166,7 @@ func (s styles) groupStyle(g agentGroup) lipgloss.Style {
 		return s.tinted(s.theme.Teal)
 	case groupQueued:
 		return s.tinted(s.theme.Yellow)
-	case groupDone:
+	case groupDone, groupAwaitingMerge:
 		return s.tinted(s.theme.Green)
 	default:
 		return s.tinted(s.theme.Overlay1)
@@ -240,7 +243,7 @@ func runElapsed(run model.Run, g agentGroup, now time.Time) string {
 		return sinceText(run.WaitingSince(), now)
 	case g == groupDone:
 		return sinceText(runEndedAt(run), now)
-	case g == groupParked:
+	case g == groupParked || g == groupAwaitingMerge:
 		return sinceText(run.UpdatedAt, now)
 	case run.StartedAt != nil && g != groupQueued:
 		return sinceText(*run.StartedAt, now)
@@ -338,7 +341,7 @@ func (m *Model) agentMetaVariants(run model.Run) []string {
 
 func (m *Model) agentGlyph(run model.Run, g agentGroup) textSeg {
 	st := m.styles
-	if g == groupNeedsYou && (run.Status == model.RunBlocked || run.Status == model.RunIdle || run.Status == model.RunWorking) {
+	if g == groupNeedsYou && (run.Status == model.RunBlocked || run.Status == model.RunIdle || run.Status == model.RunWorking || run.Status == model.RunAwaitingMerge) {
 		return textSeg{"!", st.tinted(st.theme.Peach).Bold(true)}
 	}
 	if run.WasInterrupted() {
@@ -445,7 +448,7 @@ func (m *Model) renderAgentList(width, rows int, focused bool) []string {
 
 func (m *Model) agentCounts(width int) string {
 	groups := m.agentGroups()
-	labels := [groupCount]string{"needs you", "working", "queued", "parked", ""}
+	labels := [groupCount]string{"needs you", "working", "queued", "awaiting merge", "parked", ""}
 	out, used := "", 0
 	for g, label := range labels {
 		if label == "" || len(groups[g]) == 0 {

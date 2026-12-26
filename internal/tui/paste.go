@@ -41,6 +41,9 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.releaseConfirm != nil {
+		return m, m.updateReleaseConfirm(msg)
+	}
 	if m.issueEditor != nil {
 		return m.updateIssueEditorMsg(msg)
 	}
@@ -137,6 +140,9 @@ func (m *Model) renderActiveModal(lay layoutMetrics) (string, bool) {
 	}
 	if m.closeConfirm != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.closeConfirm.view(m.styles, lay.width)), true
+	}
+	if m.releaseConfirm != nil {
+		return renderOverlayCenter(lay.width, lay.height, m.releaseConfirm.view(m.styles, lay.width)), true
 	}
 	if m.issueEditor != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.issueEditor.view(m.styles, lay.width, lay.height, m.spinner.View())), true

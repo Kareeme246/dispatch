@@ -46,7 +46,7 @@ func (a *app) newRunCmd() *cobra.Command {
 		startContext        string
 		startHost           string
 		startPriority       string
-		startDelivery       string
+		startDelivery       deliveryFlags
 		startSplitReview    bool
 		startNoSplitReview  bool
 		startIdempotencyKey string
@@ -58,7 +58,7 @@ func (a *app) newRunCmd() *cobra.Command {
 		Short: "Queue and dispatch a coding agent run for an issue, or for a new dispatch issue",
 		Example: strings.Join([]string{
 			"dispatch run start --project app --issue 42 --task design --design-hook native-plan --harness claude",
-			"dispatch run start --project app --issue 42 --task implement --delivery adversarial --subagents 2-5 --harness claude",
+			"dispatch run start --project app --issue 42 --task implement --review adversarial --merge human --subagents 2-5 --harness claude",
 			"dispatch run start --project app --issue OFF-19 --issue OFF-20 --harness claude",
 			"dispatch run start --project app --issue linear:OFF-19,github:42 --harness claude",
 			"dispatch run start --project app --title \"Bump lipgloss\" --body \"Fix sidebar widths\" --harness claude",
@@ -151,17 +151,9 @@ func (a *app) newRunCmd() *cobra.Command {
 				}
 			}
 
-			delivery := strings.TrimSpace(startDelivery)
-			if delivery != "" {
-				_, okDelivery := a.cfg.FindDeliveryHook(delivery)
-				_, okDesign := a.cfg.FindDesignHook(delivery)
-				if !okDelivery && (task != model.TaskDesign || !okDesign) {
-					validHooks := a.deliveryHookNames()
-					return usageError(
-						fmt.Sprintf("invalid --delivery %q (valid: %s)", delivery, strings.Join(validHooks, ", ")),
-						fmt.Sprintf("Run 'dispatch run start --project %s %s --delivery %s --harness %s'", projectName, target.flags, a.cfg.Hooks.DefaultDelivery, harnessName),
-					)
-				}
+			chosen, legacyDelivery, err := a.resolveStartDelivery(startDelivery, task, fmt.Sprintf("dispatch run start --project %s %s --harness %s", projectName, target.flags, harnessName))
+			if err != nil {
+				return err
 			}
 
 			host := strings.TrimSpace(startHost)
@@ -191,7 +183,9 @@ func (a *app) newRunCmd() *cobra.Command {
 				Context:          startContext,
 				TargetHost:       host,
 				Priority:         priority,
-				DeliveryMethod:   delivery,
+				DeliveryMethod:   legacyDelivery,
+				ReviewMethod:     chosen.Review,
+				MergePolicy:      chosen.Merge,
 				SplitReviewBlock: splitReview,
 				IdempotencyKey:   strings.TrimSpace(startIdempotencyKey),
 				Force:            startForce,
@@ -242,7 +236,7 @@ func (a *app) newRunCmd() *cobra.Command {
 	addContextFlags(startCmd, &startContext, &startSubagentsNote)
 	startCmd.Flags().StringVar(&startHost, "host", "auto", "Target host alias or auto (default=auto)")
 	startCmd.Flags().StringVar(&startPriority, "priority", string(model.PriorityNormal), "Queue priority (critical|high|normal|low, default=normal)")
-	startCmd.Flags().StringVar(&startDelivery, "delivery", "", "Delivery hook (adversarial|human-review|direct-pr)")
+	startDelivery.register(startCmd)
 	startCmd.Flags().BoolVar(&startSplitReview, "split-review", false, "Start adversarial review pipelines in a split-screen Rex block on the right")
 	startCmd.Flags().BoolVar(&startNoSplitReview, "no-split-review", false, "Run adversarial review inline instead of splitting a Rex block (overrides config)")
 	startCmd.Flags().StringVar(&startIdempotencyKey, "idempotency-key", "", "Client-supplied idempotency key for safe retries")
@@ -328,10 +322,11 @@ func (a *app) newRunCmd() *cobra.Command {
 			if (run.Status == model.RunFailed || run.Status == model.RunParked) && run.WorktreePath != "" {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run resume %s' to resume in the preserved worktree", run.ID))
 			}
+			hints = append(hints, releaseHints(run)...)
 			if !run.Status.IsTerminal() {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run cancel %s' to cancel this run", run.ID))
 			}
-			if run.WorktreePath != "" && !run.Status.IsActive() && run.Status != model.RunQueued {
+			if run.WorktreePath != "" && (run.Status.IsTerminal() || run.Status == model.RunParked) {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run cleanup %s' to return the leased worktree", run.ID))
 			}
 			if len(artifacts) > 0 {
@@ -569,7 +564,7 @@ func (a *app) newRunCmd() *cobra.Command {
 	logsCmd.Flags().IntVar(&logsLines, "lines", 50, "Number of most recent log entries to show (0 for all)")
 	logsCmd.Flags().BoolVar(&logsFull, "full", false, "Include full command, stdout, stderr, and details columns")
 
-	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), logsCmd, focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), cancelCmd, cleanupCmd)
+	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), logsCmd, focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunReleaseCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), cancelCmd, cleanupCmd)
 	return cmd
 }
 
@@ -1194,14 +1189,6 @@ func validHarnessAdapter(adapter string) bool {
 func (a *app) designHookNames() []string {
 	out := make([]string, 0, len(a.cfg.Hooks.Design))
 	for _, h := range a.cfg.Hooks.Design {
-		out = append(out, h.Name)
-	}
-	return out
-}
-
-func (a *app) deliveryHookNames() []string {
-	out := make([]string, 0, len(a.cfg.Hooks.Delivery))
-	for _, h := range a.cfg.Hooks.Delivery {
 		out = append(out, h.Name)
 	}
 	return out

@@ -691,6 +691,8 @@ func (s styles) statusColorHex(status model.RunStatus) string {
 		return s.theme.Overlay0
 	case model.RunParked:
 		return s.theme.Peach
+	case model.RunAwaitingMerge:
+		return s.theme.Green
 	default:
 		return s.theme.Overlay0
 	}
@@ -742,6 +744,8 @@ func statusGlyph(status model.RunStatus, spinnerView string) string {
 		return "✗"
 	case model.RunParked:
 		return "‖"
+	case model.RunAwaitingMerge:
+		return "⎇"
 	case model.RunIdle:
 		return "○"
 	case model.RunQueued:

@@ -63,7 +63,7 @@ func RenderSystemContract(cfg *config.Config, run model.Run) string {
 	b.WriteString("\n## Dynamic Workflow (Sub-agents)\n\n")
 	renderSubagentsSection(&b, run)
 
-	if run.Task == model.TaskImplement || run.Task == model.TaskDesignImplement {
+	if run.Task.Delivers() {
 		b.WriteString("\n## Delivery\n\n")
 		renderDeliverySection(&b, cfg, run, artifactDir)
 		b.WriteString("\n## Completion & Auto-Close\n\n")
@@ -253,47 +253,6 @@ func renderSubagentsSection(b *strings.Builder, run model.Run) {
 	default:
 		b.WriteString("Do not spawn sub-agents; work solo directly.\n")
 	}
-}
-
-func splitReviewEnabled(cfg *config.Config, run model.Run) bool {
-	if run.SplitReviewBlock {
-		return true
-	}
-	return cfg != nil && cfg.Hooks.SplitReviewBlock
-}
-
-func renderDeliverySection(b *strings.Builder, cfg *config.Config, run model.Run, artifactDir string) {
-	hook, ok := cfg.FindDeliveryHook(run.DeliveryMethod)
-	if !ok {
-		method := firstNonEmpty(run.DeliveryMethod, cfg.Hooks.DefaultDelivery, "default")
-		fmt.Fprintf(b, "Deliver the completed implementation on branch `%s` using delivery method `%s`.\n", run.Branch, method)
-		return
-	}
-	label := firstNonEmpty(hook.Label, hook.Name)
-	if hook.Name == "adversarial" && splitReviewEnabled(cfg, run) {
-		fmt.Fprintf(b, "Delivery method (`%s` - %s, split-screen Rex block):\n\n", hook.Name, label)
-		b.WriteString("When implementation is complete, commit all changes cleanly on the current feature branch.\n")
-		b.WriteString("Instead of running `no-mistakes` inline in this terminal, launch the review pipeline in a split-screen Rex block on the right so anyone inspecting this tab can watch the review live side-by-side:\n\n")
-		b.WriteString("- Preferred: run `dispatch run review --intent \"<concise summary of what was implemented>\"` (add `--yes` to auto-resolve eligible gates, or omit `--intent` to launch the interactive `no-mistakes` CLI in the split block).\n")
-		b.WriteString("- Fallback if `dispatch` is not on `PATH`: run `rex split -b \"$REX_BLOCK\" --split=right --keep-open --label review --focus=false -- no-mistakes axi run --intent \"<concise summary>\"` (or `-- no-mistakes` for the interactive CLI).\n")
-		b.WriteString("- Monitor the review pipeline, address any findings or questions on the same branch, and keep the split block visible until delivery completes.\n")
-		return
-	}
-	fmt.Fprintf(b, "Delivery method (`%s` - %s):\n\n", hook.Name, label)
-	promptText := substitutePlaceholders(hook.Prompt, artifactDir, run.Branch)
-	b.WriteString(strings.TrimSpace(promptText))
-	b.WriteString("\n")
-}
-
-func renderCompletionSection(b *strings.Builder, cfg *config.Config, run model.Run) {
-	method := strings.ToLower(strings.TrimSpace(firstNonEmpty(run.DeliveryMethod, cfg.Hooks.DefaultDelivery)))
-	if method != "direct-pr" && method != "adversarial" {
-		b.WriteString("Leave the pull request open for human review and do not call `dispatch run finish` or `$DISPATCH_FINISH_SCRIPT`. Dispatch will close this session automatically once a human merges the PR.\n")
-		return
-	}
-	b.WriteString("After opening and merging your pull request, run `dispatch run finish --wait` (or `sh \"$DISPATCH_FINISH_SCRIPT\" --wait` if `dispatch` is not on `PATH`).\n")
-	b.WriteString("This deterministically verifies worktree cleanliness, CI check status, and GitHub merge state, then closes this session cleanly once the change is landed.\n")
-	b.WriteString("If it exits non-zero, fix any failing CI checks, uncommitted changes, or merge blockers and re-run it - or report clearly what is blocking the merge.\n")
 }
 
 func substitutePlaceholders(text string, artifactDir string, branch string) string {

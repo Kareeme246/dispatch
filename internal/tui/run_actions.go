@@ -16,6 +16,7 @@ type runCloseMsg struct {
 	needsForce  bool
 	keepReason  string
 	savedBranch string
+	released    bool
 	err         error
 }
 
@@ -216,7 +217,7 @@ func (m *Model) closeSelectedRun() tea.Cmd {
 	if !ok {
 		return nil
 	}
-	return m.closeRun(run, false)
+	return m.requestClose(run)
 }
 
 func (m *Model) closeRun(run model.Run, force bool) tea.Cmd {
@@ -262,6 +263,9 @@ func (m *Model) handleRunCloseMsg(msg runCloseMsg) (tea.Model, tea.Cmd) {
 	if msg.err != nil {
 		m.setToast(fmt.Sprintf("Close failed: %v", msg.err), true)
 		return m, nil
+	}
+	if msg.released {
+		return m.handleReleased(msg)
 	}
 	if msg.needsForce && m.hasOpenModal() {
 		m.setToast(fmt.Sprintf("Run %s needs confirmation to close; press x again once this dialog is closed", msg.run.ID), true)

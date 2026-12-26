@@ -40,6 +40,9 @@ func (d *Daemon) dispatchSessionRPC(ctx context.Context, req ipc.Request) (ipc.R
 		}
 		return okResponse(res), false
 
+	case "run.release":
+		return d.handleReleaseRPC(ctx, req), false
+
 	case "run.finish":
 		var params ipc.FinishRunParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -97,6 +100,9 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 	}
 	if run.Status == model.RunParked {
 		return run, nil
+	}
+	if run.Status == model.RunAwaitingMerge {
+		return run, fmt.Errorf("run %s is awaiting merge and has no agent to suspend", run.ID)
 	}
 	if run.Status == model.RunQueued {
 		return run, fmt.Errorf("cannot suspend queued run %s (no worktree to preserve); close it instead", run.ID)
@@ -492,6 +498,8 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 	}
 	delete(d.unreachableCount, run.ID)
 	clearDisconnectFields(&run)
+	run.PendingCleanupHead = ""
+	run.PRProblem = ""
 	if deferredCleanup {
 		run.PendingCleanup = true
 		run.PendingWorktreeCleanup = true

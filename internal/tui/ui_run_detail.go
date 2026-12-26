@@ -102,7 +102,7 @@ func (m *Model) handleRunDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 		}
 	case actClose:
 		m.runDetail = nil
-		return m, m.closeRun(run, false)
+		return m, m.requestClose(run)
 	case actJumpToBlock:
 		if m.runDetail.canFocus() {
 			m.runDetail = nil
@@ -137,7 +137,7 @@ func (m *runDetailView) hasErrorSection() bool {
 
 func (m *runDetailView) renderHeader(st styles, innerWidth int, spinnerFrame string, hasErr bool) []string {
 	badgeText := formatRunIssueBadge(m.run)
-	statusText := statusGlyph(m.run.Status, spinnerFrame) + " " + string(m.run.Status)
+	statusText := statusGlyph(m.run.Status, spinnerFrame) + " " + m.run.Status.Label()
 	if m.run.Status == model.RunQueued && m.run.Priority != "" {
 		statusText += " " + m.run.Priority.Badge()
 	}
@@ -237,6 +237,10 @@ func (m *runDetailView) renderExecutionSection(st styles, innerWidth int, now ti
 
 func (m *runDetailView) renderDeliverySection(st styles, innerWidth int) []string {
 	rows := make([]string, 0, 6)
+	if chosen := m.run.Delivery(); chosen.Review != "" {
+		appendIndentedField(&rows, st.detailLabel, st.detailValue, innerWidth, "Review", chosen.Review)
+		appendIndentedField(&rows, st.detailLabel, st.detailValue, innerWidth, "Merge", mergeSummary(chosen.Merge))
+	}
 	if branch := strings.TrimSpace(m.run.Branch); branch != "" {
 		appendIndentedField(&rows, st.detailLabel, st.detailAccentVal, innerWidth, "Branch", branch)
 	}
@@ -391,9 +395,6 @@ func (m *runDetailView) taskParts(st styles) []styledPart {
 	}
 	if hook := strings.TrimSpace(m.run.DesignHook); hook != "" {
 		parts = append(parts, makeStyledPart("design:"+hook, st.detailTag))
-	}
-	if delivery := strings.TrimSpace(m.run.DeliveryMethod); delivery != "" {
-		parts = append(parts, makeStyledPart("delivery:"+delivery, st.detailMutedVal))
 	}
 	return parts
 }
