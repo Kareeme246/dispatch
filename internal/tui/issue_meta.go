@@ -56,14 +56,18 @@ func contrastRatio(a, b string) float64 {
 	return (math.Max(la, lb) + 0.05) / (math.Min(la, lb) + 0.05)
 }
 
-func (s styles) readable(colour, background string) string {
+func readableForeground(colour, text, background string) string {
 	for step := 0; step < 10; step++ {
-		mixed := mixHexColor(colour, s.theme.Text, float64(step)/10)
+		mixed := mixHexColor(colour, text, float64(step)/10)
 		if contrastRatio(mixed, background) >= minTextContrast {
 			return mixed
 		}
 	}
-	return s.theme.Text
+	return text
+}
+
+func (s styles) readable(colour, background string) string {
+	return readableForeground(colour, s.theme.Text, background)
 }
 
 func (s styles) tinted(colour string) lipgloss.Style {
@@ -141,7 +145,7 @@ func (s styles) stateMark(issue model.Issue) (string, string) {
 	case "completed", "done":
 		return "●", s.theme.Green
 	case "canceled", "cancelled", "duplicate":
-		return "⊘", s.theme.Overlay1
+		return "×", s.theme.Overlay1
 	case "open":
 		return "⊙", s.theme.Green
 	case "closed", "merged":

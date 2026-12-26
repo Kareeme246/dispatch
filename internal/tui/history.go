@@ -276,7 +276,11 @@ func (m *Model) runsTabActionHint() string {
 		return ""
 	}
 	if !ok {
-		return m.keys.hint(ctxMain, actJumpToBlock, "jump")
+		return ""
+	}
+	jumpHint := ""
+	if canFocusRun(run) {
+		jumpHint = m.keys.hint(ctxMain, actJumpToBlock, "jump")
 	}
 	switch {
 	case run.Status == model.RunParked || run.Status == model.RunAwaitingMerge:
@@ -286,10 +290,10 @@ func (m *Model) runsTabActionHint() string {
 	case run.Status == model.RunQueued:
 		return m.keys.hint(ctxMain, actClose, "close")
 	case run.Status == model.RunProvisioning:
-		return joinHints(m.keys.hint(ctxMain, actJumpToBlock, "jump"), m.keys.hint(ctxMain, actClose, "close"))
+		return joinHints(jumpHint, m.keys.hint(ctxMain, actClose, "close"))
 	case run.Status.IsActive():
 		return joinHints(
-			m.keys.hint(ctxMain, actJumpToBlock, "jump"),
+			jumpHint,
 			m.keys.hint(ctxMain, actSuspend, "suspend"),
 			m.keys.hint(ctxMain, actClose, "close"),
 		)

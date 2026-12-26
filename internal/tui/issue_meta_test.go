@@ -95,7 +95,7 @@ func TestHelpOverlayScrollsToEveryBinding(t *testing.T) {
 	m.width, m.height = 80, 24
 	m.showHelp = true
 	seen := ""
-	for range 60 {
+	for range 200 {
 		seen += viewText(m)
 		sendKey(m, "j")
 	}

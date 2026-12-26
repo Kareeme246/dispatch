@@ -195,13 +195,15 @@ type Model struct {
 	issueDetail *issueDetailView
 	projectInfo *projectInfoView
 
-	toastText      string
-	toastErr       bool
-	toastCLI       string
-	toastExpiresAt time.Time
-	messages       messageLog
-	inbox          inboxState
-	copyText       func(text string) tea.Cmd
+	toastText        string
+	toastErr         bool
+	toastCLI         string
+	toastExpiresAt   time.Time
+	messages         messageLog
+	inbox            inboxState
+	copyText         func(text string) tea.Cmd
+	storeProjectsErr string
+	storeRunsErr     string
 
 	runRequests          map[string]*runRequestState
 	runPending           map[string]string
@@ -306,57 +308,6 @@ func (m *Model) close() {
 		m.subCancel()
 		m.subCancel = nil
 	}
-}
-
-func (m *Model) loadProjectsFromStore() {
-	if m.store == nil {
-		return
-	}
-	projs, err := m.store.ListProjects()
-	if err != nil {
-		return
-	}
-	m.projects = projs
-	if len(m.projects) == 0 {
-		m.selectedProjectName = ""
-		m.projectCursor = 0
-		m.clampProjectCursor()
-		return
-	}
-	if m.selectedProjectName == "" {
-		if m.projectCursor == 0 {
-			m.projectCursor = 1
-		}
-		m.clampProjectCursor()
-		return
-	}
-	found := false
-	for i, p := range m.projects {
-		if p.Name == m.selectedProjectName {
-			found = true
-			if m.projectCursor > len(m.projects) {
-				m.projectCursor = i + 1
-			}
-			break
-		}
-	}
-	if !found {
-		m.selectedProjectName = ""
-	}
-	m.clampProjectCursor()
-}
-
-func (m *Model) loadRunsFromStore() {
-	if m.store == nil {
-		return
-	}
-	runs, err := m.store.ListRuns(store.RunFilter{})
-	if err != nil {
-		return
-	}
-	m.runs = runs
-	m.syncRunDetail()
-	m.clampAgentCursor()
 }
 
 func (m *Model) seedHostsFallback() {
@@ -665,6 +616,10 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updateHelp(msg.String())
 			return m, nil
 		}
+		if m.hasOpenModal() && m.modalAllowsHelp() && m.keys.action(ctxMain, msg.String()) == actHelp {
+			m.showHelp = true
+			return m, nil
+		}
 		if m.onboardingModal != nil {
 			outcome, changed, cmd := m.onboardingModal.update(msg)
 			if changed && m.harnessReg != nil {
@@ -943,7 +898,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 	case actSelectIssue:
 		if m.activePane == paneMain && m.isIssuesTab() {
 			m.toggleCurrentIssueSelection()
+			return m, nil
 		}
+		m.setToast("Select an issue on the Issues tab to toggle selection", true)
 		return m, nil
 
 	case actNewAgent:
@@ -1181,6 +1138,11 @@ func (m *Model) triggerEnter() tea.Cmd {
 				}
 				return m.focusRunCmd(run.ID)
 			}
+			if m.isHistoryTab() {
+				m.setToast("No past run selected", true)
+			} else {
+				m.setToast("No agent run selected", true)
+			}
 			return nil
 		}
 		if m.isIssuesTab() {
@@ -1200,13 +1162,20 @@ func (m *Model) resumeSelectedRun() tea.Cmd {
 	return m.resumeRun(runs[m.agentCursor])
 }
 
+func resumeUnavailableMessage(run model.Run) string {
+	if run.Status.IsActive() || run.Status == model.RunQueued {
+		return fmt.Sprintf("Run %s is %s - cannot resume active run", run.ID, run.Status)
+	}
+	return fmt.Sprintf("Run %s has no preserved worktree to resume", run.ID)
+}
+
 func (m *Model) resumeRun(run model.Run) tea.Cmd {
 	if run.Status.IsActive() || run.Status == model.RunQueued {
-		m.setToast(fmt.Sprintf("Run %s is %s - cannot resume active run", run.ID, run.Status), true)
+		m.setToast(resumeUnavailableMessage(run), true)
 		return nil
 	}
 	if strings.TrimSpace(run.WorktreePath) == "" {
-		m.setToast(fmt.Sprintf("Run %s has no preserved worktree to resume", run.ID), true)
+		m.setToast(resumeUnavailableMessage(run), true)
 		return nil
 	}
 	if m.daemon == nil {
@@ -1731,7 +1700,7 @@ func (m *Model) focusViewCrumb() string {
 	case m.runDetail != nil:
 		return "Run " + formatRunIssueBadge(m.runDetail.run)
 	case m.issueDetail != nil:
-		return "Issue " + model.IssueRef(m.issueDetail.issue.Source, m.issueDetail.issue.ID)
+		return "Issue " + formatIssueBadge(m.issueDetail.issue.Source, m.issueDetail.issue.ID)
 	case m.projectInfo != nil:
 		return "Project " + m.projectInfo.project.Name
 	}

@@ -104,8 +104,9 @@ func (m *Model) handleCopiedMsg(msg copiedMsg) (tea.Model, tea.Cmd) {
 }
 
 type messagesOverlay struct {
-	cursor int
-	scroll int
+	cursor       int
+	scroll       int
+	confirmClear bool
 }
 
 func (m *Model) openMessages() {
@@ -120,6 +121,10 @@ func (m *Model) messageAt(cursor int) (message, bool) {
 	return m.messages[i], true
 }
 
+func (m *Model) messagesOverlayPageRows() int {
+	return maxInt(4, minInt(20, m.computeLayout().height-9))
+}
+
 func (m *Model) updateMessagesOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 	press, ok := msg.(tea.KeyPressMsg)
 	if !ok {
@@ -127,17 +132,31 @@ func (m *Model) updateMessagesOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	o := m.messagesOverlay
 	key := press.String()
+	if key != "c" {
+		o.confirmClear = false
+	}
 	switch key {
 	case "esc", "q", "m":
 		m.messagesOverlay = nil
-	case "J", "pgdown":
+	case "J":
 		o.scroll++
-	case "K", "pgup":
+	case "K":
 		o.scroll = maxInt(0, o.scroll-1)
+	case "pgdown":
+		o.scroll += m.messagesOverlayPageRows()
+	case "pgup":
+		o.scroll = maxInt(0, o.scroll-m.messagesOverlayPageRows())
 	case "c":
+		if len(m.messages) == 0 {
+			return m, nil
+		}
+		if !o.confirmClear {
+			o.confirmClear = true
+			return m, nil
+		}
 		m.messages = nil
 		m.showToast("", false)
-		o.cursor, o.scroll = 0, 0
+		o.cursor, o.scroll, o.confirmClear = 0, 0, false
 	case "y":
 		if entry, ok := m.messageAt(o.cursor); ok {
 			return m, m.copyText(entry.copyText())
@@ -195,9 +214,16 @@ func (m *Model) renderMessagesOverlay(maxWidth, maxHeight int) string {
 	}
 	body = body[offset:minInt(len(body), offset+rows)]
 
-	hint := "y copy · j/k move · c clear · esc close"
-	if maxScroll > 0 {
-		hint = "y copy · j/k move · J/K scroll · c clear · esc close"
+	hint := "esc close"
+	if len(m.messages) > 0 {
+		if o.confirmClear {
+			hint = "press c again to clear · esc cancel"
+		} else {
+			hint = "y copy · j/k move · c clear · esc close"
+			if maxScroll > 0 {
+				hint = "y copy · j/k move · J/K scroll · c clear · esc close"
+			}
+		}
 	}
 	var status []string
 	if m.toastText != "" && !m.toastExpiresAt.IsZero() && m.messagesOverlayToast() {

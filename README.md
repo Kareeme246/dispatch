@@ -189,6 +189,8 @@ You can also toggle it in the TUI Settings modal (`,` -> `workflow`), override p
 
 Run `dispatch --headless` or `dispatch status` for a text dashboard instead of the TUI.
 
+Press `?` anywhere in the workspace or from a modal to open the key binding help. Modal keys are fixed; workspace, detail and inbox bindings can be overridden in `keys.toml` under your dispatch home (`~/.dispatch` or `DISPATCH_HOME`).
+
 ## Answering Agents
 
 The **Agents** tab groups runs by what needs you. Runs whose agent is closed while their PR waits for you sit in their own **Awaiting merge** group, and move to **Needs you** only when the PR has failing checks or conflicts. Everything that waits for you in the selected project (a permission prompt, a design to approve, a Lavish board, a review gate, a crashed or unreachable agent) also shows as a card in the **Needs you** inbox with its full prompt, plus the design summary or board link when one is available. The inbox is scoped to the selected project; waiting runs in other projects are marked with a `●` dot next to that project in the sidebar, so you can select the project and open its inbox. Press `!` from any tab to go there, `a` to approve, `n` to deny, `Enter` to open the board, review, or run detail, and `b` to jump to the agent. Design approval asks for a second `a` after the summary is shown. On terminals under 140 columns the inbox is a count in the header, and `!` opens it full width. Press `m` for the message log of this session, and `y` there or on a failed run to copy the text.

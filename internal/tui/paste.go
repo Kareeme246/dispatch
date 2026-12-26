@@ -157,11 +157,36 @@ func (m *Model) openAddHost() tea.Cmd {
 	return m.addHostModal.discoverCmd(existing)
 }
 
+func (m *Model) modalAllowsHelp() bool {
+	switch {
+	case m.messagesOverlay != nil, m.pruneModal != nil, m.closeConfirm != nil, m.releaseConfirm != nil, m.onboardingModal != nil:
+		return true
+	case m.settingsModal != nil:
+		if m.settingsModal.adding || m.settingsModal.connectors.editing() {
+			return false
+		}
+		return m.settingsModal.project == nil || !m.settingsModal.project.inSubView()
+	case m.addProjModal != nil:
+		return !m.addProjModal.manualMode
+	case m.addHostModal != nil:
+		return m.addHostModal.step == hostStepPick
+	case m.wizard != nil:
+		return !m.wizard.editingCustomModel && m.wizard.currentStep() != stepIssue && m.wizard.currentStep() != stepContext
+	case m.issueEditor != nil:
+		return m.issueEditor.currentTarget().kind == editorFocusSource
+	default:
+		return false
+	}
+}
+
 func (m *Model) renderActiveModal(lay layoutMetrics) (string, bool) {
 	st := m.styles
 	if m.toastText != "" {
 		st.overlayToast = m.toastText
 		st.overlayToastErr = m.toastErr
+	}
+	if m.showHelp {
+		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(st, m.keys, m.keysPath(), lay.width, lay.height, &m.helpScroll)), true
 	}
 	if m.messagesOverlay != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.renderMessagesOverlay(lay.width, lay.height)), true
@@ -189,9 +214,6 @@ func (m *Model) renderActiveModal(lay layoutMetrics) (string, bool) {
 	}
 	if m.addHostModal != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.addHostModal.view(st, lay.width, lay.height, m.spinner.View())), true
-	}
-	if m.showHelp {
-		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(st, m.keys, lay.width, lay.height, &m.helpScroll)), true
 	}
 	return "", false
 }

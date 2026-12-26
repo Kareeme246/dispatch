@@ -47,8 +47,12 @@ func TestMessageLogOutlivesTheToast(t *testing.T) {
 		t.Fatalf("copied %q", *copied)
 	}
 	sendKey(m, "c")
+	if view := viewText(m); len(m.messages) != 2 || !strings.Contains(view, "press c again") {
+		t.Fatalf("first c must ask before clearing the log:\n%s", view)
+	}
+	sendKey(m, "c")
 	if view := viewText(m); len(m.messages) != 0 || !strings.Contains(view, "No messages") {
-		t.Fatalf("c did not clear the log:\n%s", view)
+		t.Fatalf("second c did not clear the log:\n%s", view)
 	}
 	sendKey(m, "esc")
 	if m.messagesOverlay != nil {
