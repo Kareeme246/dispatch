@@ -56,3 +56,43 @@ func TestWrapTextEmptyAndNewlines(t *testing.T) {
 		t.Fatalf("unexpected multiline wrap: %q", got)
 	}
 }
+
+func TestWrapAndTruncatePreserveGraphemeClusters(t *testing.T) {
+	cases := []struct {
+		name     string
+		cluster  string
+		repeat   int
+		maxWidth int
+	}{
+		{name: "skin-tone-emoji", cluster: "👩🏽", repeat: 3, maxWidth: 2},
+		{name: "zwj-family", cluster: "👨‍👩‍👧‍👦", repeat: 3, maxWidth: 4},
+		{name: "regional-flag", cluster: "🇺🇸", repeat: 3, maxWidth: 2},
+		{name: "combining-accent", cluster: "e\u0301", repeat: 4, maxWidth: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := strings.Repeat(tc.cluster, tc.repeat)
+			for width := 1; width <= 10; width++ {
+				lines := wrapText(input, width)
+				if got := strings.Join(lines, ""); got != input {
+					t.Fatalf("width %d: text not preserved: got %q want %q", width, got, input)
+				}
+				for _, line := range lines {
+					if strings.ReplaceAll(line, tc.cluster, "") != "" {
+						t.Fatalf("width %d: grapheme cluster %q split across line %q (all %q)", width, tc.cluster, line, lines)
+					}
+					lw := lipgloss.Width(line)
+					cw := lipgloss.Width(tc.cluster)
+					if lw > width && lw > cw {
+						t.Fatalf("width %d: line %q width %d exceeds budget", width, line, lw)
+					}
+				}
+			}
+			cw := lipgloss.Width(tc.cluster)
+			trunc := truncateText(input, cw+1)
+			if trunc != tc.cluster+"…" {
+				t.Fatalf("truncateText(%q, %d) = %q, want %q", input, cw+1, trunc, tc.cluster+"…")
+			}
+		})
+	}
+}

@@ -337,6 +337,9 @@ func TestRunDetailRefreshesOnRunEventsAndSnapshotsKeepingScrollAndDebug(t *testi
 	m.openRunDetail(crashed, "")
 	m.runDetail.showDebug = true
 
+	if !m.runDetail.hasErrorSection() {
+		t.Fatalf("expected error section present for crashed run")
+	}
 	m.runDetail.scroll = 0
 	before := viewText(m)
 	if !strings.Contains(before, "crashed (exit 137)") || !strings.Contains(before, "parked") {
@@ -371,9 +374,13 @@ func TestRunDetailRefreshesOnRunEventsAndSnapshotsKeepingScrollAndDebug(t *testi
 	if m.runDetail.run.RexBlockID != "blk-resumed-55" {
 		t.Fatalf("expected runDetail.run.RexBlockID updated to blk-resumed-55, got %q", m.runDetail.run.RexBlockID)
 	}
+	if m.runDetail.hasErrorSection() {
+		t.Fatalf("expected error section cleared after resume, run=%+v", m.runDetail.run)
+	}
 	m.runDetail.scroll = 0
-	if strings.Contains(viewText(m), "PROCESS CRASHED") {
-		t.Fatalf("expected PROCESS CRASHED cleared after resume:\n%s", viewText(m))
+	afterResumeTop := viewText(m)
+	if strings.Contains(afterResumeTop, "crashed") || strings.Contains(afterResumeTop, "PROCESS CRASHED") {
+		t.Fatalf("expected crashed state cleared after resume:\n%s", afterResumeTop)
 	}
 
 	crashedAgain := resumed
@@ -391,6 +398,9 @@ func TestRunDetailRefreshesOnRunEventsAndSnapshotsKeepingScrollAndDebug(t *testi
 	}})
 	if m.runDetail == nil || !m.runDetail.showDebug || m.runDetail.scroll != 2 {
 		t.Fatalf("expected showDebug and scroll preserved across snapshot reload, detail=%+v", m.runDetail)
+	}
+	if !m.runDetail.hasErrorSection() {
+		t.Fatalf("expected error section restored after snapshot crash reload")
 	}
 	m.runDetail.scroll = 99
 	afterCrash := viewText(m)

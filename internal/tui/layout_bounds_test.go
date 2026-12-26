@@ -73,7 +73,7 @@ func guardModel(t *testing.T) *Model {
 		{Alias: "configured-box", Host: "configured-box", Verdict: "unknown", Reason: "configured (rex)", CPUPct: 0, MemPct: 0},
 	}
 	for i := 4; i < 12; i++ {
-		m.hosts = append(m.hosts, model.HostMetrics{Alias: "extra-host", Verdict: "busy"})
+		daemon.snapshot.Hosts = append(daemon.snapshot.Hosts, model.HostMetrics{Alias: "extra-host", Verdict: "busy"})
 	}
 	daemon.snapshot.Runs = guardRuns()
 	m.applySnapshot(&daemon.snapshot)

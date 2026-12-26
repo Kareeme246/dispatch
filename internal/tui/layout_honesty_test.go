@@ -70,18 +70,93 @@ func TestSettingsTabsFitAt60ColumnsWithoutWrapping(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
 	m.width = 60
 	m.height = 20
+	m.selectProjectByName("alpha")
 	m.openSettings()
 	m.settingsModal.tab = settingsTabAbout
 	out := xansi.Strip(m.render())
+	wantTabs := []string{"project", "harnesses", "tools", "connectors", "workflow", "about"}
+	foundTabRow := false
 	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "about") && strings.Contains(line, "harnesses") {
-			if !strings.Contains(line, "project") || !strings.Contains(line, "about") {
-				t.Fatalf("tab row incomplete: %q", line)
+		allPresent := true
+		for _, label := range wantTabs {
+			if !strings.Contains(line, label) {
+				allPresent = false
+				break
 			}
 		}
+		if allPresent {
+			foundTabRow = true
+			break
+		}
 	}
-	if strings.Count(out, "about") < 1 {
-		t.Fatalf("expected about tab visible at 60 columns:\n%s", out)
+	if !foundTabRow {
+		t.Fatalf("expected all 6 settings tabs %v on one line at 60 columns:\n%s", wantTabs, out)
+	}
+}
+
+func TestOverlayUnboundedHeightShowsFullBodyWithoutTruncation(t *testing.T) {
+	st := defaultStyles()
+	body := []string{
+		"line-01", "line-02", "line-03", "line-04",
+		"line-05", "line-06", "line-07", "line-08",
+		"line-09", "line-10", "line-11", "line-12",
+	}
+	status := []string{"status-1", "status-2"}
+	out := xansi.Strip(renderOverlayFrame(st, overlaySpec{
+		title:        "unbounded",
+		body:         body,
+		statusLines:  status,
+		minBodyLines: 4,
+		boxWidth:     40,
+		maxHeight:    0,
+	}))
+	for _, want := range append(append([]string(nil), body...), status...) {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected unbounded overlay to include %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "↕ lines") {
+		t.Fatalf("expected unbounded overlay not to truncate body:\n%s", out)
+	}
+}
+
+func TestOverlayActionBarTruncatesToInnerWidthWithoutWrapping(t *testing.T) {
+	st := defaultStyles()
+	const boxWidth = 36
+	const maxHeight = 14
+	out := xansi.Strip(renderOverlayFrame(st, overlaySpec{
+		title:        "remote host is unreachable",
+		body:         []string{"body line"},
+		hint:         "enter/x close · esc cancel",
+		primaryLabel: " enter close locally & defer cleanup ",
+		cancelLabel:  " esc cancel ",
+		minBodyLines: 4,
+		boxWidth:     boxWidth,
+		maxHeight:    maxHeight,
+	}))
+	lines := strings.Split(out, "\n")
+	if len(lines) > maxHeight {
+		t.Fatalf("overlay height %d exceeds maxHeight %d:\n%s", len(lines), maxHeight, out)
+	}
+	leftCol, rightCol := -1, -1
+	for i, line := range lines {
+		if w := lipgloss.Width(line); w > boxWidth {
+			t.Fatalf("line %d width %d exceeds boxWidth %d: %q", i, w, boxWidth, line)
+		}
+		l := strings.IndexAny(line, "┌│└")
+		r := strings.LastIndexAny(line, "┐│┘")
+		if l < 0 || r < 0 {
+			t.Fatalf("line %d missing border characters: %q", i, line)
+		}
+		lc := lipgloss.Width(line[:l])
+		rc := lipgloss.Width(line[:r])
+		if leftCol < 0 {
+			leftCol, rightCol = lc, rc
+			continue
+		}
+		if lc != leftCol || rc != rightCol {
+			t.Fatalf("line %d border misaligned (left=%d right=%d want %d/%d):\n%s", i, lc, rc, leftCol, rightCol, out)
+		}
 	}
 }
 

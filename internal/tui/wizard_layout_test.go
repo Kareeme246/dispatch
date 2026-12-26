@@ -130,3 +130,79 @@ func TestWizardShowsMoreIndicatorWhenOptionsOverflow(t *testing.T) {
 		}
 	}
 }
+
+func TestWizardAt60x14KeepsActiveStepAndOptionsVisibleAcrossAllSteps(t *testing.T) {
+	m := wizardLayoutModel(t, 60, 14)
+	w := m.wizard
+	w.req.Task = model.TaskDesignImplement
+	w.req.Harness = "claude"
+	w.modelOptions = []string{"opus", "sonnet", "haiku"}
+	w.steps = []wizardStep{
+		stepTask,
+		stepDesignHook,
+		stepContext,
+		stepHarness,
+		stepModel,
+		stepEffort,
+		stepSubagents,
+		stepTargetHost,
+		stepPriority,
+		stepReview,
+		stepMerge,
+		stepConfirm,
+	}
+
+	check := func(label string) string {
+		t.Helper()
+		plain := xansi.Strip(m.render())
+		lines := strings.Split(plain, "\n")
+		if len(lines) != 14 {
+			t.Fatalf("%s: expected 14 lines, got %d:\n%s", label, len(lines), plain)
+		}
+		for i, line := range lines {
+			if lipgloss.Width(line) > 60 {
+				t.Fatalf("%s: line %d width %d > 60: %q", label, i, lipgloss.Width(line), line)
+			}
+		}
+		curTitle := "▾  " + w.stepTitle(w.currentStep())
+		if !strings.Contains(plain, curTitle) {
+			t.Fatalf("%s: active step header %q missing at 60x14:\n%s", label, curTitle, plain)
+		}
+		if strings.Contains(plain, "1-0 of") {
+			t.Fatalf("%s: inverted option range rendered:\n%s", label, plain)
+		}
+		return plain
+	}
+
+	for idx, step := range w.steps {
+		w.stepIdx = idx
+		w.editingCustomModel = false
+		w.customModelErr = ""
+		w.syncCursorForCurrentStep()
+		opts := w.optionsForStep(step)
+		plain := check(w.stepTitle(step))
+		if len(opts) > 0 && !strings.Contains(plain, "▸ [") {
+			t.Fatalf("%s: selected option missing at 60x14:\n%s", w.stepTitle(step), plain)
+		}
+		if step == stepContext {
+			lay := m.computeLayout()
+			wizardPlain := xansi.Strip(strings.Join(w.renderMainWorkspace(m.styles, lay.mainInnerW, lay.paneInnerH, ""), "\n"))
+			collapsed := strings.Join(strings.Fields(wizardPlain), " ")
+			if !strings.Contains(collapsed, "would you like to add additional context?") {
+				t.Fatalf("context question missing at 60x14:\n%s", wizardPlain)
+			}
+		}
+		if step == stepConfirm && !strings.Contains(plain, "Start an agent on") {
+			t.Fatalf("confirm prompt missing at 60x14:\n%s", plain)
+		}
+	}
+
+	w.stepIdx = slices.Index(w.steps, stepModel)
+	w.syncCursorForCurrentStep()
+	w.editingCustomModel = true
+	w.customModelErr = "enter a model id"
+	plain := check("model-custom")
+	if !strings.Contains(plain, "▸ [") || !strings.Contains(plain, "custom model id") || !strings.Contains(plain, "enter a model id") {
+		t.Fatalf("model custom input or option clipped at 60x14:\n%s", plain)
+	}
+}

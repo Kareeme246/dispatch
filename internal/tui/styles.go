@@ -15,6 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/model"
+	xansi "github.com/charmbracelet/x/ansi"
 )
 
 type TerminalPalette struct {
@@ -825,13 +826,18 @@ func truncateText(s string, maxWidth int) string {
 	var b strings.Builder
 	curW := 0
 	targetW := maxWidth - 1
-	for _, r := range s {
-		rw := lipgloss.Width(string(r))
-		if curW+rw > targetW {
+	for rest := s; len(rest) > 0; {
+		cluster, _ := xansi.FirstGraphemeCluster(rest, xansi.GraphemeWidth)
+		if cluster == "" {
 			break
 		}
-		b.WriteRune(r)
-		curW += rw
+		cw := lipgloss.Width(cluster)
+		if curW+cw > targetW {
+			break
+		}
+		b.WriteString(cluster)
+		curW += cw
+		rest = rest[len(cluster):]
 	}
 	return b.String() + "…"
 }
@@ -904,15 +910,20 @@ func wrapLongToken(token string, maxWidth int) []string {
 	var chunks []string
 	var b strings.Builder
 	curW := 0
-	for _, r := range token {
-		rw := lipgloss.Width(string(r))
-		if rw > 0 && curW > 0 && curW+rw > maxWidth {
+	for rest := token; len(rest) > 0; {
+		cluster, _ := xansi.FirstGraphemeCluster(rest, xansi.GraphemeWidth)
+		if cluster == "" {
+			break
+		}
+		cw := lipgloss.Width(cluster)
+		if cw > 0 && curW > 0 && curW+cw > maxWidth {
 			chunks = append(chunks, b.String())
 			b.Reset()
 			curW = 0
 		}
-		b.WriteRune(r)
-		curW += rw
+		b.WriteString(cluster)
+		curW += cw
+		rest = rest[len(cluster):]
 	}
 	if b.Len() > 0 || len(chunks) == 0 {
 		chunks = append(chunks, b.String())

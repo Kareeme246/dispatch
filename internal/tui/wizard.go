@@ -846,13 +846,13 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 	}
 
 	bodyH := maxInt(4, height-len(header)-len(footer))
-	body := make([]string, 0, bodyH+8)
 
+	completed := make([]string, 0, w.stepIdx)
 	for i := 0; i < w.stepIdx && i < len(w.steps); i++ {
 		step := w.steps[i]
 		lbl := fmt.Sprintf("%-11s", w.stepTitle(step))
 		val := truncateText(w.chosenValue(step), maxInt(8, width-16))
-		body = append(body, " "+st.stepDone.Render("✓")+"  "+st.rowMuted.Render(lbl)+" "+st.detailValue.Render(val))
+		completed = append(completed, " "+st.stepDone.Render("✓")+"  "+st.rowMuted.Render(lbl)+" "+st.detailValue.Render(val))
 	}
 
 	curStep := w.currentStep()
@@ -864,74 +864,92 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 		}
 		curTitle += "  " + frame + " " + w.loadingModelLabel()
 	}
-	body = append(body, st.stepCurrent.Render(truncateText(curTitle, width)))
+	active := make([]string, 0, bodyH)
+	active = append(active, st.stepCurrent.Render(truncateText(curTitle, width)))
 
 	upcomingCount := maxInt(0, len(w.steps)-w.stepIdx-1)
 	if curStep == stepIssue {
-		body = append(body, w.renderIssueStep(st, width, maxInt(6, bodyH-len(body)-upcomingCount))...)
+		active = append(active, w.renderIssueStep(st, width, maxInt(6, bodyH-len(completed)-len(active)-upcomingCount))...)
 	}
 	if curStep == stepContext {
-		body = append(body, w.renderContextStep(st, width, bodyH-len(body)-upcomingCount)...)
+		active = append(active, w.renderContextStep(st, width, bodyH-len(completed)-len(active)-upcomingCount)...)
 	}
 	if curStep == stepConfirm {
-		body = append(body, w.renderConfirmStep(st, width)...)
-		body = body[maxInt(0, len(body)-bodyH):]
+		active = append(active, w.renderConfirmStep(st, width)...)
 	}
-	opts := w.optionsForStep(curStep)
-	inlineReserve := 0
+
+	var customLines []string
 	if curStep == stepModel && w.editingCustomModel {
-		inlineReserve = 4
-	}
-	listBudget := maxInt(1, bodyH-len(body)-inlineReserve)
-	visibleOpts := len(opts)
-	showMore := false
-	if len(opts) > listBudget {
-		visibleOpts = maxInt(0, listBudget-1)
-		showMore = true
-	}
-	offset := clampScrollWindow(w.cursor, 0, len(opts), visibleOpts)
-	end := minInt(len(opts), offset+visibleOpts)
-
-	for i := offset; i < end; i++ {
-		opt := opts[i]
-		num := " "
-		if i < 9 {
-			num = fmt.Sprintf("%d", i+1)
-		}
-		line := fmt.Sprintf("[%s] %s", num, opt.Label)
-		if opt.Description != "" {
-			candidate := line + " · " + opt.Description
-			if lipgloss.Width(candidate) <= width-6 {
-				line = candidate
-			} else if width >= 40 {
-				line = truncateText(candidate, width-6)
-			}
-		}
-		if i == w.cursor {
-			body = append(body, "   "+st.rowSelected.Width(maxInt(10, width-3)).MaxHeight(1).Render(truncateText("▸ "+line, maxInt(10, width-3))))
-		} else {
-			body = append(body, "   "+st.rowNormal.MaxHeight(1).Render(truncateText("  "+line, maxInt(10, width-3))))
-		}
-	}
-	if showMore {
-		more := fmt.Sprintf("   ↕ more · %d-%d of %d options", offset+1, end, len(opts))
-		body = append(body, st.rowMuted.MaxHeight(1).Render(truncateText(more, maxInt(10, width-3))))
-	}
-
-	if curStep == stepHarness && len(opts) == 0 {
-		body = append(body, "   "+st.errorLine.Render(truncateText("no installed harness - install or enable one", maxInt(10, width-3))))
-	}
-
-	if curStep == stepModel && w.editingCustomModel {
-		body = append(body,
+		customLines = append(customLines,
 			"",
 			"   "+st.stepCurrent.Render("custom model id"),
 			"   "+renderPaneFormField(st, &w.customModelInput, maxInt(16, width-4), true),
 		)
 		if w.customModelErr != "" {
-			body = append(body, "   "+st.errorLine.Render(truncateText(w.customModelErr, maxInt(10, width-3))))
+			customLines = append(customLines, "   "+st.errorLine.Render(truncateText(w.customModelErr, maxInt(10, width-3))))
 		}
 	}
+
+	opts := w.optionsForStep(curStep)
+	if len(opts) > 0 {
+		minListRows := minInt(len(opts), 2)
+		maxCompleted := maxInt(0, bodyH-len(active)-len(customLines)-minListRows)
+		if len(completed) > maxCompleted {
+			completed = completed[len(completed)-maxCompleted:]
+		}
+		listBudget := maxInt(1, bodyH-len(completed)-len(active)-len(customLines))
+		visibleOpts := len(opts)
+		showMore := false
+		if len(opts) > listBudget {
+			if listBudget > 1 {
+				visibleOpts = listBudget - 1
+				showMore = true
+			} else {
+				visibleOpts = 1
+			}
+		}
+		offset := clampScrollWindow(w.cursor, 0, len(opts), visibleOpts)
+		end := minInt(len(opts), offset+visibleOpts)
+
+		for i := offset; i < end; i++ {
+			opt := opts[i]
+			num := " "
+			if i < 9 {
+				num = fmt.Sprintf("%d", i+1)
+			}
+			line := fmt.Sprintf("[%s] %s", num, opt.Label)
+			if opt.Description != "" {
+				candidate := line + " · " + opt.Description
+				if lipgloss.Width(candidate) <= width-6 {
+					line = candidate
+				} else if width >= 40 {
+					line = truncateText(candidate, width-6)
+				}
+			}
+			if i == w.cursor {
+				active = append(active, "   "+st.rowSelected.Width(maxInt(10, width-3)).MaxHeight(1).Render(truncateText("▸ "+line, maxInt(10, width-3))))
+			} else {
+				active = append(active, "   "+st.rowNormal.MaxHeight(1).Render(truncateText("  "+line, maxInt(10, width-3))))
+			}
+		}
+		if showMore {
+			more := fmt.Sprintf("   ↕ more · %d-%d of %d options", offset+1, end, len(opts))
+			active = append(active, st.rowMuted.MaxHeight(1).Render(truncateText(more, maxInt(10, width-3))))
+		}
+	}
+
+	if curStep == stepHarness && len(opts) == 0 {
+		active = append(active, "   "+st.errorLine.Render(truncateText("no installed harness - install or enable one", maxInt(10, width-3))))
+	}
+	active = append(active, customLines...)
+
+	if len(completed)+len(active) > bodyH {
+		keep := maxInt(0, bodyH-len(active))
+		completed = completed[len(completed)-keep:]
+	}
+	body := make([]string, 0, bodyH)
+	body = append(body, completed...)
+	body = append(body, active...)
 
 	upcomingRoom := maxInt(0, bodyH-len(body))
 	for i := w.stepIdx + 1; i < len(w.steps) && upcomingRoom > 0; i++ {

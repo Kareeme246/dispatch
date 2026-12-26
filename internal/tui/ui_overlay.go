@@ -73,7 +73,7 @@ func renderActionBar(st styles, innerWidth int, primaryLabel string, cancelLabel
 	}
 	rw := lipgloss.Width(row)
 	if rw >= innerWidth {
-		return row
+		return overlayPadLine(st, row, innerWidth)
 	}
 	left := (innerWidth - rw) / 2
 	right := innerWidth - rw - left
@@ -115,15 +115,15 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 
 	bodyLines := spec.body
 	statusLines := spec.statusLines
-	available := minBody
+	available := maxInt(minBody, len(bodyLines)+len(statusLines))
 	if spec.maxHeight > 0 {
 		available = maxInt(1, spec.maxHeight-2-preLines-postLines)
-	}
-	if len(statusLines) > 0 && len(statusLines) >= available {
-		if available > 1 {
-			statusLines = statusLines[:available-1]
-		} else {
-			statusLines = nil
+		if len(statusLines) > 0 && len(statusLines) >= available {
+			if available > 1 {
+				statusLines = statusLines[:available-1]
+			} else {
+				statusLines = nil
+			}
 		}
 	}
 	bodyAvailable := maxInt(1, available-len(statusLines))
