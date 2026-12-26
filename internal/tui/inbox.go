@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -373,21 +374,42 @@ func wrapVerbatim(text string, width int) []string {
 	}
 	var out []string
 	for _, line := range strings.Split(text, "\n") {
-		var b strings.Builder
-		w := 0
-		for _, r := range line {
-			rw := lipgloss.Width(string(r))
-			if w+rw > width {
-				out = append(out, b.String())
-				b.Reset()
-				w = 0
+		for {
+			cut := verbatimCut(line, width)
+			if cut == len(line) {
+				break
 			}
-			b.WriteRune(r)
-			w += rw
+			out = append(out, line[:cut])
+			line = line[cut:]
 		}
-		out = append(out, b.String())
+		out = append(out, line)
 	}
 	return out
+}
+
+func verbatimCut(line string, width int) int {
+	w, afterSpace, inWord := 0, 0, false
+	for i, r := range line {
+		if r == ' ' {
+			if inWord {
+				afterSpace = i + 1
+			}
+		} else {
+			inWord = true
+		}
+		w += lipgloss.Width(string(r))
+		if w <= width {
+			continue
+		}
+		if afterSpace > 0 && afterSpace <= i {
+			return afterSpace
+		}
+		if i == 0 {
+			return utf8.RuneLen(r)
+		}
+		return i
+	}
+	return len(line)
 }
 
 type inboxCard struct {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
@@ -228,5 +229,23 @@ func TestPanesFitEveryWidth(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestWrapVerbatimKeepsEveryCharacter(t *testing.T) {
+	text := "go test ./internal/tui/... && touch lab-approved.txt\n    indented   gaps\n" + strings.Repeat("x", 95) + "\n界界界界界 end"
+	for width := 1; width <= 60; width++ {
+		lines := wrapVerbatim(text, width)
+		if got, want := strings.Join(lines, ""), strings.ReplaceAll(text, "\n", ""); got != want {
+			t.Fatalf("width %d changed the text: %q", width, got)
+		}
+		for _, line := range lines {
+			if w := lipgloss.Width(line); w > maxInt(width, 2) {
+				t.Fatalf("width %d: line is %d wide: %q", width, w, line)
+			}
+		}
+	}
+	if lines := wrapVerbatim("touch lab-approved.txt", 12); lines[0] != "touch " {
+		t.Fatalf("split a word that fits on its own line: %q", lines)
 	}
 }

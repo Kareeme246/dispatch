@@ -291,7 +291,11 @@ func agentMessage(run model.Run, g agentGroup) string {
 	if act, ok := run.PendingAction(); ok {
 		switch act.Kind {
 		case model.ActionApprove:
-			return "permission: " + strings.TrimPrefix(strings.TrimSpace(run.StatusMsg), "approve ")
+			ask := strings.TrimPrefix(strings.TrimSpace(run.StatusMsg), "approve ")
+			if ask == "" || strings.Contains(ask, "permission") {
+				return "waiting for permission"
+			}
+			return "permission: " + ask
 		case model.ActionApproveDesign:
 			return "design is ready for your approval"
 		case model.ActionOpenBoard:
