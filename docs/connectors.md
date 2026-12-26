@@ -70,6 +70,8 @@ Issue:       {"id": "PROJ-12", "title": "...", "state": "In Progress", "author":
 IssueDetail: Issue fields plus {"type": "bug", "body": "markdown", "comments": [{"author": "bo", "created": "1h ago", "body": "..."}]}
 ```
 
+An issue may also carry `assignee` (a name), `priority` (1 urgent, 2 high, 3 medium, 4 low), `priority_label`, `state_type` (`triage`, `backlog`, `unstarted`, `started`, `completed`, `canceled`, `open` or `closed`) and `label_colors` (label name to six-digit hex). All are optional, and dispatch shows what it receives.
+
 With `state`, a run finishes when its issue closes and no pull request is open. Without it, runs finish when their pull request merges. A complete, minimal connector lives in [`internal/issues/testdata/connector.sh`](../internal/issues/testdata/connector.sh).
 
 ## Creating issues (`schema_version: 1`)

@@ -42,7 +42,7 @@ func TestNewAgentWizardCollectsIssueContextAndDispatches(t *testing.T) {
 		t.Fatalf("expected letters like q typed into the title, got %q", got)
 	}
 	view := viewText(m)
-	for _, want := range []string{"dispatch · new issue · alpha", "title", "description (optional)", "(dispatch) new issue", "Bump lipgloss q"} {
+	for _, want := range []string{"dispatch · new issue · alpha", "title", "description (optional)", "◈ new issue · Dispatch", "Bump lipgloss q"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected the issue step to show %q, got:\n%s", want, view)
 		}
@@ -151,8 +151,8 @@ func TestDispatchIssuesListAndCloseFromIssuesTab(t *testing.T) {
 	if idx < 0 {
 		t.Fatalf("expected the dispatch issue in the issues list, got %+v", m.issues)
 	}
-	if view := viewText(m); !strings.Contains(view, "(dispatch)") || !strings.Contains(view, "D-1") {
-		t.Fatalf("expected a (dispatch) D-1 row, got:\n%s", view)
+	if view := viewText(m); !strings.Contains(view, "◈ D-1") {
+		t.Fatalf("expected a ◈ D-1 row, got:\n%s", view)
 	}
 
 	m.issueCursor = 0

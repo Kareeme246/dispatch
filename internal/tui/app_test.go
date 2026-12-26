@@ -2226,16 +2226,16 @@ func TestIssueDetailModalAndDispatchShortcut(t *testing.T) {
 		"#42 · GitHub",
 		"Implement TUI dashboard",
 		"open",
-		"@alice",
-		"2h ago",
-		"ui, p1",
-		"https://github.com/acme/alpha/issues/42",
-		"description",
+		"alice · 2h ago",
+		" ui ",
+		" p1 ",
+		"github.com/acme/alpha/issues/42",
+		"◆ DESCRIPTION",
 		"2-column workspace TUI",
-		"comments (2)",
-		"@bob",
+		"◆ COMMENTS (2)",
+		"◉ bob",
 		"keep Agents and Issues on separate tabs",
-		"@carol",
+		"◉ carol",
 		"pressing d launches",
 		"d dispatch",
 	} {
@@ -2372,7 +2372,7 @@ func TestFocusViewsRenderInWorkspaceTabWithoutMouseCapture(t *testing.T) {
 			t.Fatalf("expected focus view inside the two-column layout with %q on the tab line, got %q", want, top)
 		}
 	}
-	if !strings.Contains(view, "alpha") || !strings.Contains(view, "description") {
+	if !strings.Contains(view, "alpha") || !strings.Contains(view, "◆ DESCRIPTION") {
 		t.Fatalf("expected projects sidebar and issue body side by side:\n%s", view)
 	}
 
