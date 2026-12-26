@@ -118,6 +118,9 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 	if spec.primaryLabel != "" || spec.cancelLabel != "" {
 		postLines++
 	}
+	if st.overlayToast != "" {
+		postLines++
+	}
 
 	bodyLines := spec.body
 	statusLines := spec.statusLines
