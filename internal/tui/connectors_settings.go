@@ -39,6 +39,7 @@ type connectorSettingsState struct {
 	editMode         connectorEditMode
 	input            textinput.Model
 	lastAuthorizeURL string
+	confirmClear     bool
 	changed          bool
 }
 
@@ -223,6 +224,18 @@ func (m *harnessSettingsModal) updateConnectorsTab(keyMsg tea.KeyMsg) (bool, boo
 	}
 
 	switch keyMsg.String() {
+	case "y":
+		if strings.TrimSpace(c.lastAuthorizeURL) == "" {
+			m.statusMsg = "Generate an OAuth authorize URL first with o"
+			return false, false, false, nil
+		}
+		return false, false, false, m.copyCommand(c.lastAuthorizeURL)
+	case "O":
+		if strings.TrimSpace(c.lastAuthorizeURL) == "" {
+			m.statusMsg = "Generate an OAuth authorize URL first with o"
+			return false, false, false, nil
+		}
+		return false, false, false, openExternalURLCmd(c.lastAuthorizeURL)
 	case "a", "enter":
 		c.editMode = connectorEditLinearAPIKey
 		c.input.EchoMode = textinput.EchoPassword
@@ -268,34 +281,69 @@ func (m *harnessSettingsModal) updateConnectorsTab(keyMsg tea.KeyMsg) (bool, boo
 			return false, false, false, nil
 		}
 		c.lastAuthorizeURL = authURL
-		m.statusMsg = "Linear OAuth PKCE flow boilerplate ready (browser callback listener not wired yet)"
+		m.statusMsg = "Generated Linear OAuth authorize URL - copy with y or open with O"
+		m.errText = ""
 		return false, false, false, nil
 	case "x":
 		if c.cfg == nil {
 			return false, false, false, nil
 		}
-		cleared := false
-		if err := issues.DeleteLinearOAuthToken(c.cfg.LinearOAuthTokenPath()); err != nil {
-			m.errText = fmt.Sprintf("Failed to clear OAuth token: %v", err)
+		hasToken := false
+		if _, err := issues.LoadLinearOAuthToken(c.cfg.LinearOAuthTokenPath()); err == nil {
+			hasToken = true
+		}
+		hasKey := strings.TrimSpace(c.cfg.Linear.APIKey) != ""
+		if !hasToken && !hasKey {
+			c.confirmClear = false
+			if key, origin := c.cfg.LinearAPIKey(); key != "" && origin == config.LinearAPIKeyEnv {
+				m.statusMsg = "No stored Linear credentials to clear (LINEAR_API_KEY env var is still set)"
+			} else {
+				m.statusMsg = "No stored Linear credentials to clear"
+			}
+			m.errText = ""
 			return false, false, false, nil
 		}
-		if c.cfg.Linear.APIKey != "" {
+		if !c.confirmClear {
+			c.confirmClear = true
+			parts := make([]string, 0, 2)
+			if hasKey {
+				parts = append(parts, "API key")
+			}
+			if hasToken {
+				parts = append(parts, "OAuth token")
+			}
+			m.statusMsg = fmt.Sprintf("Press x again to clear stored Linear %s · Esc cancel", strings.Join(parts, " and "))
+			m.errText = ""
+			return false, false, false, nil
+		}
+		c.confirmClear = false
+		if hasToken {
+			if err := issues.DeleteLinearOAuthToken(c.cfg.LinearOAuthTokenPath()); err != nil {
+				m.errText = fmt.Sprintf("Failed to clear OAuth token: %v", err)
+				return false, false, false, nil
+			}
+		}
+		if hasKey {
 			if err := c.cfg.Update(func(cfg *config.Config) { cfg.Linear.APIKey = "" }); err != nil {
 				m.errText = fmt.Sprintf("Failed to update config: %v", err)
 				return false, false, false, nil
 			}
-			cleared = true
 		}
 		c.lastAuthorizeURL = ""
 		c.changed = true
 		c.reload(nil)
-		if key, origin := c.cfg.LinearAPIKey(); key != "" && origin == config.LinearAPIKeyEnv {
-			m.statusMsg = "Cleared stored Linear credentials (LINEAR_API_KEY env var is still set)"
-		} else if cleared {
-			m.statusMsg = "Cleared stored Linear credentials"
-		} else {
-			m.statusMsg = "Cleared stored Linear OAuth token"
+		parts := make([]string, 0, 2)
+		if hasKey {
+			parts = append(parts, "API key")
 		}
+		if hasToken {
+			parts = append(parts, "OAuth token")
+		}
+		m.statusMsg = "Cleared stored Linear " + strings.Join(parts, " and ")
+		if key, origin := c.cfg.LinearAPIKey(); key != "" && origin == config.LinearAPIKeyEnv {
+			m.statusMsg += " (LINEAR_API_KEY env var is still set)"
+		}
+		m.errText = ""
 		return false, true, false, nil
 	}
 	return false, false, false, nil

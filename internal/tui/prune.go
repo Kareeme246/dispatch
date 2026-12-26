@@ -28,6 +28,8 @@ type pruneModal struct {
 	seq           int
 	preview       *ipc.PruneResult
 	errMsg        string
+	statusMsg     string
+	cancel        context.CancelFunc
 }
 
 func newPruneModal() *pruneModal {
@@ -79,8 +81,16 @@ func (m *Model) runPruneCmd(seq int, params ipc.PruneParams) tea.Cmd {
 	cfg := m.cfg
 	st := m.store
 	runner := m.runner
+	ctx := context.Background()
+	if m.pruneModal != nil {
+		if m.pruneModal.cancel != nil {
+			m.pruneModal.cancel()
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), requestTimeoutQuick)
+		m.pruneModal.cancel = cancel
+	}
 	return func() tea.Msg {
-		ctx := context.Background()
 		var (
 			res ipc.PruneResult
 			err error
@@ -114,12 +124,24 @@ func (m *Model) updatePruneModal(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if pm.applying {
 		if km.String() == "esc" {
-			return m, nil
+			if pm.cancel != nil {
+				pm.cancel()
+				pm.cancel = nil
+			}
+			pm.seq++
+			pm.applying = false
+			pm.loading = false
+			pm.errMsg = ""
+			pm.statusMsg = "Prune canceled"
 		}
 		return m, nil
 	}
 	switch km.String() {
 	case "esc", "q":
+		if pm.cancel != nil {
+			pm.cancel()
+			pm.cancel = nil
+		}
 		m.pruneModal = nil
 		return m, nil
 	case "a":
@@ -151,6 +173,7 @@ func (m *Model) updatePruneModal(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		pm.applying = true
 		pm.errMsg = ""
+		pm.statusMsg = ""
 		pm.seq++
 		return m, m.runPruneCmd(pm.seq, pm.params(true))
 	default:
@@ -161,6 +184,7 @@ func (m *Model) updatePruneModal(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) refreshPrunePreview(pm *pruneModal) tea.Cmd {
 	pm.loading = true
 	pm.errMsg = ""
+	pm.statusMsg = ""
 	pm.seq++
 	return m.runPruneCmd(pm.seq, pm.params(false))
 }
@@ -169,6 +193,10 @@ func (m *Model) handlePruneResultMsg(msg pruneResultMsg) (tea.Model, tea.Cmd) {
 	pm := m.pruneModal
 	if pm == nil || msg.seq != pm.seq {
 		return m, nil
+	}
+	if pm.cancel != nil {
+		pm.cancel()
+		pm.cancel = nil
 	}
 	if msg.err != nil {
 		pm.loading = false
@@ -244,13 +272,19 @@ func (p *pruneModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame s
 		return st.overlayLine.Render(" ") + st.overlayAuto.Render(key+" ") + st.overlayMuted.Render(state+" ") + st.overlayLine.Render(label)
 	}
 
-	body := []string{
-		toggleLine("a", "All terminal runs (ignore 7d age threshold)", p.allAges),
-		toggleLine("p", "Include old parked runs", p.includeParked),
-		toggleLine("s", "Save dirty/unpushed worktrees to dispatch/saved/... branches", p.saveProgress),
-		toggleLine("f", "Force-return dirty or unpushed worktrees", p.force),
-		toggleLine("o", "Include treehouse backing-repo-missing orphans", p.pruneOrphans),
-		"",
+	var body []string
+	if !p.applying {
+		body = append(body,
+			toggleLine("a", "All terminal runs (ignore 7d age threshold)", p.allAges),
+			toggleLine("p", "Include old parked runs", p.includeParked),
+			toggleLine("s", "Save dirty/unpushed worktrees to dispatch/saved/... branches", p.saveProgress),
+			toggleLine("f", "Force-return dirty or unpushed worktrees", p.force),
+			toggleLine("o", "Include treehouse backing-repo-missing orphans", p.pruneOrphans),
+			"",
+		)
+	}
+	if p.statusMsg != "" {
+		body = append(body, st.overlayDone.Render(" "+truncateText(p.statusMsg, innerWidth-2)), "")
 	}
 
 	switch {
@@ -311,9 +345,11 @@ func (p *pruneModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame s
 		primary = ""
 	}
 	hint := "a/p/s/f/o toggle · r refresh · enter prune · esc cancel"
+	cancel := " esc cancel "
 	if p.applying {
-		hint = "pruning in progress..."
+		hint = "pruning in progress...  esc cancel"
 		primary = ""
+		cancel = " esc cancel "
 	}
 
 	return renderOverlayFrame(st, overlaySpec{
@@ -322,7 +358,7 @@ func (p *pruneModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame s
 		body:         body,
 		hint:         hint,
 		primaryLabel: primary,
-		cancelLabel:  " esc cancel ",
+		cancelLabel:  cancel,
 		minBodyLines: 12,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,

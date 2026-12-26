@@ -80,7 +80,7 @@ func (m *runDetailView) renderActionsSection(st styles, km keyMap, width int) []
 	case model.ActionApprove, model.ActionDeny:
 		label = "read and answer the permission prompt"
 	case model.ActionApproveDesign:
-		label = "approve the design"
+		label = "open in needs-you"
 	case model.ActionJump:
 		label = "jump to the agent"
 	}
@@ -196,8 +196,9 @@ func (m *Model) proxySelectedRun() tea.Cmd {
 	}
 	api := m.daemon
 	host := strings.TrimSpace(run.AssignedHost)
+	ctx, seq := m.beginRunRequest(run.ID, "proxying...", requestTimeoutQuick)
 	return func() tea.Msg {
-		res, err := api.ForwardRun(context.Background(), ipc.ForwardRunParams{ID: run.ID})
-		return runProxiedMsg{runID: run.ID, host: host, output: res.URL, err: err}
+		res, err := api.ForwardRun(ctx, ipc.ForwardRunParams{ID: run.ID})
+		return runProxiedMsg{runID: run.ID, host: host, output: res.URL, err: err, seq: seq}
 	}
 }

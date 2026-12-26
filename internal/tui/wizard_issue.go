@@ -13,6 +13,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/harness"
 	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/store"
 )
 
 func newIssueWizard(
@@ -70,6 +71,42 @@ func (w *dispatchWizard) issueDraft() model.IssueDraft {
 	}
 }
 
+func (w *dispatchWizard) saveDraftToStore() {
+	if !w.newIssue || w.draftStore == nil || strings.TrimSpace(w.req.Project) == "" {
+		return
+	}
+	title, body := w.titleInput.Value(), w.bodyInput.Value()
+	if strings.TrimSpace(title) == "" && strings.TrimSpace(body) == "" {
+		_ = w.draftStore.DeleteIssueDraft(w.req.Project, model.SourceDispatch)
+		return
+	}
+	_ = w.draftStore.SaveIssueDraft(w.req.Project, model.SourceDispatch, store.IssueDraftRecord{
+		Title: title,
+		Body:  body,
+	})
+}
+
+func (w *dispatchWizard) restoreDraftFromStore() {
+	if !w.newIssue || w.draftStore == nil || strings.TrimSpace(w.req.Project) == "" {
+		return
+	}
+	rec, ok, err := w.draftStore.LoadIssueDraft(w.req.Project, model.SourceDispatch)
+	if err != nil || !ok {
+		return
+	}
+	w.titleInput.SetValue(rec.Title)
+	w.bodyInput.SetValue(rec.Body)
+	w.draftRestored = true
+	w.focusIssueField(false)
+}
+
+func (w *dispatchWizard) clearStoredDraft() {
+	if w.draftStore == nil || strings.TrimSpace(w.req.Project) == "" {
+		return
+	}
+	_ = w.draftStore.DeleteIssueDraft(w.req.Project, model.SourceDispatch)
+}
+
 func (w *dispatchWizard) focusIssueField(body bool) tea.Cmd {
 	w.bodyFocus = body
 	if body {
@@ -83,7 +120,10 @@ func (w *dispatchWizard) focusIssueField(body bool) tea.Cmd {
 func (w *dispatchWizard) updateIssueStep(msg tea.Msg) (done bool, cancelled bool, req model.DispatchRequest, cmd tea.Cmd) {
 	keyMsg, isKey := msg.(tea.KeyMsg)
 	if isKey {
-		switch keyMsg.String() {
+		key := keyMsg.String()
+		switch key {
+		case "ctrl+x":
+			return false, true, model.DispatchRequest{}, nil
 		case "esc":
 			return false, true, model.DispatchRequest{}, nil
 		case "tab", "shift+tab":
@@ -172,10 +212,16 @@ func (w *dispatchWizard) renderIssueStep(st styles, width int, budget int) []str
 	}
 	reserve := 0
 	if w.issueErr != "" {
-		reserve = 1
+		reserve++
+	}
+	if w.draftRestored {
+		reserve++
 	}
 	bodyH := minInt(8, maxInt(2, budget-len(lines)-reserve))
 	lines = append(lines, renderPaneTextArea(st, &w.bodyInput, fieldW, bodyH, w.bodyFocus)...)
+	if w.draftRestored {
+		lines = append(lines, "   "+st.overlayAuto.Render("↺ draft restored"))
+	}
 	if w.issueErr != "" {
 		lines = append(lines, "   "+st.errorLine.Render(truncateText(w.issueErr, maxInt(10, width-3))))
 	}

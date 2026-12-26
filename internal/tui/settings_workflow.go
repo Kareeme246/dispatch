@@ -178,6 +178,13 @@ func (m *Model) handleRunReviewMsg(msg runReviewMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleRunProxiedMsg(msg runProxiedMsg) (tea.Model, tea.Cmd) {
+	if msg.seq != 0 {
+		if !m.finishRunRequest(msg.runID, msg.seq) {
+			return m, nil
+		}
+	} else {
+		delete(m.runPending, msg.runID)
+	}
 	if msg.err != nil {
 		m.setToast(fmt.Sprintf("Proxy failed for %s: %v", msg.runID, msg.err), true)
 		return m, nil

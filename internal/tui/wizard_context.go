@@ -35,7 +35,10 @@ func contextSummary(text string) string {
 
 func (w *dispatchWizard) updateContextStep(msg tea.Msg) (done bool, cancelled bool, req model.DispatchRequest, cmd tea.Cmd) {
 	if keyMsg, ok := msg.(tea.KeyMsg); ok {
-		switch keyMsg.String() {
+		key := keyMsg.String()
+		switch key {
+		case "ctrl+x":
+			return false, true, model.DispatchRequest{}, nil
 		case "enter":
 			w.req.Context = w.typedContext()
 			return w.advance()

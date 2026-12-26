@@ -6,6 +6,7 @@ func (m *registerHostModal) updateInputMsg(msg tea.Msg) tea.Cmd {
 	if m.busy {
 		return nil
 	}
+	m.errText = ""
 	var tiCmd tea.Cmd
 	switch m.step {
 	case hostStepAlias:
@@ -48,6 +49,15 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateIssueEditorMsg(msg)
 	}
 	if m.wizard != nil {
+		if m.wizard.submitting {
+			if keyMsg, ok := msg.(tea.KeyPressMsg); ok && keyMsg.String() == "esc" {
+				m.dispatchReq.cancelNow()
+				m.wizard.submitting = false
+				m.wizard.submitErr = "Dispatch canceled"
+				return m, nil
+			}
+			return m, nil
+		}
 		if keyMsg, ok := msg.(tea.KeyPressMsg); ok {
 			if m.wizard.canRetryIssueDetails() &&
 				m.keys.action(ctxMain, keyMsg.String()) == actRefresh {
@@ -58,11 +68,11 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		done, cancelled, req, cmd := m.wizard.update(msg)
 		if cancelled {
+			m.wizard.saveDraftToStore()
 			m.wizard = nil
 			return m, nil
 		}
 		if done {
-			m.wizard = nil
 			if req.SplitReviewBlock == nil && m.cfg != nil {
 				v := m.cfg.Hooks.SplitReviewBlock
 				req.SplitReviewBlock = &v
@@ -75,6 +85,14 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		closed, added, cmd := m.addProjModal.update(msg)
 		if closed {
 			m.addProjModal = nil
+			if added == nil && m.onboardingAddProject {
+				m.onboardingAddProject = false
+				ob := newOnboardingModal(m.cfg, m.toolMgr, m.harnessReg)
+				ob.step = onboardStepProject
+				ob.statusMsg = "Add a project or press s to skip"
+				m.onboardingModal = ob
+				return m, nil
+			}
 		}
 		if added != nil {
 			m.snapshotCurrentIssuesSelection()
@@ -140,35 +158,40 @@ func (m *Model) openAddHost() tea.Cmd {
 }
 
 func (m *Model) renderActiveModal(lay layoutMetrics) (string, bool) {
+	st := m.styles
+	if m.toastText != "" {
+		st.overlayToast = m.toastText
+		st.overlayToastErr = m.toastErr
+	}
 	if m.messagesOverlay != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.renderMessagesOverlay(lay.width, lay.height)), true
 	}
 	if m.pruneModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.pruneModal.view(m.styles, lay.width, lay.height, m.spinner.View())), true
+		return renderOverlayCenter(lay.width, lay.height, m.pruneModal.view(st, lay.width, lay.height, m.spinner.View())), true
 	}
 	if m.closeConfirm != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.closeConfirm.view(m.styles, lay.width, lay.height)), true
+		return renderOverlayCenter(lay.width, lay.height, m.closeConfirm.view(st, lay.width, lay.height)), true
 	}
 	if m.releaseConfirm != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.releaseConfirm.view(m.styles, lay.width, lay.height)), true
+		return renderOverlayCenter(lay.width, lay.height, m.releaseConfirm.view(st, lay.width, lay.height)), true
 	}
 	if m.issueEditor != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.issueEditor.view(m.styles, lay.width, lay.height, m.spinner.View())), true
+		return renderOverlayCenter(lay.width, lay.height, m.issueEditor.view(st, lay.width, lay.height, m.spinner.View())), true
 	}
 	if m.onboardingModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.onboardingModal.view(m.styles, lay.width, lay.height, m.spinner.View())), true
+		return renderOverlayCenter(lay.width, lay.height, m.onboardingModal.view(st, lay.width, lay.height, m.spinner.View())), true
 	}
 	if m.addProjModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.addProjModal.view(m.styles, lay.width, lay.height)), true
+		return renderOverlayCenter(lay.width, lay.height, m.addProjModal.view(st, lay.width, lay.height)), true
 	}
 	if m.settingsModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.settingsModal.view(m.styles, lay.width, lay.height, m.spinner.View())), true
+		return renderOverlayCenter(lay.width, lay.height, m.settingsModal.view(st, lay.width, lay.height, m.spinner.View())), true
 	}
 	if m.addHostModal != nil {
-		return renderOverlayCenter(lay.width, lay.height, m.addHostModal.view(m.styles, lay.width, lay.height, m.spinner.View())), true
+		return renderOverlayCenter(lay.width, lay.height, m.addHostModal.view(st, lay.width, lay.height, m.spinner.View())), true
 	}
 	if m.showHelp {
-		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(m.styles, m.keys, lay.width, lay.height, &m.helpScroll)), true
+		return renderOverlayCenter(lay.width, lay.height, renderHelpOverlay(st, m.keys, lay.width, lay.height, &m.helpScroll)), true
 	}
 	return "", false
 }

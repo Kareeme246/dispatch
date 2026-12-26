@@ -10,12 +10,16 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"crypto/sha256"
+	"encoding/hex"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
+	"os"
+	"path/filepath"
 )
 
 const (
-	inboxMinTerminalWidth = 110
+	inboxMinTerminalWidth = 140
 	inboxMinWidth         = 36
 	inboxMaxWidth         = 64
 	inboxPreviewLines     = 3
@@ -24,14 +28,18 @@ const (
 )
 
 type inboxState struct {
-	focused   bool
-	runID     string
-	index     int
-	hash      string
-	scroll    int
-	readHash  string
-	changedAt time.Time
-	sending   map[string]bool
+	focused         bool
+	runID           string
+	index           int
+	hash            string
+	scroll          int
+	readHash        string
+	changedAt       time.Time
+	sending         map[string]bool
+	sendingSeq      map[string]int
+	cancels         map[string]context.CancelFunc
+	designArmedRun  string
+	designArmedHash string
 }
 
 type runActedMsg struct {
@@ -39,6 +47,7 @@ type runActedMsg struct {
 	kind  model.RunActionKind
 	res   ipc.RunActionResult
 	err   error
+	seq   int
 }
 
 func (m *Model) inboxRuns() []model.Run {
@@ -111,8 +120,13 @@ func (m *Model) syncInbox(byUser bool) {
 		run = runs[m.inbox.index]
 	}
 	approve, _ := run.Action(model.ActionApprove)
-	if run.ID != m.inbox.runID || approve.PromptHash != m.inbox.hash {
-		m.inbox.runID, m.inbox.hash, m.inbox.scroll = run.ID, approve.PromptHash, 0
+	actionHash := approve.PromptHash
+	if _, ok := run.Action(model.ActionApproveDesign); ok {
+		actionHash = "design:" + designGateHash(run)
+	}
+	if run.ID != m.inbox.runID || actionHash != m.inbox.hash {
+		m.inbox.runID, m.inbox.hash, m.inbox.scroll = run.ID, actionHash, 0
+		m.clearDesignArmed()
 		if !byUser {
 			m.inbox.changedAt = time.Now()
 		}
@@ -159,7 +173,11 @@ func (m *Model) handleInboxKey(key string) (bool, tea.Cmd) {
 		width, rows := m.inboxArea()
 		m.inbox.scroll = minInt(m.inbox.scroll, m.layoutInbox(width, rows).maxScroll)
 	}
-	switch m.keys.action(ctxInbox, key) {
+	action := m.keys.action(ctxInbox, key)
+	if action != actApprove {
+		m.clearDesignArmed()
+	}
+	switch action {
 	case actBack:
 		m.inbox.focused = false
 	case actMoveDown:
@@ -202,12 +220,28 @@ func (m *Model) inboxJustChanged() bool {
 	return true
 }
 
+func (m *Model) clearDesignArmed() {
+	m.inbox.designArmedRun = ""
+	m.inbox.designArmedHash = ""
+}
+
 func (m *Model) approveFromInbox(run model.Run) tea.Cmd {
 	if m.inboxJustChanged() {
 		return nil
 	}
-	if _, ok := run.Action(model.ActionApproveDesign); ok {
-		return m.runActionCmd(run, model.RunAction{Kind: model.ActionApproveDesign})
+	if designAct, ok := run.Action(model.ActionApproveDesign); ok {
+		hash := designGateHash(run)
+		if m.inbox.designArmedRun != run.ID || m.inbox.designArmedHash != hash {
+			m.inbox.designArmedRun, m.inbox.designArmedHash = run.ID, hash
+			key := m.inboxKey(actApprove)
+			if key == "" {
+				key = "a"
+			}
+			m.setToast("Review the design summary, then press "+key+" again to approve", false)
+			return nil
+		}
+		m.clearDesignArmed()
+		return m.runActionCmd(run, designAct)
 	}
 	act, ok := run.Action(model.ActionApprove)
 	if ok && m.inbox.readHash != act.PromptHash {
@@ -264,17 +298,40 @@ func (m *Model) runActionCmd(run model.Run, act model.RunAction) tea.Cmd {
 	if m.inbox.sending == nil {
 		m.inbox.sending = make(map[string]bool)
 	}
+	if m.inbox.sendingSeq == nil {
+		m.inbox.sendingSeq = make(map[string]int)
+	}
+	if m.inbox.cancels == nil {
+		m.inbox.cancels = make(map[string]context.CancelFunc)
+	}
+	if cancel := m.inbox.cancels[run.ID]; cancel != nil {
+		cancel()
+	}
+	m.inbox.sendingSeq[run.ID]++
+	seq := m.inbox.sendingSeq[run.ID]
+	ctx, cancel := context.WithTimeout(context.Background(), requestTimeoutQuick)
+	m.inbox.cancels[run.ID] = cancel
 	m.inbox.sending[run.ID] = true
 	api := m.daemon
 	params := ipc.RunActionParams{ID: run.ID, Kind: act.Kind, PromptHash: act.PromptHash, ViewerBlock: m.viewerBlock}
 	return func() tea.Msg {
-		res, err := api.RunAction(context.Background(), params)
-		return runActedMsg{runID: params.ID, kind: params.Kind, res: res, err: err}
+		defer cancel()
+		res, err := api.RunAction(ctx, params)
+		return runActedMsg{runID: params.ID, kind: params.Kind, res: res, err: err, seq: seq}
 	}
 }
 
 func (m *Model) handleRunActedMsg(msg runActedMsg) (tea.Model, tea.Cmd) {
+	if msg.seq != 0 && m.inbox.sendingSeq[msg.runID] != msg.seq {
+		return m, nil
+	}
 	delete(m.inbox.sending, msg.runID)
+	delete(m.inbox.sendingSeq, msg.runID)
+	if cancel := m.inbox.cancels[msg.runID]; cancel != nil {
+		cancel()
+		delete(m.inbox.cancels, msg.runID)
+	}
+	m.clearDesignArmed()
 	label := msg.runID
 	if run, ok := m.findRunByID(msg.runID); ok {
 		label = formatRunIssueBadge(run)
@@ -450,12 +507,18 @@ func (m *Model) buildInboxCard(run model.Run, number, width int, selected, full 
 	add("  " + st.rowMuted.Render(truncateText(meta, inner-2)))
 
 	approve, hasPrompt := run.Action(model.ActionApprove)
+	designPending := false
 	if hasPrompt {
 		m.addPromptBox(&card, add, approve.Prompt, inner, full)
 	} else {
 		note := agentMessage(run, groupNeedsYou)
-		if act, ok := run.PendingAction(); ok && act.Note != "" {
-			note += " · " + act.Note
+		if act, ok := run.PendingAction(); ok {
+			if act.Kind == model.ActionApproveDesign {
+				designPending = true
+			}
+			if act.Note != "" {
+				note += " · " + act.Note
+			}
 		}
 		lines := wrapText(note, maxInt(1, inner-2))
 		if !full && len(lines) > inboxPreviewLines {
@@ -464,10 +527,15 @@ func (m *Model) buildInboxCard(run model.Run, number, width int, selected, full 
 		for _, line := range lines {
 			add("  " + st.detailValue.Render(line))
 		}
+		if designPending {
+			m.addDesignPreview(&card, add, run, inner, full)
+		}
 	}
 	switch {
 	case m.inbox.sending[run.ID]:
 		add("  " + st.syncTag.Render("sending..."))
+	case m.runPendingLabel(run.ID) != "":
+		add("  " + st.syncTag.Render("⠋ "+m.runPendingLabel(run.ID)))
 	case focused:
 		for _, line := range m.renderChips(ctxInbox, inboxChips(run), inner-2) {
 			add("  " + line)
@@ -505,6 +573,30 @@ func (m *Model) addPromptBox(card *inboxCard, add func(string), prompt string, i
 		card.promptEnd = len(card.lines) - 1
 	}
 	add("  " + edge.Render("└"+strings.Repeat("─", boxW-2)+"┘"))
+}
+
+func (m *Model) addDesignPreview(card *inboxCard, add func(string), run model.Run, inner int, full bool) {
+	st := m.styles
+	summary := runDesignSummary(run)
+	textW := maxInt(1, inner-4)
+	if summary != "" {
+		add("  " + st.sectionLabel.Render("design summary"))
+		lines := wrapText(summary, textW)
+		if !full && len(lines) > inboxPreviewLines {
+			lines = append(lines[:inboxPreviewLines-1], truncateText(strings.Join(lines[inboxPreviewLines-1:], " "), textW))
+		}
+		for _, line := range lines {
+			add("  " + st.detailValue.Render(line))
+		}
+	} else {
+		add("  " + st.overlayMuted.Render("design summary is in the run artifacts"))
+	}
+	if boardURL := runDesignBoardURL(run); boardURL != "" {
+		add("  " + st.overlayAuto.Render("board: "))
+		for _, line := range wrapVerbatim(boardURL, maxInt(1, inner-9)) {
+			add("    " + st.overlayAuto.Render(line))
+		}
+	}
 }
 
 type inboxLayout struct {
@@ -593,4 +685,36 @@ func (m *Model) joinInbox(lines []string, width, inboxW int) {
 		}
 		lines[i] += pad + sep + cell
 	}
+}
+
+const (
+	designSummaryFileName = "design-summary.md"
+	designSummaryMaxBytes = 32 << 10
+)
+
+func runDesignSummary(run model.Run) string {
+	dir := strings.TrimSpace(run.ArtifactDir)
+	if dir == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(dir, designSummaryFileName))
+	if err != nil {
+		return ""
+	}
+	if len(data) > designSummaryMaxBytes {
+		data = data[:designSummaryMaxBytes]
+	}
+	return strings.TrimSpace(strings.ReplaceAll(string(data), "\r\n", "\n"))
+}
+
+func runDesignBoardURL(run model.Run) string {
+	if act, ok := run.Action(model.ActionOpenBoard); ok {
+		return strings.TrimSpace(act.URL)
+	}
+	return ""
+}
+
+func designGateHash(run model.Run) string {
+	sum := sha256.Sum256([]byte(runDesignSummary(run) + "\x00" + runDesignBoardURL(run)))
+	return hex.EncodeToString(sum[:])
 }

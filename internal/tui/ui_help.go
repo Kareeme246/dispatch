@@ -94,7 +94,7 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 	}
 
 	inboxSpecs := []helpRowSpec{
-		{ctx: ctxMain, actions: []keyAction{actInbox, actFocusInbox}, about: "Go to the agents that need you"},
+		{ctx: ctxMain, actions: []keyAction{actInbox, actFocusInbox}, about: "Current project's needs-you inbox"},
 		{literal: "1-9", about: "Select a card"},
 		{ctx: ctxInbox, actions: []keyAction{actApprove, actDeny}, about: "Approve / deny the prompt shown"},
 		{ctx: ctxInbox, actions: []keyAction{actOpen}, about: "Open board or review, or jump"},
@@ -138,10 +138,12 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 
 	modalSpecs := []helpRowSpec{
 		{literal: "Enter", about: "Confirm, toggle, or dispatch"},
-		{literal: "Esc", about: "Go back or close overlay"},
+		{literal: "Esc", about: "Go back, cancel, or close overlay"},
+		{literal: "x", about: "Cancel dispatch wizard (non-text steps) or confirm clear"},
+		{literal: "r", about: "Retry failed schema, scope, or host discovery"},
 		{literal: "q / e", about: "Switch section tabs or step"},
 		{literal: "J / K", about: "Scroll issue context (dispatch)"},
-		{literal: "o", about: "Open issue URL (dispatch)"},
+		{literal: "o / y / O", about: "OAuth URL: generate / copy / open (Linear)"},
 	}
 
 	notes := func(width int) []string {
@@ -150,6 +152,7 @@ func renderHelpOverlay(st styles, km keyMap, maxWidth int, maxHeight int, scroll
 			st.overlayMuted.Render(truncateText(" in [keys.main] [keys.detail] [keys.inbox]", width)),
 			st.overlayMuted.Render(truncateText(" set an action to \"no_op\" to unbind it", width)),
 			st.overlayMuted.Render(truncateText(" needs a terminal of at least 60x14", width)),
+			st.overlayMuted.Render(truncateText(" sidebar ● marks another project with waiting runs", width)),
 		}
 	}
 

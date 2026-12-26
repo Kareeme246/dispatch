@@ -33,6 +33,11 @@ func (w *dispatchWizard) updateConfirmStep(msg tea.Msg) (done bool, cancelled bo
 	switch keyMsg.String() {
 	case "y", "Y":
 		return true, false, w.approve(), nil
+	case "x":
+		if w.cancelRequested() {
+			return false, true, model.DispatchRequest{}, nil
+		}
+		return false, false, model.DispatchRequest{}, nil
 	case "enter":
 		if w.enterRested() {
 			return true, false, w.approve(), nil

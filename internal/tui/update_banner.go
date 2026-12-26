@@ -15,6 +15,7 @@ type updateCheckDoneMsg struct {
 	source string
 	notice *tools.UpdateNotice
 	forced bool
+	seq    int
 }
 
 func (m *Model) checkUpdateOnInitCmd() tea.Cmd {
@@ -25,29 +26,33 @@ func (m *Model) checkUpdateOnInitCmd() tea.Cmd {
 }
 
 func checkUpdateCmd(source string, mgr *tools.Manager, cachePath, version string, force bool) tea.Cmd {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	return checkUpdateCmdWithContext(ctx, source, 0, mgr, cachePath, version, force, cancel)
+}
+
+func checkUpdateCmdWithContext(ctx context.Context, source string, seq int, mgr *tools.Manager, cachePath, version string, force bool, cancel context.CancelFunc) tea.Cmd {
 	return func() tea.Msg {
-		if mgr == nil {
-			return updateCheckDoneMsg{source: source, forced: force}
+		if cancel != nil {
+			defer cancel()
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		if mgr == nil {
+			return updateCheckDoneMsg{source: source, forced: force, seq: seq}
+		}
 		notice := mgr.CheckUpdateCached(ctx, cachePath, version, tools.DefaultUpdateCheckTTL, force)
-		return updateCheckDoneMsg{source: source, notice: notice, forced: force}
+		return updateCheckDoneMsg{source: source, notice: notice, forced: force, seq: seq}
 	}
 }
 
-func selfUpdateWithVersionCmd(source string, mgr *tools.Manager, version, cachePath string) tea.Cmd {
+func selfUpdateWithVersionCmd(source string, seq int, mgr *tools.Manager, version, cachePath string, ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
 		if mgr == nil {
-			return toolActionDoneMsg{source: source, action: "self-update", err: fmt.Errorf("tool manager unavailable")}
+			return toolActionDoneMsg{source: source, action: "self-update", err: fmt.Errorf("tool manager unavailable"), seq: seq}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
 		res, err := mgr.SelfUpdateWithOptions(ctx, tools.SelfUpdateOptions{
 			CurrentVersion: version,
 			CachePath:      cachePath,
 		})
-		return toolActionDoneMsg{source: source, action: "self-update", selfUpdate: &res, err: err}
+		return toolActionDoneMsg{source: source, action: "self-update", selfUpdate: &res, err: err, seq: seq}
 	}
 }
 
@@ -63,6 +68,9 @@ func (m *Model) noteSelfUpdate(res *tools.SelfUpdateResult) {
 }
 
 func (m *Model) handleUpdateCheckDone(msg updateCheckDoneMsg) (tea.Model, tea.Cmd) {
+	if msg.source == "settings" && m.settingsModal != nil && msg.seq != 0 && !m.settingsModal.req.finish(msg.seq) {
+		return m, nil
+	}
 	notice := msg.notice
 	installed := notice != nil && m.installedUpdate != "" && !tools.IsNewerVersion(m.installedUpdate, notice.LatestVersion)
 	if notice != nil && !installed {
@@ -152,10 +160,23 @@ func (m *harnessSettingsModal) handleDispatchUpdateKey(key string) (tea.Cmd, boo
 		m.busy = true
 		m.busyText = "Checking for dispatch updates..."
 		m.statusMsg = ""
-		return checkUpdateCmd("settings", m.toolMgr, m.dispatchCachePath(), m.dispatchVersion(), true), true
+		ctx, seq := m.req.begin(requestTimeoutQuick)
+		return checkUpdateCmdWithContext(ctx, "settings", seq, m.toolMgr, m.dispatchCachePath(), m.dispatchVersion(), true, nil), true
 	}
 	if m.toolCursor != 0 || (key != "enter" && key != "u") {
 		return nil, false
+	}
+	if key == "enter" {
+		info := m.dispatchInstallInfo()
+		if !info.CanSelfUpdate {
+			command := strings.TrimSpace(info.UpdateCommand)
+			if command == "" {
+				m.statusMsg = "No update command is available for this install"
+				return nil, true
+			}
+			m.statusMsg = "Copied update command"
+			return m.copyCommand(command), true
+		}
 	}
 	return m.triggerDispatchUpdate(), true
 }
@@ -166,10 +187,11 @@ func (m *harnessSettingsModal) triggerDispatchUpdate() tea.Cmd {
 		m.statusMsg = "dispatch does not update this install itself - use the command above"
 		return nil
 	}
+	ctx, seq := m.req.begin(requestTimeoutTool)
 	m.busy = true
 	m.busyText = "Updating dispatch..."
 	m.statusMsg = ""
-	return selfUpdateWithVersionCmd("settings", m.toolMgr, m.dispatchVersion(), m.dispatchCachePath())
+	return selfUpdateWithVersionCmd("settings", seq, m.toolMgr, m.dispatchVersion(), m.dispatchCachePath(), ctx)
 }
 
 func formatSelfUpdateResult(res *tools.SelfUpdateResult, err error) (string, string) {

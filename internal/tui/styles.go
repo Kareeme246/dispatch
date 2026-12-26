@@ -272,6 +272,8 @@ type styles struct {
 	toastErrPill      lipgloss.Style
 	toastCLIPill      lipgloss.Style
 	overlayBox        lipgloss.Style
+	overlayToast      string
+	overlayToastErr   bool
 	overlayLine       lipgloss.Style
 	overlayTitle      lipgloss.Style
 	overlaySubtitle   lipgloss.Style
