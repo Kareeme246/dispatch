@@ -51,7 +51,7 @@ func (d *Daemon) handlePruneRPC(ctx context.Context, req ipc.Request) ipc.Respon
 			return errResponse(fmt.Errorf("invalid storage.prune params: %w", err))
 		}
 	}
-	res, err := d.Prune(ctx, params)
+	res, err := d.pruneEverywhere(ctx, params)
 	if err != nil {
 		return errResponse(err)
 	}

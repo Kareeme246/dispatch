@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/execx"
@@ -49,6 +50,31 @@ type Manager struct {
 	rexClient *rex.Client
 	resClient *resources.Client
 	harnesses *harness.Registry
+
+	mu    sync.RWMutex
+	fresh []config.HostConfig
+}
+
+func (m *Manager) SetHosts(hosts []config.HostConfig) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fresh = append([]config.HostConfig{}, hosts...)
+}
+
+func (m *Manager) configured() []config.HostConfig {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.fresh != nil {
+		return m.fresh
+	}
+	return m.cfg.Hosts
+}
+
+func (m *Manager) Find(name string) (config.HostConfig, bool) {
+	if hc := m.findHostConfig(name); hc != nil {
+		return *hc, true
+	}
+	return config.HostConfig{}, false
 }
 
 func NewManager(cfg *config.Config, runner execx.Runner, rexClient *rex.Client, resClient *resources.Client, harnesses *harness.Registry) *Manager {
@@ -396,7 +422,7 @@ func (m *Manager) ListAll(ctx context.Context, snap *model.ResourceSnapshot, act
 		})
 	}
 
-	for _, hc := range m.cfg.Hosts {
+	for _, hc := range m.configured() {
 		addOrUpdate(model.HostMetrics{
 			Host:    firstNonEmpty(hc.ResourceHost, hc.SSH, hc.Alias),
 			Alias:   hc.Alias,
@@ -459,8 +485,9 @@ func (m *Manager) ResolveSSHTarget(ctx context.Context, alias string) (sshTarget
 
 func (m *Manager) findHostConfig(alias string) *config.HostConfig {
 	needle := strings.ToLower(strings.TrimSpace(alias))
-	for i := range m.cfg.Hosts {
-		h := &m.cfg.Hosts[i]
+	hosts := m.configured()
+	for i := range hosts {
+		h := &hosts[i]
 		if strings.ToLower(h.Alias) == needle || strings.ToLower(h.RexHost) == needle || strings.ToLower(h.ResourceHost) == needle || strings.ToLower(shortAlias(h.ResourceHost)) == needle {
 			return h
 		}
@@ -471,8 +498,9 @@ func (m *Manager) findHostConfig(alias string) *config.HostConfig {
 func (m *Manager) matchResourceHost(host string) *config.HostConfig {
 	needle := strings.ToLower(strings.TrimSpace(host))
 	short := strings.ToLower(shortAlias(host))
-	for i := range m.cfg.Hosts {
-		h := &m.cfg.Hosts[i]
+	hosts := m.configured()
+	for i := range hosts {
+		h := &hosts[i]
 		if strings.ToLower(h.ResourceHost) == needle || strings.ToLower(h.Alias) == short || strings.ToLower(h.SSH) == needle {
 			return h
 		}

@@ -174,7 +174,9 @@ func (s *Store) ApplyChanges(ref ServerRef, set model.ChangeSet) ([]MirrorChange
 				changes = append(changes, change)
 			}
 		}
-		st.Servers[ref.Alias] = ServerCursor{Epoch: set.Epoch, Rev: set.Rev}
+		if cursor := st.Servers[ref.Alias]; cursor.Epoch != set.Epoch || cursor.Rev < set.Rev {
+			st.Servers[ref.Alias] = ServerCursor{Epoch: set.Epoch, Rev: set.Rev}
+		}
 		return nil
 	})
 	return changes, err

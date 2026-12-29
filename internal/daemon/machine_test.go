@@ -161,6 +161,7 @@ type machine struct {
 	d     *Daemon
 	tools *toolbox
 	halt  func()
+	ready func(*Daemon)
 }
 
 func newMachine(t *testing.T, name string, mutate func(*config.Config)) *machine {
@@ -201,6 +202,9 @@ func (m *machine) open() *machine {
 func (m *machine) start() *machine {
 	m.t.Helper()
 	m.open()
+	if m.ready != nil {
+		m.ready(m.d)
+	}
 	d, st := m.d, m.st
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

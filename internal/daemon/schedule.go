@@ -2,16 +2,14 @@ package daemon
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/model"
-	"github.com/Kareeme246/dispatch/internal/resources"
+	"github.com/Kareeme246/dispatch/internal/store"
 )
 
 const (
@@ -22,8 +20,6 @@ const (
 type placementState struct {
 	goodSnapshot   *model.ResourceSnapshot
 	goodSnapshotAt time.Time
-	configModTime  time.Time
-	scheduler      *config.SchedulerConfig
 
 	startingMu sync.Mutex
 	starting   map[string]bool
@@ -78,7 +74,8 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 	if ctx.Err() != nil {
 		return 0, nil, ctx.Err()
 	}
-	cfg := d.schedulingConfig()
+	cfg := d.freshConfig()
+	d.reconcileLinks(cfg)
 
 	activeRuns, err := d.store.ListActiveRuns()
 	if err != nil {
@@ -96,7 +93,7 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 		activeCounts[host]++
 	}
 
-	hostList := d.hosts.ListAll(ctx, snap, activeCounts)
+	hostList := d.describeLinks(d.hosts.ListAll(ctx, snap, activeCounts))
 	d.mu.Lock()
 	d.lastSnapshot = snap
 	d.lastHosts = hostList
@@ -104,10 +101,11 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 	d.resourceErr = resErr
 	d.mu.Unlock()
 
-	queued, err := d.store.ListQueuedRuns()
+	queued, err := d.store.ListRuns(store.RunFilter{Status: model.RunQueued, Owned: true})
 	if err != nil {
 		return 0, nil, err
 	}
+	servers := d.readyServers(activeCounts, activeRuns)
 
 	now := d.now()
 	var batch sync.WaitGroup
@@ -119,9 +117,16 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 			d.noteQueueWait(run, err.Error())
 			continue
 		}
-		chosen, reason, ok := d.placeRun(ctx, snap, run, activeCounts, cfg)
+		chosen, reason, ok := d.placeRun(ctx, snap, run, activeCounts, cfg, servers)
 		if !ok {
 			d.noteQueueWait(run, reason)
+			continue
+		}
+		if sl := d.serverLink(chosen); sl != nil {
+			if d.handOff(run, sl, reason) {
+				activeCounts[chosen]++
+				placed++
+			}
 			continue
 		}
 		if d.startOn(ctx, &batch, run, chosen, reason) {
@@ -130,7 +135,7 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 		}
 	}
 
-	updatedHosts := d.hosts.ListAll(ctx, snap, activeCounts)
+	updatedHosts := d.describeLinks(d.hosts.ListAll(ctx, snap, activeCounts))
 	d.mu.Lock()
 	d.lastHosts = updatedHosts
 	d.mu.Unlock()
@@ -202,56 +207,6 @@ func (d *Daemon) resourceSnapshot(ctx context.Context) (*model.ResourceSnapshot,
 		Details:    map[string]any{"fallback": fallback},
 	})
 	return snap, resErr
-}
-
-func (d *Daemon) schedulingConfig() *config.Config {
-	cfg := *d.cfg
-	if info, err := os.Stat(d.cfg.ConfigPath()); err == nil && !info.ModTime().Equal(d.placement.configModTime) {
-		if fresh, lerr := config.Load(d.cfg.BaseDir); lerr == nil {
-			d.placement.scheduler = &fresh.Scheduler
-			d.placement.configModTime = info.ModTime()
-		}
-	}
-	if d.placement.scheduler != nil {
-		cfg.Scheduler = *d.placement.scheduler
-	}
-	return &cfg
-}
-
-func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, run model.Run, activeCounts map[string]int, cfg *config.Config) (host, reason string, ok bool) {
-	target := strings.TrimSpace(run.RequestedHost)
-	if strings.TrimSpace(run.WorktreePath) != "" && strings.TrimSpace(run.AssignedHost) != "" {
-		target = strings.TrimSpace(run.AssignedHost)
-	}
-	auto := target == "" || strings.EqualFold(target, "auto")
-
-	excluded := make(map[string]string)
-	for _, h := range resources.Hosts(snap, cfg) {
-		if d.hostStarting(h.Alias) {
-			excluded[h.Alias] = "host " + h.Alias + " is starting another run"
-			continue
-		}
-		if h.IsLocal {
-			if auto && !d.harnessOnLocal(ctx, run.Harness) {
-				excluded[h.Alias] = "host " + h.Alias + " does not have " + run.Harness + " installed"
-			}
-			continue
-		}
-		excluded[h.Alias] = "host " + h.Alias + " is not set up; run dispatch server setup " + h.Alias
-	}
-	if auto && len(run.AvoidHosts) > 0 {
-		avoiding := make(map[string]string, len(excluded)+len(run.AvoidHosts))
-		for _, h := range run.AvoidHosts {
-			avoiding[h] = "host " + h + " failed to start this run"
-		}
-		for h, why := range excluded {
-			avoiding[h] = why
-		}
-		if host, reason, ok = resources.SelectHost(snap, target, run.Priority, activeCounts, cfg, avoiding); ok {
-			return host, reason, true
-		}
-	}
-	return resources.SelectHost(snap, target, run.Priority, activeCounts, cfg, excluded)
 }
 
 func (d *Daemon) harnessOnLocal(ctx context.Context, name string) bool {

@@ -153,6 +153,22 @@ func Hosts(snapshot *model.ResourceSnapshot, cfg *config.Config) []model.HostMet
 	return hosts
 }
 
+func Matches(h model.HostMetrics, name string) bool {
+	return matchesHost(h, name)
+}
+
+func WithLimit(sched config.SchedulerConfig, h model.HostMetrics, limit int) config.SchedulerConfig {
+	limits := make(map[string]int, len(sched.HostLimits)+1)
+	for name, n := range sched.HostLimits {
+		if !matchesHost(h, name) {
+			limits[name] = n
+		}
+	}
+	limits[h.Alias] = limit
+	sched.HostLimits = limits
+	return sched
+}
+
 func hostLimit(h model.HostMetrics, sched config.SchedulerConfig) (limit int, bounded bool) {
 	for name, n := range sched.HostLimits {
 		if matchesHost(h, name) {

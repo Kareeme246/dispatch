@@ -235,6 +235,7 @@ func (d *Daemon) handleWakeJump(slept time.Duration) {
 			"detected_at_unix": now.Unix(),
 		},
 	})
+	d.reconnectLinks()
 	d.TriggerPoll()
 	go func() {
 		timer := time.NewTimer(grace + time.Second)

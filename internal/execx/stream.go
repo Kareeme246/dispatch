@@ -61,6 +61,15 @@ func (r *OSRunner) StartStream(ctx context.Context, unset []string, name string,
 
 func (s *Stream) Done() <-chan struct{} { return s.done }
 
+func (s *Stream) Err() error {
+	select {
+	case <-s.done:
+		return s.err
+	default:
+		return nil
+	}
+}
+
 func (s *Stream) FirstLine(ctx context.Context) (string, error) {
 	select {
 	case line := <-s.firstLine:

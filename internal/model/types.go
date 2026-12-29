@@ -322,7 +322,14 @@ type HostMetrics struct {
 	Reason      string  `json:"reason"`
 	RexHost     string  `json:"rex_host,omitempty"`
 	ActiveRuns  int     `json:"active_runs"`
+	Link        string  `json:"link,omitempty"`
+	LinkDetail  string  `json:"link_detail,omitempty"`
+	Version     string  `json:"version,omitempty"`
+	MaxRuns     int     `json:"max_runs,omitempty"`
+	QueuedRuns  int     `json:"queued_runs,omitempty"`
 }
+
+const LinkNotSetUp = "not set up"
 
 type ResourceSnapshot struct {
 	Header      string        `json:"header"`

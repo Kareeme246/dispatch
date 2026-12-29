@@ -64,6 +64,7 @@ type Daemon struct {
 	openedBoards     map[string]bool
 	actions          *actionState
 	recovery         *recoveryState
+	links            *linkSet
 	stopOnce         sync.Once
 	stopCh           chan struct{}
 	tickCh           chan struct{}
@@ -104,6 +105,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		openedBoards:     make(map[string]bool),
 		actions:          newActionState(),
 		recovery:         newRecoveryState(),
+		links:            newLinkSet(cfg, runner),
 		stopCh:           make(chan struct{}),
 		tickCh:           make(chan struct{}, 1),
 		pollCh:           make(chan struct{}, 1),
@@ -231,6 +233,8 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}()
 
 	defer d.closeForwards()
+	d.startLinks(runCtx)
+	defer d.stopLinks()
 	d.initWatchers(runCtx, &wg)
 
 	d.TriggerTick()
@@ -345,6 +349,7 @@ func (d *Daemon) Snapshot() ipc.StateSnapshot {
 	resErr := d.resourceErr
 	d.mu.RUnlock()
 
+	runs = d.shownRuns(runs)
 	return ipc.StateSnapshot{
 		Daemon:      st,
 		Hosts:       hostsCopy,
@@ -876,6 +881,9 @@ func (d *Daemon) handleConn(ctx context.Context, conn net.Conn) {
 }
 
 func (d *Daemon) dispatchRPC(ctx context.Context, req ipc.Request) (ipc.Response, bool) {
+	if resp, forwarded := d.forwardCommand(ctx, req); forwarded {
+		return resp, false
+	}
 	switch req.Method {
 	case "status":
 		return okResponse(d.Status()), false
@@ -908,7 +916,10 @@ func (d *Daemon) dispatchRPC(ctx context.Context, req ipc.Request) (ipc.Response
 		if err != nil {
 			return errResponse(err), false
 		}
-		return okResponse(runs), false
+		return okResponse(d.shownRuns(runs)), false
+
+	case "run.sync_files":
+		return serve(req, func(p ipc.RunIDParams) (struct{}, error) { return struct{}{}, d.syncRunFiles(ctx, p.ID) }), false
 
 	case "run.get":
 		var params ipc.RunIDParams
@@ -919,7 +930,7 @@ func (d *Daemon) dispatchRPC(ctx context.Context, req ipc.Request) (ipc.Response
 		if err != nil {
 			return errResponse(err), false
 		}
-		return okResponse(run), false
+		return okResponse(d.shown(run)), false
 
 	case "run.focus":
 		var params ipc.FocusRunParams

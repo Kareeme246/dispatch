@@ -70,7 +70,7 @@ func (d *Daemon) dispatchSessionRPC(ctx context.Context, req ipc.Request) (ipc.R
 				return errResponse(fmt.Errorf("invalid run.resume_all params: %w", err)), false
 			}
 		}
-		res, err := d.ResumeAllRuns(ctx, params.InterruptedOnly)
+		res, err := d.resumeEverywhere(ctx, params)
 		if err != nil {
 			return errResponse(err), false
 		}

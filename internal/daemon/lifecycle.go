@@ -55,7 +55,7 @@ func (d *Daemon) SweepDelivery(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	runs, err := d.runsHere(store.RunFilter{})
+	runs, err := d.store.ListRuns(store.RunFilter{})
 	if err != nil {
 		return err
 	}
@@ -66,6 +66,10 @@ func (d *Daemon) SweepDelivery(ctx context.Context) error {
 }
 
 func (d *Daemon) checkDeliveryFor(ctx context.Context, candidate model.Run) {
+	if candidate.IsMirror() {
+		d.reportClosedIssues(ctx, candidate)
+		return
+	}
 	if !awaitsDelivery(candidate.Status) || !candidate.RunsHere() {
 		return
 	}

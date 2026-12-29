@@ -138,6 +138,24 @@ func (c *Checker) Check(ctx context.Context, project model.Project, run model.Ru
 	return st, nil
 }
 
+func (c *Checker) ClosedElsewhere(ctx context.Context, project model.Project, run model.Run) ([]string, error) {
+	closed := []string{}
+	for _, it := range run.AllIssues() {
+		source, id := normalizeSource(it.Source), model.NormalizeIssueID(it.ID)
+		if source == model.SourceGitHub || id == "" {
+			continue
+		}
+		done, _, err := c.checkIssueClosed(ctx, source, project, "", id)
+		if err != nil {
+			return nil, err
+		}
+		if done {
+			closed = append(closed, it.Key())
+		}
+	}
+	return closed, nil
+}
+
 func (c *Checker) hasIssueTracker(source string, repo string) bool {
 	if source == model.SourceGitHub {
 		return repo != ""
