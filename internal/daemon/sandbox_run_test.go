@@ -495,3 +495,21 @@ func TestAHostileConversationIDIsNotUsed(t *testing.T) {
 		m.stop()
 	}
 }
+
+func TestOnlyAPlainGitHubRepositoryIsCloned(t *testing.T) {
+	for _, p := range []model.Project{
+		{Owner: "acme", Repo: "app", GitHost: "gitlab.com"},
+		{Owner: "acme", Repo: "app;touch x", GitHost: "github.com"},
+		{Owner: "acme/..", Repo: "app", GitHost: "github.com"},
+		{Owner: "--upload-pack=x", Repo: "a b", GitHost: "github.com"},
+		{Owner: "user:token@acme", Repo: "app", GitHost: "github.com"},
+		{Owner: "", Repo: "app", GitHost: "github.com"},
+	} {
+		if url, err := cloneURL(p); err == nil {
+			t.Errorf("%q/%q on %s gave %s", p.Owner, p.Repo, p.GitHost, url)
+		}
+	}
+	if url, err := cloneURL(model.Project{Owner: "acme", Repo: "my.app_1", GitHost: "github.com"}); err != nil || url != "https://github.com/acme/my.app_1.git" {
+		t.Fatalf("%s, %v", url, err)
+	}
+}
