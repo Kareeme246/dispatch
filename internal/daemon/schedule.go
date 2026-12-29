@@ -77,12 +77,12 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 	cfg := d.freshConfig()
 	d.reconcileLinks(cfg)
 
-	activeRuns, err := d.store.ListActiveRuns()
+	runs, err := d.store.ListRuns(store.RunFilter{})
 	if err != nil {
 		return 0, nil, err
 	}
 	activeCounts := make(map[string]int)
-	for _, r := range activeRuns {
+	for _, r := range runs {
 		if !r.HoldsHostSlot() {
 			continue
 		}
@@ -105,8 +105,8 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 	if err != nil {
 		return 0, nil, err
 	}
-	servers := d.readyServers(activeCounts, activeRuns)
-	tartCounts := tartCountsByHost(activeRuns)
+	servers := d.readyServers(activeCounts, runs)
+	tartCounts := tartCountsByHost(runs)
 
 	now := d.now()
 	var batch sync.WaitGroup

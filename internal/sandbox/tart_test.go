@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 type fakeFileInfo struct {
 	name string
 	mode os.FileMode
+	uid  uint32
 }
 
 func (f fakeFileInfo) Name() string       { return f.name }
@@ -23,7 +25,7 @@ func (f fakeFileInfo) Size() int64        { return 0 }
 func (f fakeFileInfo) Mode() os.FileMode  { return f.mode }
 func (f fakeFileInfo) ModTime() time.Time { return time.Time{} }
 func (f fakeFileInfo) IsDir() bool        { return false }
-func (f fakeFileInfo) Sys() any           { return nil }
+func (f fakeFileInfo) Sys() any           { return &syscall.Stat_t{Uid: f.uid} }
 
 type tartFakeRunner struct {
 	calls  []string
@@ -56,7 +58,7 @@ func tartWith(r Runner, settings config.SandboxConfig) *Tart {
 }
 
 func TestTartCheckReportsPlatformToolSoftnetImageAndCredentials(t *testing.T) {
-	img := builtTartImage("claude")
+	img := builtTartImage("claude", (config.SandboxConfig{}).TartBase())
 
 	nonMac := tartWith(&tartFakeRunner{}, config.SandboxConfig{Provider: modelProviderTart})
 	nonMac.goos = "linux"
@@ -84,6 +86,22 @@ func TestTartCheckReportsPlatformToolSoftnetImageAndCredentials(t *testing.T) {
 	noSUID.statFile = func(string) (os.FileInfo, error) { return fakeFileInfo{name: "softnet", mode: 0o755}, nil }
 	if got := Problem(noSUID.Check(context.Background(), "claude")); !strings.Contains(got, "SUID") {
 		t.Fatalf("expected SUID failure, got %q", got)
+	}
+
+	nonRootSUID := tartWith(f, config.SandboxConfig{Provider: modelProviderTart})
+	nonRootSUID.statFile = func(string) (os.FileInfo, error) {
+		return fakeFileInfo{name: "softnet", mode: os.ModeSetuid | 0o755, uid: 501}, nil
+	}
+	if got := Problem(nonRootSUID.Check(context.Background(), "claude")); !strings.Contains(got, "chown root:wheel") {
+		t.Fatalf("expected non-root SUID failure, got %q", got)
+	}
+	if steps, err := nonRootSUID.Setup(context.Background(), []string{"claude"}, t.TempDir(), false); err != nil || len(steps) == 0 || steps[0].ID != "softnet" {
+		t.Fatalf("expected softnet setup step for non-root SUID, steps=%+v err=%v", steps, err)
+	}
+
+	changedBase := tartWith(f, config.SandboxConfig{Provider: modelProviderTart, TartBaseImage: "ghcr.io/cirruslabs/macos-tahoe-xcode:latest"})
+	if got := Problem(changedBase.Check(context.Background(), "claude")); !strings.Contains(got, "missing or out of date") {
+		t.Fatalf("expected changed tart_base_image to invalidate old template, got %q", got)
 	}
 
 	missingSecret := tartWith(f, config.SandboxConfig{Provider: modelProviderTart})
@@ -141,9 +159,49 @@ func TestTartRestartClonesConfiguresInjectsSecretsAndStops(t *testing.T) {
 	}
 
 	must(t, tt.Stop(context.Background(), boxName))
+	wipeCall := `tart exec ` + boxName + ` sh -c rm -f "$HOME/dispatch/run/tart-env.sh"`
+	wipeIdx := slices.Index(f.calls, wipeCall)
+	stopIdx := slices.Index(f.calls, "tart stop "+boxName)
+	if wipeIdx < 0 || stopIdx < 0 || wipeIdx >= stopIdx {
+		t.Fatalf("expected tart-env.sh wipe before tart stop, calls=%v", f.calls)
+	}
 	must(t, tt.Remove(context.Background(), boxName))
 	if err := tt.Restart(context.Background(), Spec{Name: boxName, RunID: "run-1", Agent: "claude", MustExist: true}); !errors.Is(err, ErrGone) {
 		t.Fatalf("MustExist on deleted VM got %v, want ErrGone", err)
+	}
+}
+
+func TestTartRestartStopsVMWhenWaitReadyFails(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	listed := `[]`
+	stoppedWithLiveCtx := false
+	f := &tartFakeRunner{
+		handle: func(callCtx context.Context, call Call) error {
+			args := strings.Join(call.Args, " ")
+			switch {
+			case args == "list --format json":
+				_, _ = io.WriteString(call.Stdout, listed)
+			case strings.HasPrefix(args, "clone "):
+				listed = `[{"Source":"local","Name":"` + boxName + `","State":"running","Running":true}]`
+			case args == "exec "+boxName+" true":
+				cancel()
+				return errors.New("guest agent not ready")
+			case args == "stop "+boxName:
+				if callCtx.Err() == nil {
+					stoppedWithLiveCtx = true
+				}
+				listed = `[{"Source":"local","Name":"` + boxName + `","State":"stopped","Running":false}]`
+			}
+			return nil
+		},
+	}
+	tt := tartWith(f, config.SandboxConfig{Provider: modelProviderTart})
+	if err := tt.Restart(ctx, Spec{Name: boxName, RunID: "run-1", Agent: "claude"}); err == nil {
+		t.Fatal("expected Restart to fail when waitReady is cancelled")
+	}
+	if !stoppedWithLiveCtx {
+		t.Fatalf("expected Restart to stop leaked VM with uncancelled context, calls=%v", f.calls)
 	}
 }
 

@@ -17,7 +17,11 @@ import (
 
 const (
 	shellStopLimit = 2 * time.Minute
-	boxShellScript = `cd "$HOME/dispatch/repo" 2>/dev/null || cd "$HOME"
+	boxShellScript = `export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+if [ -f "$HOME/dispatch/run/tart-env.sh" ]; then
+  . "$HOME/dispatch/run/tart-env.sh"
+fi
+cd "$HOME/dispatch/repo" 2>/dev/null || cd "$HOME"
 if command -v bash >/dev/null 2>&1; then exec bash -l; fi
 exec sh -l`
 )

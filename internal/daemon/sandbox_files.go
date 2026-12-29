@@ -54,6 +54,9 @@ fi
 printf '%s\n' "$HOME"`
 
 	unpackBoxScript = `set -eu
+if [ -f "$HOME/dispatch/run/tart-env.sh" ]; then
+  . "$HOME/dispatch/run/tart-env.sh"
+fi
 rm -rf "$HOME/dispatch/run/first"
 tar -xf - -C "$HOME"
 if [ -d "$HOME/dispatch/run/first" ]; then
@@ -102,7 +105,7 @@ if [ "${1:-}" != ` + startID + ` ] || ! mkdir "$HOME/dispatch/run/start-` + star
   exit 1
 fi
 cd "$HOME/dispatch/repo"
-export PATH="$HOME/dispatch/run/bin:/opt/homebrew/bin:$PATH"
+export PATH="$HOME/dispatch/run/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if [ -f "$HOME/dispatch/run/tart-env.sh" ]; then
   . "$HOME/dispatch/run/tart-env.sh"
 fi

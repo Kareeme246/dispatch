@@ -53,8 +53,10 @@ func imageFor(settings config.SandboxConfig, agent string) (image string, own bo
 	return builtImage(agent), false
 }
 
-func builtTartImage(agent string) string {
+func builtTartImage(agent, base string) string {
 	sum := sha256.New()
+	sum.Write([]byte(base))
+	sum.Write([]byte{0})
 	sum.Write(asset("tart-image.sh"))
 	return "dispatch-tart-" + agent + "-" + hex.EncodeToString(sum.Sum(nil))[:12]
 }
@@ -63,7 +65,7 @@ func tartImageFor(settings config.SandboxConfig, agent string) (image string, ow
 	if image = settings.Image[agent]; image != "" {
 		return image, true
 	}
-	return builtTartImage(agent), false
+	return builtTartImage(agent, settings.TartBase()), false
 }
 
 func writeAssets(dir string, names ...string) error {

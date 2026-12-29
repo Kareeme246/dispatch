@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 func setupTartFix(agent string) string {
@@ -61,8 +62,9 @@ func (t *Tart) checkSoftnet() CheckResult {
 	if err != nil {
 		return failed("network", "cannot inspect softnet binary: "+err.Error(), install)
 	}
-	if info.Mode()&os.ModeSetuid == 0 {
-		return failed("network", "softnet is missing the SUID root bit needed for unattended --net-softnet", "run 'sudo chown root:wheel "+path+" && sudo chmod u+s "+path+"'")
+	sys, ok := info.Sys().(*syscall.Stat_t)
+	if info.Mode()&os.ModeSetuid == 0 || !ok || sys.Uid != 0 {
+		return failed("network", "softnet must be owned by root with the SUID bit needed for unattended --net-softnet", "run 'sudo chown root:wheel "+path+" && sudo chmod u+s "+path+"'")
 	}
 	return passed("network", "softnet isolates VMs from the host and LAN")
 }

@@ -3,19 +3,24 @@ set -eu
 
 secret="$1"
 service="dispatch-tart-${secret}"
+value=""
 
 read_secret() {
-  prompt="$1"
-  printf '%s: ' "$prompt" >&2
-  stty -echo
-  IFS= read -r val || val=""
-  stty echo
-  printf '\n' >&2
-  if [ -z "$val" ]; then
+  if [ -t 0 ]; then
+    trap 'stty echo' EXIT INT TERM
+    stty -echo
+  fi
+  printf '%s: ' "$1" >&2
+  IFS= read -r value || value=""
+  if [ -t 0 ]; then
+    stty echo
+    trap - EXIT INT TERM
+    printf '\n' >&2
+  fi
+  if [ -z "$value" ]; then
     echo "tart-credential: empty value" >&2
     exit 1
   fi
-  printf '%s' "$val"
 }
 
 case "$secret" in
@@ -34,18 +39,18 @@ case "$secret" in
         fi
         ;;
       *)
-        value="$(read_secret 'Fine-grained GitHub token')"
+        read_secret 'Fine-grained GitHub token'
         ;;
     esac
     ;;
   claude)
-    value="$(read_secret 'Anthropic API key or Claude OAuth token (claude setup-token)')"
+    read_secret 'Anthropic API key or Claude OAuth token (claude setup-token)'
     ;;
   codex)
-    value="$(read_secret 'OpenAI API key')"
+    read_secret 'OpenAI API key'
     ;;
   agy)
-    value="$(read_secret 'Gemini API key')"
+    read_secret 'Gemini API key'
     ;;
   *)
     echo "tart-credential: unknown secret $secret" >&2
@@ -53,5 +58,6 @@ case "$secret" in
     ;;
 esac
 
-security add-generic-password -U -a dispatch -s "$service" -w "$value"
+hex="$(printf '%s' "$value" | od -An -tx1 | tr -d ' \t\n')"
+printf 'add-generic-password -U -a dispatch -s %s -X %s\n' "$service" "$hex" | security -i
 printf 'Stored %s in macOS Keychain (%s)\n' "$secret" "$service" >&2

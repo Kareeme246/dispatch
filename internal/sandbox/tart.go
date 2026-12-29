@@ -172,7 +172,7 @@ func (t *Tart) Restart(ctx context.Context, spec Spec) error {
 	}
 	switch {
 	case known:
-		if vm.Running || strings.EqualFold(vm.State, "running") {
+		if vm.Running || strings.EqualFold(vm.State, "running") || strings.EqualFold(vm.State, "suspended") {
 			if err := t.Stop(ctx, spec.Name); err != nil {
 				return err
 			}
@@ -189,7 +189,7 @@ func (t *Tart) Restart(ctx context.Context, spec Spec) error {
 		return fmt.Errorf("start tart VM %s: %w", spec.Name, err)
 	}
 	if err := t.waitReady(ctx, spec.Name, exited); err != nil {
-		return err
+		return errors.Join(err, t.Stop(context.WithoutCancel(ctx), spec.Name))
 	}
 	if err := t.injectCredentials(ctx, spec.Name, spec.Agent); err != nil {
 		return errors.Join(err, t.Stop(context.WithoutCancel(ctx), spec.Name))
@@ -316,8 +316,14 @@ func (t *Tart) Stop(ctx context.Context, name string) error {
 	if err != nil || !known {
 		return err
 	}
-	if !vm.Running && !strings.EqualFold(vm.State, "running") && !strings.EqualFold(vm.State, "suspended") {
+	running := vm.Running || strings.EqualFold(vm.State, "running")
+	if !running && !strings.EqualFold(vm.State, "suspended") {
 		return nil
+	}
+	if running {
+		wipeCtx, cancel := context.WithTimeout(ctx, commandLimit)
+		_, _, _ = t.Exec(wipeCtx, name, nil, "sh", "-c", `rm -f "$HOME/dispatch/run/tart-env.sh"`)
+		cancel()
 	}
 	if _, err := t.tool.output(ctx, settleLimit, nil, "stop", name); err != nil {
 		return fmt.Errorf("stop tart VM %s: %w", name, err)
@@ -333,7 +339,7 @@ func (t *Tart) Remove(ctx context.Context, name string) error {
 	if err != nil || !known {
 		return err
 	}
-	if vm.Running || strings.EqualFold(vm.State, "running") {
+	if vm.Running || strings.EqualFold(vm.State, "running") || strings.EqualFold(vm.State, "suspended") {
 		_ = t.Stop(ctx, name)
 	}
 	if _, err := t.tool.output(ctx, settleLimit, nil, "delete", name); err != nil {

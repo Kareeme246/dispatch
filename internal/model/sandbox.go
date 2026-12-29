@@ -106,7 +106,9 @@ func WithSandboxProblem(reported []SandboxStatus, provider SandboxProvider, harn
 				}
 				harnesses = append(harnesses, h)
 			}
+			maxActive := status.MaxActive
 			status = NewSandboxStatus(provider, harnesses)
+			status.MaxActive = maxActive
 		}
 		changed = append(changed, status)
 	}

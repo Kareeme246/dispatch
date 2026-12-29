@@ -13,7 +13,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/resources"
 )
 
-func (d *Daemon) readyServers(activeCounts map[string]int, active []model.Run) map[string]link.Status {
+func (d *Daemon) readyServers(activeCounts map[string]int, runs []model.Run) map[string]link.Status {
 	servers := make(map[string]link.Status)
 	for _, sl := range d.serverLinks() {
 		status := sl.Status()
@@ -23,7 +23,7 @@ func (d *Daemon) readyServers(activeCounts map[string]int, active []model.Run) m
 			continue
 		}
 		used := status.Server.SlotsInUse + status.Server.QueuedRuns
-		for _, run := range active {
+		for _, run := range runs {
 			if run.Owner == alias && run.Handoff == model.HandoffSending {
 				used++
 			}
@@ -40,20 +40,24 @@ func placementTarget(run model.Run) string {
 	return strings.TrimSpace(run.RequestedHost)
 }
 
-func tartCountsByHost(active []model.Run) map[string]int {
+func tartCountsByHost(runs []model.Run) map[string]int {
 	counts := make(map[string]int)
-	for _, r := range active {
+	for _, r := range runs {
 		if r.Sandbox.Provider != model.SandboxTart {
 			continue
 		}
-		if r.Handoff == model.HandoffSending && strings.TrimSpace(r.Owner) != "" {
-			counts[strings.TrimSpace(r.Owner)]++
+		owner := strings.TrimSpace(r.Owner)
+		if owner != "" && (r.Handoff == model.HandoffSending || (r.Handoff == "" && r.Status == model.RunQueued)) {
+			counts[owner]++
 			continue
 		}
 		if !r.HoldsHostSlot() {
 			continue
 		}
 		host := strings.TrimSpace(r.AssignedHost)
+		if host == "" {
+			host = owner
+		}
 		if host == "" {
 			host = "local"
 		}

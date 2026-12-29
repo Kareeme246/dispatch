@@ -43,18 +43,22 @@ if [ "$ready" -ne 1 ]; then
   exit 1
 fi
 
-tart exec "$tmp_vm" sh -s "$agent" <<'EOF'
+tart exec -i "$tmp_vm" sh -s "$agent" <<'EOF'
 set -eu
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 agent="$1"
 
-if command -v brew >/dev/null 2>&1; then
-  for pkg in gh node jq ripgrep python3; do
-    if ! command -v "$pkg" >/dev/null 2>&1; then
-      HOMEBREW_NO_AUTO_UPDATE=1 brew install "$pkg" || true
+for spec in gh:gh node:node jq:jq ripgrep:rg python3:python3; do
+  pkg="${spec%%:*}"
+  bin="${spec#*:}"
+  if ! command -v "$bin" >/dev/null 2>&1; then
+    if ! command -v brew >/dev/null 2>&1; then
+      echo "tart-image: missing required tool $bin and brew is not installed" >&2
+      exit 1
     fi
-  done
-fi
+    HOMEBREW_NO_AUTO_UPDATE=1 brew install "$pkg"
+  fi
+done
 
 if ! command -v "$agent" >/dev/null 2>&1; then
   case "$agent" in
