@@ -189,7 +189,8 @@ func TestMasterSchedulerEnforcesTartLimitAcrossSendingAndMirroredQueued(t *testi
 		return st.State == link.Ready && serverTartLimit(st.Server) == 1 && model.SandboxProblem(st.Server.Sandboxes, model.SandboxTart, "claude") == ""
 	})
 
-	r.wires["server1"].rule("server.submit", wireRule{dropReply: true})
+	r.wires["server1"].rule("server.changes", wireRule{dropReply: true})
+	r.wires["server1"].rule("server.submit", wireRule{blockRequest: true})
 	run1 := r.dispatch("server1")
 	r.waitRun(run1.ID, "sending to server1", func(run model.Run) bool {
 		return run.Owner == "server1" && run.Handoff == model.HandoffSending && run.Status == model.RunQueued

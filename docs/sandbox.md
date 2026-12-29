@@ -27,9 +27,9 @@ sandbox:
 - `provider` is copied to the run (`run.sandbox.provider`) when the run is created and never changes. A new setting affects new runs only.
 - The daemon reads the setting from disk for every new run, not from the copy it loaded at start. If the file cannot be read or the value is unknown, the run is refused.
 - `provider` is a closed type. Every switch on it has a default case that returns an error. Nothing infers "not sandboxed" from an empty name. Runs saved before this feature get `none` once, when the state file is upgraded; after that, creating or accepting a run without a provider is an error. The server protocol number goes up with it, so an older master or server shows as `needs-update`.
-- On a server the run says which provider to use. `memory`, `cpus`, `allow_hosts` and images are the server's own, so a master cannot loosen a server's rules. A server with its own `provider` set refuses runs that name none (`sandbox_required`).
+- On a server the run says which provider to use. `memory`, `cpus`, `max_vms`, `tart_base_image`, `allow_hosts` and images are each machine's own, so a master cannot loosen a server's rules. A server with its own `provider` set refuses runs that name none (`sandbox_required`).
 
-Two answers from the owner are open; the design holds either way. (a) A project may opt out (`sandbox: none` on the project), for work that needs a Mac. Default until answered: no opt-out. (b) Permission prompts inside the sandbox. Default: off.
+Projects can override the provider with `dispatch project set <name> --sandbox <docker|openshell|tart>` (or `--sandbox inherit` to follow the global setting), for example to run Mac and iOS repos in Tart while the global provider is `docker` or `none`. Projects can never opt out to `none` when a global sandbox is enabled. One owner question remains open: permission prompts inside the sandbox (default: off).
 
 ## The checkout lives inside the sandbox
 
@@ -43,7 +43,7 @@ What it costs: the agent starts from what is on GitHub, so local unpushed commit
 
 ## Provider interface
 
-Package `internal/sandbox`. Both tools are driven through their command line, as dispatch does with rex and treehouse.
+Package `internal/sandbox`. All three tools are driven through their command line, as dispatch does with rex and treehouse.
 
 ```go
 type Provider interface {
@@ -70,11 +70,11 @@ A driver reads memory, CPUs, extra hosts and images from the settings of its own
 | Terminal | `sbx exec -it N ...` | `openshell sandbox exec -n N --tty --no-login-shell -- ...` | `tart exec -it N ...` |
 | Isolation | microVM | container with Landlock and seccomp, or a VM, as the gateway is set up | Apple `Virtualization.framework` macOS VM (APFS clone) + Softnet host/LAN isolation |
 
-**Tart macOS VM limits.** Apple's `Virtualization.framework` caps concurrent macOS VMs at 2 per host. Dispatch enforces per-host Tart VM limits in both master placement and server slot scheduling: default max **1** on a master (local MacBook) and max **2** on a server (such as `pro16`), overridable via `sandbox.max_vms` (1 or 2). Because Tart has no built-in MITM credential proxy, `dispatch sandbox setup tart` stores a scoped fine-grained GitHub token and agent credential in macOS Keychain (`dispatch-tart-*`), and `Tart.Restart` writes them over `tart exec -i` stdin into a `0600` ephemeral `$HOME/dispatch/run/tart-env.sh` inside the VM (deleted on stop and destroyed with the APFS clone).
+**Tart macOS VM limits.** Apple's `Virtualization.framework` caps concurrent macOS VMs at 2 per host. Dispatch enforces per-host Tart VM limits in both master placement and server slot scheduling: default max **1** on a master (local MacBook) and max **2** on a server (such as `pro16`), overridable via `sandbox.max_vms` (1 or 2). See [Credentials](#credentials) for how Tart handles Keychain secrets without a MITM proxy.
 
-**Restart** reads the sandbox's state from the tool's JSON output first. OpenShell: wait for `Provisioning`, `Starting`, `Stopping` and `Deleting` to pass (30 s), then stop, start and wait for `Ready`; `Error` is stopped and started too, and a sandbox that is gone after `Deleting` is created again. `sbx` has no start command: `sbx stop`, then `sbx run -d`. If a tool is stuck on an earlier operation, the start fails with that message and the command that clears it. Dispatch never makes a second sandbox for a run while the first may still exist.
+**Restart** reads the sandbox's state from the tool's JSON output first. OpenShell: wait for `Provisioning`, `Starting`, `Stopping` and `Deleting` to pass (30 s), then stop, start and wait for `Ready`; `Error` is stopped and started too, and a sandbox that is gone after `Deleting` is created again. `sbx` has no start command: `sbx stop`, then `sbx run -d`. Tart checks `tart list --format json`, stops a running or suspended VM (or clones the template and runs `tart set --cpu/--memory` if missing), starts headless `tart run --no-graphics --net-softnet`, waits for `tart exec` to answer, and injects credentials over `tart exec -i` stdin (stopping the VM if readiness or injection fails). If a tool is stuck on an earlier operation, the start fails with that message and the command that clears it. Dispatch never makes a second sandbox for a run while the first may still exist.
 
-Every call to either tool runs without `SSH_AUTH_SOCK`: `sbx` forwards the SSH agent of whichever client asks. That includes the command in the Rex tab, which also gets `PATH`, `HOME` and the tool's own variables from the daemon, so that it talks to the same gateway.
+Every call to each tool runs without `SSH_AUTH_SOCK`: `sbx` forwards the SSH agent of whichever client asks. That includes the command in the Rex tab, which also gets `PATH`, `HOME` and the tool's own variables from the daemon, so that it talks to the same gateway.
 
 **Name**: `dsp-<6 characters for the dispatch home>-<8 characters for the run ID>`, base32 of a SHA-256. OpenShell 0.1.12 allows 19 characters, and this uses all of them. A start fails if another run of the same home already has the name. The run ID is also set as a label where the tool has labels.
 
@@ -95,7 +95,7 @@ Everything a sandbox prints is untrusted input, also from `git` or `tar`, becaus
 
 **An agent is only ever started in a sandbox that dispatch restarted in the same operation.** That one rule covers a crash after the tab opened, a tab that timed out, and resume: the earlier agent is dead before the next one starts. A tab can also open after dispatch gave up on it. `launch.sh` therefore starts only for the ID of the newest start, only once, and it is deleted before the sandbox is stopped.
 
-Layout inside, the same for both tools: `$HOME/dispatch/repo` is the checkout, `$HOME/dispatch/run` holds the prompts and scripts, `$HOME/dispatch/run/artifacts` is `DISPATCH_ARTIFACT_DIR`. Prompts are rendered with these paths.
+Layout inside, the same for all three providers: `$HOME/dispatch/repo` is the checkout, `$HOME/dispatch/run` holds the prompts and scripts, `$HOME/dispatch/run/artifacts` is `DISPATCH_ARTIFACT_DIR`. Prompts are rendered with these paths.
 
 **Environment.** Only a fixed list goes in: `TERM`, `COLORTERM` and `TERM_PROGRAM` of the pane, `LANG=C.UTF-8`, the `DISPATCH_*` values for the run with sandbox paths, and the harness's `env` entries. The pane's own environment is never passed: it holds `OSC7577_TOKEN`, with which a program can register a command that Rex later runs on the host. A harness whose `env` names an account, a secret or a network route (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `*_TOKEN`, `*_KEY`, `*_SECRET`, `*_PASSWORD`, `*_BASE_URL`, `*_PROXY`, `SSH_*`, `SSL_*`, `NODE_EXTRA_CA_CERTS`) is refused by the check that names the entry; nothing is dropped silently.
 
@@ -107,22 +107,22 @@ Agents report their state with a terminal escape sequence (OSC 7501), which pass
 
 ## Credentials
 
-**The sandbox tool owns them. Dispatch never stores, prints or logs a secret, and no secret value is readable inside the sandbox.** Both tools keep the real value on the host and put it into requests to approved hosts in place of a placeholder.
+**For Docker and OpenShell, the sandbox tool owns them: dispatch never stores, prints or logs a secret, and no secret value is readable inside the sandbox.** Both keep the real value on the host and put it into requests to approved hosts in place of a placeholder. **For Tart**, which has no built-in MITM credential proxy, `dispatch sandbox setup tart` stores scoped credentials in macOS Keychain (`dispatch-tart-*`) over `security -i` stdin (never as command-line arguments), `Check` verifies Keychain metadata only without reading values, and `Tart.Restart` writes them over `tart exec -i` stdin into a `0600` ephemeral `$HOME/dispatch/run/tart-env.sh` (sourced by the guest prepare, unpack, launch and shell scripts, deleted on stop and destroyed with the APFS clone).
 
-Dispatch interfaces in three places: `dispatch sandbox setup` runs the tool's own commands with the user's terminal attached; `Check` asks the tool which credentials exist, by name; for OpenShell, dispatch attaches the named providers to each sandbox.
+Dispatch interfaces in three places: `dispatch sandbox setup` runs the tool's own commands with the user's terminal attached; `Check` asks the tool (or Keychain metadata for Tart) which credentials exist, by name; for OpenShell, dispatch attaches the named providers to each sandbox.
 
-| | docker | openshell |
-| --- | --- | --- |
-| GitHub | `sbx secret set github` | provider `dispatch-github` |
-| Claude | API key: `sbx secret set anthropic`. Subscription: `/login` once in a sandbox | provider `dispatch-claude`: API key, or the token from `claude setup-token` |
-| Codex | `sbx secret set openai`, with `--oauth` for a subscription | provider `dispatch-codex`: API key |
-| Antigravity | Gemini API key: `sbx secret set google` | provider `dispatch-gemini`: Gemini API key |
+| | docker | openshell | tart |
+| --- | --- | --- | --- |
+| GitHub | `sbx secret set github` | provider `dispatch-github` | Keychain `dispatch-tart-github` (fine-grained token or `gh auth token`) |
+| Claude | API key: `sbx secret set anthropic`. Subscription: `/login` once in a sandbox | provider `dispatch-claude`: API key, or the token from `claude setup-token` | Keychain `dispatch-tart-claude`: API key, or the token from `claude setup-token` |
+| Codex | `sbx secret set openai`, with `--oauth` for a subscription | provider `dispatch-codex`: API key | Keychain `dispatch-tart-codex`: API key |
+| Antigravity | Gemini API key: `sbx secret set google` | provider `dispatch-gemini`: Gemini API key | Keychain `dispatch-tart-agy`: Gemini API key |
 
 Tested in OpenShell 0.1.12 with fake values: the sandbox sees only a placeholder; the real value arrives in `Bearer` and in `Basic` headers, which is what git over HTTPS needs; Claude Code accepts a placeholder in `CLAUDE_CODE_OAUTH_TOKEN` and the API receives the value; the placeholder for one host is refused at another (403); a changed value reaches a running sandbox without a failed request (40 of 40) and without a restart.
 
 - **OpenShell profiles** ship with dispatch and are imported by setup, with `stable_placeholder: true`, `enforcement: enforce` and rules by host (`binaries: ["/**"]`, because an empty list matches nothing), so that a user's own image keeps working. They leave out `mcp-proxy.anthropic.com`, which would open the user's claude.ai connectors, and deny the GitHub calls that make lasting access: SSH and deploy keys, webhooks and runners. For docker, `mcp-proxy.anthropic.com` is denied when the sandbox is created; the GitHub calls cannot be. Values are passed to `openshell` through the environment, never as arguments.
-- **git inside**: a credential helper that answers with `x-access-token` and `$GITHUB_TOKEN` (OpenShell); `sbx` adds the header itself.
-- **GitHub's reach is the largest risk left.** Hiding the token does not limit it, and path rules cannot: `gh` needs GraphQL, which can change any repository the token reaches. Only the token's own scope is a limit. Setup therefore offers a fine-grained token for the repositories you dispatch to first (typed into the tool's own prompt, so dispatch never sees it). The `gh` login is the second choice, with a plain warning: `sbx secret set github --command 'gh auth token' --refresh on-demand`, or for OpenShell the value of `gh auth token` at the time of setup. OpenShell has no source that it asks again, so a changed `gh` login needs `--replace-credentials`.
+- **git inside**: a credential helper that answers with `x-access-token` and `$GITHUB_TOKEN` (OpenShell and Tart); `sbx` adds the header itself.
+- **GitHub's reach is the largest risk left.** Hiding the token does not limit it, and path rules cannot: `gh` needs GraphQL, which can change any repository the token reaches. Only the token's own scope is a limit. Setup therefore offers a fine-grained token for the repositories you dispatch to first (typed into the tool's own prompt, so dispatch never sees it). The `gh` login is the second choice, with a plain warning: `sbx secret set github --command 'gh auth token' --refresh on-demand`, or for OpenShell and Tart the value of `gh auth token` at the time of setup. OpenShell and Tart have no source that they ask again, so a changed `gh` login needs `--replace-credentials`.
 - **Machines without a screen** cannot use a browser login. Over SSH, setup offers only what works there: a Docker access token for `sbx login`, API keys, and `claude setup-token`.
 - **Expiry.** The minute-by-minute check only sees that a credential exists. With an expired one the agent shows its own error in its terminal; dispatch does not recognize it. `dispatch sandbox test` tries the credential for real.
 - Credentials are set up on each machine. Nothing is copied to servers.
@@ -132,6 +132,8 @@ Tested in OpenShell 0.1.12 with fake values: the sandbox sees only a placeholder
 **docker.** `sbx` shares some host access by default. Dispatch creates its sandboxes without the shared skills store and without MCP servers (local ones run on the host), and without the SSH agent. Some access is a setting for all of the user's sandboxes. The check refuses to start, and shows the command to change it, when `browser.enabled`, `claude.chrome`, `clipboard.imagePaste`, `clipboard.textCopy` or `ssh.agentForwardingEnabled` is on, `ssh.agentSocketPath` is set, or the network policy is Open or allows the host. Setup offers to run those commands (and restarts the `sbx` daemon when SSH settings change). It turns the browser off only after `/login`, which needs it.
 
 **openshell.** Defaults are lenient. The policy sets `landlock.compatibility: hard_requirement` (tested to start on Docker Desktop) and `enforcement: enforce`. Beside the home directory and `/tmp` it opens `/var/tmp`, `/dev/shm` and the terminal devices, which belong to the container: without them Codex does not start and no program in the sandbox can open a terminal.
+
+**tart.** Runs macOS inside an Apple `Virtualization.framework` VM cloned via APFS with no host directory mounts and no `SSH_AUTH_SOCK`. Networking uses `--net-softnet`, and the check requires `softnet` to be installed and owned by root with the SUID bit set so the VM cannot reach the host or LAN.
 
 **Artifacts.** `dispatch artifact open` opens only file types that show and do not run: text, Markdown, JSON, images and PDF. For anything else it prints the path; SVG is one of these, because it can hold scripts. HTML opens for normal runs as today. For a sandboxed run, opening HTML directly from disk is still refused, because a `file://` page runs scripts without a strict CSP; pass `--lavish` to open it through dispatch's host-managed strict-CSP Lavish proxy instead.
 
@@ -145,10 +147,10 @@ What stays open, and is said in the README: an allow-list does not stop all data
 
 The daemon that would start the run does the checks, in its own environment, because a login over SSH may see another keychain, PATH or Docker context. Results are cached for a minute and refreshed after a failed start. Every command has a 10 s limit, so a locked keychain shows as a failed check and not as a hang.
 
-Each check has a stable ID, a message and the command that fixes it: tool installed and new enough; signed in (`sbx`); service or gateway reachable (from its JSON output, because `openshell status` can exit 0 when it is not); OpenShell compute driver present (releases after 0.1.12 do not include the Docker driver); virtualization available; host access closed as above; image present and current; GitHub credential; agent credential; agent supported; repository on github.com.
+Each check has a stable ID, a message and the command that fixes it: platform (Apple Silicon macOS for Tart); tool installed and new enough (`tart` >= 2.20.0); signed in (`sbx`); service or gateway reachable (from its JSON output, because `openshell status` can exit 0 when it is not); OpenShell compute driver present (releases after 0.1.12 do not include the Docker driver); virtualization available; host access closed as above (including root-owned SUID `softnet` for Tart); image or template present and current; GitHub credential; agent credential; agent supported; repository on github.com.
 
 - The scheduler places a sandboxed run only where its provider and agent are ready. The host does not need the agent's own program. Otherwise the run waits in the queue with the reason, such as `worker1: docker sandbox not signed in; run 'sbx login' there`.
-- Servers report `sandboxes: [{provider, problem, harnesses: [{name, problem}]}]` and `sandbox_required`, so the master does not offer a run without a sandbox to a server that refuses it. A server reports the providers that were set up or used there and the one in its own setting, so nothing is asked of a tool that nobody chose; a change wakes `server.changes` through its own signal, because it does not write the state file. Readiness for a sandboxed run replaces the check for the agent's program on that machine, in placement and in `server.submit`. A server that reports nothing, such as an older version, gets no sandboxed runs. `server.submit` refuses with `no_sandbox` and the problem; the master stores it in its copy of the server's state, as it does for `no_harness`, so it does not send the run again until the server reports a change. `sandbox_required` returns the run to the queue the same way. A server checks readiness again before it starts a run from its own queue.
+- Servers report `sandboxes: [{provider, problem, max_active, harnesses: [{name, problem}]}]` and `sandbox_required`, so the master does not offer a run without a sandbox to a server that refuses it. A server reports the providers that were set up or used there and the one in its own setting, so nothing is asked of a tool that nobody chose; a change wakes `server.changes` through its own signal, because it does not write the state file. Readiness for a sandboxed run replaces the check for the agent's program on that machine, in placement and in `server.submit`. A server that reports nothing, such as an older version, gets no sandboxed runs. `server.submit` refuses with `no_sandbox` and the problem; the master stores it in its copy of the server's state, as it does for `no_harness`, so it does not send the run again until the server reports a change. `sandbox_required` returns the run to the queue the same way. A server checks readiness again before it starts a run from its own queue.
 - `dispatch doctor`, `host ls` and the settings screen show the same results.
 - `dispatch sandbox test [--harness claude]` creates a sandbox, clones a repository, asks the agent for one short answer, and removes it.
 
@@ -158,12 +160,13 @@ Each check has a stable ID, a message and the command that fixes it: tool instal
 
 - docker: allow the build's hosts for that one sandbox, run the script in a new sandbox of the agent's kit (`sbx/antigravity` for agy), then `sbx template save`. This is Docker's own way and needs no Docker Engine, which `sbx` does not install. The sandbox is new and has no login, and dispatch writes the agent's settings at each start, so nothing is lost or captured.
 - openshell: `docker build` from a Dockerfile that runs the script.
+- tart: clone `sandbox.tart_base_image` (default `ghcr.io/cirruslabs/macos-sequoia-xcode:latest`), boot headless, install missing prerequisites (`gh`, `node`, `jq`, `ripgrep`, `python3` via Homebrew), the agent, `gh-axi`, `no-mistakes` (arm64 macOS release verified against its SHA-256 checksum) and skills under `/usr/local/share/dispatch/home` via `tart exec -i`, then stop and rename to the template VM.
 
-The tag contains a hash of the script. Running setup again updates the agent. Setup asks only for credentials that are missing, unless `--replace-credentials` is given. `sandbox.image.<agent>` names the user's own image.
+The tag (or Tart template name) contains a hash of the build script (plus `sandbox.tart_base_image` for Tart). Running setup again updates the agent. Setup asks only for credentials that are missing, unless `--replace-credentials` is given. `sandbox.image.<agent>` names the user's own image.
 
 ## Network
 
-Allowed: the agent's API, GitHub (`github.com`, `api.github.com`, `codeload`, `objects` and `raw.githubusercontent.com`), the npm, PyPI, Go and crates.io registries with their download hosts (npm with `allow_encoded_slash`, which scoped packages need), and `allow_hosts`, which refuses localhost, private addresses and the tools' names for the host. OpenShell gets this as a policy file per run; for docker dispatch adds rules to the sandbox. `dispatch run inspect` lists the destinations the sandbox blocked; the owner writes them to `sandbox-blocked.txt` in the run directory, and that name joins the list of run files a server hands out.
+For OpenShell and Docker, allowed destinations are: the agent's API, GitHub (`github.com`, `api.github.com`, `codeload`, `objects` and `raw.githubusercontent.com`), the npm, PyPI, Go and crates.io registries with their download hosts (npm with `allow_encoded_slash`, which scoped packages need), and `allow_hosts`, which refuses localhost, private addresses and the tools' names for the host. OpenShell gets this as a policy file per run; for docker dispatch adds rules to the sandbox. `dispatch run inspect` lists the destinations the sandbox blocked; the owner writes them to `sandbox-blocked.txt` in the run directory, and that name joins the list of run files a server hands out. For Tart, `--net-softnet` isolates the VM from the host and LAN without a domain allow-list proxy, so `allow_hosts` is not applied and `Blocked` is empty.
 
 ## Running, finishing, cleaning up
 
@@ -179,7 +182,7 @@ Allowed: the agent's API, GitHub (`github.com`, `api.github.com`, `codeload`, `o
 
 ## Commands
 
-`dispatch sandbox setup <docker|openshell> [--host worker1]`, `sandbox check`, `sandbox test`, `dispatch run shell <run-id>`, and `config set sandbox.provider docker`, which refuses if no machine is ready unless `--force`. In the settings screen the setting moves to the next tool only when that tool is ready. With `--host`, setup runs over `ssh -t` on that machine. Both uses of `ssh -t` pass `-o ForwardAgent=no`.
+`dispatch sandbox setup <docker|openshell|tart> [--host worker1]`, `sandbox check`, `sandbox test`, `dispatch run shell <run-id>`, `dispatch project set <name> --sandbox <inherit|docker|openshell|tart>`, `config set sandbox.max_vms <1|2>`, `config set sandbox.tart_base_image <image>`, and `config set sandbox.provider docker`, which refuses if no machine is ready unless `--force`. In the settings screen the setting moves to the next tool only when that tool is ready. With `--host`, setup runs over `ssh -t` on that machine. Both uses of `ssh -t` pass `-o ForwardAgent=no`.
 
 `run shell` gives you a shell in the sandbox in the terminal you are in. The command asks the daemon to open the sandbox and keeps that connection open for as long as the shell lasts; while it is open, resume, close and prune are refused, and when it ends, also by a crash, the sandbox is stopped. It is refused while an agent is running. For a run on a server the master runs the same command there over `ssh -t`: the server still does the work on its own run.
 
