@@ -17,6 +17,11 @@ import (
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
+const (
+	stateVersion       = 2
+	sandboxedRunsSince = 2
+)
+
 var ErrNotFound = errors.New("not found")
 
 type persistedState struct {
@@ -31,6 +36,8 @@ type persistedState struct {
 	Drafts    map[string]IssueDraftRecord               `json:"issue_drafts,omitempty"`
 	Gone      map[string]GoneRun                        `json:"gone,omitempty"`
 	Servers   map[string]ServerCursor                   `json:"servers,omitempty"`
+
+	upgraded bool
 }
 
 type Store struct {
@@ -58,10 +65,12 @@ func Open(statePath string, runsDir string) (*Store, error) {
 	}
 	err := s.withLock(func() error {
 		st, err := s.readStateLocked()
-		if err != nil || st.Epoch != "" {
+		if err != nil || st.Epoch != "" && !st.upgraded {
 			return err
 		}
-		st.Epoch = newEpoch()
+		if st.Epoch == "" {
+			st.Epoch = newEpoch()
+		}
 		return s.writeStateLocked(st)
 	})
 	if err != nil {
@@ -76,7 +85,7 @@ func (s *Store) Close() error {
 
 func newEmptyState() *persistedState {
 	return &persistedState{
-		Version:   1,
+		Version:   stateVersion,
 		Epoch:     newEpoch(),
 		Projects:  map[string]model.Project{},
 		Runs:      map[string]model.Run{},
@@ -151,16 +160,11 @@ func (s *Store) readStateLocked() (*persistedState, error) {
 	if st.Servers == nil {
 		st.Servers = map[string]ServerCursor{}
 	}
-	if st.Version == 0 {
-		st.Version = 1
-	}
+	st.upgrade()
 	return &st, nil
 }
 
 func (s *Store) writeStateLocked(st *persistedState) error {
-	if st.Version == 0 {
-		st.Version = 1
-	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
@@ -184,6 +188,7 @@ func (s *Store) rebuildFromRunsDir(st *persistedState) {
 			if raw, readErr := os.ReadFile(path); readErr == nil {
 				var r model.Run
 				if json.Unmarshal(raw, &r) == nil && r.ID != "" {
+					r = withoutSandbox(r)
 					if r.Owner == "" {
 						st.stamp(&r)
 					}
@@ -288,6 +293,9 @@ func (s *Store) PrepareRunDir(r model.Run) (model.Run, error) {
 }
 
 func (s *Store) CreateRun(r model.Run) (model.Run, error) {
+	if _, err := r.SandboxProvider(); err != nil {
+		return r, err
+	}
 	now := time.Now().UTC()
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = now
@@ -328,6 +336,9 @@ func (s *Store) UpdateRun(r model.Run) (model.Run, error) {
 		}
 		if current.Owner != "" || r.Owner != "" {
 			return ErrNotOwner
+		}
+		if current.Sandbox.Provider != r.Sandbox.Provider {
+			return ErrSandboxChanged
 		}
 		st.stamp(&r)
 		st.Runs[r.ID] = r

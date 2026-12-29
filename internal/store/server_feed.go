@@ -14,6 +14,7 @@ const (
 	CodeWithdrawn     = "withdrawn"
 	CodeNoSlot        = "no_slot"
 	CodeNoHarness     = "no_harness"
+	CodeNoSandbox     = "no_sandbox"
 )
 
 type Refusal struct {
@@ -70,6 +71,9 @@ func (s *Store) Submit(sub Submission) (run model.Run, epoch string, created boo
 		if !sub.HasHarness {
 			return &Refusal{Code: CodeNoHarness, Message: "harness " + sub.Run.Harness + " is not available"}
 		}
+		if _, err := sub.Run.SandboxProvider(); err != nil {
+			return &Refusal{Code: CodeNoSandbox, Message: err.Error()}
+		}
 		next := sub.Run
 		next.RunDir, next.ArtifactDir = "", ""
 		if next, err = s.PrepareRunDir(next); err != nil {
@@ -99,6 +103,9 @@ func (s *Store) Import(run model.Run, prepare func(model.Run) error) (imported m
 		}
 		if _, gone := st.Gone[run.ID]; gone {
 			return &Refusal{Code: CodeWithdrawn, Message: "run " + run.ID + " was already removed there"}
+		}
+		if _, err := run.SandboxProvider(); err != nil {
+			return err
 		}
 		next := run
 		next.RunDir, next.ArtifactDir = "", ""

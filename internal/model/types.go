@@ -480,6 +480,7 @@ type Run struct {
 	PRProblem           string       `json:"pr_problem,omitempty"`
 	WorktreePath        string       `json:"worktree_path,omitempty"`
 	WorktreeAcquiredAt  *time.Time   `json:"worktree_acquired_at,omitempty"`
+	Sandbox             RunSandbox   `json:"sandbox,omitzero"`
 	RexHost             string       `json:"rex_host,omitempty"`
 	RexSessionID        string       `json:"rex_session_id,omitempty"`
 	RexWindowID         string       `json:"rex_window_id,omitempty"`

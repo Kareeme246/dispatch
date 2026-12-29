@@ -54,7 +54,7 @@ func TestRunsOfAServerAreRefusedBeforeAnyCommandRuns(t *testing.T) {
 	for name, call := range methods {
 		t.Run(name, func(t *testing.T) {
 			_, st, runner, d := setupTestEnv(t, nil)
-			queued, err := st.CreateRun(model.Run{ID: "run-1", Project: "dispatch", Status: model.RunQueued})
+			queued, err := st.CreateRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "run-1", Project: "dispatch", Status: model.RunQueued})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -83,7 +83,7 @@ func TestRunsOfAServerAreRefusedBeforeAnyCommandRuns(t *testing.T) {
 func TestOwnerLoopsLeaveMirrorsAndUnmanagedRunsAlone(t *testing.T) {
 	_, st, runner, d := setupTestEnv(t, nil)
 	ctx := context.Background()
-	queued, err := st.CreateRun(model.Run{ID: "run-1", Project: "dispatch", Status: model.RunQueued})
+	queued, err := st.CreateRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "run-1", Project: "dispatch", Status: model.RunQueued})
 	if err != nil {
 		t.Fatal(err)
 	}

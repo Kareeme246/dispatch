@@ -294,7 +294,8 @@ func testSubmission(epoch, id string) ipc.ServerSubmitParams {
 	return ipc.ServerSubmitParams{
 		Epoch: epoch,
 		Run: model.Run{
-			ID: id, Project: "app", Source: "linear", IssueID: "OFF-1", Task: model.TaskImplement, Harness: "claude",
+			Sandbox: model.RunSandbox{Provider: model.SandboxNone},
+			ID:      id, Project: "app", Source: "linear", IssueID: "OFF-1", Task: model.TaskImplement, Harness: "claude",
 			RequestedHost: "server1", CreatedAt: time.Now().UTC(), Priority: model.PriorityNormal,
 			Repo: model.RunRepo{Name: "app", Path: "/repo/app", Owner: "acme", Repo: "app", GitHost: "github.com"},
 		},

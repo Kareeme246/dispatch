@@ -183,7 +183,7 @@ func TestDaemonMultiIssueDispatchPromptsBranchWindowAndEnv(t *testing.T) {
 	if !strings.HasPrefix(branch, "dispatch/off-19-plus-2-") {
 		t.Fatalf("unexpected multi-issue branch name: %q", branch)
 	}
-	singleRun := model.Run{ID: run.ID, Source: "linear", IssueID: "OFF-19", Harness: "claude"}
+	singleRun := model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: run.ID, Source: "linear", IssueID: "OFF-19", Harness: "claude"}
 	if got := buildBranchName(singleRun); !strings.HasPrefix(got, "dispatch/off-19-") || strings.Contains(got, "plus") {
 		t.Fatalf("expected single-issue branch naming unchanged, got %q", got)
 	}

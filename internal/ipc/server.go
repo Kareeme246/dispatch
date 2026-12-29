@@ -3,7 +3,7 @@ package ipc
 import "github.com/Kareeme246/dispatch/internal/model"
 
 const (
-	Protocol = 1
+	Protocol = 2
 
 	CodeWrongMaster = "wrong_master"
 	CodeNotServer   = "not_server"

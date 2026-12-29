@@ -35,7 +35,7 @@ func TestServerJoinReportsEveryProblem(t *testing.T) {
 	dir, cfg, st := openTestHome(t)
 	t.Setenv("HOME", dir)
 	t.Setenv("PATH", os.Getenv("PATH"))
-	if _, err := st.CreateRun(model.Run{ID: "own", Project: "app", Status: model.RunParked, WorktreePath: "/wt/1"}); err != nil {
+	if _, err := st.CreateRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "own", Project: "app", Status: model.RunParked, WorktreePath: "/wt/1"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := cfg.Update(func(c *config.Config) { c.Role, c.PairedMaster = config.RoleServer, "someone-else" }); err != nil {
@@ -106,7 +106,7 @@ func TestServerSetupStopsBeforeChangingAnythingWhenTheHostIsNotReady(t *testing.
 		t.Fatalf("a failed setup must not save the host: %+v", saved.Hosts)
 	}
 
-	if _, err := st.CreateRun(model.Run{ID: "old", Project: "app", Status: model.RunWorking, AssignedHost: "worker2.local"}); err != nil {
+	if _, err := st.CreateRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "old", Project: "app", Status: model.RunWorking, AssignedHost: "worker2.local"}); err != nil {
 		t.Fatal(err)
 	}
 	scripts = nil

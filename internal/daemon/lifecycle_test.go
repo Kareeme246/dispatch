@@ -75,6 +75,7 @@ const (
 func newLifecycleRun(t *testing.T, st *store.Store, id string, status model.RunStatus) model.Run {
 	t.Helper()
 	run, err := st.CreateRun(model.Run{
+		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 		ID:           id,
 		Project:      "dispatch",
 		Source:       "github",
@@ -313,7 +314,7 @@ func TestMigrateLegacyFailedRunsWithWorktreeToParked(t *testing.T) {
 	if _, err := st.UpdateRun(legacy); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	provisionFail, err := st.CreateRun(model.Run{ID: "run-provision", Project: "dispatch", Status: model.RunFailed, ErrorMsg: "acquire worktree: boom"})
+	provisionFail, err := st.CreateRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "run-provision", Project: "dispatch", Status: model.RunFailed, ErrorMsg: "acquire worktree: boom"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}

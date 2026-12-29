@@ -19,7 +19,8 @@ func (f *realm) oldRun(id, host string, status model.RunStatus, worktree string)
 	f.t.Helper()
 	now := time.Now().UTC()
 	run, err := f.master.st.CreateRun(model.Run{
-		ID: id, Project: "app", Source: "github", IssueID: "4", Task: model.TaskImplement, Harness: "claude",
+		Sandbox: model.RunSandbox{Provider: model.SandboxNone},
+		ID:      id, Project: "app", Source: "github", IssueID: "4", Task: model.TaskImplement, Harness: "claude",
 		AssignedHost: host, RequestedHost: host, RexHost: "server1", Status: status, WorktreePath: worktree, Branch: "dispatch/4-" + id, CreatedAt: now,
 	})
 	if err != nil {

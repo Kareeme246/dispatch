@@ -181,6 +181,7 @@ type Config struct {
 	Linear              LinearConfig               `yaml:"linear,omitempty" json:"linear,omitempty"`
 	UI                  UIConfig                   `yaml:"ui,omitempty" json:"ui,omitempty"`
 	Connectors          map[string]ConnectorConfig `yaml:"connectors,omitempty" json:"connectors,omitempty"`
+	Sandbox             SandboxConfig              `yaml:"sandbox,omitempty" json:"sandbox,omitzero"`
 }
 
 func DefaultBaseDir() string {
@@ -218,6 +219,7 @@ func DefaultConfig(baseDir string) *Config {
 				DisallowedVerdicts: []string{"saturated", "unreachable"},
 			},
 		},
+		Sandbox: SandboxConfig{Provider: model.SandboxNone},
 		Recovery: RecoveryConfig{
 			DisconnectTimeout: "5m",
 			WakeGrace:         "15s",
@@ -349,6 +351,10 @@ func (c *Config) Save() error {
 
 func mergeConfig(dst, src *Config) {
 	dst.Role, dst.PairedMaster, dst.MaxRuns = src.Role, src.PairedMaster, src.MaxRuns
+	dst.Sandbox = src.Sandbox
+	if dst.Sandbox.Provider == "" {
+		dst.Sandbox.Provider = model.SandboxNone
+	}
 	if src.OnboardingCompleted {
 		dst.OnboardingCompleted = true
 	}

@@ -18,10 +18,10 @@ func TestDeleteRunsRemovesRunsAndArtifactsOnlyForTargets(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	if _, err := st.CreateRun(model.Run{ID: "run-keep", Project: "app", Status: model.RunWorking}); err != nil {
+	if _, err := st.CreateRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "run-keep", Project: "app", Status: model.RunWorking}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateRun(model.Run{ID: "run-drop", Project: "app", Status: model.RunFinished}); err != nil {
+	if _, err := st.CreateRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "run-drop", Project: "app", Status: model.RunFinished}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.UpsertArtifact(model.Artifact{ID: "art-keep", RunID: "run-keep", Project: "app", Path: "/tmp/a"}); err != nil {
@@ -108,7 +108,7 @@ func TestListOrphanRunDirsRespectsTrackedRunsProjectAndGrace(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	if _, err := st.CreateRun(model.Run{ID: "run-tracked", Project: "app", Status: model.RunFinished}); err != nil {
+	if _, err := st.CreateRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "run-tracked", Project: "app", Status: model.RunFinished}); err != nil {
 		t.Fatal(err)
 	}
 

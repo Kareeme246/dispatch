@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
@@ -69,37 +68,6 @@ func shortTempDir(t *testing.T) string {
 		_ = os.RemoveAll(dir)
 	})
 	return dir
-}
-
-func setupTestEnv(t *testing.T, fn func(dir, name string, args []string) ([]byte, []byte, error)) (*config.Config, *store.Store, *fakeRunner, *Daemon) {
-	t.Helper()
-	dir := shortTempDir(t)
-	cfg := config.DefaultConfig(dir)
-	cfg.Scheduler.PollInterval = "1h"
-	cfg.Scheduler.StatusPollInterval = "1h"
-	if err := cfg.EnsureDirs(); err != nil {
-		t.Fatalf("ensure dirs: %v", err)
-	}
-	st, err := store.Open(cfg.DBPath(), cfg.RunsDir())
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = st.Close()
-	})
-	_, err = st.UpsertProject(model.Project{
-		Name:      "dispatch",
-		LocalPath: filepath.Join(dir, "repo"),
-		Owner:     "acme",
-		Repo:      "dispatch",
-		GitHost:   "github.com",
-	})
-	if err != nil {
-		t.Fatalf("upsert project: %v", err)
-	}
-	runner := &fakeRunner{fn: fn}
-	d := New(cfg, st, runner)
-	return cfg, st, runner, d
 }
 
 func TestDaemonPriorityQueueAndResourceBlocking(t *testing.T) {
@@ -607,7 +575,7 @@ func TestDaemonRPCLifecycleAndSubscribe(t *testing.T) {
 
 func TestReprioritizeOnlyWhileQueued(t *testing.T) {
 	_, st, _, d := setupTestEnv(t, nil)
-	run, err := st.CreateRun(model.Run{ID: "run-1", Project: "dispatch", Status: model.RunQueued, Priority: model.PriorityLow})
+	run, err := st.CreateRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "run-1", Project: "dispatch", Status: model.RunQueued, Priority: model.PriorityLow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1205,6 +1173,7 @@ func TestDaemonCrashDurableProvisioningAndStartupReconciliation(t *testing.T) {
 
 	now := time.Now().UTC()
 	interruptedLeaseRun, err := st.CreateRun(model.Run{
+		Sandbox:       model.RunSandbox{Provider: model.SandboxNone},
 		ID:            "20261214-060000-github401-c1",
 		Project:       "dispatch",
 		Source:        "github",
@@ -1229,6 +1198,7 @@ func TestDaemonCrashDurableProvisioningAndStartupReconciliation(t *testing.T) {
 	}
 
 	interruptedLiveRun, err := st.CreateRun(model.Run{
+		Sandbox:       model.RunSandbox{Provider: model.SandboxNone},
 		ID:            "20261214-060001-github402-c2",
 		Project:       "dispatch",
 		Source:        "github",
@@ -1318,6 +1288,7 @@ func TestDaemonCrashDurableProvisioningAndStartupReconciliation(t *testing.T) {
 	}
 
 	guardRun, err := st.CreateRun(model.Run{
+		Sandbox:       model.RunSandbox{Provider: model.SandboxNone},
 		ID:            "20261214-060002-github403-c3",
 		Project:       "dispatch",
 		Source:        "github",
@@ -1415,6 +1386,7 @@ func TestDaemonIdempotentLifecycleOperations(t *testing.T) {
 	now := time.Now().UTC()
 
 	liveRun, err := st.CreateRun(model.Run{
+		Sandbox:       model.RunSandbox{Provider: model.SandboxNone},
 		ID:            "20261214-070000-github501-r1",
 		Project:       "dispatch",
 		Source:        "github",
@@ -1463,6 +1435,7 @@ func TestDaemonIdempotentLifecycleOperations(t *testing.T) {
 	}
 
 	finishedRun, err := st.CreateRun(model.Run{
+		Sandbox:       model.RunSandbox{Provider: model.SandboxNone},
 		ID:            "20261214-070001-github502-r2",
 		Project:       "dispatch",
 		Source:        "github",
@@ -1532,6 +1505,7 @@ func TestDaemonIdempotentLifecycleOperations(t *testing.T) {
 	stateMu.Unlock()
 
 	permRun, err := st.CreateRun(model.Run{
+		Sandbox:       model.RunSandbox{Provider: model.SandboxNone},
 		ID:            "20261214-070002-github504-r4",
 		Project:       "dispatch",
 		Source:        "github",

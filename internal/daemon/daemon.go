@@ -71,6 +71,7 @@ type Daemon struct {
 	pollCh           chan struct{}
 	eventCh          chan struct{}
 	deliveryCh       chan string
+	sandboxSettings  func() (config.SandboxConfig, error)
 }
 
 func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
@@ -111,6 +112,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		pollCh:           make(chan struct{}, 1),
 		eventCh:          make(chan struct{}, 1),
 		deliveryCh:       make(chan string, 64),
+		sandboxSettings:  func() (config.SandboxConfig, error) { return config.ReadSandbox(cfg.BaseDir) },
 	}
 }
 
@@ -421,6 +423,11 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		return model.Run{}, err
 	}
 
+	sandbox, err := d.sandboxForNewRun(project, &req)
+	if err != nil {
+		return model.Run{}, err
+	}
+
 	req.DesignHook = strings.TrimSpace(req.DesignHook)
 	if (req.Task == model.TaskDesign || req.Task == model.TaskDesignImplement) && req.DesignHook == "" {
 		req.DesignHook = d.cfg.Hooks.DefaultDesign
@@ -504,6 +511,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		ReviewMethod:     req.ReviewMethod,
 		MergePolicy:      req.MergePolicy,
 		SplitReviewBlock: d.resolveSplitReviewBlock(req),
+		Sandbox:          sandbox,
 		Status:           model.RunQueued,
 		StatusMsg:        "queued",
 		CreatedAt:        now,
@@ -589,6 +597,9 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		return false
 	}
 
+	if err := hostRunOnly(run); err != nil {
+		return failRun(err, false, "", "")
+	}
 	project, err := d.runProject(run)
 	if err != nil {
 		return failRun(err, false, "", "")

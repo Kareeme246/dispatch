@@ -756,7 +756,7 @@ func TestRunProxyAndInspectHint(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	run := model.Run{
-		ID:            "20261211-120000-github42-prxy",
+		Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "20261211-120000-github42-prxy",
 		Project:       "demo-app",
 		Source:        "github",
 		IssueID:       "42",
@@ -1011,7 +1011,7 @@ func TestRunResumeAndInspectHint(t *testing.T) {
 
 	now := time.Now().UTC()
 	run1 := model.Run{
-		ID:            "20261211-120000-github42-rsm1",
+		Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "20261211-120000-github42-rsm1",
 		Project:       "demo-app",
 		Source:        "github",
 		IssueID:       "42",
@@ -1471,7 +1471,7 @@ func TestRunLogsDaemonLogsAndInspectDebugLog(t *testing.T) {
 	now := time.Date(2026, 12, 14, 5, 10, 0, 0, time.UTC)
 	runDir := filepath.Join(cfg.RunsDir(), "20261214-051000-github55-logs")
 	run := model.Run{
-		ID:            "20261214-051000-github55-logs",
+		Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "20261214-051000-github55-logs",
 		Project:       "demo-app",
 		Source:        "github",
 		IssueID:       "55",

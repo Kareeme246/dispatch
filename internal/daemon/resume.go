@@ -329,6 +329,9 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	if run.Status == model.RunQueued {
 		return run, fmt.Errorf("cannot resume queued run %s (not started yet)", run.ID)
 	}
+	if err := hostRunOnly(run); err != nil {
+		return run, err
+	}
 	rexHost := d.resolveRunRexHost(run)
 
 	if strings.TrimSpace(run.RexBlockID) != "" {
