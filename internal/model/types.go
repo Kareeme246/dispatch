@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -327,9 +328,38 @@ type HostMetrics struct {
 	Version     string  `json:"version,omitempty"`
 	MaxRuns     int     `json:"max_runs,omitempty"`
 	QueuedRuns  int     `json:"queued_runs,omitempty"`
+
+	Harnesses []string `json:"harnesses,omitempty"`
 }
 
 const LinkNotSetUp = "not set up"
+
+func (h HostMetrics) State() string {
+	switch {
+	case h.Link != "" && h.Link != "ready":
+		return h.Link
+	case h.Verdict != "" && h.Verdict != "unknown":
+		return h.Verdict
+	case h.Link != "":
+		return h.Link
+	default:
+		return "unknown"
+	}
+}
+
+func (h HostMetrics) RunsLabel() string {
+	if h.Link == "ready" {
+		label := fmt.Sprintf("%d/%d runs", h.ActiveRuns, h.MaxRuns)
+		if h.QueuedRuns > 0 {
+			label += fmt.Sprintf(" · %d queued", h.QueuedRuns)
+		}
+		return label
+	}
+	if h.ActiveRuns == 1 {
+		return "1 run"
+	}
+	return fmt.Sprintf("%d runs", h.ActiveRuns)
+}
 
 type ResourceSnapshot struct {
 	Header      string        `json:"header"`

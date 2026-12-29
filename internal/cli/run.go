@@ -267,6 +267,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			copyNote := a.refreshRunFiles(ctx, run)
 			events, _ := a.store.ReadEvents(run.RunDir)
 			if len(events) > 25 {
 				events = events[len(events)-25:]
@@ -284,6 +285,9 @@ func (a *app) newRunCmd() *cobra.Command {
 			}
 
 			doc := runDetailDoc(run)
+			if copyNote != "" {
+				doc.KV("note", copyNote)
+			}
 			evRows := make([][]string, 0, len(events))
 			for _, ev := range events {
 				evRows = append(evRows, []string{
@@ -319,7 +323,7 @@ func (a *app) newRunCmd() *cobra.Command {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run proxy %s' to forward and open a remote board or dev server", run.ID))
 			}
 			if run.Status == model.RunDisconnected {
-				hints = append(hints, fmt.Sprintf("Run 'dispatch run close %s --force' to cancel locally and defer remote cleanup if the host is permanently down", run.ID))
+				hints = append(hints, "Run 'dispatch server ls' to check the link to its server; the run carries on there")
 			}
 			if (run.Status == model.RunFailed || run.Status == model.RunParked) && run.WorktreePath != "" {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run resume %s' to resume in the preserved worktree", run.ID))
@@ -524,6 +528,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			copyNote := a.refreshRunFiles(ctx, run)
 			logPath := debuglog.RunLogPath(run.RunDir)
 			entries, err := debuglog.ReadFile(logPath, logsLines)
 			if err != nil {
@@ -551,9 +556,11 @@ func (a *app) newRunCmd() *cobra.Command {
 			)
 			doc := axi.NewDoc().
 				KV("run_id", run.ID).
-				KV("log_path", axi.CollapseHome(logPath)).
-				Table("logs", cols, rows).
-				Help(hints...)
+				KV("log_path", axi.CollapseHome(logPath))
+			if copyNote != "" {
+				doc.KV("note", copyNote)
+			}
+			doc.Table("logs", cols, rows).Help(hints...)
 			return a.writeDoc(doc)
 		},
 	}
@@ -715,12 +722,13 @@ func (a *app) newArtifactCmd() *cobra.Command {
 		Short:   "List captured design and run artifacts",
 		Example: "dispatch artifact ls\ndispatch artifact ls --project app\ndispatch artifact ls --run <run-id> --fields run_id,kind,title,path",
 		Args:    exactArgs(0, "dispatch artifact ls accepts no positional arguments", "Run 'dispatch artifact ls'"),
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
 			if strings.TrimSpace(lsRun) != "" {
 				if r, err := a.store.GetRun(strings.TrimSpace(lsRun)); err == nil {
+					a.refreshRunFiles(cmd.Context(), r)
 					_, _ = a.store.SyncRunArtifacts(r)
 				}
 			} else if runs, err := a.store.ListRuns(store.RunFilter{Project: strings.TrimSpace(lsProject), Limit: 50}); err == nil {
@@ -798,6 +806,7 @@ func (a *app) newArtifactCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			a.refreshRunFiles(ctx, run)
 			_, _ = a.store.SyncRunArtifacts(run)
 			artifacts, err := a.store.ListArtifacts("", run.ID)
 			if err != nil {
@@ -888,9 +897,7 @@ func (a *app) newHarnessCmd() *cobra.Command {
 			if host == "" || strings.EqualFold(host, "local") {
 				list = a.harnesses.DetectLocal(ctx)
 			} else {
-				sshTarget, _ := a.hosts.ResolveTarget(host)
-				list, err = a.harnesses.DetectRemote(ctx, sshTarget)
-				if err != nil {
+				if list, err = a.serverHarnesses(ctx, host); err != nil {
 					return runtimeError(err,
 						"Run 'dispatch host ls' to verify host configuration",
 						"Run 'dispatch harness ls' to inspect local harnesses",

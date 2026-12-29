@@ -86,6 +86,16 @@ func (s *Store) AcceptHandoff(id string, ref ServerRef, epoch string, record mod
 	})
 }
 
+func (s *Store) AdoptImported(id string, ref ServerRef, epoch string, record model.Run) (model.Run, error) {
+	return s.changeRun(id, func(st *persistedState, run *model.Run) error {
+		if run.Owner != "" {
+			return ErrHandoffMoved
+		}
+		st.adopt(run, ref, epoch, record)
+		return nil
+	})
+}
+
 func (s *Store) ReturnHandoff(id, reason string) (model.Run, error) {
 	return s.changeHandoff(id, model.HandoffSending, func(st *persistedState, run *model.Run) {
 		if strings.TrimSpace(run.WorktreePath) == "" {

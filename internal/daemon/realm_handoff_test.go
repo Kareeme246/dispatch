@@ -54,7 +54,7 @@ func TestNamedRunsAreQueuedByAFullServer(t *testing.T) {
 	f.startOnServer("server1")
 	second := f.dispatch("server1")
 	f.waitRun(second.ID, "queued on the server", func(r model.Run) bool {
-		return r.Status == model.RunQueued && r.Handoff == "" && r.Owner == "server1" && strings.Contains(r.StatusMsg, "all 1 slots")
+		return r.Status == model.RunQueued && r.Handoff == "" && r.Owner == "server1" && strings.Contains(r.StatusMsg, "the only slot")
 	})
 }
 

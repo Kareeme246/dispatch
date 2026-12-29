@@ -57,7 +57,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 				{"updates.check", a.cfg.Updates.CheckEnabled()},
 			}).Help(
 				"Run 'dispatch config set hooks.split_review_block true' to start review pipelines in a split Rex block",
-				"Run 'dispatch config set recovery.disconnect_timeout 5m' to tune remote disconnect escalation grace",
+				"Run 'dispatch config set recovery.disconnect_timeout 5m' to change how long Rex may be away before a run asks for attention",
 				"Run 'dispatch config set updates.check false' to disable automatic update checks",
 			)
 			return a.writeOutput(payload, doc)
@@ -72,12 +72,23 @@ func (a *app) newConfigCmd() *cobra.Command {
 			"Run 'dispatch config set hooks.split_review_block true'",
 			"Run 'dispatch config show' to inspect current settings",
 		),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
 			key := strings.ToLower(strings.TrimSpace(args[0]))
 			val := strings.TrimSpace(args[1])
+			if host, perHost := strings.CutPrefix(key, hostLimitPrefix); perHost {
+				if state, isServer, err := a.setServerLimit(cmd.Context(), host, val); isServer {
+					if err != nil {
+						return err
+					}
+					payload := map[string]any{"key": key, "value": state.MaxRuns, "server": host}
+					doc := axi.NewDoc().Object("config", [][2]any{{"key", key}, {"value", state.MaxRuns}, {"server", host}}).
+						Help("Run 'dispatch server ls' to see its slots")
+					return a.writeOutput(payload, doc)
+				}
+			}
 
 			var normalized any
 			var apply func(*config.Config)

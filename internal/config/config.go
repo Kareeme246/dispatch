@@ -169,7 +169,7 @@ type Config struct {
 	AppDate             string                     `yaml:"-" json:"-"`
 	Role                string                     `yaml:"role,omitempty" json:"role,omitempty"`
 	PairedMaster        string                     `yaml:"paired_master,omitempty" json:"paired_master,omitempty"`
-	MaxRuns             int                        `yaml:"max_runs,omitempty" json:"max_runs,omitempty"`
+	MaxRuns             *int                       `yaml:"max_runs,omitempty" json:"max_runs,omitempty"`
 	Theme               string                     `yaml:"theme,omitempty" json:"theme,omitempty"`
 	OnboardingCompleted bool                       `yaml:"onboarding_completed,omitempty" json:"onboarding_completed,omitempty"`
 	Updates             UpdatesConfig              `yaml:"updates,omitempty" json:"updates,omitempty"`

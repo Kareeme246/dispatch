@@ -12,8 +12,8 @@ func (c *Config) IsServer() bool {
 }
 
 func (c *Config) RunLimit() int {
-	if c.MaxRuns > 0 {
-		return c.MaxRuns
+	if c.MaxRuns != nil && *c.MaxRuns >= 0 {
+		return *c.MaxRuns
 	}
 	return DefaultMaxRuns
 }

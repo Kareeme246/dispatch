@@ -881,6 +881,9 @@ func (d *Daemon) handleConn(ctx context.Context, conn net.Conn) {
 }
 
 func (d *Daemon) dispatchRPC(ctx context.Context, req ipc.Request) (ipc.Response, bool) {
+	if resp, handled := d.serverAdmin(ctx, req); handled {
+		return resp, false
+	}
 	if resp, forwarded := d.forwardCommand(ctx, req); forwarded {
 		return resp, false
 	}

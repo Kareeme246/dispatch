@@ -72,7 +72,22 @@ type ServerObserveParams struct {
 }
 
 type ServerConfigureParams struct {
-	MaxRuns int `json:"max_runs"`
+	MaxRuns *int `json:"max_runs"`
+}
+
+type ServerAliasParams struct {
+	Alias string `json:"alias"`
+	Force bool   `json:"force,omitempty"`
+}
+
+type ServerLimitParams struct {
+	Alias   string `json:"alias"`
+	MaxRuns *int   `json:"max_runs"`
+}
+
+type ServerImportResult struct {
+	Imported []string        `json:"imported"`
+	Failed   []ResumeFailure `json:"failed,omitempty"`
 }
 
 type RunFile struct {

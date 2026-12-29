@@ -72,19 +72,19 @@ func TestServerStartsRunsUpToItsLimit(t *testing.T) {
 		t.Fatalf("expected no_slot, got %v", err)
 	}
 	mustAsk[model.Run](master, "server.submit", testSubmission(epoch, "run-3"))
-	eventually(t, "the wait reason", func() bool { return strings.Contains(srv.run("run-3").StatusMsg, "all 1 slots are in use") })
+	eventually(t, "the wait reason", func() bool { return strings.Contains(srv.run("run-3").StatusMsg, "the only slot is in use") })
 	missing := testSubmission(epoch, "run-4")
 	missing.Run.Harness = "nothere"
 	if _, err := ask[model.Run](master, "server.submit", missing); ipc.ErrorCode(err) != store.CodeNoHarness {
 		t.Fatalf("expected no_harness, got %v", err)
 	}
 
-	state := mustAsk[ipc.ServerState](master, "server.configure", ipc.ServerConfigureParams{MaxRuns: 2})
+	state := mustAsk[ipc.ServerState](master, "server.configure", ipc.ServerConfigureParams{MaxRuns: new(2)})
 	if state.MaxRuns != 2 || !slices.Contains(state.Harnesses, "claude") {
 		t.Fatalf("unexpected state %+v", state)
 	}
 	srv.waitFor("run-3", model.RunWorking)
-	if saved, _ := config.Load(srv.home); saved.MaxRuns != 2 || saved.PairedMaster != testMaster {
+	if saved, _ := config.Load(srv.home); saved.RunLimit() != 2 || saved.PairedMaster != testMaster {
 		t.Fatalf("limit not saved: %+v", saved)
 	}
 	for _, tool := range []string{"resource-monitor-axi", "ssh"} {

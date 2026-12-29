@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/Kareeme246/dispatch/internal/axi"
+	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/harness"
+	"github.com/Kareeme246/dispatch/internal/link"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/store"
 	"github.com/Kareeme246/dispatch/internal/tools"
@@ -279,6 +281,7 @@ type doctorReport struct {
 	SSH        string                `json:"ssh,omitempty"`
 	Reachable  bool                  `json:"reachable"`
 	Error      string                `json:"error,omitempty"`
+	Link       string                `json:"link,omitempty"`
 	Tools      []doctorToolStatus    `json:"tools"`
 	Harnesses  []harness.HarnessInfo `json:"harnesses"`
 	Connectors []connectorStatus     `json:"connectors,omitempty"`
@@ -299,7 +302,7 @@ func (a *app) newDoctorCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:     "doctor",
-		Short:   "Check required CLI tools and harnesses on local orchestrator or remote workers",
+		Short:   "Check required tools and harnesses here or on another host",
 		Example: "dispatch doctor\ndispatch doctor --host worker1\ndispatch doctor --all\ndispatch doctor --json",
 		Args:    exactArgs(0, "dispatch doctor accepts no arguments", "Run 'dispatch doctor'", "Run 'dispatch doctor --host <alias>'", "Run 'dispatch doctor --all'"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -315,8 +318,8 @@ func (a *app) newDoctorCmd() *cobra.Command {
 			if targetHost != "" && allFlag {
 				return usageError(
 					"cannot combine --host and --all",
-					"Run 'dispatch doctor --host <alias>' to inspect a specific remote worker",
-					"Run 'dispatch doctor --all' to inspect local orchestrator and all configured remote hosts",
+					"Run 'dispatch doctor --host <alias>' to inspect one host",
+					"Run 'dispatch doctor --all' to inspect this machine and every configured host",
 				)
 			}
 
@@ -328,13 +331,13 @@ func (a *app) newDoctorCmd() *cobra.Command {
 			if targetHost == "" || strings.EqualFold(targetHost, "local") {
 				report = a.inspectLocalOrchestrator(ctx)
 			} else {
-				report = a.inspectRemoteWorker(ctx, targetHost)
+				report = a.withLink(ctx, a.inspectRemoteWorker(ctx, targetHost))
 			}
 			return a.writeDoctorReport(report)
 		},
 	}
-	cmd.Flags().StringVar(&hostFlag, "host", "", "Remote worker host alias to probe over SSH")
-	cmd.Flags().BoolVar(&allFlag, "all", false, "Inspect local orchestrator and every configured remote host")
+	cmd.Flags().StringVar(&hostFlag, "host", "", "Host alias to check over SSH")
+	cmd.Flags().BoolVar(&allFlag, "all", false, "Inspect this machine and every configured host")
 	return cmd
 }
 
@@ -362,7 +365,7 @@ func (a *app) inspectLocalOrchestrator(ctx context.Context) doctorReport {
 		{
 			name:     "resource-monitor-axi",
 			required: false,
-			hint:     "Install resource-monitor-axi and ensure it is in PATH (optional, orchestrator-only - not needed on remote workers; enables multi-host CPU/memory scheduling)",
+			hint:     "Install resource-monitor-axi and ensure it is in PATH (optional, only used on the master; lets it pick the least busy host)",
 		},
 		{
 			name:     "lavish-axi",
@@ -448,7 +451,7 @@ func (a *app) inspectLocalOrchestrator(ctx context.Context) doctorReport {
 	return doctorReport{
 		OK:         allRequiredOK,
 		Host:       "local",
-		Role:       "orchestrator",
+		Role:       a.role(),
 		Reachable:  true,
 		Tools:      tools,
 		Harnesses:  detectedHarnesses,
@@ -477,31 +480,37 @@ func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorRepor
 			name:          "rex",
 			required:      true,
 			missingStatus: "missing",
-			hint:          fmt.Sprintf("Install rex on worker %s (required for Rex Server remote execution and port forwarding; run 'rex server install ssh://%s')", alias, sshTarget),
+			hint:          fmt.Sprintf("Install rex on %s (required for Rex Server remote execution and port forwarding; run 'rex server install ssh://%s')", alias, sshTarget),
 		},
 		{
 			name:          "treehouse",
 			required:      true,
 			missingStatus: "missing",
-			hint:          fmt.Sprintf("Install treehouse on worker %s (required for isolated git worktrees on worker)", alias),
+			hint:          fmt.Sprintf("Install treehouse on %s (required for isolated git worktrees on worker)", alias),
+		},
+		{
+			name:          "gh",
+			required:      true,
+			missingStatus: "missing",
+			hint:          fmt.Sprintf("Install gh on %s and sign in with 'gh auth login' (a server checks its own pull requests)", alias),
 		},
 		{
 			name:          "gh-axi",
 			required:      false,
 			missingStatus: "recommended_missing",
-			hint:          fmt.Sprintf("Install gh-axi on worker %s (recommended for remote PR creation and GitHub operations)", alias),
+			hint:          fmt.Sprintf("Install gh-axi on %s (recommended for remote PR creation and GitHub operations)", alias),
 		},
 		{
 			name:          "lavish-axi",
 			required:      false,
 			missingStatus: "optional_missing",
-			hint:          fmt.Sprintf("Install lavish-axi on worker %s if dispatching Lavish design boards there (proxied locally via 'rex -S %s forward open' or 'dispatch run proxy <run-id>')", alias, rexHost),
+			hint:          fmt.Sprintf("Install lavish-axi on %s if dispatching Lavish design boards there (proxied locally via 'rex -S %s forward open' or 'dispatch run proxy <run-id>')", alias, rexHost),
 		},
 		{
 			name:          "no-mistakes",
 			required:      false,
 			missingStatus: "optional_missing",
-			hint:          fmt.Sprintf("Install no-mistakes on worker %s for adversarial review delivery", alias),
+			hint:          fmt.Sprintf("Install no-mistakes on %s for adversarial review delivery", alias),
 		},
 	}
 
@@ -544,14 +553,14 @@ func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorRepor
 		return doctorReport{
 			OK:        false,
 			Host:      alias,
-			Role:      "worker",
+			Role:      "host",
 			SSH:       sshTarget,
 			Reachable: false,
 			Error:     errMsg,
 			Tools:     []doctorToolStatus{},
 			Harnesses: []harness.HarnessInfo{},
 			Hints: []string{
-				fmt.Sprintf("Verify SSH connectivity to worker %s with 'ssh %s'", alias, sshTarget),
+				fmt.Sprintf("Verify SSH connectivity to %s with 'ssh %s'", alias, sshTarget),
 				"Run 'dispatch host ls' to check configured host addresses",
 			},
 		}
@@ -599,7 +608,7 @@ func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorRepor
 			if sp.required {
 				allRequiredOK = false
 			}
-			hint := fmt.Sprintf("%s on worker %s is installed at %s but fails to start: %s", sp.name, alias, rawVal, reason)
+			hint := fmt.Sprintf("%s on %s is installed at %s but fails to start: %s", sp.name, alias, rawVal, reason)
 			tools = append(tools, doctorToolStatus{
 				Name:        sp.name,
 				Status:      "broken",
@@ -635,9 +644,9 @@ func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorRepor
 
 	tools = append(tools, doctorToolStatus{
 		Name:        "resource-monitor-axi",
-		Status:      "orchestrator_only",
+		Status:      "master_only",
 		Required:    false,
-		InstallHint: "Orchestrator-only (not needed on remote workers)",
+		InstallHint: "Only used on the master",
 	})
 
 	detectedHarnesses := make([]harness.HarnessInfo, 0, len(harnessSpecs))
@@ -646,7 +655,7 @@ func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorRepor
 		installed := harnessFound[hs.Name]
 		if reason, broken := brokenHarnesses[hs.Name]; broken && installed {
 			installed = false
-			hints = append(hints, fmt.Sprintf("Harness %s on worker %s is installed but fails to start: %s", hs.Name, alias, reason))
+			hints = append(hints, fmt.Sprintf("Harness %s on %s is installed but fails to start: %s", hs.Name, alias, reason))
 		}
 		if installed {
 			installedHarnessCount++
@@ -656,11 +665,11 @@ func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorRepor
 	}
 	if installedHarnessCount == 0 {
 		allRequiredOK = false
-		hints = append(hints, fmt.Sprintf("Install at least one coding agent harness (claude, agy, codex, pi, or opencode) on worker %s", alias))
+		hints = append(hints, fmt.Sprintf("Install at least one coding agent harness (claude, agy, codex, pi, or opencode) on %s", alias))
 	}
 	if len(hints) == 0 {
 		hints = append(hints,
-			fmt.Sprintf("Worker %s is ready for remote dispatch (e.g. 'dispatch run start --project <name> --issue <id> --host %s')", alias, alias),
+			fmt.Sprintf("%s has everything it needs", alias),
 			fmt.Sprintf("Use 'dispatch run proxy <run-id>' (or 'rex -S %s forward open <target>') to open remote boards or dev servers locally", rexHost),
 		)
 	}
@@ -668,7 +677,7 @@ func (a *app) inspectRemoteWorker(ctx context.Context, alias string) doctorRepor
 	return doctorReport{
 		OK:        allRequiredOK,
 		Host:      alias,
-		Role:      "worker",
+		Role:      "host",
 		SSH:       sshTarget,
 		Reachable: true,
 		Tools:     tools,
@@ -682,6 +691,39 @@ func doctorStartupProbe(key string) string {
 		`if ! out=$("$p" --help 2>&1 </dev/null); then printf "%s=%%s\n" "$(printf '%%s\n' "$out" | grep -v '^[[:space:]]*$' | head -n 1)"; fi`,
 		key,
 	)
+}
+
+func (a *app) role() string {
+	if a.cfg.IsServer() {
+		return config.RoleServer
+	}
+	return config.RoleMaster
+}
+
+func (a *app) withLink(ctx context.Context, report doctorReport) doctorReport {
+	hc, known := a.hosts.Find(report.Host)
+	if !known || !hc.Server {
+		report.Link = model.LinkNotSetUp
+		report.Hints = append(report.Hints, fmt.Sprintf("Run 'dispatch server setup %s' to let it run agents", report.Host))
+		return report
+	}
+	report.Role, report.Link = config.RoleServer, "unknown"
+	servers, err := a.client.ListServers(ctx)
+	if err != nil {
+		report.Hints = append(report.Hints, "Run 'dispatch daemon start' to connect to it")
+		return report
+	}
+	for _, server := range servers {
+		if server.Alias != hc.Alias {
+			continue
+		}
+		report.Link = server.Link
+		if server.Link != string(link.Ready) {
+			report.OK = false
+			report.Hints = append(report.Hints, strings.TrimSpace(fmt.Sprintf("The link to %s is %s. %s", hc.Alias, server.Link, server.LinkDetail)))
+		}
+	}
+	return report
 }
 
 func (a *app) orderedDoctorHarnesses() []harness.HarnessInfo {
@@ -736,7 +778,7 @@ func (a *app) runDoctorAll(ctx context.Context) error {
 			continue
 		}
 		seen[key] = true
-		reports = append(reports, a.inspectRemoteWorker(ctx, alias))
+		reports = append(reports, a.withLink(ctx, a.inspectRemoteWorker(ctx, alias)))
 	}
 
 	allOK := true
@@ -746,18 +788,18 @@ func (a *app) runDoctorAll(ctx context.Context) error {
 			allOK = false
 		}
 		for _, h := range r.Hints {
-			if strings.HasPrefix(h, "Run 'dispatch' in a terminal") || strings.HasPrefix(h, "Run 'dispatch project ls'") || strings.HasPrefix(h, "Worker ") || strings.HasPrefix(h, "Use 'dispatch run proxy") {
+			if strings.HasPrefix(h, "Run 'dispatch' in a terminal") || strings.HasPrefix(h, "Run 'dispatch project ls'") || strings.HasSuffix(h, "has everything it needs") || strings.HasPrefix(h, "Use 'dispatch run proxy") {
 				continue
 			}
 			hints = append(hints, fmt.Sprintf("[%s] %s", r.Host, h))
 		}
 	}
 	if len(reports) == 1 {
-		hints = append(hints, "Run 'dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor' to register remote workers")
+		hints = append(hints, "Run 'dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor' to register a host")
 	}
 	if len(hints) == 0 {
 		hints = append(hints,
-			"All orchestrator and worker hosts are healthy",
+			"Every host is healthy",
 			"Run 'dispatch' in a terminal to open the TUI, or 'dispatch status' for the dashboard",
 		)
 	}
@@ -826,8 +868,11 @@ func (a *app) writeDoctorReport(report doctorReport) error {
 	if report.SSH != "" {
 		doc.KV("ssh", report.SSH)
 	}
-	if report.Role == "worker" {
+	if report.SSH != "" {
 		doc.KV("reachable", report.Reachable)
+	}
+	if report.Link != "" {
+		doc.KV("link", report.Link)
 	}
 	if report.Error != "" {
 		doc.KV("error", report.Error)

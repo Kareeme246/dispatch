@@ -103,10 +103,10 @@ func (a *app) newRunCloseCmd() *cobra.Command {
 					fmt.Sprintf("Run 'dispatch run close %s --force' to cancel provisioning and move it to History", res.Run.ID),
 				)
 			}
-			if res.NeedsForce && res.KeepReason == "remote host is unreachable" {
+			if res.NeedsForce && res.KeepReason == "Rex is not answering" {
 				return runtimeError(
-					fmt.Errorf("refusing to close run %s without --force: remote host is unreachable", res.Run.ID),
-					fmt.Sprintf("Run 'dispatch run close %s --force' to cancel locally and defer remote cleanup until the host reconnects", res.Run.ID),
+					fmt.Errorf("cannot close run %s: Rex is not answering, so its agent and worktree cannot be checked", res.Run.ID),
+					"Check that Rex is running where the agent runs, then try again",
 				)
 			}
 			if res.NeedsForce {

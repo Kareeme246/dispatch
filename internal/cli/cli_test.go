@@ -624,7 +624,7 @@ func TestDoctorReportsToolsAndHarnesses(t *testing.T) {
 	for _, want := range []string{
 		"ok: false",
 		"host: local",
-		"role: orchestrator",
+		"role: master",
 		"tools[6]{name,status,required,path,hint}:",
 		"rex,ok,true,",
 		"treehouse,missing,true,",
@@ -663,7 +663,7 @@ func TestDoctorRemoteWorkerAndAll(t *testing.T) {
 			lastSSHArgs = append([]string(nil), args...)
 			return []byte(strings.Join([]string{
 				"tool:rex=/opt/homebrew/bin/rex",
-				"tool:treehouse=/opt/homebrew/bin/treehouse",
+				"tool:treehouse=/opt/homebrew/bin/treehouse", "tool:gh=/opt/homebrew/bin/gh",
 				"tool:gh-axi=",
 				"tool:lavish-axi=/opt/homebrew/bin/lavish-axi",
 				"tool:no-mistakes=",
@@ -690,7 +690,7 @@ func TestDoctorRemoteWorkerAndAll(t *testing.T) {
 	for _, want := range []string{
 		"ok: true",
 		"host: worker1",
-		"role: worker",
+		"role: host",
 		"ssh: worker1.local",
 		"reachable: true",
 		"rex,ok,true,/opt/homebrew/bin/rex,",
@@ -698,7 +698,7 @@ func TestDoctorRemoteWorkerAndAll(t *testing.T) {
 		"gh-axi,recommended_missing,false,",
 		"lavish-axi,ok,false,/opt/homebrew/bin/lavish-axi,",
 		"no-mistakes,optional_missing,false,",
-		"resource-monitor-axi,orchestrator_only,false,",
+		"resource-monitor-axi,master_only,false,",
 		"claude,claude,true,",
 		"codex,codex,true,",
 		"help[",
@@ -716,7 +716,7 @@ func TestDoctorRemoteWorkerAndAll(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &workerRep); err != nil {
 		t.Fatalf("unmarshal worker doctor json: %v\nout=%s", err, out)
 	}
-	if !workerRep.OK || workerRep.Role != "worker" || workerRep.Host != "worker1" || !workerRep.Reachable {
+	if !workerRep.OK || workerRep.Role != "host" || workerRep.Host != "worker1" || !workerRep.Reachable {
 		t.Fatalf("unexpected worker report: %+v", workerRep)
 	}
 
@@ -727,8 +727,8 @@ func TestDoctorRemoteWorkerAndAll(t *testing.T) {
 	for _, want := range []string{
 		"ok: true",
 		"hosts[2]{host,role,reachable,ok,missing_required,harnesses,error}:",
-		"local,orchestrator,true,true,",
-		"worker1,worker,true,true,",
+		"local,master,true,true,",
+		"worker1,host,true,true,",
 		"tools[",
 	} {
 		if !strings.Contains(out, want) {

@@ -118,6 +118,12 @@ func formatDisconnectedRunMessage(run model.Run, now time.Time) string {
 		host = "host"
 	}
 	host = model.HostDisplayName(host, nil)
+	if run.IsMirror() && strings.TrimSpace(run.StatusMsg) != "" {
+		if run.DisconnectedAt == nil {
+			return run.StatusMsg
+		}
+		return fmt.Sprintf("%s (%s)", run.StatusMsg, formatRunDuration(now.Sub(*run.DisconnectedAt)))
+	}
 	if run.DisconnectedAt != nil {
 		dur := formatRunDuration(now.Sub(*run.DisconnectedAt))
 		if run.DisconnectEscalated {

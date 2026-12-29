@@ -1002,9 +1002,9 @@ func providerDisplayName(name string) string {
 
 func verdictStyle(verdict string, st styles) lipgloss.Style {
 	switch strings.ToLower(strings.TrimSpace(verdict)) {
-	case "free", "ok", "healthy":
+	case "free", "ok", "healthy", "ready":
 		return st.hostFree
-	case "busy", "moderate", "warn":
+	case "busy", "moderate", "warn", "connecting", "needs-update":
 		return st.hostBusy
 	case "saturated", "critical", "unreachable", "offline":
 		return st.hostSaturated

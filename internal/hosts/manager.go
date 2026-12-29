@@ -3,6 +3,7 @@ package hosts
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"strconv"
@@ -450,7 +451,11 @@ func (m *Manager) ListAll(ctx context.Context, snap *model.ResourceSnapshot, act
 
 	out := make([]model.HostMetrics, 0, len(order))
 	for _, k := range order {
-		out = append(out, byAlias[k])
+		h := byAlias[k]
+		if hc := m.findHostConfig(h.Alias); !h.IsLocal && (hc == nil || !hc.Server) {
+			h.Link = model.LinkNotSetUp
+		}
+		out = append(out, h)
 	}
 	return out
 }
@@ -495,6 +500,30 @@ func (m *Manager) findHostConfig(alias string) *config.HostConfig {
 	return nil
 }
 
+func Names(hc config.HostConfig, name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" || name == "local" {
+		return false
+	}
+	for _, known := range []string{hc.Alias, hc.RexHost, hc.ResourceHost, hc.SSH} {
+		known = strings.ToLower(strings.TrimSpace(known))
+		if known == "" {
+			continue
+		}
+		if known == name || shortName(known) == shortName(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func shortName(host string) string {
+	if net.ParseIP(host) != nil {
+		return host
+	}
+	return shortAlias(host)
+}
+
 func (m *Manager) matchResourceHost(host string) *config.HostConfig {
 	needle := strings.ToLower(strings.TrimSpace(host))
 	short := strings.ToLower(shortAlias(host))
@@ -511,6 +540,7 @@ func (m *Manager) matchResourceHost(host string) *config.HostConfig {
 func upsertHostConfig(cfg *config.Config, hc config.HostConfig) {
 	for i := range cfg.Hosts {
 		if strings.EqualFold(cfg.Hosts[i].Alias, hc.Alias) {
+			hc.Server, hc.Socket = cfg.Hosts[i].Server, cfg.Hosts[i].Socket
 			cfg.Hosts[i] = hc
 			return
 		}

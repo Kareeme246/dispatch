@@ -196,8 +196,8 @@ func (d *Daemon) runLimit() int {
 }
 
 func (d *Daemon) configureServer(ctx context.Context, params ipc.ServerConfigureParams) (ipc.ServerState, error) {
-	if params.MaxRuns < 1 {
-		return ipc.ServerState{}, errors.New("the run limit must be at least 1")
+	if params.MaxRuns != nil && *params.MaxRuns < 0 {
+		return ipc.ServerState{}, errors.New("the run limit cannot be negative")
 	}
 	saved, err := config.Load(d.cfg.BaseDir)
 	if err == nil {

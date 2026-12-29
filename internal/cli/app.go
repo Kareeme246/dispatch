@@ -426,6 +426,7 @@ func (a *app) newRootCmd() *cobra.Command {
 		a.newDaemonCmd(),
 		a.newProjectCmd(),
 		a.newHostCmd(),
+		a.newServerCmd(),
 		a.newIssueCmd(),
 		a.newConnectorCmd(),
 		a.newRunCmd(),

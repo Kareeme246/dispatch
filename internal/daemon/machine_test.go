@@ -181,7 +181,7 @@ func newMachine(t *testing.T, name string, mutate func(*config.Config)) *machine
 
 func newServer(t *testing.T, name string, slots int) *machine {
 	return newMachine(t, name, func(c *config.Config) {
-		c.Role, c.PairedMaster, c.MaxRuns = config.RoleServer, testMaster, slots
+		c.Role, c.PairedMaster, c.MaxRuns = config.RoleServer, testMaster, &slots
 	})
 }
 

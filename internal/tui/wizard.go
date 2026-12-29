@@ -363,11 +363,13 @@ func (w *dispatchWizard) optionsForStep(step wizardStep) []wizardOption {
 			if alias == "" {
 				alias = h.Host
 			}
-			verdict := h.Verdict
-			if verdict == "" {
-				verdict = "unknown"
+			detail := fmt.Sprintf("%s · %s", h.State(), h.RunsLabel())
+			switch {
+			case h.Link == model.LinkNotSetUp:
+				detail = "not set up · dispatch server setup " + alias
+			case h.CPUPct != 0 || h.MemPct != 0:
+				detail += fmt.Sprintf(" · CPU %.0f%% MEM %.0f%%", h.CPUPct, h.MemPct)
 			}
-			detail := fmt.Sprintf("%s CPU %.0f%% MEM %.0f%% %dr", verdict, h.CPUPct, h.MemPct, h.ActiveRuns)
 			out = append(out, wizardOption{
 				Value: alias,
 				Label: fmt.Sprintf("%s (%s)", alias, detail),

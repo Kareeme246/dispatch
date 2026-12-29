@@ -70,7 +70,7 @@ func (d *Daemon) describeLinks(hosts []model.HostMetrics) []model.HostMetrics {
 		}
 		status := sl.Status()
 		h.Link, h.LinkDetail, h.Version = string(status.State), status.Detail, status.Version
-		h.MaxRuns, h.QueuedRuns = status.Server.MaxRuns, status.Server.QueuedRuns
+		h.MaxRuns, h.QueuedRuns, h.Harnesses = status.Server.MaxRuns, status.Server.QueuedRuns, status.Server.Harnesses
 		if status.State == link.Ready {
 			h.ActiveRuns = status.Server.SlotsInUse
 		}

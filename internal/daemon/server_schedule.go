@@ -32,7 +32,7 @@ func (d *Daemon) scheduleSlots(ctx context.Context) (placed int, wait func(), er
 			continue
 		}
 		if taken >= limit {
-			d.noteQueueWait(run, fmt.Sprintf("all %d slots are in use", limit))
+			d.noteQueueWait(run, slotsTakenReason(limit))
 			continue
 		}
 		if d.startOn(ctx, &batch, run, "local", "a slot is free") {
@@ -53,6 +53,17 @@ func (d *Daemon) scheduleSlots(ctx context.Context) (placed int, wait func(), er
 	d.mu.Unlock()
 	d.broadcastEvent("snapshot", nil)
 	return placed, batch.Wait, nil
+}
+
+func slotsTakenReason(limit int) string {
+	switch limit {
+	case 0:
+		return "this server is set to take no runs"
+	case 1:
+		return "the only slot is in use"
+	default:
+		return fmt.Sprintf("all %d slots are in use", limit)
+	}
 }
 
 func (d *Daemon) startOn(ctx context.Context, batch *sync.WaitGroup, run model.Run, host, reason string) bool {

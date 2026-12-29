@@ -184,7 +184,7 @@ func runNextSteps(r model.Run) []string {
 	case model.RunDisconnected:
 		return []string{
 			fmt.Sprintf("Run 'dispatch run inspect %s' to inspect disconnect duration and host status", r.ID),
-			fmt.Sprintf("Run 'dispatch run close %s --force' to cancel locally and defer remote cleanup if the host is permanently down", r.ID),
+			"Run 'dispatch server ls' to check the link to its server; the run carries on there",
 		}
 	case model.RunWorking:
 		return []string{

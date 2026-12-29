@@ -519,7 +519,7 @@ func (m *runDetailView) priorityParts(st styles) []styledPart {
 func lookupHostVerdict(name string, hostList []model.HostMetrics) string {
 	for _, h := range hostList {
 		if h.Host == name || h.Alias == name || (h.RexHost != "" && h.RexHost == name) {
-			return h.Verdict
+			return h.State()
 		}
 	}
 	return ""
