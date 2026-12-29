@@ -23,12 +23,17 @@ const (
 	bridgeRetryMax  = 15 * time.Second
 )
 
+type sandboxBoardBridge struct {
+	cancel context.CancelFunc
+}
+
 type sandboxBoardState struct {
 	manager *sandboxboard.Manager
 
 	mu      sync.Mutex
 	ctx     context.Context
-	bridges map[string]context.CancelFunc
+	closed  bool
+	bridges map[string]*sandboxBoardBridge
 	wg      sync.WaitGroup
 }
 
@@ -37,7 +42,7 @@ func newSandboxBoardState(baseDir string) *sandboxBoardState {
 		manager: sandboxboard.NewManager(sandboxboard.Options{
 			StateDir: filepath.Join(baseDir, "sandbox-lavish"),
 		}),
-		bridges: map[string]context.CancelFunc{},
+		bridges: map[string]*sandboxBoardBridge{},
 	}
 }
 
@@ -59,10 +64,14 @@ func (d *Daemon) sandboxBoardURL(run model.Run) string {
 }
 
 func (d *Daemon) ensureSandboxBoardBridge(run model.Run) {
-	if !run.Sandboxed() || !run.Sandbox.Running || !run.Status.IsActive() || run.Sandbox.Name == "" || run.Sandbox.Home == "" || run.ArtifactDir == "" {
+	if d.boards == nil || !run.Sandboxed() || !run.Sandbox.Running || !run.Status.IsActive() || run.Sandbox.Name == "" || run.Sandbox.Home == "" || run.ArtifactDir == "" {
 		return
 	}
 	d.boards.mu.Lock()
+	if d.boards.closed {
+		d.boards.mu.Unlock()
+		return
+	}
 	if _, exists := d.boards.bridges[run.ID]; exists {
 		d.boards.mu.Unlock()
 		return
@@ -72,20 +81,23 @@ func (d *Daemon) ensureSandboxBoardBridge(run model.Run) {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithCancel(parent)
-	d.boards.bridges[run.ID] = cancel
+	handle := &sandboxBoardBridge{cancel: cancel}
+	d.boards.bridges[run.ID] = handle
 	d.boards.wg.Add(1)
 	d.boards.mu.Unlock()
 
-	go func(runID string, runCtx context.Context, stop context.CancelFunc) {
+	go func(runID string, runCtx context.Context, h *sandboxBoardBridge) {
 		defer d.boards.wg.Done()
 		defer func() {
-			stop()
+			h.cancel()
 			d.boards.mu.Lock()
-			delete(d.boards.bridges, runID)
+			if d.boards.bridges[runID] == h {
+				delete(d.boards.bridges, runID)
+			}
 			d.boards.mu.Unlock()
 		}()
 		d.runSandboxBoardBridgeLoop(runCtx, runID)
-	}(run.ID, ctx, cancel)
+	}(run.ID, ctx, handle)
 }
 
 func (d *Daemon) stopSandboxBoardBridge(runID string) {
@@ -93,10 +105,11 @@ func (d *Daemon) stopSandboxBoardBridge(runID string) {
 		return
 	}
 	d.boards.mu.Lock()
-	cancel := d.boards.bridges[runID]
+	handle := d.boards.bridges[runID]
+	delete(d.boards.bridges, runID)
 	d.boards.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	if handle != nil {
+		handle.cancel()
 	}
 }
 
@@ -105,10 +118,16 @@ func (d *Daemon) closeSandboxBoards() {
 		return
 	}
 	d.boards.mu.Lock()
-	for _, cancel := range d.boards.bridges {
-		cancel()
+	d.boards.closed = true
+	handles := make([]*sandboxBoardBridge, 0, len(d.boards.bridges))
+	for id, handle := range d.boards.bridges {
+		handles = append(handles, handle)
+		delete(d.boards.bridges, id)
 	}
 	d.boards.mu.Unlock()
+	for _, handle := range handles {
+		handle.cancel()
+	}
 	d.boards.wg.Wait()
 	_ = d.boards.manager.Close()
 }
@@ -307,13 +326,10 @@ func (d *Daemon) openSandboxBoard(ctx context.Context, params ipc.SandboxBoardPa
 	if err != nil {
 		return ipc.SandboxBoardResult{}, err
 	}
-	if saved, uerr := d.updateSandbox(run.ID, func(s *model.RunSandbox) { s.BoardURL = boardURL }); uerr == nil {
-		d.logger.LogRun(saved.RunDir, debuglog.Entry{
-			Level: "info", Component: "lavish", RunID: saved.ID, Host: saved.AssignedHost, Action: "lavish.sandbox_board_opened",
-			Details: map[string]any{"board_url": boardURL, "file": filepath.Base(hostFile)},
-		})
-		d.broadcastEvent("run.updated", &saved)
-	}
+	d.logger.LogRun(run.RunDir, debuglog.Entry{
+		Level: "info", Component: "lavish", RunID: run.ID, Host: run.AssignedHost, Action: "lavish.sandbox_board_opened",
+		Details: map[string]any{"board_url": boardURL, "file": filepath.Base(hostFile)},
+	})
 	return ipc.SandboxBoardResult{URL: boardURL}, nil
 }
 

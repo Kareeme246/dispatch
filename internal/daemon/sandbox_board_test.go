@@ -293,3 +293,191 @@ func TestReachableURLReturnsTailnetBoardDirectly(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, tailnetURL)
 	}
 }
+
+type blockingCloseStream struct {
+	ctx          context.Context
+	cancel       context.CancelFunc
+	releaseClose <-chan struct{}
+	closeStarted chan struct{}
+	once         sync.Once
+}
+
+func (s *blockingCloseStream) Read([]byte) (int, error) {
+	<-s.ctx.Done()
+	return 0, io.EOF
+}
+
+func (s *blockingCloseStream) Write(p []byte) (int, error) { return len(p), nil }
+
+func (s *blockingCloseStream) Close() error {
+	s.once.Do(func() {
+		close(s.closeStarted)
+		s.cancel()
+	})
+	<-s.releaseClose
+	return nil
+}
+
+func (s *blockingCloseStream) Wait() error {
+	<-s.ctx.Done()
+	return nil
+}
+
+func TestStopSandboxBoardBridgeAllowsImmediateRestartWhileOldStreamCloses(t *testing.T) {
+	m := newSandboxedMachine(t, nil)
+
+	releaseOldClose := make(chan struct{})
+	oldCloseStarted := make(chan struct{})
+	firstStarted := make(chan struct{}, 1)
+	secondStarted := make(chan struct{}, 1)
+	var mu sync.Mutex
+	calls := 0
+
+	m.boxes.with(func() {
+		m.boxes.onStream = func(ctx context.Context, _ string, _ ...string) (sandbox.Stream, error) {
+			mu.Lock()
+			calls++
+			n := calls
+			mu.Unlock()
+			if n == 1 {
+				c, cancel := context.WithCancel(ctx)
+				select {
+				case firstStarted <- struct{}{}:
+				default:
+				}
+				return &blockingCloseStream{
+					ctx:          c,
+					cancel:       cancel,
+					releaseClose: releaseOldClose,
+					closeStarted: oldCloseStarted,
+				}, nil
+			}
+			select {
+			case secondStarted <- struct{}{}:
+			default:
+			}
+			return newIdleFakeStream(ctx), nil
+		}
+	})
+	m.start()
+
+	m.queue("run-rapid-resume", func(run *model.Run) {
+		run.Task = model.TaskDesign
+		run.DesignHook = lavishHook
+	})
+	m.waitFor("run-rapid-resume", model.RunWorking)
+
+	select {
+	case <-firstStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first bridge stream never started")
+	}
+
+	m.d.stopSandboxBoardBridge("run-rapid-resume")
+	select {
+	case <-oldCloseStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("old bridge stream Close was not triggered")
+	}
+
+	m.d.ensureSandboxBoardBridge(m.run("run-rapid-resume"))
+	select {
+	case <-secondStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("new bridge did not start while old stream was still closing")
+	}
+
+	close(releaseOldClose)
+	time.Sleep(50 * time.Millisecond)
+
+	m.d.boards.mu.Lock()
+	_, active := m.d.boards.bridges["run-rapid-resume"]
+	m.d.boards.mu.Unlock()
+	if !active {
+		t.Fatal("exiting old bridge removed the new bridge entry from the map")
+	}
+
+	m.d.closeSandboxBoards()
+	m.d.ensureSandboxBoardBridge(m.run("run-rapid-resume"))
+	m.d.boards.mu.Lock()
+	countAfterClose := len(m.d.boards.bridges)
+	m.d.boards.mu.Unlock()
+	if countAfterClose != 0 {
+		t.Fatalf("expected no bridges started after closeSandboxBoards, got %d", countAfterClose)
+	}
+}
+
+type perFileBoardRunner struct{}
+
+func (perFileBoardRunner) LookPath() (string, error) { return "/usr/local/bin/lavish-axi", nil }
+
+func (perFileBoardRunner) Run(_ context.Context, env []string, _ io.Reader, args ...string) (string, string, int, error) {
+	var port string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "LAVISH_AXI_PORT="); ok {
+			port = v
+		}
+	}
+	if len(args) > 0 && args[0] == "stop" {
+		return "", "", 0, nil
+	}
+	key := strings.TrimSuffix(filepath.Base(args[0]), ".html")
+	return "url: http://127.0.0.1:" + port + "/session/" + key + "\n", "", 0, nil
+}
+
+func TestOpenSandboxBoardDoesNotMutateBoardURLOrBlockWorkingRun(t *testing.T) {
+	m := newSandboxedMachine(t, nil)
+	m.boxes.with(func() {
+		m.boxes.artifacts["design.html"] = "<!doctype html><h1>Design</h1>"
+		m.boxes.artifacts["other.html"] = "<!doctype html><h1>Other</h1>"
+	})
+	origReady := m.ready
+	m.ready = func(d *Daemon) {
+		origReady(d)
+		d.boards.manager = sandboxboard.NewManager(sandboxboard.Options{
+			StateDir: filepath.Join(d.cfg.BaseDir, "sandbox-lavish"),
+			Runner:   perFileBoardRunner{},
+			DetectTailscale: func(context.Context) (sandboxboard.TailscaleNet, bool) {
+				return sandboxboard.TailscaleNet{}, false
+			},
+		})
+	}
+	m.start()
+
+	m.queue("run-open-only", func(run *model.Run) {
+		run.Task = model.TaskImplement
+	})
+	m.waitFor("run-open-only", model.RunWorking)
+
+	ctx := context.Background()
+	res, err := m.d.openSandboxBoard(ctx, ipc.SandboxBoardParams{ID: "run-open-only", File: "other.html"})
+	if err != nil {
+		t.Fatalf("openSandboxBoard: %v", err)
+	}
+	wantOther := m.d.boards.manager.PublicOrigin() + "/session/other"
+	if res.URL != wantOther {
+		t.Fatalf("got %q, want %q", res.URL, wantOther)
+	}
+	if got := m.run("run-open-only").Sandbox.BoardURL; got != "" {
+		t.Fatalf("openSandboxBoard mutated empty BoardURL to %q", got)
+	}
+	if err := m.d.pollStatuses(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if status := m.run("run-open-only").Status; status != model.RunWorking {
+		t.Fatalf("working run flipped to %s after openSandboxBoard", status)
+	}
+
+	liveURL := m.d.boards.manager.PublicOrigin() + "/session/design"
+	m.d.recordSandboxBoardURL("run-open-only", liveURL)
+	res2, err := m.d.openSandboxBoard(ctx, ipc.SandboxBoardParams{ID: "run-open-only", File: "other.html"})
+	if err != nil {
+		t.Fatalf("openSandboxBoard with live board: %v", err)
+	}
+	if res2.URL != wantOther {
+		t.Fatalf("got %q, want %q", res2.URL, wantOther)
+	}
+	if got := m.run("run-open-only").Sandbox.BoardURL; got != liveURL {
+		t.Fatalf("openSandboxBoard clobbered live BoardURL: got %q, want %q", got, liveURL)
+	}
+}

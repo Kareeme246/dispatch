@@ -183,6 +183,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	})
 
 	runCtx, cancel := context.WithCancel(ctx)
+	d.setSandboxBoardContext(runCtx)
 	var wg sync.WaitGroup
 
 	defer func() {
@@ -191,6 +192,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		d.closeAllSubscribers()
 		wg.Wait()
 		d.sandboxes.work.Wait()
+		d.closeSandboxBoards()
 		d.mu.Lock()
 		d.running = false
 		d.mu.Unlock()
@@ -243,8 +245,6 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}()
 
 	defer d.closeForwards()
-	d.setSandboxBoardContext(runCtx)
-	defer d.closeSandboxBoards()
 	d.startLinks(runCtx)
 	defer d.stopLinks()
 	d.initWatchers(runCtx, &wg)

@@ -2,6 +2,7 @@ package sandboxboard
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProxyEnforcesStrictCSPAndBlocksDangerousRoutes(t *testing.T) {
@@ -361,5 +363,35 @@ func TestParseTailscaleStatus(t *testing.T) {
 	stopped := []byte(`{"BackendState": "Stopped", "Self": {"TailscaleIPs": ["100.88.12.34"]}}`)
 	if _, ok := parseTailscaleStatus(stopped); ok {
 		t.Fatal("expected stopped tailscale to return false")
+	}
+}
+
+func TestOSLavishRunnerReportsContextCancelAndTimeout(t *testing.T) {
+	binDir := t.TempDir()
+	script := "#!/bin/sh\nif [ \"${1:-}\" = \"fail\" ]; then\n  exit 7\nfi\nexec sleep 30\n"
+	if err := os.WriteFile(filepath.Join(binDir, "lavish-axi"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	runner := osLavishRunner{}
+
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(60*time.Millisecond, cancel)
+	_, _, code, err := runner.Run(cancelCtx, os.Environ(), nil, "poll")
+	if code != 130 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel: code=%d err=%v, want code=130 context.Canceled", code, err)
+	}
+
+	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer timeoutCancel()
+	_, _, code, err = runner.Run(timeoutCtx, os.Environ(), nil, "open")
+	if code != 130 || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("timeout: code=%d err=%v, want code=130 context.DeadlineExceeded", code, err)
+	}
+
+	_, _, code, err = runner.Run(context.Background(), os.Environ(), nil, "fail")
+	if code != 7 || err != nil {
+		t.Fatalf("non-zero exit: code=%d err=%v, want code=7 err=nil", code, err)
 	}
 }

@@ -62,15 +62,15 @@ func (osLavishRunner) Run(ctx context.Context, env []string, stdin io.Reader, ar
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
 	runErr := cmd.Run()
-	if runErr == nil {
+	if runErr == nil || (errors.Is(runErr, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success()) {
 		return outBuf.String(), errBuf.String(), 0, nil
+	}
+	if ctx.Err() != nil {
+		return outBuf.String(), errBuf.String(), 130, ctx.Err()
 	}
 	var exitErr *exec.ExitError
 	if errors.As(runErr, &exitErr) {
 		return outBuf.String(), errBuf.String(), exitErr.ExitCode(), nil
-	}
-	if ctx.Err() != nil {
-		return outBuf.String(), errBuf.String(), 130, ctx.Err()
 	}
 	return outBuf.String(), errBuf.String(), 1, runErr
 }
