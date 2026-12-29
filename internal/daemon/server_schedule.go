@@ -11,6 +11,7 @@ import (
 )
 
 func (d *Daemon) scheduleSlots(ctx context.Context) (placed int, wait func(), err error) {
+	d.noteSandboxes(ctx)
 	runs, err := d.runsHere(store.RunFilter{})
 	if err != nil {
 		return 0, nil, err
@@ -34,6 +35,12 @@ func (d *Daemon) scheduleSlots(ctx context.Context) (placed int, wait func(), er
 		if taken >= limit {
 			d.noteQueueWait(run, slotsTakenReason(limit))
 			continue
+		}
+		if run.Sandboxed() {
+			if why := d.sandboxProblem(ctx, run.Sandbox.Provider, run.Harness); why != "" {
+				d.noteQueueWait(run, why)
+				continue
+			}
 		}
 		if d.startOn(ctx, &batch, run, "local", "a slot is free") {
 			taken++

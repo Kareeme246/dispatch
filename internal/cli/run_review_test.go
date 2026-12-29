@@ -130,7 +130,7 @@ func TestRunReviewCLILocalAndDaemonIPC(t *testing.T) {
 					data, _ := json.Marshal(model.DaemonStatus{Running: true})
 					resp = ipc.Response{OK: true, Data: data}
 				case "run.get":
-					data, _ := json.Marshal(model.Run{ID: runID, Status: model.RunWorking, RexBlockID: "blk-15", WorktreePath: "/tmp/wt-15"})
+					data, _ := json.Marshal(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: runID, Status: model.RunWorking, RexBlockID: "blk-15", WorktreePath: "/tmp/wt-15"})
 					resp = ipc.Response{OK: true, Data: data}
 				case "run.review":
 					gotMethod = req.Method

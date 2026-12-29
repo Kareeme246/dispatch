@@ -17,7 +17,7 @@ func renderHyperlink(st styles, url string, label string) string {
 		label = url
 	}
 	styled := st.linkStyle.Render(label)
-	if url == "" {
+	if !isWebLink(url) {
 		return styled
 	}
 	return "\x1b]8;;" + url + "\x1b\\" + styled + "\x1b]8;;\x1b\\"
@@ -37,7 +37,7 @@ type externalURLOpenedMsg struct {
 
 func openExternalURLCmd(url string) tea.Cmd {
 	u := strings.TrimSpace(url)
-	if u == "" {
+	if !isWebLink(u) {
 		return nil
 	}
 	return func() tea.Msg {

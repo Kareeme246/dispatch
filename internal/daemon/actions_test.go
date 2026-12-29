@@ -82,7 +82,8 @@ func newActionRun(t *testing.T, agent *fakeAgent, change func(*model.Run)) (*Dae
 	t.Setenv("HOME", t.TempDir())
 	_, st, _, d := setupTestEnv(t, agent.handle)
 	run := model.Run{
-		ID: "run-act", Project: "dispatch", Source: "github", IssueID: "7", Harness: "claude", Task: model.TaskImplement,
+		Sandbox: model.RunSandbox{Provider: model.SandboxNone},
+		ID:      "run-act", Project: "dispatch", Source: "github", IssueID: "7", Harness: "claude", Task: model.TaskImplement,
 		AssignedHost: "local", Status: model.RunWorking, RexSessionID: "session:s1", RexWindowID: "window:w1", RexBlockID: "block:b1",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}

@@ -116,7 +116,7 @@ func (c *releaseConfirmModal) text() releaseText {
 			title:   "stop tracking PR?",
 			explain: "The agent is closed. Dispatch finishes this run on its own when the PR merges.",
 			keep:    "Keep tracking PR",
-			stop:    "Stop tracking PR & clean up worktree",
+			stop:    "Stop tracking PR & clean up " + c.run.WorkspaceKind(),
 			hint:    "enter/esc keep tracking · d stop tracking",
 			primary: " enter keep tracking ",
 			cancel:  "",
@@ -124,7 +124,7 @@ func (c *releaseConfirmModal) text() releaseText {
 	case c.run.Status == model.RunParked:
 		return releaseText{
 			title:   "close run?",
-			explain: "The agent has stopped. Dispatch can keep the worktree and finish this run when the PR merges.",
+			explain: "The agent has stopped. Dispatch can keep the " + c.run.WorkspaceKind() + " and finish this run when the PR merges.",
 			keep:    "Keep tracking PR",
 			stop:    "Close run and stop tracking PR",
 			hint:    "enter/x keep tracking · d stop tracking · esc cancel",
@@ -134,7 +134,7 @@ func (c *releaseConfirmModal) text() releaseText {
 	default:
 		return releaseText{
 			title:   "close agent?",
-			explain: "Closing the agent frees its host slot. The worktree stays, and this run finishes when the PR merges.",
+			explain: "Closing the agent frees its host slot. The " + c.run.WorkspaceKind() + " stays, and this run finishes when the PR merges.",
 			keep:    "Close agent, keep tracking PR",
 			stop:    "Close agent and stop tracking PR",
 			hint:    "enter/x keep tracking · d stop tracking · esc cancel",
@@ -149,8 +149,8 @@ func (c *releaseConfirmModal) warning() string {
 	case c.blocker == offlineCloseKeepReason:
 		return "Rex is not answering, so the agent cannot be closed right now."
 	case c.blocker != "":
-		reason := worktree.DescribeKeepReason(c.blocker)
-		return strings.ToUpper(reason[:1]) + reason[1:] + ". It stays in the worktree but is not in the PR."
+		reason := worktree.DescribeKeepReason(c.run.WorkspaceKind(), c.blocker)
+		return strings.ToUpper(reason[:1]) + reason[1:] + ". It stays in the " + c.run.WorkspaceKind() + " but is not in the PR."
 	case c.run.PRProblem != "":
 		return c.run.PRProblem + "."
 	default:

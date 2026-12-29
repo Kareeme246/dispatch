@@ -16,7 +16,7 @@ var server1 = ServerRef{Alias: "server1", RexHost: "server1-rex"}
 
 func queuedRun(t *testing.T, s *Store, id string) model.Run {
 	t.Helper()
-	run, err := s.CreateRun(model.Run{ID: id, MasterID: testMaster, Project: "app", Harness: "claude", Status: model.RunQueued})
+	run, err := s.CreateRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: id, MasterID: testMaster, Project: "app", Harness: "claude", Status: model.RunQueued})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func record(run model.Run, status model.RunStatus, rev int64) model.Run {
 }
 
 func submit(run model.Run, epoch string) Submission {
-	return Submission{Run: run, Epoch: epoch, MaxRuns: 1, HasHarness: true, Prepare: func(model.Run) error { return nil }}
+	return Submission{Run: run, Epoch: epoch, MaxRuns: 1, Prepare: func(model.Run) error { return nil }}
 }
 
 func storedRun(t *testing.T, s *Store, id string) model.Run {
@@ -180,7 +180,7 @@ func TestMergedMirrorClosesItsDispatchIssues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := s.CreateRun(model.Run{ID: "run-1", Project: "app", Source: model.SourceDispatch, IssueID: issue.ID, Status: model.RunQueued})
+	run, err := s.CreateRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "run-1", Project: "app", Source: model.SourceDispatch, IssueID: issue.ID, Status: model.RunQueued})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestSubmitChecksInOrder(t *testing.T) {
 		}
 		return ""
 	}
-	run := model.Run{ID: "run-1", MasterID: testMaster, Project: "app", RunDir: "/elsewhere", Status: model.RunQueued}
+	run := model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "run-1", MasterID: testMaster, Project: "app", RunDir: "/elsewhere", Status: model.RunQueued}
 	if got := code(submit(run, "old")); got != CodeEpochMismatch {
 		t.Fatalf("epoch: %q", got)
 	}
@@ -270,7 +270,7 @@ func TestSubmitChecksInOrder(t *testing.T) {
 	next := run
 	next.ID = "run-2"
 	full := submit(next, epoch)
-	full.RequireSlot, full.HasHarness = true, false
+	full.RequireSlot, full.Refusal = true, &Refusal{Code: CodeNoHarness}
 	if got := code(full); got != CodeNoSlot {
 		t.Fatalf("full: %q", got)
 	}
@@ -292,7 +292,7 @@ func TestSubmitChecksInOrder(t *testing.T) {
 func TestChangesAreFilteredByMasterAndSurviveALostStateFile(t *testing.T) {
 	s := openTestStore(t)
 	queuedRun(t, s, "run-1")
-	if _, err := s.CreateRun(model.Run{ID: "foreign", MasterID: "someone else", Project: "app"}); err != nil {
+	if _, err := s.CreateRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "foreign", MasterID: "someone else", Project: "app"}); err != nil {
 		t.Fatal(err)
 	}
 	queuedRun(t, s, "old")

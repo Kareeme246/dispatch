@@ -171,6 +171,67 @@ Agents ask whether you trust a folder the first time they open it, which would l
 
 The path must resolve to a linked worktree of the registered project's repository, and can't be your home directory or a parent of it. If a check fails, or you marked the project as untrusted, the agent launches normally and `dispatch run inspect <run-id>` says why.
 
+## Sandboxed Agents
+
+By default an agent runs on the machine itself, with your files and logins. One setting starts every new agent in a sandbox instead, with [NVIDIA OpenShell](https://docs.nvidia.com/openshell) or [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`):
+
+```sh
+dispatch sandbox setup openshell                 # builds the images, sets the network rules, asks for credentials
+dispatch sandbox test                            # starts one, clones a project, asks the agent for one answer
+dispatch config set sandbox.provider openshell   # or docker, or none; also in Settings > workflow
+```
+
+The Docker driver was written from the documentation of `sbx` 0.57 and has not run against a signed-in `sbx` yet. Run `dispatch sandbox test` before you rely on it.
+
+**What it does.** The repository is cloned from GitHub inside the sandbox and nothing from the machine is mounted, so the agent cannot read your files, use your logins or leave something behind that git runs later. Its permission prompts are off, because the sandbox is the boundary. A run that should have a sandbox never starts without one: it waits, or fails with the check that did not pass. Status, questions, approvals, resume and the files an agent writes work as for other runs.
+
+**What stays open.** Only named hosts can be reached, but that does not stop all data from leaving: GitHub accepts pushes, and model providers fetch web pages for the agent. An agent can also do everything your GitHub token allows. Use a fine-grained token for only the repositories you dispatch to.
+
+**What is different.** The agent starts from what is on GitHub, so commits you did not push are not there. Dependencies are installed for each run. It works for repositories on github.com with Claude Code, Codex and Antigravity, on Linux only, so it cannot build for macOS or iOS. Lavish boards, port forwards, split reviews and `--save-progress` are not available, and HTML from a sandbox is not opened.
+
+### Credentials
+
+The sandbox tool keeps the real values on the machine and puts them into requests to the right host. Inside the sandbox there is only a placeholder. Dispatch does not store or print them.
+
+| | OpenShell | Docker |
+| --- | --- | --- |
+| GitHub | fine-grained token, or your `gh` login | the same |
+| Claude Code | API key, or the token from `claude setup-token` | API key, or `/login` during setup |
+| Codex | OpenAI API key | API key or ChatGPT login |
+| Antigravity | Gemini API key | Gemini API key |
+
+Set them again with `dispatch sandbox setup openshell --replace-credentials`. Setup also updates the agents in the images, so run it again from time to time.
+
+### Look inside, and see what is wrong
+
+```sh
+dispatch sandbox check              # every check on this machine and on your servers, with the command that fixes it
+dispatch run shell RUN_ID           # a shell in the sandbox of a run whose agent is not running
+dispatch run inspect RUN_ID         # also lists the hosts the sandbox blocked
+```
+
+A sandbox with uncommitted or unpushed work is kept, like a worktree. `dispatch run close RUN_ID --force` discards it.
+
+### On a server
+
+Each machine has its own sandbox tool, credentials and limits. Set a server up with `dispatch sandbox setup openshell --host worker1`. The master sends a sandboxed run only to a server that is ready for it. A server whose own `sandbox.provider` is set refuses runs without a sandbox.
+
+### More settings
+
+In `~/.dispatch/config.yaml` on the machine that runs the agents:
+
+```yaml
+sandbox:
+  provider: openshell
+  memory: 8g
+  cpus: 4
+  allow_hosts: [registry.example.com]
+  image:
+    claude: my-image:1        # your own image instead of the one setup builds
+```
+
+A changed `provider` applies to new runs only. [docs/sandbox.md](docs/sandbox.md) describes how it works.
+
 ## Use Dispatch from Coding Agents
 
 ```sh

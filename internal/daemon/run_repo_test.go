@@ -57,14 +57,14 @@ func TestRunKeepsItsRepoAndHooksWhenProjectAndConfigChange(t *testing.T) {
 
 func TestPromptsExistBeforeARunIsVisible(t *testing.T) {
 	_, st, _, d := setupTestEnv(t, nil)
-	run, err := d.createQueuedRun(model.Run{ID: "run-1", Project: "dispatch", Task: model.TaskImplement, Status: model.RunQueued}, nil)
+	run, err := d.createQueuedRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "run-1", Project: "dispatch", Task: model.TaskImplement, Status: model.RunQueued}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(st.RunsDir(), "dispatch", "bad", "task_prompt.md"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.createQueuedRun(model.Run{ID: "bad", Project: "dispatch"}, nil); err == nil {
+	if _, err := d.createQueuedRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "bad", Project: "dispatch"}, nil); err == nil {
 		t.Fatal("expected the prompt write to fail")
 	}
 	if _, err := st.GetRun("bad"); err == nil {
@@ -77,11 +77,11 @@ func TestPromptsExistBeforeARunIsVisible(t *testing.T) {
 
 func TestSaveIfStatusFailsWhenTheRunCannotBeRead(t *testing.T) {
 	cfg, st, _, d := setupTestEnv(t, nil)
-	missing := model.Run{ID: "never-saved", Status: model.RunProvisioning}
+	missing := model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "never-saved", Status: model.RunProvisioning}
 	if d.saveIfStatus(&missing, model.RunProvisioning) {
 		t.Fatal("a run that is not in the store was treated as saved")
 	}
-	run, err := st.CreateRun(model.Run{ID: "run-1", Project: "dispatch", Status: model.RunProvisioning})
+	run, err := st.CreateRun(model.Run{Sandbox: model.RunSandbox{Provider: model.SandboxNone}, ID: "run-1", Project: "dispatch", Status: model.RunProvisioning})
 	if err != nil {
 		t.Fatal(err)
 	}

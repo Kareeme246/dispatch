@@ -44,11 +44,11 @@ func (a *app) newRunReleaseCmd() *cobra.Command {
 			if res.NeedsForce {
 				reason := res.KeepReason
 				if reason != "Rex is not answering" {
-					reason = worktree.DescribeKeepReason(reason)
+					reason = worktree.DescribeKeepReason(res.Run.WorkspaceKind(), reason)
 				}
 				return runtimeError(
 					fmt.Errorf("refusing to release run %s without --force: %s", res.Run.ID, reason),
-					fmt.Sprintf("Run 'dispatch run release %s --force' to close the agent anyway; the worktree is kept as it is", res.Run.ID),
+					fmt.Sprintf("Run 'dispatch run release %s --force' to close the agent anyway; the %s is kept as it is", res.Run.ID, res.Run.WorkspaceKind()),
 				)
 			}
 			return a.writeOutput(res.Run, runDetailDoc(res.Run, runNextSteps(res.Run)...))
@@ -72,6 +72,6 @@ func awaitingMergeSteps(run model.Run) []string {
 	return []string{
 		fmt.Sprintf("Run 'dispatch run wait %s --until done' to block until PR #%d is merged or closed", run.ID, run.PRNumber),
 		fmt.Sprintf("Run 'dispatch run resume %s' to bring the agent back to answer review comments", run.ID),
-		fmt.Sprintf("Run 'dispatch run close %s' to stop tracking the PR and return the worktree", run.ID),
+		fmt.Sprintf("Run 'dispatch run close %s' to stop tracking the PR and return the %s", run.ID, run.WorkspaceKind()),
 	}
 }

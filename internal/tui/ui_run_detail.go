@@ -76,7 +76,7 @@ func (m *Model) syncRunDetailRun(run model.Run) {
 }
 
 func (m *runDetailView) canResume() bool {
-	return strings.TrimSpace(m.run.WorktreePath) != "" && !m.run.Status.IsActive() && m.run.Status != model.RunQueued
+	return m.run.HasWorkspace() && !m.run.Status.IsActive() && m.run.Status != model.RunQueued
 }
 
 func (m *runDetailView) canFocus() bool {
@@ -249,6 +249,12 @@ func (m *runDetailView) renderExecutionSection(st styles, innerWidth int, now ti
 	if parts := m.hostParts(st, valBudget); len(parts) > 0 {
 		appendStyledPartsField(&rows, st, innerWidth, "Host", parts)
 	}
+	if m.run.Sandboxed() {
+		appendIndentedField(&rows, st.detailLabel, st.detailValue, innerWidth, "Sandbox", sandboxText(m.run))
+		if blocked := blockedText(m.run); blocked != "" {
+			appendIndentedField(&rows, st.detailLabel, st.detailMutedVal, innerWidth, "Blocked", blocked)
+		}
+	}
 	if parts := m.priorityParts(st); len(parts) > 0 {
 		appendStyledPartsField(&rows, st, innerWidth, "Priority", parts)
 	}
@@ -373,8 +379,8 @@ func (m *runDetailView) renderDebugSection(st styles, km keyMap, innerWidth int)
 	if req := strings.TrimSpace(m.run.RequestedHost); req != "" {
 		appendDebug("Requested", model.HostDisplayName(req, m.hosts))
 	}
-	if wt := strings.TrimSpace(m.run.WorktreePath); wt != "" {
-		appendDebug("Worktree", shortenHome(wt))
+	if m.run.HasWorkspace() {
+		appendDebug(workspaceTitle(m.run), shortenHome(m.run.WorkspaceLabel()))
 	}
 	if runDir := strings.TrimSpace(m.run.RunDir); runDir != "" {
 		appendDebug("Debug Log", shortenHome(debuglog.RunLogPath(runDir)))

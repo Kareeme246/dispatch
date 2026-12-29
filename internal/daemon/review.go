@@ -83,6 +83,9 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 	if err != nil {
 		return ipc.StartReviewResult{}, err
 	}
+	if err := refuseInSandbox(run, "its review runs inside it and not on this machine; ask the agent to run /no-mistakes"); err != nil {
+		return ipc.StartReviewResult{}, err
+	}
 	if run.Status.IsTerminal() {
 		return ipc.StartReviewResult{}, fmt.Errorf("cannot start review for run %s in terminal status %s", run.ID, run.Status)
 	}

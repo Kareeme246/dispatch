@@ -258,8 +258,8 @@ func (m *Model) selectedRun() (model.Run, bool) {
 
 func closeActionHint(km keyMap, run model.Run) string {
 	switch {
-	case run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) != "":
-		return km.hint(ctxDetail, actClose, "clean up worktree")
+	case run.Status.IsTerminal() && run.HasWorkspace():
+		return km.hint(ctxDetail, actClose, "clean up "+run.WorkspaceKind())
 	case !run.Status.IsTerminal():
 		return km.hint(ctxDetail, actClose, "close")
 	default:
@@ -270,7 +270,7 @@ func closeActionHint(km keyMap, run model.Run) string {
 func (m *Model) runsTabActionHint() string {
 	run, ok := m.selectedRun()
 	if m.isHistoryTab() || (ok && run.Status.IsTerminal()) {
-		if ok && strings.TrimSpace(run.WorktreePath) != "" {
+		if ok && run.HasWorkspace() {
 			return joinHints(m.keys.hint(ctxMain, actResume, "resume"), m.keys.hint(ctxMain, actClose, "clean up"))
 		}
 		return ""

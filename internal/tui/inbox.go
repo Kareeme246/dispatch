@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/Kareeme246/dispatch/internal/approval"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
@@ -388,7 +389,7 @@ func inboxChips(run model.Run) []actionChip {
 	if canFocusRun(run) {
 		chips = append(chips, actionChip{actJumpToBlock, "jump"})
 	}
-	if !run.Status.IsActive() && strings.TrimSpace(run.WorktreePath) != "" {
+	if !run.Status.IsActive() && run.HasWorkspace() {
 		chips = append(chips, actionChip{actResume, "resume"})
 	}
 	if !run.Status.IsActive() || run.Status == model.RunDisconnected {
@@ -709,7 +710,7 @@ func runDesignSummary(run model.Run) string {
 	if len(data) > designSummaryMaxBytes {
 		data = data[:designSummaryMaxBytes]
 	}
-	return strings.TrimSpace(strings.ReplaceAll(string(data), "\r\n", "\n"))
+	return strings.TrimSpace(approval.Sanitize(strings.ReplaceAll(string(data), "\r\n", "\n")))
 }
 
 func runDesignBoardURL(run model.Run) string {

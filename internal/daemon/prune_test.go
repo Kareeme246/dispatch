@@ -57,6 +57,7 @@ func TestPruneDryRunAndApplyRespectsSafetyInvariants(t *testing.T) {
 
 	createAged := func(id string, status model.RunStatus, host, wt string, ref time.Time) model.Run {
 		r, err := st.CreateRun(model.Run{
+			Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 			ID:           id,
 			Project:      "dispatch",
 			Source:       "github",
@@ -224,6 +225,7 @@ func TestSaveProgressSnapshotsBranchForPruneCloseAndCleanup(t *testing.T) {
 	oldTime := now.Add(-10 * 24 * time.Hour)
 
 	rPrune, err := st.CreateRun(model.Run{
+		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 		ID:           "run-save-prune",
 		Project:      "dispatch",
 		Source:       "linear",
@@ -320,6 +322,7 @@ func TestPruneSaveProgressTakesPrecedenceOverForce(t *testing.T) {
 	oldTime := now.Add(-10 * 24 * time.Hour)
 
 	r, err := st.CreateRun(model.Run{
+		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 		ID:           "run-force-and-save",
 		Project:      "dispatch",
 		Source:       "linear",
@@ -478,6 +481,7 @@ func TestPruneWithProjectFilterSkipsGlobalPools(t *testing.T) {
 
 	for _, pair := range [][2]string{{"run-proj-dispatch", "dispatch"}, {"run-proj-other", "other"}} {
 		r, err := st.CreateRun(model.Run{
+			Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 			ID:           pair[0],
 			Project:      pair[1],
 			Source:       "github",
@@ -559,6 +563,7 @@ func TestPruneRecordsWarningAndZeroBytesWhenRemoveRunDirFails(t *testing.T) {
 	oldTime := now.Add(-10 * 24 * time.Hour)
 
 	r, err := st.CreateRun(model.Run{
+		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 		ID:           "run-unremovable-dir",
 		Project:      "dispatch",
 		Source:       "github",
@@ -673,6 +678,7 @@ func TestPruneInspectsBeforeClosingPanesAndClosesParkedOrphans(t *testing.T) {
 	oldTime := now.Add(-10 * 24 * time.Hour)
 
 	dirtyReview, err := st.CreateRun(model.Run{
+		Sandbox:       model.RunSandbox{Provider: model.SandboxNone},
 		ID:            "run-dirty-review",
 		Project:       "dispatch",
 		Source:        "github",
@@ -694,6 +700,7 @@ func TestPruneInspectsBeforeClosingPanesAndClosesParkedOrphans(t *testing.T) {
 	}
 
 	orphanParked, err := st.CreateRun(model.Run{
+		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 		ID:           "run-parked-ab12",
 		Project:      "dispatch",
 		Source:       "github",
@@ -756,6 +763,7 @@ func TestPruneInspectsBeforeClosingPanesAndClosesParkedOrphans(t *testing.T) {
 	}
 
 	partialPrune, err := st.CreateRun(model.Run{
+		Sandbox:       model.RunSandbox{Provider: model.SandboxNone},
 		ID:            "run-partial-prune",
 		Project:       "dispatch",
 		Source:        "linear",
@@ -839,6 +847,7 @@ func TestPruneIgnoresYoungSkippedRunsOutsideAgeWindow(t *testing.T) {
 		{id: "run-old-unmanaged", ref: oldTime},
 	} {
 		r, err := st.CreateRun(model.Run{
+			Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 			ID:           tc.id,
 			Project:      "dispatch",
 			Source:       "github",

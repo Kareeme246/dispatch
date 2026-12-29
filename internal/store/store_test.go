@@ -39,6 +39,7 @@ func TestStoreProjectsRunsQueueAndArtifacts(t *testing.T) {
 
 	t1 := time.Now().UTC()
 	rLow, err := s.CreateRun(model.Run{
+		Sandbox:        model.RunSandbox{Provider: model.SandboxNone},
 		ID:             "run-low",
 		Project:        "dispatch",
 		Source:         "github",
@@ -59,6 +60,7 @@ func TestStoreProjectsRunsQueueAndArtifacts(t *testing.T) {
 		t.Fatalf("CreateRun low failed: %v", err)
 	}
 	_, err = s.CreateRun(model.Run{
+		Sandbox:        model.RunSandbox{Provider: model.SandboxNone},
 		ID:             "run-crit",
 		Project:        "dispatch",
 		Source:         "github",

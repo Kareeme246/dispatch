@@ -112,6 +112,9 @@ func (d *Daemon) cachedProbe(run model.Run, name string, state rex.BlockState, p
 	d.actions.probeMu.Lock()
 	last, seen := d.actions.probes[key]
 	d.actions.probeMu.Unlock()
+	if run.Sandboxed() {
+		return seen && last.requestID == state.RequestID && last.value
+	}
 	if state.Status == model.RunWorking || (seen && last.requestID == state.RequestID) {
 		return last.value
 	}
@@ -140,10 +143,10 @@ func (d *Daemon) designAwaitsApproval(ctx context.Context, run model.Run, state 
 }
 
 func (d *Daemon) worktreeUntouched(ctx context.Context, run model.Run) (bool, error) {
-	if strings.TrimSpace(run.WorktreePath) == "" {
-		return false, errors.New("run has no worktree")
+	if !run.HasWorkspace() {
+		return false, errors.New("run has no workspace")
 	}
-	status, err := d.worktree.Inspect(ctx, run.WorktreePath, "")
+	status, err := d.inspectWorkspace(ctx, run, "")
 	if err != nil {
 		return false, err
 	}

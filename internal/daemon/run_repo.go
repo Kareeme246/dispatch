@@ -38,7 +38,7 @@ func mayTouch(run model.Run) error {
 	switch {
 	case run.Owner != "":
 		return fmt.Errorf("run %s belongs to %s", run.ID, run.Owner)
-	case run.RunsHere(), run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) == "" && !hasPaneIDs(run):
+	case run.RunsHere(), run.Status.IsTerminal() && !run.HasWorkspace() && !hasPaneIDs(run):
 		return nil
 	default:
 		return fmt.Errorf("run %s was started on %s by an older Dispatch; run `dispatch server setup %s` to manage it", run.ID, run.AssignedHost, run.AssignedHost)

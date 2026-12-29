@@ -31,6 +31,7 @@ func seedLifecycleRuns(t *testing.T) string {
 		{ID: "run-new", Project: "app", IssueID: "4", Status: model.RunCancelled, StatusMsg: "cancelled", FinishedAt: &newer},
 	}
 	for _, r := range runs {
+		r.Sandbox.Provider = model.SandboxNone
 		if _, err := st.CreateRun(r); err != nil {
 			t.Fatal(err)
 		}

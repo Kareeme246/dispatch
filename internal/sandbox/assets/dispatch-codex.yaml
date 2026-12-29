@@ -1,0 +1,8 @@
+id: dispatch-codex
+display_name: Codex for dispatch
+category: agent
+credentials:
+  - { name: api_key, env_vars: [OPENAI_API_KEY], required: true, auth_style: bearer, header_name: authorization, stable_placeholder: true }
+endpoints:
+  - { host: api.openai.com, port: 443, protocol: rest, access: full, enforcement: enforce }
+binaries: ["/**"]

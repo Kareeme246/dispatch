@@ -67,6 +67,7 @@ func TestPruneCLIDryRunApplyAndFlagValidation(t *testing.T) {
 
 	old := time.Now().UTC().Add(-10 * 24 * time.Hour)
 	run, err := st.CreateRun(model.Run{
+		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 		ID:           "run-old-cli",
 		Project:      "app",
 		Source:       "github",
@@ -181,6 +182,7 @@ func TestRunInspectOmitsCleanupHintForActiveAndQueuedRuns(t *testing.T) {
 
 	for _, tc := range cases {
 		if _, err := st.CreateRun(model.Run{
+			Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 			ID:           tc.id,
 			Project:      "app",
 			Source:       "github",

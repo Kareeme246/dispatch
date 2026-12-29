@@ -109,7 +109,8 @@ func (d *Daemon) ReleaseRun(ctx context.Context, params ipc.ReleaseRunParams) (i
 	}
 	d.captureSessionID(ctx, &released)
 	d.announceReleased(released)
-	return ipc.CloseRunResult{Run: released}, nil
+	err = d.stopSandboxInto(ctx, &released)
+	return ipc.CloseRunResult{Run: released}, err
 }
 
 func (d *Daemon) releaseBlocker(ctx context.Context, run model.Run, state delivery.State) string {
@@ -155,7 +156,7 @@ func (d *Daemon) announceReleased(run model.Run) {
 		RunID:     run.ID,
 		Host:      run.AssignedHost,
 		Action:    "run.released",
-		Details:   map[string]any{"pr_number": run.PRNumber, "worktree_path": run.WorktreePath},
+		Details:   map[string]any{"pr_number": run.PRNumber, "workspace": run.WorkspaceLabel()},
 	})
 	d.broadcastEvent("run.updated", &run)
 	d.TriggerTick()
@@ -259,13 +260,13 @@ func (d *Daemon) returnDeliveredWorktree(ctx context.Context, run *model.Run, cl
 	if closeErr == nil {
 		kept, _ = d.tryReturnWorktree(ctx, run, head)
 	}
-	if kept == "" || strings.TrimSpace(run.WorktreePath) == "" && run.Status == model.RunAwaitingMerge {
+	if kept == "" || !run.HasWorkspace() && run.Status == model.RunAwaitingMerge {
 		return ""
 	}
-	return "; worktree kept (" + kept + ")"
+	return "; " + run.WorkspaceKept() + " (" + kept + ")"
 }
 
 func buildReviewFollowUpPrompt(run model.Run) string {
-	return fmt.Sprintf("Your previous dispatch session was closed while PR #%d waited for human review, and has been resumed in the same preserved git worktree so you can follow up on it.\n\n"+
-		"Read the pull request's review comments and CI checks with the `gh-axi` skill, and run `git status` and `git log -n 5` to see what is already in this worktree. Address the feedback on the same branch, push, and get every CI check passing. If there is no new feedback, say so and wait for the user. Follow the merge policy in the Dispatch system contract.\n", run.PRNumber)
+	return fmt.Sprintf("Your previous dispatch session was closed while PR #%d waited for human review, and has been resumed in the same preserved %s so you can follow up on it.\n\n"+
+		"Read the pull request's review comments and CI checks with the `gh-axi` skill, and run `git status` and `git log -n 5` to see what is already there. Address the feedback on the same branch, push, and get every CI check passing. If there is no new feedback, say so and wait for the user. Follow the merge policy in the Dispatch system contract.\n", run.PRNumber, run.WorkspaceKind())
 }

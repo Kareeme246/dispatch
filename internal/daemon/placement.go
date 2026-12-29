@@ -32,7 +32,7 @@ func (d *Daemon) readyServers(activeCounts map[string]int, active []model.Run) m
 }
 
 func placementTarget(run model.Run) string {
-	if strings.TrimSpace(run.WorktreePath) != "" && strings.TrimSpace(run.AssignedHost) != "" {
+	if run.HasWorkspace() && strings.TrimSpace(run.AssignedHost) != "" {
 		return strings.TrimSpace(run.AssignedHost)
 	}
 	return strings.TrimSpace(run.RequestedHost)
@@ -56,6 +56,10 @@ func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, run
 		switch status, server := servers[h.Alias]; {
 		case d.hostStarting(h.Alias):
 			excluded[h.Alias] = "host " + h.Alias + " is starting another run"
+		case h.IsLocal && run.Sandboxed():
+			if why := d.sandboxProblem(ctx, run.Sandbox.Provider, run.Harness); why != "" {
+				excluded[h.Alias] = h.Alias + ": " + why
+			}
 		case h.IsLocal:
 			if auto && !d.harnessOnLocal(ctx, run.Harness) {
 				excluded[h.Alias] = "host " + h.Alias + " does not have " + run.Harness + " installed"
@@ -101,11 +105,11 @@ func placeOnServer(alias string, run model.Run, status link.Status) (host, reaso
 		return "", alias + " needs an update; run dispatch server update " + alias, false
 	case status.State != link.Ready:
 		return "", "waiting for " + alias + " to come online", false
-	case !slices.Contains(status.Server.Harnesses, run.Harness):
-		return "", noHarnessReason(alias, run.Harness), false
-	default:
-		return alias, "requested " + alias, true
 	}
+	if why := sandboxOnServer(alias, run, status.Server); why != "" {
+		return "", why, false
+	}
+	return alias, "requested " + alias, true
 }
 
 func withServers(snap *model.ResourceSnapshot, cfg *config.Config, servers map[string]link.Status) *model.ResourceSnapshot {

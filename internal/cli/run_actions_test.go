@@ -38,6 +38,7 @@ func seedActionRun(t *testing.T, status model.RunStatus) (string, string) {
 		t.Fatal(err)
 	}
 	run, err := st.CreateRun(model.Run{
+		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 		ID:           "run-act-1",
 		Project:      "app",
 		Source:       "github",

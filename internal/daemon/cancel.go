@@ -31,7 +31,7 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 		}
 		return d.cancelUnmanaged(stored)
 	}
-	run, claimed, _, claimedAt, err := d.claimUnlaunchedRun(runID, "cancelled", model.RunQueued, model.RunProvisioning)
+	run, claimed, provisioning, claimedAt, err := d.claimUnlaunchedRun(runID, "cancelled", model.RunQueued, model.RunProvisioning)
 	if err != nil {
 		return model.Run{}, err
 	}
@@ -100,7 +100,11 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 	if wasActive {
 		d.TriggerTick()
 	}
-	return run, nil
+	if provisioning {
+		return run, nil
+	}
+	err = d.leaveSandbox(ctx, &run)
+	return run, err
 }
 
 func (d *Daemon) CleanupRun(ctx context.Context, id string) (model.Run, error) {

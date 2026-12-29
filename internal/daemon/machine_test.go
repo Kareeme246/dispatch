@@ -34,6 +34,7 @@ type toolbox struct {
 	missing  map[string]bool
 	returned []string
 	calls    []runnerCall
+	opened   func(args []string) error
 }
 
 func newToolbox(name string) *toolbox {
@@ -130,6 +131,11 @@ func (b *toolbox) rex(args []string) ([]byte, []byte, error) {
 			b.seq++
 			block := fmt.Sprintf("blk-%s-%d", b.name, b.seq)
 			b.blocks[block] = "working"
+			if b.opened != nil {
+				if err := b.opened(args); err != nil {
+					return nil, []byte(err.Error()), err
+				}
+			}
 			return fmt.Appendf(nil, `{"window_id":"win-%d","block_id":%q}`, b.seq, block), nil, nil
 		}
 		return []byte(`{"windows":[]}`), nil, nil
@@ -294,7 +300,8 @@ func testSubmission(epoch, id string) ipc.ServerSubmitParams {
 	return ipc.ServerSubmitParams{
 		Epoch: epoch,
 		Run: model.Run{
-			ID: id, Project: "app", Source: "linear", IssueID: "OFF-1", Task: model.TaskImplement, Harness: "claude",
+			Sandbox: model.RunSandbox{Provider: model.SandboxNone},
+			ID:      id, Project: "app", Source: "linear", IssueID: "OFF-1", Task: model.TaskImplement, Harness: "claude",
 			RequestedHost: "server1", CreatedAt: time.Now().UTC(), Priority: model.PriorityNormal,
 			Repo: model.RunRepo{Name: "app", Path: "/repo/app", Owner: "acme", Repo: "app", GitHost: "github.com"},
 		},

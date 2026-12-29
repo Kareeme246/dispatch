@@ -28,6 +28,7 @@ func TestFocusRunDoesNotMoveWindowWhenRemoteControlIsOff(t *testing.T) {
 		return nil, nil, nil
 	})
 	run, err := st.CreateRun(model.Run{
+		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 		ID:           "run-focus-remote-off",
 		Project:      "dispatch",
 		Source:       "github",
@@ -78,6 +79,7 @@ func TestFocusRunFocusesSameSessionInPlaceWhenRemoteControlIsOff(t *testing.T) {
 		return nil, nil, nil
 	})
 	run, err := st.CreateRun(model.Run{
+		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 		ID:           "run-focus-same-session",
 		Project:      "dispatch",
 		Source:       "github",
@@ -126,6 +128,7 @@ func TestFocusRunSyncsUserMovedBlockLocation(t *testing.T) {
 		return []byte(`{}`), nil, nil
 	})
 	run, err := st.CreateRun(model.Run{
+		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 		ID:           "run-focus-synced",
 		Project:      "dispatch",
 		Source:       "github",

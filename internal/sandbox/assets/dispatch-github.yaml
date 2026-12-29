@@ -1,0 +1,37 @@
+id: dispatch-github
+display_name: GitHub for dispatch
+category: source_control
+credentials:
+  - name: token
+    env_vars: [GITHUB_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+    stable_placeholder: true
+endpoints:
+  - { host: github.com, port: 443, protocol: rest, access: full, enforcement: enforce }
+  - host: api.github.com
+    port: 443
+    protocol: rest
+    access: full
+    enforcement: enforce
+    deny_rules:
+      - { method: "*", path: "/user/keys" }
+      - { method: "*", path: "/user/keys/**" }
+      - { method: "*", path: "/user/ssh_signing_keys" }
+      - { method: "*", path: "/user/ssh_signing_keys/**" }
+      - { method: "*", path: "/user/gpg_keys" }
+      - { method: "*", path: "/user/gpg_keys/**" }
+      - { method: "*", path: "/repos/*/*/keys" }
+      - { method: "*", path: "/repos/*/*/keys/**" }
+      - { method: "*", path: "/repos/*/*/hooks" }
+      - { method: "*", path: "/repos/*/*/hooks/**" }
+      - { method: "*", path: "/orgs/*/hooks" }
+      - { method: "*", path: "/orgs/*/hooks/**" }
+      - { method: "*", path: "/repos/*/*/actions/runners" }
+      - { method: "*", path: "/repos/*/*/actions/runners/**" }
+      - { method: "*", path: "/orgs/*/actions/runners" }
+      - { method: "*", path: "/orgs/*/actions/runners/**" }
+      - { method: "*", path: "/orgs/*/actions/runner-groups/**" }
+      - { method: "*", path: "/enterprises/*/actions/runners/**" }
+binaries: ["/**"]

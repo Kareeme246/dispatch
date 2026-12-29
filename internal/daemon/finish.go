@@ -49,7 +49,7 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 				return ipc.FinishRunResult{
 					Run:    run,
 					Closed: false,
-					Reason: finishWorktreeReason(reason),
+					Reason: finishWorktreeReason(run, reason),
 				}, nil
 			}
 		}
@@ -87,7 +87,7 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 				return ipc.FinishRunResult{
 					Run:      run,
 					Closed:   false,
-					Reason:   finishWorktreeReason(reason),
+					Reason:   finishWorktreeReason(run, reason),
 					PRNumber: state.PRNumber,
 					PRURL:    state.PRURL,
 					PRState:  state.PRState,
@@ -232,36 +232,35 @@ func terminalFinishResult(run model.Run) (ipc.FinishRunResult, error) {
 	}, nil
 }
 
-func finishWorktreeReason(reason string) string {
+func finishWorktreeReason(run model.Run, reason string) string {
 	if reason == worktree.UninspectableReason {
 		return reason + "; retry or pass --force"
 	}
-	return worktree.DescribeKeepReason(reason) + "; commit or push before finishing"
+	return worktree.DescribeKeepReason(run.WorkspaceKind(), reason) + "; commit or push before finishing"
 }
 
 func (d *Daemon) returnFinishedWorktree(ctx context.Context, run *model.Run, deliveredHead string, force bool) {
-	wt := strings.TrimSpace(run.WorktreePath)
-	if wt == "" {
+	if !run.HasWorkspace() {
 		return
 	}
 	kept := ""
 	if force {
-		if err := d.returnWorktreeDirect(ctx, *run, wt, true); err != nil {
+		if err := d.returnWorktreeDirect(ctx, *run, true); err != nil {
 			kept = "could not return it"
 		} else {
-			run.WorktreePath = ""
+			run.DropWorkspace()
 		}
 	} else {
 		kept = d.returnWorktreeIfSafe(ctx, run, deliveredHead)
 	}
-	if kept != "" && !strings.Contains(run.StatusMsg, "worktree kept") {
-		run.StatusMsg += "; worktree kept (" + kept + ")"
+	if kept != "" && !strings.Contains(run.StatusMsg, run.WorkspaceKept()) {
+		run.StatusMsg += "; " + run.WorkspaceKept() + " (" + kept + ")"
 	}
 }
 
 func keepWorktreeForOpenPane(run *model.Run, pane string) {
-	if strings.TrimSpace(run.WorktreePath) != "" && !strings.Contains(run.StatusMsg, "worktree kept") {
-		run.StatusMsg += "; worktree kept (" + pane + " terminal could not be closed)"
+	if run.HasWorkspace() && !strings.Contains(run.StatusMsg, run.WorkspaceKept()) {
+		run.StatusMsg += "; " + run.WorkspaceKept() + " (" + pane + " terminal could not be closed)"
 	}
 }
 

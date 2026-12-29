@@ -14,6 +14,13 @@ import (
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
+type runActor interface {
+	ResumeRun(ctx context.Context, id string) (model.Run, error)
+	StartReview(ctx context.Context, params ipc.StartReviewParams) (ipc.StartReviewResult, error)
+	RunAction(ctx context.Context, params ipc.RunActionParams) (ipc.RunActionResult, error)
+	ForwardRun(ctx context.Context, params ipc.ForwardRunParams) (ipc.ForwardRunResult, error)
+}
+
 const errorBelowHint = "error below ↓"
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {

@@ -68,6 +68,7 @@ func TestRunWaitUnblocksOnEscalatedDisconnectedRun(t *testing.T) {
 
 	now := time.Now().UTC().Add(-6 * time.Minute)
 	_, err = st.CreateRun(model.Run{
+		Sandbox:             model.RunSandbox{Provider: model.SandboxNone},
 		ID:                  "run-disc-wait",
 		Project:             "dispatch",
 		Source:              "linear",
@@ -119,6 +120,7 @@ func TestRunResumeAllOverLiveDaemon(t *testing.T) {
 	wtCrashed := t.TempDir()
 	wtSuspended := t.TempDir()
 	if _, err := st.CreateRun(model.Run{
+		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 		ID:           "run-crashed-cli",
 		Project:      "app",
 		Source:       "linear",
@@ -133,6 +135,7 @@ func TestRunResumeAllOverLiveDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := st.CreateRun(model.Run{
+		Sandbox:          model.RunSandbox{Provider: model.SandboxNone},
 		ID:               "run-suspended-cli",
 		Project:          "app",
 		Source:           "linear",

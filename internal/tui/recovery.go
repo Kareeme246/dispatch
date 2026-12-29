@@ -145,22 +145,22 @@ func formatInterruptedRunMessage(run model.Run) string {
 	switch run.StopReason {
 	case model.StopReasonProcessCrashed:
 		if run.ExitCode != nil && *run.ExitCode < 0 && strings.TrimSpace(run.ErrorMsg) != "" {
-			return strings.TrimSpace(run.ErrorMsg) + " · worktree kept"
+			return strings.TrimSpace(run.ErrorMsg) + " · " + run.WorkspaceKept()
 		}
 		if hasNonZeroExitCode(run) {
-			return fmt.Sprintf("crashed (exit %d) · worktree kept", *run.ExitCode)
+			return fmt.Sprintf("crashed (exit %d) · %s", *run.ExitCode, run.WorkspaceKept())
 		}
 		if msg := strings.TrimSpace(run.ErrorMsg); msg != "" {
-			return msg + " · worktree kept"
+			return msg + " · " + run.WorkspaceKept()
 		}
-		return "crashed · worktree kept"
+		return "crashed · " + run.WorkspaceKept()
 	case model.StopReasonBlockVanished:
-		return "interrupted · Rex terminal closed · worktree kept"
+		return "interrupted · Rex terminal closed · " + run.WorkspaceKept()
 	default:
 		if msg := strings.TrimSpace(run.StatusMsg); msg != "" {
 			return msg
 		}
-		return "interrupted · worktree kept"
+		return "interrupted · " + run.WorkspaceKept()
 	}
 }
 

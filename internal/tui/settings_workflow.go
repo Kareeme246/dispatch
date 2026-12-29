@@ -15,8 +15,9 @@ import (
 const settingsTabWorkflow settingsTab = settingsTabConnectors + 1
 
 type workflowSettingsState struct {
-	cfg    *config.Config
-	cursor int
+	cfg     *config.Config
+	cursor  int
+	sandbox sandboxSettingsState
 }
 
 type runReviewMsg struct {
@@ -60,6 +61,9 @@ func (m *harnessSettingsModal) updateWorkflowTab(keyMsg tea.KeyMsg) (bool, bool,
 		switch w.cursor {
 		case workflowRowReview, workflowRowMerge:
 			return false, m.cycleDeliveryDefault(w.cursor), false, nil
+		case workflowRowSandbox:
+			changed, cmd := m.nextSandbox()
+			return false, changed, false, cmd
 		case workflowRowIssueMeta:
 			return false, m.toggleIssueMetaStyle(), false, nil
 		}
@@ -114,6 +118,9 @@ func (m *harnessSettingsModal) renderWorkflowTab(st styles, innerWidth int) ([]s
 		"",
 		m.renderDeliveryDefaultRow(st, innerWidth, workflowRowReview, cursor),
 		m.renderDeliveryDefaultRow(st, innerWidth, workflowRowMerge, cursor),
+	)
+	body = append(body, m.renderSandboxSection(st, innerWidth, cursor == workflowRowSandbox)...)
+	body = append(body,
 		"",
 		st.overlaySection.Render(" appearance"),
 		renderIssueMetaRow(st, innerWidth, m.workflow != nil && m.workflow.cfg != nil && m.workflow.cfg.UI.IssueMetaStyle == config.IssueMetaLabel, cursor == workflowRowIssueMeta),

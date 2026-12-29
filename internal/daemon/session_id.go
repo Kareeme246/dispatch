@@ -103,7 +103,7 @@ type sessionProbe struct {
 }
 
 func (d *Daemon) probeSessionID(ctx context.Context, run model.Run, now time.Time, force bool) sessionProbe {
-	if d.harnesses == nil || !d.harnesses.NeedsSessionDiscovery(run.Harness) {
+	if run.Sandboxed() || d.harnesses == nil || !d.harnesses.NeedsSessionDiscovery(run.Harness) {
 		return sessionProbe{}
 	}
 	if strings.TrimSpace(run.HarnessSessionID) != "" && run.SessionRecheckFrom == nil {

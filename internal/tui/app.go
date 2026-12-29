@@ -37,11 +37,8 @@ type daemonAPI interface {
 	CancelRun(ctx context.Context, id string) (model.Run, error)
 	CleanupRun(ctx context.Context, id string) (model.Run, error)
 	runCloser
-	ResumeRun(ctx context.Context, id string) (model.Run, error)
-	StartReview(ctx context.Context, params ipc.StartReviewParams) (ipc.StartReviewResult, error)
-	Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneResult, error)
-	RunAction(ctx context.Context, params ipc.RunActionParams) (ipc.RunActionResult, error)
-	ForwardRun(ctx context.Context, params ipc.ForwardRunParams) (ipc.ForwardRunResult, error)
+	runActor
+	machineAPI
 	Subscribe(ctx context.Context) (<-chan ipc.Event, error)
 	Tick(ctx context.Context) error
 }
@@ -593,6 +590,9 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case updateCheckDoneMsg:
 		return m.handleUpdateCheckDone(msg)
+
+	case sandboxCheckedMsg:
+		return m.handleSandboxChecked(msg)
 
 	case toolActionDoneMsg:
 		m.noteSelfUpdate(msg.selfUpdate)
@@ -1166,7 +1166,7 @@ func resumeUnavailableMessage(run model.Run) string {
 	if run.Status.IsActive() || run.Status == model.RunQueued {
 		return fmt.Sprintf("Run %s is %s - cannot resume active run", run.ID, run.Status)
 	}
-	return fmt.Sprintf("Run %s has no preserved worktree to resume", run.ID)
+	return fmt.Sprintf("Run %s has no preserved %s to resume", run.ID, run.WorkspaceKind())
 }
 
 func (m *Model) resumeRun(run model.Run) tea.Cmd {
@@ -1174,7 +1174,7 @@ func (m *Model) resumeRun(run model.Run) tea.Cmd {
 		m.setToast(resumeUnavailableMessage(run), true)
 		return nil
 	}
-	if strings.TrimSpace(run.WorktreePath) == "" {
+	if !run.HasWorkspace() {
 		m.setToast(resumeUnavailableMessage(run), true)
 		return nil
 	}

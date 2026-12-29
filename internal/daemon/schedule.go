@@ -93,7 +93,7 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 		activeCounts[host]++
 	}
 
-	hostList := d.describeLinks(d.hosts.ListAll(ctx, snap, activeCounts))
+	hostList := d.describeSandboxes(ctx, d.describeLinks(d.hosts.ListAll(ctx, snap, activeCounts)))
 	d.mu.Lock()
 	d.lastSnapshot = snap
 	d.lastHosts = hostList
@@ -135,7 +135,7 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 		}
 	}
 
-	updatedHosts := d.describeLinks(d.hosts.ListAll(ctx, snap, activeCounts))
+	updatedHosts := d.describeSandboxes(ctx, d.describeLinks(d.hosts.ListAll(ctx, snap, activeCounts)))
 	d.mu.Lock()
 	d.lastHosts = updatedHosts
 	d.mu.Unlock()
@@ -279,7 +279,7 @@ func (d *Daemon) assignRun(run *model.Run, host, reason string) bool {
 
 func avoidFailedHost(run *model.Run) {
 	requested := strings.TrimSpace(run.RequestedHost)
-	if (requested != "" && !strings.EqualFold(requested, "auto")) || strings.TrimSpace(run.WorktreePath) != "" {
+	if (requested != "" && !strings.EqualFold(requested, "auto")) || run.HasWorkspace() {
 		return
 	}
 	if host := strings.TrimSpace(run.AssignedHost); host != "" && !slices.Contains(run.AvoidHosts, host) {

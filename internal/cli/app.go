@@ -39,6 +39,7 @@ type Options struct {
 	LaunchTUI     TUILauncher
 	IsInteractive func() bool
 	DetectInstall func(currentVersion string) tools.DetectOptions
+	Attach        func(ctx context.Context, argv []string) error
 }
 
 type ExitError struct {
@@ -430,6 +431,7 @@ func (a *app) newRootCmd() *cobra.Command {
 		a.newIssueCmd(),
 		a.newConnectorCmd(),
 		a.newRunCmd(),
+		a.newSandboxCmd(),
 		a.newPruneCmd(),
 		a.newQueueCmd(),
 		a.newArtifactCmd(),

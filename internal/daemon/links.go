@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -265,7 +266,8 @@ func (p linkPeer) LinkChanged(status link.Status) {
 	}
 	sameServer := last.State == status.State && last.Server.MaxRuns == status.Server.MaxRuns &&
 		last.Server.SlotsInUse == status.Server.SlotsInUse && last.Server.QueuedRuns == status.Server.QueuedRuns &&
-		slices.Equal(last.Server.Harnesses, status.Server.Harnesses)
+		slices.Equal(last.Server.Harnesses, status.Server.Harnesses) &&
+		last.Server.SandboxRequired == status.Server.SandboxRequired && reflect.DeepEqual(last.Server.Sandboxes, status.Server.Sandboxes)
 	if status.State == link.Ready {
 		kick(sl.push)
 		if last.State != link.Ready {
@@ -302,7 +304,7 @@ func (d *Daemon) mirrorChanged(change store.MirrorChange) {
 	run := change.Run
 	shown := d.shown(run)
 	d.broadcastEvent("run.updated", &shown)
-	if run.Status != change.Prev.Status && filesSettled(run.Status) {
+	if (run.Status != change.Prev.Status || !reflect.DeepEqual(run.Actions, change.Prev.Actions)) && filesSettled(run.Status) {
 		d.queueCopy(run)
 	}
 	if url := syncedBoardURL(run); url != "" && url != syncedBoardURL(change.Prev) {

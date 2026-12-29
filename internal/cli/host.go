@@ -71,7 +71,7 @@ func (a *app) newHostCmd() *cobra.Command {
 				return a.writeJSON(hostList)
 			}
 
-			allCols := []string{"alias", "host", "link", "verdict", "cpuPct", "memPct", "activeRuns", "rexHost", "reason"}
+			allCols := []string{"alias", "host", "link", "verdict", "cpuPct", "memPct", "activeRuns", "rexHost", "sandbox", "reason"}
 			allRows := make([][]string, 0, len(hostList))
 			for _, h := range hostList {
 				allRows = append(allRows, []string{
@@ -83,6 +83,7 @@ func (a *app) newHostCmd() *cobra.Command {
 					formatPct(h.MemPct),
 					strconv.Itoa(h.ActiveRuns),
 					h.RexHost,
+					h.SandboxLabel(),
 					h.Reason,
 				})
 			}
@@ -100,7 +101,7 @@ func (a *app) newHostCmd() *cobra.Command {
 			return a.writeDoc(doc)
 		},
 	}
-	lsCmd.Flags().StringVar(&lsFields, "fields", "", "Comma-separated columns (alias,host,link,verdict,cpuPct,memPct,activeRuns,rexHost,reason)")
+	lsCmd.Flags().StringVar(&lsFields, "fields", "", "Comma-separated columns (alias,host,link,verdict,cpuPct,memPct,activeRuns,rexHost,sandbox,reason)")
 
 	var (
 		regEndpoint     string

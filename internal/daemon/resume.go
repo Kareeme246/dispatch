@@ -13,12 +13,11 @@ import (
 	"github.com/Kareeme246/dispatch/internal/harness"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
-	"github.com/Kareeme246/dispatch/internal/rex"
 	"github.com/Kareeme246/dispatch/internal/store"
 )
 
 func (d *Daemon) maybeRetryProvisionError(ctx context.Context, run *model.Run, err error) bool {
-	if run == nil || !rex.IsConnectivityError(err) || run.ProvisionAttempts >= maxProvisionRetries {
+	if run == nil || !retryableStart(err) || run.ProvisionAttempts >= maxProvisionRetries {
 		return false
 	}
 	now := d.now()
@@ -30,7 +29,7 @@ func (d *Daemon) maybeRetryProvisionError(ctx context.Context, run *model.Run, e
 	run.Status = model.RunQueued
 	run.ErrorMsg = ""
 	run.FinishedAt = nil
-	run.StatusMsg = fmt.Sprintf("retrying provision (%d/%d) after connection error", run.ProvisionAttempts, maxProvisionRetries)
+	run.StatusMsg = fmt.Sprintf("retrying provision (%d/%d) after an error", run.ProvisionAttempts, maxProvisionRetries)
 	if !d.saveProvisioning(run) {
 		return false
 	}
@@ -329,6 +328,9 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	if run.Status == model.RunQueued {
 		return run, fmt.Errorf("cannot resume queued run %s (not started yet)", run.ID)
 	}
+	if _, err := run.SandboxProvider(); err != nil {
+		return run, err
+	}
 	rexHost := d.resolveRunRexHost(run)
 
 	if strings.TrimSpace(run.RexBlockID) != "" {
@@ -336,6 +338,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		if unreachable {
 			return run, fmt.Errorf("cannot resume run %s: host %s is unreachable (%w)", run.ID, d.runHost(run), berr)
 		}
+		alive = alive && (!run.Sandboxed() || run.Sandbox.Running)
 		if exists && alive {
 			now := d.now()
 			clearRecoveryFields(&run)
@@ -377,15 +380,17 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 			d.broadcastEvent("run.updated", &run)
 			return run, nil
 		}
-		if exists && !alive {
-			_ = d.rex.CloseBlock(ctx, rexHost, run.RexBlockID)
+		if !run.Sandboxed() {
+			if exists && !alive {
+				_ = d.rex.CloseBlock(ctx, rexHost, run.RexBlockID)
+			}
+			run.RexBlockID = ""
+			run.RexWindowID = ""
 		}
-		run.RexBlockID = ""
-		run.RexWindowID = ""
 	}
 
-	if strings.TrimSpace(run.WorktreePath) == "" {
-		err := fmt.Errorf("run %s has no preserved worktree to resume", run.ID)
+	if !run.HasWorkspace() {
+		err := fmt.Errorf("run %s has no preserved %s to resume", run.ID, run.WorkspaceKind())
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
 			Level:     "warn",
 			Component: "daemon",
@@ -395,6 +400,9 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 			Error:     err.Error(),
 		})
 		return run, err
+	}
+	if run.Sandboxed() {
+		return d.resumeInSandbox(ctx, run)
 	}
 	if ownerID, oerr := d.newerWorktreeOwner(run, d.runHost(run), run.WorktreePath); oerr != nil {
 		return run, oerr
@@ -490,7 +498,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		clearDisconnectFields(&run)
 		run.Status = model.RunParked
 		run.StopReason = model.StopReasonBlockVanished
-		run.StatusMsg = "Rex terminal closed · worktree kept"
+		run.StatusMsg = "Rex terminal closed · " + run.WorkspaceKept()
 	}
 	run, err = d.commitRun(run)
 	if err != nil {
@@ -510,7 +518,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	if reattached {
 		run.StatusMsg = "already running in rex"
 	} else {
-		run.StatusMsg = "resumed in preserved worktree"
+		run.StatusMsg = "resumed in preserved " + run.WorkspaceKind()
 		run.SessionRecheckFrom = nil
 		if run.HarnessSessionID != "" && d.harnesses.NeedsSessionDiscovery(run.Harness) {
 			run.SessionRecheckFrom = &launchedAt
@@ -534,7 +542,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		RunID:     run.ID,
 		Type:      "resumed",
 		Status:    model.RunWorking,
-		Message:   "resumed in preserved worktree",
+		Message:   "resumed in preserved " + run.WorkspaceKind(),
 		Source:    "daemon",
 	})
 
@@ -574,7 +582,7 @@ func (d *Daemon) resumeRuns(ctx context.Context, interruptedOnly bool, masterID 
 		Resumed: make([]model.Run, 0),
 	}
 	for _, r := range runs {
-		if strings.TrimSpace(r.WorktreePath) == "" {
+		if !r.HasWorkspace() {
 			continue
 		}
 		if interruptedOnly && !r.WasInterrupted() {
@@ -626,7 +634,7 @@ func buildRecoveryPrompt(run model.Run) string {
 		return buildReviewFollowUpPrompt(run)
 	}
 	var b strings.Builder
-	b.WriteString("Your previous dispatch session was interrupted and has been resumed in the same preserved git worktree.")
+	b.WriteString("Your previous dispatch session was interrupted and has been resumed in the same preserved " + run.WorkspaceKind() + ".")
 	cause := describeStopCause(run)
 	if cause != "" {
 		b.WriteString("\n\nInterruption cause: ")
@@ -637,7 +645,7 @@ func buildRecoveryPrompt(run model.Run) string {
 		b.WriteString(strings.TrimSpace(run.LastOutputTail))
 		b.WriteString("\n```")
 	}
-	b.WriteString("\n\nBefore making new edits, run `git status`, `git diff`, and `git log -n 5` to see what work is already in this worktree, verify where you left off, and continue completing the task according to the Dispatch system contract.\n")
+	b.WriteString("\n\nBefore making new edits, run `git status`, `git diff`, and `git log -n 5` to see what work is already there, verify where you left off, and continue completing the task according to the Dispatch system contract.\n")
 	return b.String()
 }
 

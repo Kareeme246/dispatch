@@ -256,6 +256,7 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 	if r.PRProblem != "" {
 		fields = append(fields, [2]any{"pr_problem", r.PRProblem})
 	}
+	fields = append(fields, sandboxFields(r)...)
 	if r.WorktreePath != "" {
 		fields = append(fields, [2]any{"worktree", axi.CollapseHome(r.WorktreePath)})
 	}

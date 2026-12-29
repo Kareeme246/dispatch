@@ -90,11 +90,12 @@ func (c *closeConfirmModal) view(st styles, maxWidth int, maxHeight int) string 
 		subtitle = c.run.Project + " · " + issueLabel + " · " + c.run.ID
 	}
 
-	description := worktree.DescribeKeepReason(c.reason)
-	title := "worktree has unsaved work"
+	description := worktree.DescribeKeepReason(c.run.WorkspaceKind(), c.reason)
+	kind := c.run.WorkspaceKind()
+	title := kind + " has unsaved work"
 	warning := strings.ToUpper(description[:1]) + description[1:] + "."
-	consequence := "Closing will discard this worktree and move the run to History."
-	action := "Close & discard worktree"
+	consequence := "Closing will discard this " + kind + " and move the run to History."
+	action := "Close & discard " + kind
 	hintAction := "close & discard"
 	primaryLabel := " enter close & discard "
 	switch {
@@ -107,8 +108,8 @@ func (c *closeConfirmModal) view(st styles, maxWidth int, maxHeight int) string 
 		primaryLabel = " enter cancel & close "
 	case c.reason == offlineCloseKeepReason || c.run.Status == model.RunDisconnected:
 		title = "Rex is not answering"
-		warning = "The worktree cannot be checked while Rex is not answering."
-		consequence = "Closing stops the agent and discards the worktree. If Rex still does not answer, nothing changes."
+		warning = "The " + kind + " cannot be checked while Rex is not answering."
+		consequence = "Closing stops the agent and discards the " + kind + ". If Rex still does not answer, nothing changes."
 	}
 	textBudget := maxInt(10, innerWidth-2)
 	body := make([]string, 0, 12)
@@ -119,8 +120,8 @@ func (c *closeConfirmModal) view(st styles, maxWidth int, maxHeight int) string 
 	for _, line := range wrapText(consequence, textBudget) {
 		body = append(body, st.overlayLine.Render(" "+line))
 	}
-	if strings.TrimSpace(c.run.WorktreePath) != "" {
-		body = append(body, st.overlayMuted.Render(" "+truncateText("Worktree: "+shortenHome(c.run.WorktreePath), innerWidth-1)))
+	if c.run.HasWorkspace() {
+		body = append(body, st.overlayMuted.Render(" "+truncateText(workspaceTitle(c.run)+": "+shortenHome(c.run.WorkspaceLabel()), innerWidth-1)))
 	}
 	body = append(body, "")
 	body = append(body,
@@ -133,7 +134,7 @@ func (c *closeConfirmModal) view(st styles, maxWidth int, maxHeight int) string 
 	}
 	if c.canSuspend {
 		body = append(body,
-			st.overlayLine.Render(" ")+st.overlayAuto.Render("s          ")+st.overlayLine.Render("Suspend & keep worktree"),
+			st.overlayLine.Render(" ")+st.overlayAuto.Render("s          ")+st.overlayLine.Render("Suspend & keep "+kind),
 		)
 	}
 	body = append(body,
@@ -235,8 +236,8 @@ func (m *Model) closeRunWithOptions(run model.Run, force bool, saveProgress bool
 		m.setToast("Daemon client unavailable", true)
 		return nil
 	}
-	if run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) == "" {
-		m.setToast(fmt.Sprintf("Run %s has no worktree left to clean up", run.ID), true)
+	if run.Status.IsTerminal() && !run.HasWorkspace() {
+		m.setToast(fmt.Sprintf("Run %s has no %s left to clean up", run.ID, run.WorkspaceKind()), true)
 		return nil
 	}
 	api := m.daemon
