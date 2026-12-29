@@ -1,0 +1,8 @@
+id: dispatch-gemini
+display_name: Gemini for dispatch
+category: agent
+credentials:
+  - { name: api_key, env_vars: [GEMINI_API_KEY], required: true, auth_style: header, header_name: x-goog-api-key, stable_placeholder: true }
+endpoints:
+  - { host: generativelanguage.googleapis.com, port: 443, protocol: rest, access: full, enforcement: enforce }
+binaries: ["/**"]

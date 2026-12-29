@@ -1,0 +1,9 @@
+id: dispatch-claude
+display_name: Claude for dispatch
+category: agent
+credentials:
+  - { name: oauth, env_vars: [CLAUDE_CODE_OAUTH_TOKEN], required: false, auth_style: bearer, header_name: authorization, stable_placeholder: true }
+  - { name: api_key, env_vars: [ANTHROPIC_API_KEY], required: false, auth_style: header, header_name: x-api-key, stable_placeholder: true }
+endpoints:
+  - { host: api.anthropic.com, port: 443, protocol: rest, access: full, enforcement: enforce }
+binaries: ["/**"]
