@@ -156,8 +156,8 @@ func TestOnboardingWalkthroughConfiguresSandboxProfileAndServers(t *testing.T) {
 		}
 	}
 	pumpCmd(m, sendKey(m, "y"))
-	if copied[len(copied)-1] != "dispatch server setup pro16" {
-		t.Fatalf("expected copied server setup command, got %v", copied)
+	if copied[len(copied)-1] != "dispatch server update pro16" {
+		t.Fatalf("expected copied server update command, got %v", copied)
 	}
 
 	sendKey(m, "j")
@@ -324,8 +324,8 @@ func TestSettingsSandboxFormServersSubViewAndProjectSandboxOverride(t *testing.T
 		t.Fatalf("expected pro16 and add server choice in servers sub-view:\n%s", srvView)
 	}
 	pumpCmd(m, sendKey(m, "y"))
-	if len(copied) == 0 || copied[len(copied)-1] != "dispatch server setup pro16" {
-		t.Fatalf("expected copied server setup command from settings, got %v", copied)
+	if len(copied) == 0 || copied[len(copied)-1] != "dispatch server update pro16" {
+		t.Fatalf("expected copied server update command from settings, got %v", copied)
 	}
 	sendKey(m, "j")
 	addCmd := sendKey(m, "enter")

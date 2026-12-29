@@ -174,6 +174,20 @@ func cmpInt(a, b int) int {
 	return 0
 }
 
+func CompareReleases(a, b string) (int, bool) {
+	av, aok := parseReleaseBase(a)
+	bv, bok := parseReleaseBase(b)
+	if !aok || !bok {
+		return 0, false
+	}
+	return CompareSemver(av, bv), true
+}
+
+func parseReleaseBase(raw string) (Semver, bool) {
+	version, _, _ := strings.Cut(strings.TrimSpace(raw), "+")
+	return ParseSemver(releaseBase(version))
+}
+
 func IsNewerVersion(current, latest string) bool {
 	latestV, ok := ParseSemver(latest)
 	if !ok {

@@ -134,6 +134,7 @@ type Model struct {
 
 	styles  styles
 	spinner spinner.Model
+	servers *serverActions
 	width   int
 	height  int
 
@@ -219,6 +220,9 @@ func Run(cfg *config.Config, st *store.Store, runner execx.Runner, client *ipc.C
 	defer m.close()
 	p := tea.NewProgram(m)
 	_, err := p.Run()
+	if note := m.servers.unfinished(); note != "" {
+		fmt.Fprintln(os.Stderr, note)
+	}
 	return err
 }
 
@@ -288,6 +292,7 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 	}
 
 	m.copyText = copyToClipboardCmd
+	m.servers = m.newServerActions()
 	m.loadProjectsFromStore()
 	m.loadRunsFromStore()
 	m.seedHostsFallback()
@@ -307,7 +312,9 @@ func (m *Model) newOnboarding() *onboardingModal {
 	if m.daemon != nil {
 		check = m.daemon.CheckSandbox
 	}
-	return newOnboardingModalWithDeps(m.cfg, m.toolMgr, m.harnessReg, check, m.copyText, len(m.projects))
+	ob := newOnboardingModalWithDeps(m.cfg, m.toolMgr, m.harnessReg, check, m.copyText, len(m.projects))
+	ob.servers = m.servers
+	return ob
 }
 
 func (m *Model) close() {
@@ -593,7 +600,7 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 					ob.statusMsg = note
 					m.onboardingModal = ob
 				}
-				return m, tea.Batch(cmd, m.fetchSnapshotCmd())
+				return m, tea.Batch(cmd, m.pollHostsCmd())
 			}
 			return m, cmd
 		}
@@ -630,6 +637,9 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		return m, nil
+
+	case serverEventMsg:
+		return m, m.handleServerEvent(msg)
 
 	case toolActionDoneMsg:
 		m.noteSelfUpdate(msg.selfUpdate)

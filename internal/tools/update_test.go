@@ -61,6 +61,31 @@ func TestSemverComparisonAndValidation(t *testing.T) {
 	}
 }
 
+func TestCompareReleasesUsesTheBaseVersion(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+		ok   bool
+	}{
+		{"v0.6.0", "v0.7.0", -1, true},
+		{"v0.7.0", "0.6.0", 1, true},
+		{"v0.6.0", "v0.6.0", 0, true},
+		{"v0.6.0", "v0.7.0-1-ge3fcfd8", -1, true},
+		{"v0.7.0", "v0.7.0-1-ge3fcfd8", 0, true},
+		{"v0.7.0-3-gabc1234-dirty", "v0.7.0+dirty", 0, true},
+		{"v0.6.0-1-ge3fcfd8+dirty", "v0.6.0", 0, true},
+		{"v0.7.0-rc.1", "v0.7.0", -1, true},
+		{"dev", "v0.7.0", 0, false},
+		{"v0.7.0", "", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := CompareReleases(tc.a, tc.b)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("CompareReleases(%q, %q) = %d, %v; want %d, %v", tc.a, tc.b, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
 func TestResolveBuildVersionFromInfo(t *testing.T) {
 	info := &debug.BuildInfo{
 		Main: debug.Module{Version: "v0.4.2"},

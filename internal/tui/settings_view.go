@@ -41,7 +41,7 @@ func (m *harnessSettingsModal) settingsTabItems() []tabItem {
 		case settingsTabConnectors:
 			return "connectors", false
 		case settingsTabWorkflow:
-			return "workflow", false
+			return "workflow", m.servers.behind() > 0
 		case settingsTabAbout:
 			return "about", false
 		default:

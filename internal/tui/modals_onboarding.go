@@ -50,6 +50,7 @@ type onboardingModal struct {
 	harnessEnvInput   textinput.Model
 	sandboxForm       *sandboxForm
 	serverCursor      int
+	servers           *serverActions
 	projectCount      int
 	busy              bool
 	busyText          string
@@ -275,6 +276,7 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 	var body []string
 	var hint string
 	var primary string
+	var servers serverPage
 	cancel := " esc finish "
 
 	switch m.step {
@@ -322,7 +324,8 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 		primary = " ctrl+s save "
 
 	case onboardStepServers:
-		body, hint, primary = m.renderServersBody(st, innerWidth)
+		servers = m.serversPage(st, innerWidth, maxHeight, spinnerFrame)
+		body, hint, primary, cancel = servers.body, servers.hint, servers.primary, servers.cancel
 
 	case onboardStepProject:
 		title := " add your first project"
@@ -362,6 +365,7 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 	if m.step == onboardStepSandboxes {
 		statusLines = append(statusLines, m.sandboxForm.statusLines(st, innerWidth)...)
 	}
+	statusLines = append(statusLines, servers.status...)
 
 	return renderOverlayFrame(st, overlaySpec{
 		title:        "dispatch setup",
@@ -371,7 +375,8 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 		hint:         hint,
 		primaryLabel: primary,
 		cancelLabel:  cancel,
-		minBodyLines: settingsMinBodyLines,
+		minBodyLines: maxInt(settingsMinBodyLines, servers.minBody),
+		scroll:       servers.scroll,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
 		focusLine:    onboardingFocusLine(body),

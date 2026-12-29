@@ -208,6 +208,7 @@ func (m *onboardingModal) updateSandboxStep(msg tea.Msg) (onboardingOutcome, boo
 	case "ctrl+n":
 		f.blurAll()
 		m.step = onboardStepServers
+		m.servers.reload()
 		m.statusMsg = ""
 		m.errText = ""
 		return onboardNone, false, nil
@@ -236,6 +237,7 @@ func (m *onboardingModal) updateSandboxStep(msg tea.Msg) (onboardingOutcome, boo
 		case "e":
 			f.blurAll()
 			m.step = onboardStepServers
+			m.servers.reload()
 			m.statusMsg = ""
 			m.errText = ""
 			return onboardNone, false, nil
@@ -309,35 +311,24 @@ func (m *onboardingModal) submitSandboxForm() (onboardingOutcome, bool, tea.Cmd)
 	return m.startSandboxCheck(true)
 }
 
-func (m *onboardingModal) configuredRemoteHosts() []config.HostConfig {
-	if m.cfg == nil {
-		return nil
-	}
-	out := make([]config.HostConfig, 0, len(m.cfg.Hosts))
-	for _, h := range m.cfg.Hosts {
-		if strings.TrimSpace(h.Alias) == "" || strings.EqualFold(h.Alias, "local") {
-			continue
-		}
-		out = append(out, h)
-	}
-	return out
-}
-
 func (m *onboardingModal) updateServersStep(msg tea.Msg) (onboardingOutcome, bool, tea.Cmd) {
 	keyMsg, ok := msg.(tea.KeyMsg)
 	if !ok {
 		return onboardNone, false, nil
 	}
 	m.errText = ""
-	remotes := m.configuredRemoteHosts()
+	key := keyMsg.String()
+	remotes := m.servers.remotes()
 	rows := len(remotes) + 2
-	if m.serverCursor >= rows {
-		m.serverCursor = maxInt(0, rows-1)
+	m.serverCursor = maxInt(0, minInt(m.serverCursor, rows-1))
+	if handled, cmd := m.servers.handleKey(key, m.serverCursor, m.copyText); handled {
+		m.statusMsg = ""
+		return onboardNone, false, cmd
 	}
-	if handleListNavKey(keyMsg.String(), &m.serverCursor, rows) {
+	if handleListNavKey(key, &m.serverCursor, rows) {
 		return onboardNone, false, nil
 	}
-	switch keyMsg.String() {
+	switch key {
 	case "esc":
 		m.markCompleted()
 		return onboardFinished, false, nil
@@ -351,14 +342,6 @@ func (m *onboardingModal) updateServersStep(msg tea.Msg) (onboardingOutcome, boo
 		m.statusMsg = ""
 		m.errText = ""
 		return onboardNone, false, nil
-	case "y":
-		if m.serverCursor >= 0 && m.serverCursor < len(remotes) {
-			cmdStr := "dispatch server setup " + remotes[m.serverCursor].Alias
-			m.statusMsg = "Copied: " + cmdStr
-			return onboardNone, false, m.copyCommand(cmdStr)
-		}
-		m.statusMsg = "Select a configured server to copy its setup command"
-		return onboardNone, false, nil
 	case "enter":
 		if m.serverCursor == len(remotes) {
 			return onboardOpenAddHost, false, nil
@@ -367,12 +350,6 @@ func (m *onboardingModal) updateServersStep(msg tea.Msg) (onboardingOutcome, boo
 			m.step = onboardStepProject
 			m.statusMsg = ""
 			m.errText = ""
-			return onboardNone, false, nil
-		}
-		if m.serverCursor >= 0 && m.serverCursor < len(remotes) {
-			cmdStr := "dispatch server setup " + remotes[m.serverCursor].Alias
-			m.statusMsg = "Copied: " + cmdStr
-			return onboardNone, false, m.copyCommand(cmdStr)
 		}
 	}
 	return onboardNone, false, nil
@@ -415,58 +392,16 @@ func (m *onboardingModal) renderAddHarnessBody(st styles, innerWidth int) ([]str
 	return body, hint, " ↵ save "
 }
 
-func (m *onboardingModal) renderServersBody(st styles, innerWidth int) ([]string, string, string) {
-	remotes := m.configuredRemoteHosts()
-	body := []string{
-		st.overlaySection.Render(" remote rex servers"),
-		st.overlaySubtitle.Render(truncateText(" optionally connect remote Mac or Linux hosts over Rex forwarding", innerWidth)),
-		"",
-	}
-	if len(remotes) == 0 {
-		body = append(body, st.overlayMuted.Render("   no remote servers configured yet (local machine is always ready)"))
-	} else {
-		for i, h := range remotes {
-			meta := truncateText(remoteHostSummary(h), maxInt(10, innerWidth-24))
-			body = append(body, renderOverlayCheckRow(
-				st,
-				innerWidth,
-				checkEnabledState,
-				truncateText(h.Alias, 14),
-				14,
-				meta,
-				st.overlayMuted.Render(meta),
-				i == m.serverCursor,
-			))
-		}
-	}
-	body = append(body,
-		"",
-		renderOverlayChoiceRow(st, innerWidth, "+ add remote rex server (guided picker or manual address)", m.serverCursor == len(remotes)),
-		renderOverlayChoiceRow(st, innerWidth, "continue to projects", m.serverCursor == len(remotes)+1),
-		"",
-		st.overlayMuted.Render(truncateText(" after adding a host, run `dispatch server setup <alias>` to install the remote daemon via Rex", innerWidth)),
-	)
-	primary := " ↵ add server "
-	if m.serverCursor == len(remotes)+1 {
-		primary = " ↵ next "
-	} else if m.serverCursor >= 0 && m.serverCursor < len(remotes) {
-		primary = " ↵ copy setup "
-	}
-	return body, "j/k move · q back · e next", primary
-}
-
-func remoteHostSummary(h config.HostConfig) string {
-	target := strings.TrimSpace(h.RexHost)
-	if target == "" {
-		target = strings.TrimSpace(h.SSH)
-	}
-	if target == "" {
-		target = h.Alias
-	}
-	if h.Server {
-		return "server · " + target
-	}
-	return target
+func (m *onboardingModal) serversPage(st styles, innerWidth, maxHeight int, spinnerFrame string) serverPage {
+	return m.servers.page(st, serverPageInput{
+		cursor:     m.serverCursor,
+		innerWidth: innerWidth,
+		maxHeight:  maxHeight,
+		spinner:    spinnerFrame,
+		choices:    []serverChoice{{addServerChoice, " ↵ add server "}, {"continue to projects", " ↵ next "}},
+		nav:        []string{"q back", "e next"},
+		back:       " esc finish ",
+	})
 }
 
 func onboardingFocusLine(body []string) int {
