@@ -37,14 +37,10 @@ var (
 )
 
 type Spec struct {
-	Name       string
-	RunID      string
-	Agent      string
-	Image      string
-	Memory     string
-	CPUs       int
-	AllowHosts []string
-	MustExist  bool
+	Name      string
+	RunID     string
+	Agent     string
+	MustExist bool
 }
 
 type Info struct {
@@ -80,7 +76,7 @@ func New(provider model.SandboxProvider, runner Runner, settings func() (config.
 	case model.SandboxNone:
 		return nil, errors.New("this run has no sandbox")
 	case model.SandboxDocker:
-		return nil, errors.New("this version of dispatch cannot start docker sandboxes")
+		return &Docker{tool: tool{name: "sbx", runner: runner}, settings: settings}, nil
 	default:
 		return nil, fmt.Errorf("unknown sandbox provider %q", provider)
 	}
