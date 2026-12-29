@@ -254,3 +254,20 @@ func TestRecoveredStoppedSandboxAcceptedWhenReadinessFails(t *testing.T) {
 		t.Fatalf("expected recovered sandbox to resume once ready, ops=%v", boxes.ops)
 	}
 }
+
+func TestForgetReadinessWhileTheSandboxIsRead(t *testing.T) {
+	r := newSandboxRealm(t, sandboxEverywhere(t))
+	d := r.servers["server1"].d
+	d.refreshSandbox(context.Background(), model.SandboxOpenShell, "claude")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			d.sandboxProblem(context.Background(), model.SandboxOpenShell, "claude")
+		}
+	}()
+	for range 200 {
+		d.forgetReadiness(model.SandboxOpenShell)
+	}
+	<-done
+}
