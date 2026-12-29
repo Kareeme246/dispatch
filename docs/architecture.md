@@ -38,13 +38,13 @@ On `Run`:
 - `master_id`: the master that created it.
 - `owner`: empty when this daemon owns the run, else the server's alias. Only a master stores a non-empty value; such a record is a **mirror**.
 - `handoff`: empty, `sending` or `withdrawing`.
-- `handoff_epoch`: the server epoch the hand-off was sent to.
+- `handoff_epoch`: the server epoch the hand-off was sent to, and after that the epoch its `rev` belongs to.
 - `rev`: the owner's store revision at the last change.
 - `repo`: `{name, path, remote_url, git_host, owner, repo}`, fixed when the run is created. Every place that loads the project to run, check or clean up a run reads this instead. Old records fall back to the project.
 - `hook_prompts`: the chosen design and review hook text, fixed when the run is created.
 - `observed_closed`: issues the master reports as closed (server side).
 
-In the state file: `epoch` (random, made with the file), `rev` (raised by every run write and stamped on the run), `gone` (run ID -> `{master_id, rev, reason, at}` for pruned runs and for withdrawn runs that never arrived, kept 30 days). When the file is rebuilt from the run manifests, every run is stamped again with revisions of the new epoch. Pruning removes the manifest in the same step as the record, so a pruned run cannot come back.
+In the state file: `servers` (alias -> the `(epoch, rev)` the master has read up to), `epoch` (random, made with the file), `rev` (raised by every run write and stamped on the run), `gone` (run ID -> `{master_id, rev, reason, at}` for pruned runs and for withdrawn runs that never arrived, kept 30 days). When the file is rebuilt from the run manifests, every run is stamped again with revisions of the new epoch. Pruning removes the manifest in the same step as the record, so a pruned run cannot come back.
 
 `~/.dispatch/master_id` (UUID, 0600) is separate from the state file, so it survives losing the state file.
 
@@ -88,7 +88,7 @@ The server uses the same code the master uses for its own runs, with these diffe
 
 - **Scheduler**: slots only. No load readings, no `rex hosts`, no remote watchers. `requested_host` is kept for display and ignored for placement. The master already judged the load.
 - **Repo**: `~/` in `repo.path` is expanded on the server. A missing repo is cloned from `remote_url` (this also becomes true for the master's own runs).
-- **Slot limit**: `max_runs` in the server's config, default 3. `dispatch config set scheduler.host_limits.pro16 6` on the master forwards to it. Resuming a parked run by hand may exceed the limit; nothing new starts until it is below again.
+- **Slot limit**: `max_runs` in the server's config, default 3. `dispatch config set scheduler.host_limits.pro16 6` on the master forwards to it. Resuming a parked run by hand may exceed the limit; nothing new starts until it is below again. `max_runs: 0` takes no new runs.
 - **Harnesses** are the server's own configuration. It reports the enabled and installed ones; the master only places runs it can run.
 
 ## Sync
@@ -106,7 +106,7 @@ Mapping: `assigned_host` becomes the server alias, an empty Rex host becomes the
 
 **Files.** Logs and artifacts live on the server. `run.files {id}` lists `events.jsonl`, `debug.jsonl`, `last_output.txt` and the regular files directly in the artifact dir (no symlinks) with size, and a SHA-256 for everything but the two logs. `run.file {id, name, offset}` returns at most 256 KB. The master copies them into its own run dir: the two logs are continued from the size it already has (and fetched again from the start if the server's is smaller), other files that differ are written to a temporary file and renamed. Files over 20 MB are listed but not copied. One copy per run at a time.
 
-This happens when a run becomes blocked, idle, parked or finished, followed by a `run.updated` event so open views refresh, and on request (`run.sync_files`) before `run logs`, `run inspect` and `artifact` commands. All existing readers then keep working, also offline. Screen actions on a mirror are logged in the master's daemon log.
+This happens when a run becomes blocked, idle, parked or finished (the list is read again until nothing changes, because an agent may still be writing), followed by a `run.updated` event so open views refresh, and on request (`run.sync_files`) before `run logs`, `run inspect` and `artifact` commands. All existing readers then keep working, also offline. Screen actions on a mirror are logged in the master's daemon log. A Lavish board of a server run opens on the master through a Rex forward, once per board.
 
 ## Commands
 
@@ -122,9 +122,9 @@ Server offline -> the command fails with `pro16 is offline; try again when it is
 
 ## Link
 
-One supervised `ssh -N -L <local>:<remote socket>` per server, over the SSH access dispatch already needs, with `BatchMode, ExitOnForwardFailure, StreamLocalBindUnlink, ServerAliveInterval=15, ServerAliveCountMax=2`. The existing newline-JSON protocol runs over it unchanged (about 220 ms per request to a server on another network). The local socket is `~/.dispatch/s/<8 hex>.sock` (macOS limits socket paths to 104 bytes). The remote path is absolute and saved by setup, because ssh does not expand `~`.
+One supervised `ssh -N -L <local>:<remote socket>` per server, over the SSH access dispatch already needs, with `BatchMode, ControlPath=none, ConnectTimeout=10, ExitOnForwardFailure, StreamLocalBindUnlink, ServerAliveInterval=15, ServerAliveCountMax=2`. The existing newline-JSON protocol runs over it unchanged (about 220 ms per request to a server on another network). The local socket is `~/.dispatch/s/<8 hex>.sock` (macOS limits socket paths to 104 bytes). The remote path is absolute and saved by setup, because ssh does not expand `~`.
 
-- States: `connecting`, `ready`, `offline`, `needs-update`. `ready` requires a good `server.hello` and a finished first `server.changes`. Only a `ready` server gets runs.
+- States: `connecting`, `ready`, `offline`, `needs-update`. `ready` requires a good `server.hello` and a finished first `server.changes`. Only a `ready` server gets runs. A link that drops, or is new, is `connecting` until its first attempt fails; after that it stays `offline` during retries.
 - Restart with backoff from 1 s to 60 s, and at once after the master wakes. EOF with a live tunnel means the server's daemon is down, not the link.
 - Every request to a server carries `master_id` in the envelope. The server only shows or changes that master's runs; slot numbers cover all runs. It refuses a `master_id` it is not paired with.
 - Responses carry an optional `code` so the master can tell a refusal from a failure.
@@ -136,21 +136,25 @@ Rejected: Rex forwarding (needs a session and leaves blocks behind), a TCP or HT
 
 ## Showing an unreachable server
 
-The daemon overlays `disconnected` with the last known state on live mirrors when it answers a snapshot. Nothing is written, so the next sync has nothing to undo.
+The daemon overlays `disconnected` with the last known state on active mirrors when it answers a snapshot and the link is `offline` or `needs-update`. Queued, parked and awaiting-merge mirrors keep their status and get a note in their message. Nothing is written, so the next sync has nothing to undo.
 
 ## Server lifecycle
 
 `dispatch server setup pro16`, run on the master:
 
-1. checks SSH, platform, treehouse, Rex, signed-in `gh` and at least one harness;
-2. refuses while that host has active runs from the old path (queued runs naming it stay in the master's queue);
-3. installs the same dispatch version (release build for its platform, or this binary for a development build on the same platform), uploaded beside the old one and renamed over it;
-4. writes `role: server` and the pairing; refuses a machine paired with another master, or one that has unfinished runs or kept worktrees of its own (records without this `master_id`);
-5. installs a user service (launchd agent on macOS, systemd user unit on Linux) with the login shell's PATH, and waits for `hello`;
-6. hands over the host's old records that still have a worktree or are parked or awaiting merge (`server.import`), so they can be resumed and cleaned up there. The master first fills in `repo`, `hook_prompts` and the host alias, clears the old deferred-cleanup flags, and sends the task prompt and both logs along. Each record is imported on its own and becomes a mirror as it is accepted, so a second run of setup continues where the first stopped;
-7. saves the host with `server: true` and its socket path.
+1. refuses while that host has active runs from the old path (queued runs naming it stay in the master's queue), then checks SSH and the platform;
+2. uploads the same dispatch version (this binary when the platform is the same, else the release build for the server's platform, checked against the release checksums; a development build cannot be installed on another platform) beside the installed one;
+3. has that binary check the machine (`server join --check`, a hidden command): git, treehouse, Rex, signed-in `gh`, at least one harness, no pairing with another master, no unfinished runs or kept worktrees of its own (records without this `master_id`). A problem removes the uploaded file and stops here with nothing changed;
+4. renames it over the old one and runs `server join`, which writes `role: server` and the pairing, installs a user service (launchd agent on macOS, systemd user unit on Linux) with the login shell's PATH, and waits for its daemon to answer;
+5. saves the host with `server: true` and its socket path;
+6. waits for the link to be `ready` with the new version;
+7. hands over the host's old records that still have a worktree or are parked or awaiting merge (`server.import`), so they can be resumed and cleaned up there. Host names such as `worker1.local` count as `worker1`. The master first fills in `repo`, `hook_prompts` and the host alias, clears the old deferred-cleanup flags, and sends the task prompt and both logs along. Each record is imported on its own and becomes a mirror as it is accepted, so a second run of setup continues where the first stopped.
 
-It can be run again safely. `dispatch server update [name|--all]` replaces the binary and restarts the service; agents live in Rex and carry on. `dispatch server ls` shows version, link, slots and queue. `dispatch server remove` refuses while runs are live or being handed off. Hosts that are known but not set up are listed as `not set up` and take no runs.
+It can be run again safely. `dispatch server update [name|--all]` replaces the binary and restarts the service; agents live in Rex and carry on. `dispatch server ls` shows version, link, slots and queue. `dispatch server remove` refuses while runs are live or being handed off. It then takes the service and the pairing off the server; if the server cannot be reached or still has live runs, it says so and leaves the server as it is. Setting such a server up again brings its runs back. Hosts that are known but not set up are listed as `not set up` and take no runs.
+
+Two checks before setup also use `ssh`: the harness probe of `host register` and `doctor`. They only read. Runs an older dispatch started on a host that is not set up can be viewed and cancelled on the master, which only ends the record; every other command points to `server setup`.
+
+When Rex does not answer on the machine that owns a run, cancel, close and release change nothing, because the agent cannot be stopped.
 
 ## What happens when
 
