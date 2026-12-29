@@ -15,15 +15,23 @@ if [ "$1" = network ]; then
   exit 0
 fi
 
-for key in browser.enabled claude.chrome clipboard.imagePaste clipboard.textCopy; do
+restart=false
+for key in browser.enabled claude.chrome clipboard.imagePaste clipboard.textCopy ssh.agentForwardingEnabled; do
   if [ "$(sbx settings get "$key")" != false ]; then
     if ask "$key lets sandboxes use this machine. Turn it off for all your Docker sandboxes?"; then
       sbx settings set "$key" false
+      if [ "$key" = ssh.agentForwardingEnabled ]; then
+        restart=true
+      fi
     fi
   fi
 done
 if [ -n "$(sbx settings get ssh.agentSocketPath)" ]; then
   if ask "ssh.agentSocketPath lets sandboxes use your ssh keys. Remove it?"; then
     sbx settings unset ssh.agentSocketPath
+    restart=true
   fi
+fi
+if [ "$restart" = true ]; then
+  sbx daemon restart
 fi

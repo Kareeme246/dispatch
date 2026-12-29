@@ -2,6 +2,10 @@
 set -eu
 
 agent="$1"
+case "$agent" in
+  claude|codex|agy) ;;
+  *) echo "install: unknown agent $agent" >&2; exit 2 ;;
+esac
 
 as_root() {
   if [ "$(id -u)" = 0 ]; then
@@ -14,30 +18,58 @@ as_root() {
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+apt_run() {
+  attempt=0
+  while :; do
+    err_file="$work/apt.err"
+    if as_root apt-get -o DPkg::Lock::Timeout=120 "$@" 2>"$err_file"; then
+      cat "$err_file" >&2
+      rm -f "$err_file"
+      return 0
+    fi
+    status=$?
+    attempt=$((attempt + 1))
+    if [ "$attempt" -lt 60 ] && grep -qi 'could not get lock\|unable to lock' "$err_file"; then
+      rm -f "$err_file"
+      sleep 2
+      continue
+    fi
+    cat "$err_file" >&2
+    rm -f "$err_file"
+    return "$status"
+  done
+}
+
 export DEBIAN_FRONTEND=noninteractive
-as_root apt-get update
-as_root apt-get install -y --no-install-recommends \
+export NPM_CONFIG_CACHE="$work/npm-cache"
+apt_run update
+apt_run install -y --no-install-recommends \
   build-essential ca-certificates curl git jq less procps python3 ripgrep unzip
+
+if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+  apt_run install -y --no-install-recommends nodejs npm
+fi
 
 if ! command -v gh >/dev/null 2>&1; then
   curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$work/gh.gpg"
   as_root install -m 0644 "$work/gh.gpg" /usr/share/keyrings/githubcli-archive-keyring.gpg
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" >"$work/gh.list"
   as_root install -m 0644 "$work/gh.list" /etc/apt/sources.list.d/github-cli.list
-  as_root apt-get update
-  as_root apt-get install -y --no-install-recommends gh
+  apt_run update
+  apt_run install -y --no-install-recommends gh
 fi
 
-case "$agent" in
-  claude) as_root npm install -g @anthropic-ai/claude-code@latest ;;
-  codex) as_root npm install -g @openai/codex@latest ;;
-  agy)
-    curl -fsSL https://antigravity.google/cli/install.sh -o "$work/agy.sh"
-    HOME="$work" bash "$work/agy.sh" --dir "$work/bin"
-    as_root install -m 0755 "$work/bin/agy" /usr/local/bin/agy
-    ;;
-  *) echo "install: unknown agent $agent" >&2; exit 2 ;;
-esac
+if ! command -v "$agent" >/dev/null 2>&1; then
+  case "$agent" in
+    claude) as_root npm install -g @anthropic-ai/claude-code@latest ;;
+    codex) as_root npm install -g @openai/codex@latest ;;
+    agy)
+      curl -fsSL https://antigravity.google/cli/install.sh -o "$work/agy.sh"
+      HOME="$work" bash "$work/agy.sh" --dir "$work/bin"
+      as_root install -m 0755 "$work/bin/agy" /usr/local/bin/agy
+      ;;
+  esac
+fi
 
 as_root npm install -g gh-axi@latest
 
@@ -64,7 +96,7 @@ for dir in .agents .claude .codex .gemini/config; do
 done
 as_root chown -R root:root /usr/local/share/dispatch
 as_root chmod -R a+rX /usr/local/share/dispatch
-as_root apt-get clean
+apt_run clean
 
 git --version
 gh --version

@@ -8,7 +8,7 @@ import (
 )
 
 var buildHosts = []string{
-	"deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
+	"deb.debian.org", "security.debian.org", "dhi.io", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
 	"github.com", "cli.github.com", "antigravity.google", "**.googleapis.com",
 }
 

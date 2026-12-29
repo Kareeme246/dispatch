@@ -28,9 +28,15 @@ type fakeSbx struct {
 
 func newFakeSbx() *fakeSbx {
 	return &fakeSbx{
-		fail:     map[string]error{},
-		settings: map[string]string{"browser.enabled": "false", "claude.chrome": "false", "clipboard.imagePaste": "false", "clipboard.textCopy": "false"},
-		policy:   map[string]string{}, images: builtImage("claude") + "\n", secrets: "github\nanthropic\n", version: "v0.57.0",
+		fail: map[string]error{},
+		settings: map[string]string{
+			"browser.enabled":            "false",
+			"claude.chrome":              "false",
+			"clipboard.imagePaste":       "false",
+			"clipboard.textCopy":         "false",
+			"ssh.agentForwardingEnabled": "false",
+		},
+		policy: map[string]string{}, images: builtImage("claude") + "\n", secrets: "github\nanthropic\n", version: "v0.57.0",
 	}
 }
 
@@ -75,7 +81,7 @@ func (f *fakeSbx) Run(_ context.Context, call Call) error {
 				out = answer
 			}
 		case "log":
-			out = `{"allowed_hosts":[{"host":"github.com:443"}],"blocked_hosts":[{"host":"example.com:443"},{"host":"example.com:80"}]}`
+			out = `{"allowed":[{"host":"github.com:443"}],"blocked":[{"host":"example.com:443"},{"host":"example.com:80"}]}`
 		}
 	case "template":
 		out = f.images
@@ -142,19 +148,20 @@ func TestDockerCheckRefusesWhatItCannotTell(t *testing.T) {
 		change func(*fakeSbx)
 		want   string
 	}{
-		"ready":         {func(*fakeSbx) {}, ""},
-		"missing":       {func(f *fakeSbx) { f.missing = true }, "sbx is not installed"},
-		"old":           {func(f *fakeSbx) { f.version = "v0.56.9" }, "too old"},
-		"signed out":    {func(f *fakeSbx) { f.fail["ls"] = &ExitError{Code: 1, Stderr: "You are not authenticated to Docker"} }, "run 'sbx login'"},
-		"browser":       {func(f *fakeSbx) { f.settings["browser.enabled"] = "true" }, "sbx settings set browser.enabled false"},
-		"no answer":     {func(f *fakeSbx) { f.settings["claude.chrome"] = "" }, "claude.chrome"},
-		"ssh agent":     {func(f *fakeSbx) { f.settings["ssh.agentSocketPath"] = "/tmp/agent" }, "sbx settings unset ssh.agentSocketPath"},
-		"open":          {func(f *fakeSbx) { f.policy["dispatch-check.example.com"] = `{"decision":"allow"}` }, "reach every host"},
-		"host":          {func(f *fakeSbx) { f.policy["host.docker.internal:80"] = `{"allowed":true}` }, "reach this machine"},
-		"policy shape":  {func(f *fakeSbx) { f.policy["localhost:80"] = `{"result":"?"}` }, "does not say whether the network is closed"},
-		"image":         {func(f *fakeSbx) { f.images = "other:1\n" }, "--agent claude"},
-		"no github":     {func(f *fakeSbx) { f.secrets = "anthropic\n" }, "GitHub credential"},
-		"no credential": {func(f *fakeSbx) { f.secrets = "github\n" }, "claude credential"},
+		"ready":          {func(*fakeSbx) {}, ""},
+		"missing":        {func(f *fakeSbx) { f.missing = true }, "sbx is not installed"},
+		"old":            {func(f *fakeSbx) { f.version = "v0.56.9" }, "too old"},
+		"signed out":     {func(f *fakeSbx) { f.fail["ls"] = &ExitError{Code: 1, Stderr: "You are not authenticated to Docker"} }, "run 'sbx login'"},
+		"browser":        {func(f *fakeSbx) { f.settings["browser.enabled"] = "true" }, "sbx settings set browser.enabled false"},
+		"no answer":      {func(f *fakeSbx) { f.settings["claude.chrome"] = "" }, "claude.chrome"},
+		"ssh forwarding": {func(f *fakeSbx) { f.settings["ssh.agentForwardingEnabled"] = "true" }, "sbx settings set ssh.agentForwardingEnabled false && sbx daemon restart"},
+		"ssh agent":      {func(f *fakeSbx) { f.settings["ssh.agentSocketPath"] = "/tmp/agent" }, "sbx settings unset ssh.agentSocketPath && sbx daemon restart"},
+		"open":           {func(f *fakeSbx) { f.policy["dispatch-check.example.com"] = `{"decision":"allow"}` }, "reach every host"},
+		"host":           {func(f *fakeSbx) { f.policy["host.docker.internal:80"] = `{"allowed":true}` }, "reach this machine"},
+		"policy shape":   {func(f *fakeSbx) { f.policy["localhost:80"] = `{"result":"?"}` }, "does not say whether the network is closed"},
+		"image":          {func(f *fakeSbx) { f.images = "other:1\n" }, "--agent claude"},
+		"no github":      {func(f *fakeSbx) { f.secrets = "anthropic\n" }, "GitHub credential"},
+		"no credential":  {func(f *fakeSbx) { f.secrets = "github\n" }, "claude credential"},
 	} {
 		f := newFakeSbx()
 		c.change(f)
@@ -209,10 +216,10 @@ func TestTheDockerSetupScriptsRun(t *testing.T) {
 	if !strings.Contains(got, "template save dsp-setup-claude img:1\nrm --force dsp-setup-claude\n") {
 		t.Fatalf("image:\n%s", got)
 	}
-	if got = run("n\nn\nn\nn\nn\n", "docker-access.sh", "settings"); strings.Contains(got, " set ") || strings.Contains(got, "unset") {
+	if got = run("n\nn\nn\nn\nn\nn\n", "docker-access.sh", "settings"); strings.Contains(got, " set ") || strings.Contains(got, "unset") || strings.Contains(got, "daemon restart") {
 		t.Fatalf("a refused change was made:\n%s", got)
 	}
-	if got = run("y\ny\ny\ny\ny\n", "docker-access.sh", "settings"); !strings.Contains(got, "settings set browser.enabled false") || !strings.Contains(got, "settings unset ssh.agentSocketPath") {
+	if got = run("y\ny\ny\ny\ny\ny\n", "docker-access.sh", "settings"); !strings.Contains(got, "settings set browser.enabled false") || !strings.Contains(got, "settings set ssh.agentForwardingEnabled false") || !strings.Contains(got, "settings unset ssh.agentSocketPath") || !strings.Contains(got, "daemon restart") {
 		t.Fatalf("access:\n%s", got)
 	}
 	if got = run("gh\n", "docker-credential.sh", "github"); got != "secret set github --command gh auth token --refresh on-demand\n" {

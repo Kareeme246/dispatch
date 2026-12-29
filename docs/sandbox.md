@@ -124,7 +124,7 @@ Tested in OpenShell 0.1.12 with fake values: the sandbox sees only a placeholder
 
 ## Host access that is closed
 
-**docker.** `sbx` shares some host access by default. Dispatch creates its sandboxes without the shared skills store and without MCP servers (local ones run on the host), and without the SSH agent. Some access is a setting for all of the user's sandboxes. The check refuses to start, and shows the command to change it, when `browser.enabled`, `claude.chrome`, `clipboard.imagePaste` or `clipboard.textCopy` is on, `ssh.agentSocketPath` is set, or the network policy is Open or allows the host. Setup offers to run those commands. It turns the browser off only after `/login`, which needs it.
+**docker.** `sbx` shares some host access by default. Dispatch creates its sandboxes without the shared skills store and without MCP servers (local ones run on the host), and without the SSH agent. Some access is a setting for all of the user's sandboxes. The check refuses to start, and shows the command to change it, when `browser.enabled`, `claude.chrome`, `clipboard.imagePaste`, `clipboard.textCopy` or `ssh.agentForwardingEnabled` is on, `ssh.agentSocketPath` is set, or the network policy is Open or allows the host. Setup offers to run those commands (and restarts the `sbx` daemon when SSH settings change). It turns the browser off only after `/login`, which needs it.
 
 **openshell.** Defaults are lenient. The policy sets `landlock.compatibility: hard_requirement` (tested to start on Docker Desktop) and `enforcement: enforce`. Beside the home directory and `/tmp` it opens `/var/tmp`, `/dev/shm` and the terminal devices, which belong to the container: without them Codex does not start and no program in the sandbox can open a terminal.
 
@@ -202,16 +202,13 @@ Run against OpenShell 0.1.12 with fake credentials:
 - With a stub agent: files coming back, a merged PR with and without uncommitted work, and removal.
 - With the real Claude Code, Codex and Antigravity: setup with its images, checks, `sandbox test`, a start without a question on the first screen, status, suspend, `run shell`, resume of the agent's own conversation, a daemon killed while they ran, and close. Each reached its API and got the refusal that a wrong key gets there, so the credential is put in on the way.
 
+Run against Docker Sandboxes (`sbx` 0.57.0) with fake credentials:
+
+- Driver checks (`TestWithTheRealDocker`): checks, no host mounts, no exposed SSH agent, secret hidden from the environment, file copy in and out with refused symlinks and directories, `mcp-proxy.anthropic.com` and unknown hosts blocked (403) and listed by `Blocked`, `github.com` allowed, restart ending detached processes while keeping files, stop, list and remove.
+- With the real Claude Code, Codex and Antigravity: setup with all three saved templates (including `sbx/antigravity:latest`), checks, `sandbox test`, start without a question on the first screen, status, suspend, `run shell` (clean exit and client crash), resume of each agent's own conversation, a daemon killed while they ran, and close with and without uncommitted work. Each reached its API and got the refusal that a wrong key gets there.
+
 ## Not tested yet
 
-- All of `sbx`: it needs a Docker sign-in. The driver was written from the help output and the documentation of 0.57.0. These are assumptions:
-  - `sbx ls --json` prints an array of objects with `name`; `status` and an RFC 3339 `created_at` are guesses. Without an age an orphan is never removed.
-  - `sbx run --detach --name N` starts an existing sandbox and starts no agent; `sbx stop` returns when everything in it has ended.
-  - `sbx exec` without `-t` passes binary output through and returns the exit code of the command, and `-i` ends with the input.
-  - `sbx policy check network --json` answers with `allowed` or `decision`. Any other answer is a failed check.
-  - `sbx settings get KEY` prints only the value, and nothing for an empty one.
-  - `sbx template ls --quiet` prints names with tags, `sbx secret ls --global --quiet` prints service names, and a Claude login is listed as `anthropic`.
-  - `sbx policy log --json` has `blocked_hosts` with `host`. If not, no blocked hosts are shown.
-  - A saved image works with the kit it came from, also for `sbx/antigravity`, and `--deny-network`, `--static-mcp none` and `--skills=off` do what their help says.
+- Subscription logins in `sbx` (Claude `/login` and ChatGPT `--oauth`), including whether a Claude `/login` session is listed as `anthropic` by `sbx secret ls --global --quiet`.
 - A real login in either tool, and with it an agent that does work: a push from a sandbox, `no-mistakes` in a sandbox, questions and approvals, and a fine-grained token with every `gh` command dispatch uses.
 - A real server. Two daemons on one machine were tested over Unix sockets; `--host` and `run shell` over `ssh -t` were not.

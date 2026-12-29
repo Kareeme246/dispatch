@@ -211,7 +211,7 @@ func (d *Docker) Blocked(ctx context.Context, name string) ([]string, error) {
 	var log struct {
 		Blocked []struct {
 			Host string `json:"host"`
-		} `json:"blocked_hosts"`
+		} `json:"blocked"`
 	}
 	if err := json.Unmarshal(out, &log); err != nil {
 		return nil, fmt.Errorf("sbx policy log: %w", err)

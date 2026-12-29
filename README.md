@@ -181,8 +181,6 @@ dispatch sandbox test                            # starts one, clones a project,
 dispatch config set sandbox.provider openshell   # or docker, or none; also in Settings > workflow
 ```
 
-The Docker driver was written from the documentation of `sbx` 0.57 and has not run against a signed-in `sbx` yet. Run `dispatch sandbox test` before you rely on it.
-
 **What it does.** The repository is cloned from GitHub inside the sandbox and nothing from the machine is mounted, so the agent cannot read your files, use your logins or leave something behind that git runs later. Its permission prompts are off, because the sandbox is the boundary. A run that should have a sandbox never starts without one: it waits, or fails with the check that did not pass. Status, questions, approvals, resume and the files an agent writes work as for other runs.
 
 **What stays open.** Only named hosts can be reached, but that does not stop all data from leaving: GitHub accepts pushes, and model providers fetch web pages for the agent. An agent can also do everything your GitHub token allows. Use a fine-grained token for only the repositories you dispatch to.
