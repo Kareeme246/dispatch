@@ -57,3 +57,8 @@ func (r Run) RepoProject() (Project, bool) {
 func (r Run) IsMirror() bool {
 	return r.Owner != ""
 }
+
+func (r Run) RunsHere() bool {
+	host := strings.TrimSpace(r.AssignedHost)
+	return r.Owner == "" && (host == "" || strings.EqualFold(host, "local"))
+}

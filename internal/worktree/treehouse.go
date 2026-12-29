@@ -2,7 +2,6 @@ package worktree
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,18 +9,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/execx"
 	"github.com/Kareeme246/dispatch/internal/model"
-)
-
-const (
-	remotePathExport     = `export PATH="$HOME/.local/bin:$HOME/go/bin:/opt/homebrew/bin:$PATH"`
-	defaultRemoteTimeout = 30 * time.Second
-	remoteAcquireTimeout = 5 * time.Minute
-	remoteCloneTimeout   = 10 * time.Minute
 )
 
 type LeaseResult struct {
@@ -45,60 +36,30 @@ func NewManager(runner execx.Runner) *Manager {
 	}
 }
 
-func (m *Manager) Acquire(ctx context.Context, host string, sshTarget string, repoPath string, branch string, leaseHolder string) (LeaseResult, error) {
+func (m *Manager) Acquire(ctx context.Context, repoPath string, branch string, leaseHolder string) (LeaseResult, error) {
 	branch = strings.TrimSpace(branch)
 	leaseHolder = strings.TrimSpace(leaseHolder)
-	local := isLocalHost(host)
-	var target string
-	if !local {
-		target = resolveSSHTarget(host, sshTarget)
-		if target == "" {
-			return LeaseResult{}, fmt.Errorf("missing ssh target for remote host %q", host)
-		}
-	}
-
 	useBranch := branch != ""
 	useLeaseHolder := leaseHolder != ""
 	needsCheckout := false
 
 	for {
-		var (
-			stdout []byte
-			stderr []byte
-			err    error
-		)
-		if local {
-			args := []string{"get", "--lease", "--json"}
-			if useBranch {
-				args = append(args, "-b", branch)
-			}
-			if useLeaseHolder {
-				args = append(args, "--lease-holder", leaseHolder)
-			}
-			stdout, stderr, err = m.runner.Run(ctx, repoPath, m.binary, args...)
-		} else {
-			cmdParts := []string{m.binary, "get", "--lease", "--json"}
-			if useBranch {
-				cmdParts = append(cmdParts, "-b", shellQuote(branch))
-			}
-			if useLeaseHolder {
-				cmdParts = append(cmdParts, "--lease-holder", shellQuote(leaseHolder))
-			}
-			innerCmd := strings.Join(cmdParts, " ")
-			if strings.TrimSpace(repoPath) != "" {
-				innerCmd = fmt.Sprintf("cd %s && %s", shellQuotePath(repoPath), innerCmd)
-			}
-			stdout, stderr, err = m.runRemoteWithTimeout(ctx, remoteAcquireTimeout, target, innerCmd)
+		args := []string{"get", "--lease", "--json"}
+		if useBranch {
+			args = append(args, "-b", branch)
 		}
-
+		if useLeaseHolder {
+			args = append(args, "--lease-holder", leaseHolder)
+		}
+		stdout, stderr, err := m.runner.Run(ctx, repoPath, m.binary, args...)
 		if err == nil {
 			res, perr := parseLeaseOutput(stdout, branch)
 			if perr != nil {
 				return LeaseResult{}, perr
 			}
 			if needsCheckout && branch != "" {
-				if cerr := m.checkoutBranch(ctx, local, target, res.Path, branch); cerr != nil {
-					return LeaseResult{}, cerr
+				if _, stderr, err := m.runner.Run(ctx, "", "git", "-C", res.Path, "checkout", "-B", branch); err != nil {
+					return LeaseResult{}, wrapCmdError("git checkout", err, stderr)
 				}
 				res.Branch = branch
 			}
@@ -121,94 +82,8 @@ func (m *Manager) Acquire(ctx context.Context, host string, sshTarget string, re
 				continue
 			}
 		}
-
-		if local {
-			return LeaseResult{}, wrapCmdError("treehouse get", err, stderr)
-		}
-		return LeaseResult{}, wrapCmdError("remote treehouse get", err, stderr)
+		return LeaseResult{}, wrapCmdError("treehouse get", err, stderr)
 	}
-}
-
-func (m *Manager) EnsureRemoteRepo(ctx context.Context, host string, sshTarget string, repoPath string, remoteURL string) (bool, error) {
-	if isLocalHost(host) {
-		return false, nil
-	}
-	repoPath = strings.TrimSpace(repoPath)
-	if repoPath == "" {
-		return false, fmt.Errorf("repo path is required for remote host %q", host)
-	}
-	target := resolveSSHTarget(host, sshTarget)
-	if target == "" {
-		return false, fmt.Errorf("missing ssh target for remote host %q", host)
-	}
-
-	repo := shellQuotePath(repoPath)
-	remoteURL = strings.TrimSpace(remoteURL)
-	if remoteURL == "" {
-		innerCmd := fmt.Sprintf("test -e %s/.git || { echo %s >&2; exit 1; }", repo, shellQuote("repo not found at "+repoPath+" and project has no remote url to clone from"))
-		_, stderr, err := m.runRemote(ctx, target, innerCmd)
-		if err != nil {
-			return false, wrapCmdError("remote repo check", err, stderr)
-		}
-		return false, nil
-	}
-
-	const clonedMarker = "dispatch:cloned"
-	innerCmd := fmt.Sprintf(
-		"if test -e %s/.git; then :; else mkdir -p \"$(dirname %s)\" && git clone --quiet -- %s %s && echo %s; fi",
-		repo, repo, shellQuote(remoteURL), repo, clonedMarker,
-	)
-	stdout, stderr, err := m.runRemoteWithTimeout(ctx, remoteCloneTimeout, target, innerCmd)
-	if err != nil {
-		return false, wrapCmdError("remote git clone", err, stderr)
-	}
-	return strings.Contains(string(stdout), clonedMarker), nil
-}
-
-func (m *Manager) checkoutBranch(ctx context.Context, local bool, target string, worktreePath string, branch string) error {
-	if local {
-		_, stderr, err := m.runner.Run(ctx, "", "git", "-C", worktreePath, "checkout", "-B", branch)
-		if err != nil {
-			return wrapCmdError("git checkout", err, stderr)
-		}
-		return nil
-	}
-	innerCmd := fmt.Sprintf("git -C %s checkout -B %s", shellQuotePath(worktreePath), shellQuote(branch))
-	_, stderr, err := m.runRemote(ctx, target, innerCmd)
-	if err != nil {
-		return wrapCmdError("remote git checkout", err, stderr)
-	}
-	return nil
-}
-
-func (m *Manager) runRemote(ctx context.Context, target string, innerCmd string) ([]byte, []byte, error) {
-	return m.runRemoteWithTimeout(ctx, defaultRemoteTimeout, target, innerCmd)
-}
-
-func (m *Manager) runRemoteWithTimeout(ctx context.Context, timeout time.Duration, target string, innerCmd string) ([]byte, []byte, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	runCtx := ctx
-	var cancel context.CancelFunc
-	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > timeout {
-		runCtx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
-	}
-	fullCmd := remotePathExport + " && " + innerCmd
-	return m.runner.Run(
-		runCtx,
-		"",
-		"ssh",
-		"-o", "BatchMode=yes",
-		"-o", "ConnectTimeout=10",
-		"-o", "ServerAliveInterval=5",
-		"-o", "ServerAliveCountMax=2",
-		target,
-		"sh",
-		"-lc",
-		shellQuote(fullCmd),
-	)
 }
 
 func isUnknownFlagError(err error, stderr []byte) bool {
@@ -221,15 +96,15 @@ func isUnknownFlagError(err error, stderr []byte) bool {
 		strings.Contains(combined, "flag provided but not defined")
 }
 
-func (m *Manager) Return(ctx context.Context, host string, sshTarget string, repoPath string, worktreePath string) error {
-	return m.returnWorktree(ctx, host, sshTarget, repoPath, worktreePath, false)
+func (m *Manager) Return(ctx context.Context, repoPath string, worktreePath string) error {
+	return m.returnWorktree(ctx, repoPath, worktreePath, false)
 }
 
-func (m *Manager) ReturnForce(ctx context.Context, host string, sshTarget string, repoPath string, worktreePath string) error {
-	return m.returnWorktree(ctx, host, sshTarget, repoPath, worktreePath, true)
+func (m *Manager) ReturnForce(ctx context.Context, repoPath string, worktreePath string) error {
+	return m.returnWorktree(ctx, repoPath, worktreePath, true)
 }
 
-func (m *Manager) returnWorktree(ctx context.Context, host string, sshTarget string, repoPath string, worktreePath string, force bool) error {
+func (m *Manager) returnWorktree(ctx context.Context, repoPath string, worktreePath string, force bool) error {
 	wt := strings.TrimSpace(worktreePath)
 	if wt == "" {
 		return fmt.Errorf("worktree path is required")
@@ -238,28 +113,8 @@ func (m *Manager) returnWorktree(ctx context.Context, host string, sshTarget str
 	if force {
 		args = []string{"return", "--force", wt}
 	}
-
-	if isLocalHost(host) {
-		_, stderr, err := m.runner.Run(ctx, repoPath, m.binary, args...)
-		if err != nil {
-			return wrapCmdError("treehouse return", err, stderr)
-		}
-		return nil
-	}
-
-	target := resolveSSHTarget(host, sshTarget)
-	if target == "" {
-		return fmt.Errorf("missing ssh target for remote host %q", host)
-	}
-
-	innerCmd := fmt.Sprintf("%s %s %s", m.binary, strings.Join(args[:len(args)-1], " "), shellQuotePath(wt))
-	if strings.TrimSpace(repoPath) != "" {
-		innerCmd = fmt.Sprintf("cd %s && %s", shellQuotePath(repoPath), innerCmd)
-	}
-
-	_, stderr, err := m.runRemote(ctx, target, innerCmd)
-	if err != nil {
-		return wrapCmdError("remote treehouse return", err, stderr)
+	if _, stderr, err := m.runner.Run(ctx, repoPath, m.binary, args...); err != nil {
+		return wrapCmdError("treehouse return", err, stderr)
 	}
 	return nil
 }
@@ -304,7 +159,7 @@ func DescribeKeepReason(reason string) string {
 	return "worktree has " + reason
 }
 
-func (m *Manager) Inspect(ctx context.Context, host string, sshTarget string, worktreePath string, deliveredHead string) (Status, error) {
+func (m *Manager) Inspect(ctx context.Context, worktreePath string, deliveredHead string) (Status, error) {
 	wt := strings.TrimSpace(worktreePath)
 	if wt == "" {
 		return Status{}, nil
@@ -315,22 +170,9 @@ func (m *Manager) Inspect(ctx context.Context, host string, sshTarget string, wo
 	}
 	script := fmt.Sprintf(
 		"if [ ! -d %[1]s ]; then echo missing; exit 0; fi; cd %[1]s && echo \"head=$(git rev-parse HEAD)\" && echo \"dirty=$(git status --porcelain | wc -l | tr -d ' ')\" && echo \"unpushed=$(git rev-list --count HEAD --not --remotes)\" && %[2]s",
-		shellQuotePath(wt), delivered,
+		shellQuote(wt), delivered,
 	)
-	var (
-		stdout []byte
-		stderr []byte
-		err    error
-	)
-	if isLocalHost(host) {
-		stdout, stderr, err = m.runner.Run(ctx, "", "sh", "-c", script)
-	} else {
-		target := resolveSSHTarget(host, sshTarget)
-		if target == "" {
-			return Status{}, fmt.Errorf("missing ssh target for remote host %q", host)
-		}
-		stdout, stderr, err = m.runRemote(ctx, target, script)
-	}
+	stdout, stderr, err := m.runner.Run(ctx, "", "sh", "-c", script)
 	if err != nil {
 		return Status{}, wrapCmdError("inspect worktree", err, stderr)
 	}
@@ -370,44 +212,6 @@ func parseStatus(out string) (Status, error) {
 		return Status{}, fmt.Errorf("unexpected worktree status output: %q", strings.TrimSpace(out))
 	}
 	return st, nil
-}
-
-func (m *Manager) SyncPromptToRemote(ctx context.Context, sshTarget string, remoteRunDir string, promptContent []byte) (string, error) {
-	return m.SyncFileToRemote(ctx, sshTarget, remoteRunDir, "prompt.md", promptContent)
-}
-
-func (m *Manager) SyncFileToRemote(ctx context.Context, sshTarget string, remoteRunDir string, fileName string, content []byte) (string, error) {
-	target := strings.TrimSpace(sshTarget)
-	if target == "" {
-		return "", fmt.Errorf("ssh target is required")
-	}
-	runDir := strings.TrimRight(strings.TrimSpace(remoteRunDir), "/")
-	if runDir == "" {
-		return "", fmt.Errorf("remote run dir is required")
-	}
-	fileName = strings.TrimSpace(fileName)
-	if fileName == "" {
-		return "", fmt.Errorf("remote file name is required")
-	}
-
-	destPath := runDir + "/" + fileName
-	artifactsDir := runDir + "/artifacts"
-	encoded := base64.StdEncoding.EncodeToString(content)
-
-	innerCmd := fmt.Sprintf(
-		"mkdir -p %s %s && b64=%s && (printf '%%s' \"$b64\" | base64 -d > %s 2>/dev/null || printf '%%s' \"$b64\" | base64 -D > %s)",
-		shellQuotePath(runDir),
-		shellQuotePath(artifactsDir),
-		shellQuote(encoded),
-		shellQuotePath(destPath),
-		shellQuotePath(destPath),
-	)
-
-	_, stderr, err := m.runRemote(ctx, target, innerCmd)
-	if err != nil {
-		return "", wrapCmdError("sync prompt to remote", err, stderr)
-	}
-	return destPath, nil
 }
 
 func ResolveRepoPath(project model.Project, hostAlias string, cfg *config.Config) string {
@@ -530,13 +334,6 @@ func isLocalHost(host string) bool {
 	return h == "" || strings.EqualFold(h, "local")
 }
 
-func resolveSSHTarget(host, sshTarget string) string {
-	if s := strings.TrimSpace(sshTarget); s != "" {
-		return s
-	}
-	return strings.TrimSpace(host)
-}
-
 func hostConfigMatchesAlias(hc config.HostConfig, alias string) bool {
 	target := strings.ToLower(strings.TrimSpace(alias))
 	if target == "" {
@@ -598,18 +395,6 @@ func collapseHome(p string) string {
 
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-func shellQuotePath(p string) string {
-	trimmed := strings.TrimSpace(p)
-	if trimmed == "~" {
-		return "~"
-	}
-	if strings.HasPrefix(trimmed, "~/") {
-		rest := strings.TrimPrefix(trimmed, "~/")
-		return "~/" + shellQuote(rest)
-	}
-	return shellQuote(trimmed)
 }
 
 func wrapCmdError(op string, err error, stderr []byte) error {

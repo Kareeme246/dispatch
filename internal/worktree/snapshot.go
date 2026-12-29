@@ -68,7 +68,7 @@ func sanitizeSavedBranchSlug(raw string) string {
 	return out
 }
 
-func (m *Manager) SnapshotBranch(ctx context.Context, host string, sshTarget string, worktreePath string, branchName string, message string) (SnapshotResult, error) {
+func (m *Manager) SnapshotBranch(ctx context.Context, worktreePath string, branchName string, message string) (SnapshotResult, error) {
 	wt := strings.TrimSpace(worktreePath)
 	if wt == "" {
 		return SnapshotResult{}, fmt.Errorf("worktree path is required")
@@ -119,22 +119,9 @@ git rev-parse --verify "$REF" >/dev/null
 echo "branch=$FINAL"
 echo "commit=$SNAP_OID"
 echo "dirty=$DIRTY"
-`, shellQuotePath(wt), shellQuote(baseBranch), shellQuote(commitMsg))
+`, shellQuote(wt), shellQuote(baseBranch), shellQuote(commitMsg))
 
-	var (
-		stdout []byte
-		stderr []byte
-		err    error
-	)
-	if isLocalHost(host) {
-		stdout, stderr, err = m.runner.Run(ctx, "", "sh", "-c", script)
-	} else {
-		target := resolveSSHTarget(host, sshTarget)
-		if target == "" {
-			return SnapshotResult{}, fmt.Errorf("missing ssh target for remote host %q", host)
-		}
-		stdout, stderr, err = m.runRemote(ctx, target, script)
-	}
+	stdout, stderr, err := m.runner.Run(ctx, "", "sh", "-c", script)
 	if err != nil {
 		return SnapshotResult{}, wrapCmdError("snapshot worktree branch", err, stderr)
 	}

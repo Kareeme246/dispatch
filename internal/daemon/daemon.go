@@ -520,16 +520,15 @@ func (d *Daemon) ReconcileInterruptedRuns(ctx context.Context) error {
 func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	defer d.trackProvisioning(run.ID)()
 	provStart := time.Now()
-	failRun := func(err error, leased bool, sshTarget, repoPath, wtPath string) bool {
+	failRun := func(err error, leased bool, repoPath, wtPath string) bool {
 		if d.maybeRetryProvisionError(ctx, &run, err) {
 			return false
 		}
 		if leased && wtPath != "" {
 			rbStart := time.Now()
 			rbErr := d.closeRunPanes(ctx, &run)
-			run.PendingCleanup = d.canDeferOfflineClose(run, rbErr)
 			if rbErr == nil {
-				rbErr = d.worktree.Return(ctx, run.AssignedHost, sshTarget, repoPath, wtPath)
+				rbErr = d.worktree.Return(ctx, repoPath, wtPath)
 			}
 			rbLevel := "info"
 			rbErrStr := ""
@@ -549,7 +548,6 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 				Error:      rbErrStr,
 				Details: map[string]any{
 					"repo_path":     repoPath,
-					"ssh_target":    sshTarget,
 					"worktree_path": wtPath,
 				},
 			})
@@ -569,7 +567,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		run.StatusMsg = "provision failed"
 		run.FinishedAt = &now
 		if !d.saveProvisioning(&run) {
-			return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, run.WorktreePath, strings.TrimSpace(run.RexHost), "")
+			return d.abortCancelledProvision(ctx, run, repoPath, run.WorktreePath, strings.TrimSpace(run.RexHost), "")
 		}
 		_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
 			Timestamp: now,
@@ -585,34 +583,34 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 
 	project, err := d.runProject(run)
 	if err != nil {
-		return failRun(err, false, "", "", "")
+		return failRun(err, false, "", "")
 	}
 
-	sshTarget, rexHost := d.hosts.ResolveTarget(run.AssignedHost)
+	_, rexHost := d.hosts.ResolveTarget(run.AssignedHost)
 	if rexHost == "" {
 		rexHost = strings.TrimSpace(run.RexHost)
 	}
-	repoPath := worktree.ResolveRepoPath(project, run.AssignedHost, d.cfg)
+	repoPath := worktree.ExpandHome(project.LocalPath)
 	branch := buildBranchName(run)
 
 	wtPath := strings.TrimSpace(run.WorktreePath)
 	runBranch := strings.TrimSpace(run.Branch)
 	if wtPath == "" {
-		lease, err := d.acquireRunWorktree(ctx, run, project, sshTarget, repoPath, branch)
+		lease, err := d.acquireRunWorktree(ctx, run, project, repoPath, branch)
 		if err != nil {
-			return failRun(err, false, sshTarget, repoPath, "")
+			return failRun(err, false, repoPath, "")
 		}
 
 		wtPath, runBranch = recordWorktreeLease(&run, lease, d.now())
 		if !d.saveProvisioning(&run) {
-			return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, "")
+			return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, "")
 		}
 	} else {
 		if runBranch == "" {
 			runBranch = branch
 			run.Branch = runBranch
 			if !d.saveProvisioning(&run) {
-				return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, "")
+				return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, "")
 			}
 		}
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
@@ -624,7 +622,6 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 			Details: map[string]any{
 				"repo_path":     repoPath,
 				"host":          run.AssignedHost,
-				"ssh_target":    sshTarget,
 				"branch":        runBranch,
 				"worktree_path": wtPath,
 			},
@@ -641,122 +638,23 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	sysCopy.WorktreePath = wtPath
 	localTaskPath = d.ensureProvisionPrompts(ctx, project, sysCopy, localSysPath, localTaskPath, localPromptPath)
 
-	sysPromptPath := localSysPath
-	taskPromptPath := localTaskPath
-	envArtifactDir := run.ArtifactDir
-	remoteRunDir := ""
-	if sshTarget != "" {
-		remoteRunDir = "~/.dispatch/runs/" + sanitizeSlug(run.Project) + "/" + run.ID
-		envArtifactDir = remoteRunDir + "/artifacts"
-
-		promptBytes, rerr := os.ReadFile(localPromptPath)
-		if rerr != nil {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "error",
-				Component:  "provision",
-				RunID:      run.ID,
-				Host:       run.AssignedHost,
-				Action:     "prompt.sync",
-				DurationMS: time.Since(promptStart).Milliseconds(),
-				Error:      rerr.Error(),
-				Details:    map[string]any{"remote": true, "ssh_target": sshTarget, "local_path": localPromptPath},
-			})
-			return failRun(fmt.Errorf("read prompt file: %w", rerr), true, sshTarget, repoPath, wtPath)
-		}
-		if _, serr := d.worktree.SyncPromptToRemote(ctx, sshTarget, remoteRunDir, promptBytes); serr != nil {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "error",
-				Component:  "provision",
-				RunID:      run.ID,
-				Host:       run.AssignedHost,
-				Action:     "prompt.sync",
-				DurationMS: time.Since(promptStart).Milliseconds(),
-				Error:      serr.Error(),
-				Details:    map[string]any{"remote": true, "ssh_target": sshTarget, "remote_run_dir": remoteRunDir, "file": "prompt.md"},
-			})
-			return failRun(fmt.Errorf("sync prompt to remote: %w", serr), true, sshTarget, repoPath, wtPath)
-		}
-
-		sysBytes, rerr := os.ReadFile(localSysPath)
-		if rerr != nil {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "error",
-				Component:  "provision",
-				RunID:      run.ID,
-				Host:       run.AssignedHost,
-				Action:     "prompt.sync",
-				DurationMS: time.Since(promptStart).Milliseconds(),
-				Error:      rerr.Error(),
-				Details:    map[string]any{"remote": true, "ssh_target": sshTarget, "local_path": localSysPath},
-			})
-			return failRun(fmt.Errorf("read system prompt file: %w", rerr), true, sshTarget, repoPath, wtPath)
-		}
-		syncedSys, serr := d.worktree.SyncFileToRemote(ctx, sshTarget, remoteRunDir, "system_prompt.md", sysBytes)
-		if serr != nil {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "error",
-				Component:  "provision",
-				RunID:      run.ID,
-				Host:       run.AssignedHost,
-				Action:     "prompt.sync",
-				DurationMS: time.Since(promptStart).Milliseconds(),
-				Error:      serr.Error(),
-				Details:    map[string]any{"remote": true, "ssh_target": sshTarget, "remote_run_dir": remoteRunDir, "file": "system_prompt.md"},
-			})
-			return failRun(fmt.Errorf("sync system prompt to remote: %w", serr), true, sshTarget, repoPath, wtPath)
-		}
-		sysPromptPath = syncedSys
-
-		taskBytes, rerr := os.ReadFile(localTaskPath)
-		if rerr != nil {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "error",
-				Component:  "provision",
-				RunID:      run.ID,
-				Host:       run.AssignedHost,
-				Action:     "prompt.sync",
-				DurationMS: time.Since(promptStart).Milliseconds(),
-				Error:      rerr.Error(),
-				Details:    map[string]any{"remote": true, "ssh_target": sshTarget, "local_path": localTaskPath},
-			})
-			return failRun(fmt.Errorf("read task prompt file: %w", rerr), true, sshTarget, repoPath, wtPath)
-		}
-		syncedTask, serr := d.worktree.SyncFileToRemote(ctx, sshTarget, remoteRunDir, "task_prompt.md", taskBytes)
-		if serr != nil {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "error",
-				Component:  "provision",
-				RunID:      run.ID,
-				Host:       run.AssignedHost,
-				Action:     "prompt.sync",
-				DurationMS: time.Since(promptStart).Milliseconds(),
-				Error:      serr.Error(),
-				Details:    map[string]any{"remote": true, "ssh_target": sshTarget, "remote_run_dir": remoteRunDir, "file": "task_prompt.md"},
-			})
-			return failRun(fmt.Errorf("sync task prompt to remote: %w", serr), true, sshTarget, repoPath, wtPath)
-		}
-		taskPromptPath = syncedTask
-	}
 	d.logger.LogRun(run.RunDir, debuglog.Entry{
 		Level:      "info",
 		Component:  "provision",
 		RunID:      run.ID,
 		Host:       run.AssignedHost,
-		Action:     "prompt.sync",
+		Action:     "prompt.render",
 		DurationMS: time.Since(promptStart).Milliseconds(),
 		Details: map[string]any{
-			"remote":             sshTarget != "",
-			"ssh_target":         sshTarget,
-			"remote_run_dir":     remoteRunDir,
-			"system_prompt_path": sysPromptPath,
-			"task_prompt_path":   taskPromptPath,
-			"artifact_dir":       envArtifactDir,
+			"system_prompt_path": localSysPath,
+			"task_prompt_path":   localTaskPath,
+			"artifact_dir":       run.ArtifactDir,
 		},
 	})
 
 	cmdStart := time.Now()
-	finishScript := d.prepareFinishScript(ctx, run, sshTarget, remoteRunDir)
-	cmd, err := d.buildRunInteractiveCommand(ctx, &run, project, envArtifactDir, runBranch, finishScript, sysPromptPath, taskPromptPath, rexHost)
+	finishScript := prepareFinishScript(run)
+	cmd, err := d.buildRunInteractiveCommand(ctx, &run, project, run.ArtifactDir, runBranch, finishScript, localSysPath, localTaskPath)
 	if err != nil {
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
 			Level:      "error",
@@ -772,7 +670,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 				"effort":  run.Effort,
 			},
 		})
-		return failRun(fmt.Errorf("build harness command: %w", err), true, sshTarget, repoPath, wtPath)
+		return failRun(fmt.Errorf("build harness command: %w", err), true, repoPath, wtPath)
 	}
 	cmdStr := strings.Join(cmd, " ")
 	d.logger.LogRun(run.RunDir, debuglog.Entry{
@@ -807,12 +705,12 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 				"worktree_path": wtPath,
 			},
 		})
-		return failRun(fmt.Errorf("ensure rex session: %w", err), true, sshTarget, repoPath, wtPath)
+		return failRun(fmt.Errorf("ensure rex session: %w", err), true, repoPath, wtPath)
 	}
 	run.RexHost = rexHost
 	run.RexSessionID = sessionID
 	if !d.saveProvisioning(&run) {
-		return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, "")
+		return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, "")
 	}
 	d.logger.LogRun(run.RunDir, debuglog.Entry{
 		Level:      "info",
@@ -842,7 +740,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 			run.StatusMsg = "running on " + run.AssignedHost
 
 			if !d.saveProvisioning(&run) {
-				return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, run.RexBlockID)
+				return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, run.RexBlockID)
 			}
 
 			_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
@@ -878,7 +776,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 
 	windowID, blockID, _, err := d.openOrAttachAgentWindow(ctx, run, rexHost, sessionID, wtPath, cmd, cmdStr, run.ProvisionAttempts > 0)
 	if err != nil {
-		return failRun(fmt.Errorf("open rex agent window: %w", err), true, sshTarget, repoPath, wtPath)
+		return failRun(fmt.Errorf("open rex agent window: %w", err), true, repoPath, wtPath)
 	}
 
 	now := time.Now().UTC()
@@ -893,7 +791,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	run.StatusMsg = "running on " + run.AssignedHost
 
 	if !d.saveProvisioning(&run) {
-		return d.abortCancelledProvision(ctx, run, sshTarget, repoPath, wtPath, rexHost, blockID)
+		return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, blockID)
 	}
 
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
@@ -924,126 +822,6 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 
 	d.broadcastEvent("run.updated", &run)
 	return true
-}
-
-func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	runID := strings.TrimSpace(id)
-	releaseOp, opErr := d.beginRunOp(ctx, runID, "cancelling")
-	if opErr != nil {
-		return model.Run{}, opErr
-	}
-	defer releaseOp()
-	run, claimed, _, _, err := d.claimUnlaunchedRun(runID, "cancelled", model.RunQueued, model.RunProvisioning)
-	if err != nil {
-		return model.Run{}, err
-	}
-	if run.Status == model.RunCancelled || run.Status == model.RunFinished {
-		return run, nil
-	}
-	if run.Status.IsTerminal() {
-		return run, fmt.Errorf("run %s is already %s", run.ID, run.Status)
-	}
-
-	wasActive := run.Status.IsActive()
-	closeErr := d.closeRunPanes(ctx, &run)
-	deferredCleanup := closeErr != nil && d.canDeferOfflineClose(run, closeErr)
-
-	now := time.Now().UTC()
-	d.pollMu.Lock()
-	updated, err := d.store.GetRun(runID)
-	if err == nil {
-		if closeErr == nil && updated.RexBlockID == run.RexBlockID {
-			updated.RexBlockID = ""
-			updated.RexWindowID = ""
-		}
-		updated.ReviewBlockID = run.ReviewBlockID
-		updated.PendingCleanup = deferredCleanup || claimed && updated.PendingCleanup
-		if !claimed {
-			clearDisconnectFields(&updated)
-			updated.Status = model.RunCancelled
-			updated.StatusMsg = "cancelled"
-			updated.FinishedAt = &now
-		}
-		if deferredCleanup {
-			updated.StatusMsg = offlineCancelledPendingMsg + strings.TrimPrefix(updated.StatusMsg, "cancelled")
-		}
-		updated, err = d.store.UpdateRun(updated)
-	}
-	d.pollMu.Unlock()
-	if err != nil {
-		return model.Run{}, err
-	}
-	run = updated
-
-	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-		Timestamp: now,
-		RunID:     run.ID,
-		Type:      "cancelled",
-		Status:    model.RunCancelled,
-		Message:   "run cancelled",
-		Source:    "daemon",
-	})
-
-	d.logger.LogRun(run.RunDir, debuglog.Entry{
-		Level:     "info",
-		Component: "daemon",
-		RunID:     run.ID,
-		Host:      run.AssignedHost,
-		Action:    "run.cancelled",
-		Details: map[string]any{
-			"was_active": wasActive,
-			"rex_host":   run.RexHost,
-			"block_id":   run.RexBlockID,
-		},
-	})
-
-	d.broadcastEvent("run.updated", &run)
-	if wasActive {
-		d.TriggerTick()
-	}
-	return run, nil
-}
-
-func (d *Daemon) CleanupRun(ctx context.Context, id string) (model.Run, error) {
-	return d.CleanupRunWithOptions(ctx, ipc.CleanupRunParams{ID: id})
-}
-
-func (d *Daemon) ReprioritizeRun(_ context.Context, id string, priority model.Priority) (model.Run, error) {
-	if !model.ValidPriority(priority) {
-		return model.Run{}, fmt.Errorf("invalid priority %q", priority)
-	}
-	run, err := d.store.GetRun(strings.TrimSpace(id))
-	if err != nil {
-		return model.Run{}, err
-	}
-	if run.Status != model.RunQueued {
-		return run, fmt.Errorf("cannot reprioritize run %s in status %s", run.ID, run.Status)
-	}
-
-	oldPriority := run.Priority
-	run.Priority = priority
-
-	updated, err := d.store.UpdateRun(run)
-	if err != nil {
-		return model.Run{}, err
-	}
-	run = updated
-
-	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-		Timestamp: time.Now().UTC(),
-		RunID:     run.ID,
-		Type:      "reprioritized",
-		Status:    run.Status,
-		Message:   fmt.Sprintf("priority changed from %s to %s", oldPriority, priority),
-		Source:    "daemon",
-	})
-
-	d.broadcastEvent("run.updated", &run)
-	d.TriggerTick()
-	return run, nil
 }
 
 func (d *Daemon) handleConn(ctx context.Context, conn net.Conn) {
@@ -1405,21 +1183,4 @@ func isWorktreeAlreadyReturnedErr(err error) bool {
 		}
 	}
 	return false
-}
-
-func sanitizeSlug(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	var b strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('-')
-		}
-	}
-	out := strings.Trim(b.String(), "-")
-	if out == "" {
-		return "project"
-	}
-	return out
 }

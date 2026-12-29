@@ -42,6 +42,11 @@ func (d *Daemon) RunAction(ctx context.Context, params ipc.RunActionParams) (ipc
 	if err != nil {
 		return ipc.RunActionResult{}, err
 	}
+	if !screenAction(params.Kind) {
+		if err := mayTouch(run); err != nil {
+			return ipc.RunActionResult{}, err
+		}
+	}
 	if !run.Status.IsActive() || run.Status == model.RunDisconnected || strings.TrimSpace(run.RexBlockID) == "" {
 		return ipc.RunActionResult{}, fmt.Errorf("run %s is %s, so %s is not available", run.ID, run.Status, params.Kind)
 	}
@@ -66,6 +71,10 @@ func (d *Daemon) RunAction(ctx context.Context, params ipc.RunActionParams) (ipc
 	res.Run = run
 	res.Kind = params.Kind
 	return res, nil
+}
+
+func screenAction(kind model.RunActionKind) bool {
+	return kind == model.ActionOpenBoard || kind == model.ActionOpenReview || kind == model.ActionJump
 }
 
 func (d *Daemon) jumpAction(ctx context.Context, runID, viewerBlock string) (ipc.RunActionResult, error) {
@@ -132,7 +141,7 @@ func (d *Daemon) approveDesign(ctx context.Context, run model.Run) (ipc.RunActio
 	if err != nil {
 		return ipc.RunActionResult{}, fmt.Errorf("could not check the agent. Nothing was sent: %w", err)
 	}
-	if !d.designSummaryReady(ctx, run, state) || !d.designAwaitsApproval(ctx, run, state) {
+	if !designSummaryReady(run) || !d.designAwaitsApproval(ctx, run, state) {
 		return ipc.RunActionResult{}, errors.New("the agent is not waiting for design approval. Nothing was sent")
 	}
 	state, err = d.rex.InspectBlockState(ctx, rexHost, run.RexBlockID)
@@ -146,10 +155,7 @@ func (d *Daemon) approveDesign(ctx context.Context, run model.Run) (ipc.RunActio
 }
 
 func (d *Daemon) openBoard(ctx context.Context, run model.Run) (ipc.RunActionResult, error) {
-	boardURL := ""
-	if isLavishDesignRun(run) {
-		boardURL = d.detectLavishBoardURL(ctx, run)
-	}
+	boardURL := d.runBoardURL(ctx, run)
 	if boardURL == "" {
 		return ipc.RunActionResult{}, fmt.Errorf("run %s has no Lavish board", run.ID)
 	}
@@ -191,8 +197,8 @@ func (d *Daemon) logRunAction(run model.Run, params ipc.RunActionParams, res ipc
 		entry.Level, entry.Error = "warn", err.Error()
 		message = fmt.Sprintf("%s not done: %v", params.Kind, err)
 	}
-	d.logger.LogRun(run.RunDir, entry)
-	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
+	d.logRun(run, entry)
+	d.appendEvent(run, model.RunEvent{
 		Timestamp: time.Now().UTC(),
 		RunID:     run.ID,
 		Type:      "action." + string(params.Kind),

@@ -98,15 +98,10 @@ func recordScript(file trustFile, edit textEdit) string {
 	)
 }
 
-func (r *Registry) runTrustScript(ctx context.Context, sshTarget string, hc config.HarnessConfig, body string) (trustReport, error) {
+func (r *Registry) runTrustScript(ctx context.Context, hc config.HarnessConfig, body string) (trustReport, error) {
 	steps := append([]string{remotePathExport}, buildEnvExports(hc.Env, nil)...)
 	script := strings.Join(steps, "\n") + "\n" + body
-	name, args := "sh", []string{"-lc", script}
-	if target := strings.TrimSpace(sshTarget); target != "" {
-		name = "ssh"
-		args = []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", target, "sh", "-lc", shellQuote(script)}
-	}
-	stdout, stderr, err := r.runner.Run(ctx, "", name, args...)
+	stdout, stderr, err := r.runner.Run(ctx, "", "sh", "-lc", script)
 	if err != nil {
 		if detail := strings.TrimSpace(string(stderr)); detail != "" {
 			return trustReport{}, fmt.Errorf("trust check failed: %w: %s", err, detail)

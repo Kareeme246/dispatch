@@ -89,15 +89,10 @@ func (a *app) newPruneCmd() *cobra.Command {
 				SkipLogs:      noLogs,
 			}
 
-			var (
-				res ipc.PruneResult
-				err error
-			)
-			if a.client.Ping(ctx) {
-				res, err = a.client.Prune(ctx, params)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				res, err = d.Prune(ctx, params)
+			var res ipc.PruneResult
+			ops, err := a.daemonOps(ctx)
+			if err == nil {
+				res, err = ops.Prune(ctx, params)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -174,14 +169,6 @@ func (a *app) writePruneOutput(res ipc.PruneResult, params ipc.PruneParams) erro
 			case r.WorktreePath != "":
 				wtCol = axi.CollapseHome(r.WorktreePath)
 			}
-			remoteCol := "-"
-			if r.RemoteCleaned {
-				if res.DryRun {
-					remoteCol = "would remove"
-				} else {
-					remoteCol = "removed"
-				}
-			}
 			savedCol := "-"
 			if r.SavedBranch != "" {
 				savedCol = r.SavedBranch
@@ -194,10 +181,9 @@ func (a *app) writePruneOutput(res ipc.PruneResult, params ipc.PruneParams) erro
 				wtCol,
 				savedCol,
 				formatPruneBytes(r.LocalBytes),
-				remoteCol,
 			})
 		}
-		doc.Table("runs", []string{"id", "project", "status", "host", "worktree", "saved_branch", "local_size", "remote_dir"}, rows)
+		doc.Table("runs", []string{"id", "project", "status", "host", "worktree", "saved_branch", "local_size"}, rows)
 	}
 
 	if len(res.OrphanDirs) > 0 {

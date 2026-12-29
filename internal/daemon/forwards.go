@@ -99,8 +99,8 @@ func (d *Daemon) ForwardRun(ctx context.Context, params ipc.ForwardRunParams) (i
 		return ipc.ForwardRunResult{}, err
 	}
 	target := strings.TrimSpace(params.Target)
-	if target == "" && isLavishDesignRun(run) {
-		target = d.detectLavishBoardURL(ctx, run)
+	if target == "" {
+		target = d.runBoardURL(ctx, run)
 	}
 	if target == "" {
 		target = strings.TrimSpace(run.RexBlockID)

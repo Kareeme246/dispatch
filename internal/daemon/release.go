@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,13 +11,6 @@ import (
 	"github.com/Kareeme246/dispatch/internal/delivery"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
-)
-
-const (
-	offlineReleasedPendingMsg = "remote stop pending"
-	offlineReleasedStoppedMsg = "remote stop completed"
-	offlineMergedPendingMsg   = "worktree cleanup pending until the host reconnects"
-	mergedCleanedMsg          = "worktree cleaned up"
 )
 
 func (d *Daemon) normalizeDelivery(req *model.DispatchRequest) error {
@@ -75,7 +67,7 @@ func (d *Daemon) ReleaseRun(ctx context.Context, params ipc.ReleaseRunParams) (i
 		ctx = context.Background()
 	}
 	runID := strings.TrimSpace(params.ID)
-	releaseOp, opErr := d.beginRunOp(ctx, runID, "releasing its agent")
+	releaseOp, opErr := d.beginOwnedOp(ctx, runID, "releasing its agent")
 	if opErr != nil {
 		return ipc.CloseRunResult{}, opErr
 	}
@@ -108,24 +100,15 @@ func (d *Daemon) ReleaseRun(ctx context.Context, params ipc.ReleaseRunParams) (i
 		}
 	}
 
-	closeErr := d.closeRunPanes(ctx, &run)
-	deferred := d.canDeferOfflineClose(run, closeErr)
-	switch {
-	case closeErr == nil:
-	case !deferred:
-		return ipc.CloseRunResult{Run: run}, closeErr
-	case !params.Force:
-		return ipc.CloseRunResult{Run: run, NeedsForce: true, KeepReason: offlineKeepReason}, nil
+	if err := d.closeRunPanes(ctx, &run); err != nil {
+		return ipc.CloseRunResult{Run: run}, err
 	}
-
-	released, err := d.commitReleased(run, state, deferred)
+	released, err := d.commitReleased(run, state)
 	if err != nil {
 		return ipc.CloseRunResult{Run: run}, err
 	}
-	if !deferred {
-		d.captureSessionID(ctx, &released)
-	}
-	d.announceReleased(released, deferred)
+	d.captureSessionID(ctx, &released)
+	d.announceReleased(released)
 	return ipc.CloseRunResult{Run: released}, nil
 }
 
@@ -136,7 +119,7 @@ func (d *Daemon) releaseBlocker(ctx context.Context, run model.Run, state delive
 	return d.verifyWorktreeClean(ctx, run, state.PRHeadOID)
 }
 
-func (d *Daemon) commitReleased(run model.Run, state delivery.State, deferred bool) (model.Run, error) {
+func (d *Daemon) commitReleased(run model.Run, state delivery.State) (model.Run, error) {
 	d.pollMu.Lock()
 	defer d.pollMu.Unlock()
 	reviewBlockID := run.ReviewBlockID
@@ -152,17 +135,12 @@ func (d *Daemon) commitReleased(run model.Run, state delivery.State, deferred bo
 	run.ErrorMsg = ""
 	run.FinishedAt = nil
 	run.ReviewBlockID = reviewBlockID
-	run.PendingCleanup = deferred
-	if deferred {
-		run.StatusMsg += " · " + offlineReleasedPendingMsg
-	} else {
-		run.RexBlockID = ""
-		run.RexWindowID = ""
-	}
+	run.RexBlockID = ""
+	run.RexWindowID = ""
 	return d.store.UpdateRun(run)
 }
 
-func (d *Daemon) announceReleased(run model.Run, deferred bool) {
+func (d *Daemon) announceReleased(run model.Run) {
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
 		Timestamp: time.Now().UTC(),
 		RunID:     run.ID,
@@ -177,7 +155,7 @@ func (d *Daemon) announceReleased(run model.Run, deferred bool) {
 		RunID:     run.ID,
 		Host:      run.AssignedHost,
 		Action:    "run.released",
-		Details:   map[string]any{"pr_number": run.PRNumber, "worktree_path": run.WorktreePath, "stop_deferred": deferred},
+		Details:   map[string]any{"pr_number": run.PRNumber, "worktree_path": run.WorktreePath},
 	})
 	d.broadcastEvent("run.updated", &run)
 	d.TriggerTick()
@@ -234,11 +212,7 @@ func (d *Daemon) recordAwaitingPR(run model.Run, state delivery.State, health pr
 	if updated.PRNumber == run.PRNumber && updated.PRState == run.PRState && updated.PRProblem == run.PRProblem {
 		return
 	}
-	suffix := strings.TrimPrefix(run.StatusMsg, awaitingMergeMsg(run))
 	updated.StatusMsg = awaitingMergeMsg(updated)
-	if updated.PendingCleanup {
-		updated.StatusMsg += suffix
-	}
 	saved, err := d.commitRun(updated)
 	if err != nil {
 		return
@@ -256,7 +230,6 @@ func (d *Daemon) recordAwaitingPR(run model.Run, state delivery.State, health pr
 
 func (d *Daemon) cancelUnmerged(ctx context.Context, run model.Run, state delivery.State) {
 	closeErr := d.closeRunPanes(ctx, &run)
-	run.PendingCleanup = d.canDeferOfflineClose(run, closeErr)
 	run = applyPR(run, state)
 	msg := fmt.Sprintf("PR #%d closed without merging", state.PRNumber) + d.returnDeliveredWorktree(ctx, &run, closeErr, state.PRHeadOID)
 	now := time.Now().UTC()
@@ -282,37 +255,14 @@ func (d *Daemon) cancelUnmerged(ctx context.Context, run model.Run, state delive
 }
 
 func (d *Daemon) returnDeliveredWorktree(ctx context.Context, run *model.Run, closeErr error, head string) string {
-	kept, err := "agent terminal could not be closed", closeErr
+	kept := "agent terminal could not be closed"
 	if closeErr == nil {
-		kept, err = d.tryReturnWorktree(ctx, run, head)
+		kept, _ = d.tryReturnWorktree(ctx, run, head)
 	}
 	if kept == "" || strings.TrimSpace(run.WorktreePath) == "" && run.Status == model.RunAwaitingMerge {
 		return ""
 	}
-	if run.Status == model.RunAwaitingMerge && head != "" && d.canDeferOfflineClose(*run, err) {
-		run.PendingCleanup = true
-		run.PendingWorktreeCleanup = true
-		run.PendingCleanupHead = head
-		return "; " + offlineMergedPendingMsg
-	}
 	return "; worktree kept (" + kept + ")"
-}
-
-func (d *Daemon) returnMergedWorktree(ctx context.Context, run *model.Run) error {
-	kept, err := d.tryReturnWorktree(ctx, run, run.PendingCleanupHead)
-	if err != nil {
-		return errors.Join(errors.New(kept), err)
-	}
-	outcome := mergedCleanedMsg
-	if kept != "" {
-		outcome = "worktree kept (" + kept + ")"
-	}
-	run.StatusMsg = strings.Replace(stripCleanupErrorSuffix(run.StatusMsg), offlineMergedPendingMsg, outcome, 1)
-	return nil
-}
-
-func allowsDeferredCleanup(status model.RunStatus) bool {
-	return status.IsTerminal() || status == model.RunAwaitingMerge
 }
 
 func buildReviewFollowUpPrompt(run model.Run) string {

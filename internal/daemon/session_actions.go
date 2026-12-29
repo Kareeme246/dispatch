@@ -86,7 +86,7 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 		ctx = context.Background()
 	}
 	runID := strings.TrimSpace(id)
-	releaseOp, opErr := d.beginRunOp(ctx, runID, "suspending")
+	releaseOp, opErr := d.beginOwnedOp(ctx, runID, "suspending")
 	if opErr != nil {
 		return model.Run{}, opErr
 	}
@@ -220,27 +220,15 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 		return d.closeNonProvisioningRun(ctx, run, force, false)
 	}
 	preClaim := run
-	deferredCleanup := false
 	if err := d.closeRunPanes(ctx, &run); err != nil {
-		if d.canDeferOfflineClose(run, err) {
-			deferredCleanup = true
-		} else {
-			return ipc.CloseRunResult{Run: d.rollbackClaimedRun(preClaim, claimedAt, false)}, err
-		}
+		return ipc.CloseRunResult{Run: d.rollbackClaimedRun(preClaim, claimedAt, false)}, err
 	}
 	returnedWT := false
-	if !deferredCleanup {
-		if wt := strings.TrimSpace(run.WorktreePath); wt != "" && !isProvActive {
-			if err := d.returnWorktreeDirect(ctx, run, wt, true); err != nil {
-				if d.canDeferOfflineClose(run, err) {
-					deferredCleanup = true
-				} else {
-					return ipc.CloseRunResult{Run: d.rollbackClaimedRun(preClaim, claimedAt, true)}, err
-				}
-			} else {
-				returnedWT = true
-			}
+	if wt := strings.TrimSpace(run.WorktreePath); wt != "" && !isProvActive {
+		if err := d.returnWorktreeDirect(ctx, run, wt, true); err != nil {
+			return ipc.CloseRunResult{Run: d.rollbackClaimedRun(preClaim, claimedAt, true)}, err
 		}
+		returnedWT = true
 	}
 	closedBlockID := run.RexBlockID
 	d.pollMu.Lock()
@@ -248,19 +236,13 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 		run = fresh
 	}
 	now := time.Now().UTC()
-	if deferredCleanup {
-		run.PendingCleanup = true
-		run.PendingWorktreeCleanup = true
-		run.StatusMsg = offlineClosedPendingMsg
-	} else {
-		if run.RexBlockID == closedBlockID {
-			run.RexBlockID = ""
-			run.RexWindowID = ""
-		}
-		run.ReviewBlockID = ""
-		if returnedWT {
-			run.WorktreePath = ""
-		}
+	if run.RexBlockID == closedBlockID {
+		run.RexBlockID = ""
+		run.RexWindowID = ""
+	}
+	run.ReviewBlockID = ""
+	if returnedWT {
+		run.WorktreePath = ""
 	}
 	updated, uerr := d.store.UpdateRun(run)
 	d.pollMu.Unlock()
@@ -353,13 +335,13 @@ func (d *Daemon) saveResumed(ctx context.Context, run model.Run, loaded time.Tim
 	return updated, nil
 }
 
-func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, sshTarget, repoPath, wtPath, rexHost, blockID string) bool {
+func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, repoPath, wtPath, rexHost, blockID string) bool {
 	run.RexHost, run.RexBlockID = rexHost, strings.TrimSpace(blockID)
 	closeErr := d.closeRunPanes(ctx, &run)
 	blockOpen := closeErr != nil
 	returned := true
 	if wtPath = strings.TrimSpace(wtPath); wtPath != "" && !blockOpen {
-		if err := d.returnLease(ctx, run, sshTarget, repoPath, wtPath, true); err != nil && !isWorktreeAlreadyReturnedErr(err) {
+		if err := d.returnLease(ctx, run, repoPath, wtPath, true); err != nil && !isWorktreeAlreadyReturnedErr(err) {
 			returned = false
 		}
 	}
@@ -369,12 +351,11 @@ func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, ssh
 		changed := blockOpen
 		if blockOpen {
 			fresh.RexHost, fresh.RexSessionID, fresh.RexBlockID = rexHost, run.RexSessionID, run.RexBlockID
-			fresh.PendingCleanup = fresh.PendingCleanup || d.canDeferOfflineClose(run, closeErr)
 		}
 		switch {
 		case wtPath != "" && (blockOpen || !returned):
 			fresh.WorktreePath = wtPath
-			if !fresh.PendingWorktreeCleanup && !strings.Contains(fresh.StatusMsg, "worktree kept") {
+			if !strings.Contains(fresh.StatusMsg, "worktree kept") {
 				fresh.StatusMsg += "; worktree kept (could not return it)"
 			}
 			changed = true
@@ -454,26 +435,19 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		return d.closeProvisioningRun(ctx, run.ID, force)
 	}
 	preClaim := run
-	d.clearCleanupRetry(run.ID)
 	wasTerminal := run.Status.IsTerminal()
 	wasActive := run.Status.IsActive()
 	closedBlock := strings.TrimSpace(run.RexBlockID) != ""
-	deferredCleanup := false
 	if err := d.closeRunPanes(ctx, &run); err != nil {
-		if force && d.canDeferOfflineClose(run, err) {
-			deferredCleanup = true
-			closedBlock = false
-		} else {
-			if claimed {
-				run = d.rollbackClaimedRun(preClaim, claimedAt, false)
-			}
-			return ipc.CloseRunResult{Run: run}, err
+		if claimed {
+			run = d.rollbackClaimedRun(preClaim, claimedAt, false)
 		}
+		return ipc.CloseRunResult{Run: run}, err
 	}
 
 	returnedPath := strings.TrimSpace(run.WorktreePath)
 	savedBranch := ""
-	if saveProgress && !deferredCleanup && returnedPath != "" {
+	if saveProgress && returnedPath != "" {
 		var serr error
 		savedBranch, serr = d.snapshotBeforeClose(ctx, run, returnedPath)
 		if serr != nil {
@@ -481,18 +455,11 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 			return ipc.CloseRunResult{Run: run}, serr
 		}
 	}
-	if !deferredCleanup && returnedPath != "" {
+	if returnedPath != "" {
 		if rerr := d.returnWorktreeDirect(ctx, run, returnedPath, force || saveProgress); rerr != nil {
-			if force && d.canDeferOfflineClose(run, rerr) {
-				deferredCleanup = true
-				returnedPath = ""
-			} else {
-				run = d.recoverCloseAfterPanesClosed(run, preClaim, claimed, claimedAt, savedBranch)
-				return ipc.CloseRunResult{Run: run, SavedBranch: savedBranch}, rerr
-			}
+			run = d.recoverCloseAfterPanesClosed(run, preClaim, claimed, claimedAt, savedBranch)
+			return ipc.CloseRunResult{Run: run, SavedBranch: savedBranch}, rerr
 		}
-	} else if deferredCleanup {
-		returnedPath = ""
 	}
 
 	d.pollMu.Lock()
@@ -501,27 +468,15 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 	}
 	delete(d.unreachableCount, run.ID)
 	clearDisconnectFields(&run)
-	run.PendingCleanupHead = ""
 	run.PRProblem = ""
-	if deferredCleanup {
-		run.PendingCleanup = true
-		run.PendingWorktreeCleanup = true
-		if closedBlock {
-			run.RexBlockID = ""
-			run.RexWindowID = ""
-		}
-	} else {
-		run.PendingCleanup = false
-		run.PendingWorktreeCleanup = false
-		run.RexBlockID = ""
-		run.RexWindowID = ""
-		run.ReviewBlockID = ""
-		if returnedPath != "" {
-			run.WorktreePath = ""
-		}
-		if savedBranch != "" {
-			run.SavedBranch = savedBranch
-		}
+	run.RexBlockID = ""
+	run.RexWindowID = ""
+	run.ReviewBlockID = ""
+	if returnedPath != "" {
+		run.WorktreePath = ""
+	}
+	if savedBranch != "" {
+		run.SavedBranch = savedBranch
 	}
 	now := time.Now().UTC()
 	evType := "closed"
@@ -547,9 +502,7 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		run.ErrorMsg = ""
 		run.FinishedAt = &now
 	}
-	if deferredCleanup {
-		run.StatusMsg = offlineClosedPendingMsg
-	} else if savedBranch != "" {
+	if savedBranch != "" {
 		appendSavedBranchMsg(&run, savedBranch)
 	}
 

@@ -49,7 +49,7 @@ func TestInspectReportsHeadDirtyAndUnpushed(t *testing.T) {
 	gitIn(t, wt, "push", "-q", "origin", "HEAD")
 
 	m := NewManager(execx.NewOSRunner())
-	st, err := m.Inspect(context.Background(), "local", "", wt, "")
+	st, err := m.Inspect(context.Background(), wt, "")
 	if err != nil {
 		t.Fatalf("inspect: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestInspectReportsHeadDirtyAndUnpushed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st, err = m.Inspect(context.Background(), "local", "", wt, local)
+	st, err = m.Inspect(context.Background(), wt, local)
 	if err != nil {
 		t.Fatalf("inspect: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestInspectReportsHeadDirtyAndUnpushed(t *testing.T) {
 	if err := os.Remove(filepath.Join(wt, "b.txt")); err != nil {
 		t.Fatal(err)
 	}
-	st, _ = m.Inspect(context.Background(), "local", "", wt, "")
+	st, _ = m.Inspect(context.Background(), wt, "")
 	if st.SafeToReturn() || st.KeepReason() != "1 unpushed commit(s)" {
 		t.Fatalf("expected unpushed commits kept without a delivered head, got %+v", st)
 	}
@@ -80,16 +80,16 @@ func TestInspectReportsHeadDirtyAndUnpushed(t *testing.T) {
 	gitIn(t, wt, "commit", "-q", "--allow-empty", "-m", "added later on the PR")
 	prHead := gitOut(t, wt, "rev-parse", "HEAD")
 	gitIn(t, wt, "reset", "-q", "--hard", local)
-	st, _ = m.Inspect(context.Background(), "local", "", wt, prHead)
+	st, _ = m.Inspect(context.Background(), wt, prHead)
 	if !st.Delivered || !st.SafeToReturn() {
 		t.Fatalf("expected a HEAD behind the delivered PR head to be safe, got %+v", st)
 	}
-	st, _ = m.Inspect(context.Background(), "local", "", wt, "zz-not-a-commit")
+	st, _ = m.Inspect(context.Background(), wt, "zz-not-a-commit")
 	if st.Delivered || st.SafeToReturn() {
 		t.Fatalf("expected a malformed delivered head to be ignored, got %+v", st)
 	}
 
-	gone, err := m.Inspect(context.Background(), "local", "", filepath.Join(root, "missing"), "")
+	gone, err := m.Inspect(context.Background(), filepath.Join(root, "missing"), "")
 	if err != nil || gone.Exists || !gone.SafeToReturn() {
 		t.Fatalf("expected a missing worktree to report as gone, got %+v err=%v", gone, err)
 	}

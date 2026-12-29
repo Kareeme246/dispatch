@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/store"
@@ -25,7 +24,6 @@ type fakeAgent struct {
 	readErr  error
 	answered bool
 	sent     [][]string
-	hosts    map[string]bool
 	worktree string
 }
 
@@ -38,18 +36,11 @@ const (
 func (a *fakeAgent) handle(_, name string, args []string) ([]byte, []byte, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if name == "ssh" || name == "sh" {
-		if strings.Contains(strings.Join(args, " "), "design-summary.md") {
-			return []byte("yes\n"), nil, nil
-		}
+	if name == "sh" {
 		return []byte(a.worktree), nil, nil
 	}
 	if name != "rex" {
 		return nil, nil, nil
-	}
-	if len(args) > 1 && args[0] == "-S" {
-		a.hosts[args[1]] = true
-		args = args[2:]
 	}
 	switch {
 	case args[0] == "send-key" || args[0] == "send":
@@ -89,9 +80,7 @@ func promptScreen(t *testing.T, name string) string {
 func newActionRun(t *testing.T, agent *fakeAgent, change func(*model.Run)) (*Daemon, *store.Store, model.Run) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	agent.hosts = map[string]bool{}
-	cfg, st, _, d := setupTestEnv(t, agent.handle)
-	cfg.Hosts = []config.HostConfig{{Alias: "worker1", Transport: "rex", SSH: "dev@worker1.local", RexHost: "worker1", ResourceHost: "worker1.local"}}
+	_, st, _, d := setupTestEnv(t, agent.handle)
 	run := model.Run{
 		ID: "run-act", Project: "dispatch", Source: "github", IssueID: "7", Harness: "claude", Task: model.TaskImplement,
 		AssignedHost: "local", Status: model.RunWorking, RexSessionID: "session:s1", RexWindowID: "window:w1", RexBlockID: "block:b1",
@@ -120,39 +109,29 @@ func pollRun(t *testing.T, d *Daemon, st *store.Store, id string) model.Run {
 }
 
 func TestApproveSendsKeysOnlyForThePromptTheUserSaw(t *testing.T) {
-	for _, host := range []string{"local", "worker1"} {
-		for kind, key := range map[model.RunActionKind]string{model.ActionApprove: "1", model.ActionDeny: "escape"} {
-			t.Run(host+" "+string(kind), func(t *testing.T) {
-				agent := &fakeAgent{status: permissionStatus, screen: promptScreen(t, "claude-bash"), answered: true}
-				d, st, run := newActionRun(t, agent, func(r *model.Run) {
-					r.AssignedHost = host
-					if host != "local" {
-						r.RexHost = host
-					}
-				})
-				run = pollRun(t, d, st, run.ID)
-				act, ok := run.Action(kind)
-				if !ok || !act.Pending || act.PromptHash == "" {
-					t.Fatalf("no pending %s action: %+v", kind, run.Actions)
-				}
-				if approve, _ := run.Action(model.ActionApprove); !strings.Contains(approve.Prompt, "touch lab-output.txt && echo created") {
-					t.Fatalf("prompt not stored: %+v", approve)
-				}
-				if _, err := d.RunAction(context.Background(), ipc.RunActionParams{ID: run.ID, Kind: kind, PromptHash: act.PromptHash}); err != nil {
-					t.Fatal(err)
-				}
-				want := []string{"send-key", "-b", "block:b1", key}
-				if sent := agent.sends(); len(sent) != 1 || !slices.Equal(sent[0], want) {
-					t.Fatalf("sent %v, want %v", sent, want)
-				}
-				if agent.hosts["worker1"] != (host == "worker1") {
-					t.Fatalf("wrong rex host used: %v", agent.hosts)
-				}
-				if got := pollRun(t, d, st, run.ID); len(got.Actions) != 0 || got.BlockedOn != "" {
-					t.Fatalf("answered prompt still offered: %+v", got.Actions)
-				}
-			})
-		}
+	for kind, key := range map[model.RunActionKind]string{model.ActionApprove: "1", model.ActionDeny: "escape"} {
+		t.Run(string(kind), func(t *testing.T) {
+			agent := &fakeAgent{status: permissionStatus, screen: promptScreen(t, "claude-bash"), answered: true}
+			d, st, run := newActionRun(t, agent, nil)
+			run = pollRun(t, d, st, run.ID)
+			act, ok := run.Action(kind)
+			if !ok || !act.Pending || act.PromptHash == "" {
+				t.Fatalf("no pending %s action: %+v", kind, run.Actions)
+			}
+			if approve, _ := run.Action(model.ActionApprove); !strings.Contains(approve.Prompt, "touch lab-output.txt && echo created") {
+				t.Fatalf("prompt not stored: %+v", approve)
+			}
+			if _, err := d.RunAction(context.Background(), ipc.RunActionParams{ID: run.ID, Kind: kind, PromptHash: act.PromptHash}); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"send-key", "-b", "block:b1", key}
+			if sent := agent.sends(); len(sent) != 1 || !slices.Equal(sent[0], want) {
+				t.Fatalf("sent %v, want %v", sent, want)
+			}
+			if got := pollRun(t, d, st, run.ID); len(got.Actions) != 0 || got.BlockedOn != "" {
+				t.Fatalf("answered prompt still offered: %+v", got.Actions)
+			}
+		})
 	}
 }
 
@@ -250,33 +229,23 @@ func TestWaitingTimeSurvivesPolls(t *testing.T) {
 }
 
 func TestApproveDesign(t *testing.T) {
-	clean := "head=abc1234\ndirty=0\nunpushed=0\ndelivered=0\n"
-	for _, host := range []string{"local", "worker1"} {
-		t.Run(host, func(t *testing.T) {
-			agent := &fakeAgent{status: idleStatus, worktree: clean}
-			d, st, run := newActionRun(t, agent, func(r *model.Run) {
-				r.Task, r.DesignHook, r.WorktreePath, r.AssignedHost = model.TaskDesignImplement, "native-plan", "/tmp/wt", host
-				if host != "local" {
-					r.RexHost = host
-				}
-			})
-			if host == "local" {
-				if err := os.WriteFile(filepath.Join(run.ArtifactDir, designSummaryFile), []byte("# plan\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			run = pollRun(t, d, st, run.ID)
-			if act, ok := run.Action(model.ActionApproveDesign); !ok || !act.Pending {
-				t.Fatalf("no approve-design action: %+v", run.Actions)
-			}
-			if _, err := d.RunAction(context.Background(), ipc.RunActionParams{ID: run.ID, Kind: model.ActionApproveDesign}); err != nil {
-				t.Fatal(err)
-			}
-			want := []string{"send", "--submit", "-b", "block:b1", designApprovedMessage}
-			if sent := agent.sends(); len(sent) != 1 || !slices.Equal(sent[0], want) {
-				t.Fatalf("sent %v", sent)
-			}
-		})
+	agent := &fakeAgent{status: idleStatus, worktree: "head=abc1234\ndirty=0\nunpushed=0\ndelivered=0\n"}
+	d, st, run := newActionRun(t, agent, func(r *model.Run) {
+		r.Task, r.DesignHook, r.WorktreePath = model.TaskDesignImplement, "native-plan", "/tmp/wt"
+	})
+	if err := os.WriteFile(filepath.Join(run.ArtifactDir, designSummaryFile), []byte("# plan\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run = pollRun(t, d, st, run.ID)
+	if act, ok := run.Action(model.ActionApproveDesign); !ok || !act.Pending {
+		t.Fatalf("no approve-design action: %+v", run.Actions)
+	}
+	if _, err := d.RunAction(context.Background(), ipc.RunActionParams{ID: run.ID, Kind: model.ActionApproveDesign}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"send", "--submit", "-b", "block:b1", designApprovedMessage}
+	if sent := agent.sends(); len(sent) != 1 || !slices.Equal(sent[0], want) {
+		t.Fatalf("sent %v", sent)
 	}
 }
 

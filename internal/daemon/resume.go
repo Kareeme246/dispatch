@@ -79,7 +79,7 @@ func (d *Daemon) reconcileInterruptedRuns(ctx context.Context) error {
 	if d.store == nil {
 		return nil
 	}
-	runs, err := d.store.ListRuns(store.RunFilter{Status: model.RunProvisioning})
+	runs, err := d.runsHere(store.RunFilter{Status: model.RunProvisioning})
 	if err != nil {
 		return err
 	}
@@ -181,7 +181,7 @@ func (d *Daemon) reconcileInterruptedRuns(ctx context.Context) error {
 		d.requeueInterruptedRun(run, rexHost, "re-queued after daemon restart", now)
 	}
 
-	discRuns, derr := d.store.ListRuns(store.RunFilter{Status: model.RunDisconnected})
+	discRuns, derr := d.runsHere(store.RunFilter{Status: model.RunDisconnected})
 	if derr == nil {
 		now := d.now()
 		grace := d.cfg.Recovery.DisconnectTimeoutDuration()
@@ -312,7 +312,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		ctx = context.Background()
 	}
 	runID := strings.TrimSpace(id)
-	releaseOp, opErr := d.beginRunOp(ctx, runID, "resuming")
+	releaseOp, opErr := d.beginOwnedOp(ctx, runID, "resuming")
 	if opErr != nil {
 		return model.Run{}, opErr
 	}
@@ -402,22 +402,18 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		return run, fmt.Errorf("cannot resume run %s: worktree %s now belongs to newer run %s", run.ID, run.WorktreePath, ownerID)
 	}
 
-	if _, isOS := d.runner.(*execx.OSRunner); isOS && !isRemoteRexHost(rexHost) {
+	if _, isOS := d.runner.(*execx.OSRunner); isOS {
 		if _, statErr := os.Stat(run.WorktreePath); statErr != nil {
 			return run, fmt.Errorf("preserved worktree %s is missing: %w", run.WorktreePath, statErr)
 		}
 	}
 
-	d.bindSessionProbe(&run, d.probeSessionID(ctx, run, rexHost, d.now(), true), d.now())
+	d.bindSessionProbe(&run, d.probeSessionID(ctx, run, d.now(), true), d.now())
 
-	envArtifactDir := run.ArtifactDir
-	if isRemoteRexHost(rexHost) {
-		envArtifactDir = "~/.dispatch/runs/" + sanitizeSlug(run.Project) + "/" + run.ID + "/artifacts"
-	}
-	dispatchEnv := d.buildResumeDispatchEnv(ctx, run, envArtifactDir)
-	resumeOpts := d.prepareResumePromptFiles(ctx, run, rexHost)
+	dispatchEnv := d.buildResumeDispatchEnv(run, run.ArtifactDir)
+	resumeOpts := d.prepareResumePromptFiles(run)
 	resumeOpts.SessionID = strings.TrimSpace(run.HarnessSessionID)
-	resumeOpts.LogFile = d.agyLogPathForRun(run, rexHost)
+	resumeOpts.LogFile = d.agyLogPathForRun(run)
 
 	cmdStart := time.Now()
 	cmd, err := d.trustedHarnesses(ctx, run, run.WorktreePath).BuildResumeCommandWithRecovery(run.Harness, run.Model, run.Effort, dispatchEnv, resumeOpts)
@@ -566,7 +562,7 @@ func (d *Daemon) ResumeAllRuns(ctx context.Context, interruptedOnly bool) (ipc.R
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	runs, err := d.store.ListRuns(store.RunFilter{Status: model.RunParked})
+	runs, err := d.runsHere(store.RunFilter{Status: model.RunParked})
 	if err != nil {
 		return ipc.ResumeAllResult{}, err
 	}
@@ -593,7 +589,7 @@ func (d *Daemon) ResumeAllRuns(ctx context.Context, interruptedOnly bool) (ipc.R
 	return res, nil
 }
 
-func (d *Daemon) prepareResumePromptFiles(ctx context.Context, run model.Run, rexHost string) harness.ResumeOptions {
+func (d *Daemon) prepareResumePromptFiles(run model.Run) harness.ResumeOptions {
 	if strings.TrimSpace(run.RunDir) == "" {
 		return harness.ResumeOptions{}
 	}
@@ -618,37 +614,6 @@ func (d *Daemon) prepareResumePromptFiles(ctx context.Context, run model.Run, re
 		opts.TaskPromptFile = localPromptPath
 	}
 
-	if !isRemoteRexHost(rexHost) {
-		return opts
-	}
-
-	sshTarget, _ := d.hosts.ResolveTarget(d.runHost(run))
-	if sshTarget == "" {
-		return harness.ResumeOptions{}
-	}
-	remoteRunDir := "~/.dispatch/runs/" + sanitizeSlug(run.Project) + "/" + run.ID
-	syncedRecovery, err := d.worktree.SyncFileToRemote(ctx, sshTarget, remoteRunDir, resumePromptFileName, []byte(recoveryText))
-	if err != nil {
-		return harness.ResumeOptions{}
-	}
-	opts.RecoveryPromptFile = syncedRecovery
-	opts.SystemPromptFile = ""
-	opts.TaskPromptFile = ""
-
-	if raw, rerr := os.ReadFile(localSysPath); rerr == nil {
-		if synced, serr := d.worktree.SyncFileToRemote(ctx, sshTarget, remoteRunDir, "system_prompt.md", raw); serr == nil {
-			opts.SystemPromptFile = synced
-		}
-	}
-	if raw, rerr := os.ReadFile(localTaskPath); rerr == nil {
-		if synced, serr := d.worktree.SyncFileToRemote(ctx, sshTarget, remoteRunDir, "task_prompt.md", raw); serr == nil {
-			opts.TaskPromptFile = synced
-		}
-	} else if raw, rerr := os.ReadFile(localPromptPath); rerr == nil {
-		if synced, serr := d.worktree.SyncFileToRemote(ctx, sshTarget, remoteRunDir, "prompt.md", raw); serr == nil {
-			opts.TaskPromptFile = synced
-		}
-	}
 	return opts
 }
 

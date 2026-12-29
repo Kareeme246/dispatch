@@ -193,8 +193,10 @@ func (a *app) newRunCmd() *cobra.Command {
 
 			var run model.Run
 			if startNoDaemon {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				run, err = d.DispatchRun(ctx, req)
+				var d *daemon.Daemon
+				if d, err = a.inProcess(); err == nil {
+					run, err = d.DispatchRun(ctx, req)
+				}
 				if err != nil {
 					return runtimeError(err,
 						"Run 'dispatch project ls' to check registered projects",
@@ -358,12 +360,9 @@ func (a *app) newRunCmd() *cobra.Command {
 			}
 			id := strings.TrimSpace(args[0])
 			viewerBlock := os.Getenv("REX_BLOCK")
-			var err error
-			if a.client.Ping(ctx) {
-				_, err = a.client.FocusRun(ctx, id, viewerBlock)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				_, err = d.FocusRun(ctx, id, viewerBlock)
+			ops, err := a.opsForRun(ctx, id)
+			if err == nil {
+				_, err = ops.FocusRun(ctx, id, viewerBlock)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -397,12 +396,9 @@ func (a *app) newRunCmd() *cobra.Command {
 			}
 			id := strings.TrimSpace(args[0])
 			var run model.Run
-			var err error
-			if a.client.Ping(ctx) {
-				run, err = a.client.CancelRun(ctx, id)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				run, err = d.CancelRun(ctx, id)
+			ops, err := a.opsForRun(ctx, id)
+			if err == nil {
+				run, err = ops.CancelRun(ctx, id)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -676,12 +672,9 @@ func (a *app) newQueueCmd() *cobra.Command {
 			}
 
 			var run model.Run
-			var err error
-			if a.client.Ping(ctx) {
-				run, err = a.client.ReprioritizeRun(ctx, id, prio)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				run, err = d.ReprioritizeRun(ctx, id, prio)
+			ops, err := a.opsForRun(ctx, id)
+			if err == nil {
+				run, err = ops.ReprioritizeRun(ctx, id, prio)
 			}
 			if err != nil {
 				return runtimeError(err,

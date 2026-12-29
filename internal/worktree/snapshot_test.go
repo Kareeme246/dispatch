@@ -72,8 +72,6 @@ func TestSnapshotBranchPreservesDirtyAndUntrackedProgressAfterWorktreeRemoved(t 
 	mgr := NewManager(execx.NewOSRunner())
 	snap, err := mgr.SnapshotBranch(
 		context.Background(),
-		"local",
-		"",
 		wtPath,
 		SavedBranchName("dispatch/off-24-abcd", "run-1"),
 		"dispatch: saved snapshot",
@@ -91,8 +89,6 @@ func TestSnapshotBranchPreservesDirtyAndUntrackedProgressAfterWorktreeRemoved(t 
 
 	snap2, err := mgr.SnapshotBranch(
 		context.Background(),
-		"local",
-		"",
 		wtPath,
 		SavedBranchName("dispatch/off-24-abcd", "run-1"),
 		"dispatch: second snapshot",
@@ -144,7 +140,7 @@ func TestSnapshotBranchCleanUnpushedPointsDirectlyToHead(t *testing.T) {
 	headOID := runGitTest(t, wtPath, "rev-parse", "HEAD")
 
 	mgr := NewManager(execx.NewOSRunner())
-	snap, err := mgr.SnapshotBranch(context.Background(), "local", "", wtPath, SavedBranchName("dispatch/off-99-1234", "run-2"), "")
+	snap, err := mgr.SnapshotBranch(context.Background(), wtPath, SavedBranchName("dispatch/off-99-1234", "run-2"), "")
 	if err != nil {
 		t.Fatalf("SnapshotBranch clean: %v", err)
 	}

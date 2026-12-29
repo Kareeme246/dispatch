@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Kareeme246/dispatch/internal/daemon"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/worktree"
@@ -31,14 +30,10 @@ func (a *app) newRunReleaseCmd() *cobra.Command {
 				ctx = context.Background()
 			}
 			params := ipc.ReleaseRunParams{ID: strings.TrimSpace(args[0]), Force: force}
-			var (
-				res ipc.CloseRunResult
-				err error
-			)
-			if a.client.Ping(ctx) {
-				res, err = a.client.ReleaseRun(ctx, params)
-			} else {
-				res, err = daemon.New(a.cfg, a.store, a.runner).ReleaseRun(ctx, params)
+			var res ipc.CloseRunResult
+			ops, err := a.opsForRun(ctx, params.ID)
+			if err == nil {
+				res, err = ops.ReleaseRun(ctx, params)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -48,18 +43,18 @@ func (a *app) newRunReleaseCmd() *cobra.Command {
 			}
 			if res.NeedsForce {
 				reason := res.KeepReason
-				if reason != "remote host is unreachable" {
+				if reason != "Rex is not answering" {
 					reason = worktree.DescribeKeepReason(reason)
 				}
 				return runtimeError(
 					fmt.Errorf("refusing to release run %s without --force: %s", res.Run.ID, reason),
-					fmt.Sprintf("Run 'dispatch run release %s --force' to close the agent anyway; the worktree is kept as it is, and an unreachable agent is stopped once its host reconnects", res.Run.ID),
+					fmt.Sprintf("Run 'dispatch run release %s --force' to close the agent anyway; the worktree is kept as it is", res.Run.ID),
 				)
 			}
 			return a.writeOutput(res.Run, runDetailDoc(res.Run, runNextSteps(res.Run)...))
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "Release even if the worktree has work that is not in the PR, or its host is unreachable (nothing is discarded)")
+	cmd.Flags().BoolVar(&force, "force", false, "Release even if the worktree has work that is not in the PR (nothing is discarded)")
 	return cmd
 }
 

@@ -165,7 +165,6 @@ type PrunedRunItem struct {
 	WorktreeNote     string          `json:"worktree_note,omitempty"`
 	SavedBranch      string          `json:"saved_branch,omitempty"`
 	LocalBytes       int64           `json:"local_bytes,omitempty"`
-	RemoteCleaned    bool            `json:"remote_cleaned,omitempty"`
 }
 
 type PrunedDirItem struct {

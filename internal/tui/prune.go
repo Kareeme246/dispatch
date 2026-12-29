@@ -2,11 +2,11 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/Kareeme246/dispatch/internal/daemon"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 )
 
@@ -78,9 +78,6 @@ func (m *Model) openPruneModal() tea.Cmd {
 
 func (m *Model) runPruneCmd(seq int, params ipc.PruneParams) tea.Cmd {
 	api := m.daemon
-	cfg := m.cfg
-	st := m.store
-	runner := m.runner
 	ctx := context.Background()
 	if m.pruneModal != nil {
 		if m.pruneModal.cancel != nil {
@@ -95,14 +92,10 @@ func (m *Model) runPruneCmd(seq int, params ipc.PruneParams) tea.Cmd {
 			res ipc.PruneResult
 			err error
 		)
-		switch {
-		case api != nil:
+		if api != nil {
 			res, err = api.Prune(ctx, params)
-		case cfg != nil && st != nil:
-			d := daemon.New(cfg, st, runner)
-			res, err = d.Prune(ctx, params)
-		default:
-			err = fmt.Errorf("storage prune unavailable")
+		} else {
+			err = errors.New("the dispatch daemon is not running")
 		}
 		return pruneResultMsg{
 			seq:   seq,

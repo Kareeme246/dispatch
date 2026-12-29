@@ -136,7 +136,7 @@ func (m *Model) handleRunDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 }
 
 func (m *runDetailView) hasErrorSection() bool {
-	if m.extraErr != "" || strings.TrimSpace(m.run.ErrorMsg) != "" || m.run.WasInterrupted() || m.run.Status == model.RunDisconnected || m.run.PendingCleanup || hasNonZeroExitCode(m.run) {
+	if m.extraErr != "" || strings.TrimSpace(m.run.ErrorMsg) != "" || m.run.WasInterrupted() || m.run.Status == model.RunDisconnected || hasNonZeroExitCode(m.run) {
 		return true
 	}
 	return m.run.Status == model.RunFailed && strings.TrimSpace(m.run.StatusMsg) != ""
@@ -386,9 +386,6 @@ func (m *runDetailView) renderDebugSection(st styles, km keyMap, innerWidth int)
 	appendDebug("Rex", formatRexDebugSummary(m.run))
 	appendDebug("Review Block", m.run.ReviewBlockID)
 	appendDebug("Stop Reason", m.run.StopReason)
-	if m.run.PendingCleanup {
-		appendDebug("Cleanup", "deferred until host reconnects")
-	}
 	if outPath := runLastOutputPath(m.run.RunDir); outPath != "" {
 		appendDebug("Last Output", shortenHome(outPath))
 	}

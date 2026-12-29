@@ -1,41 +1,22 @@
 package daemon
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
-func (d *Daemon) prepareFinishScript(ctx context.Context, run model.Run, sshTarget, remoteRunDir string) string {
+func prepareFinishScript(run model.Run) string {
 	if strings.TrimSpace(run.RunDir) == "" {
 		return ""
 	}
-	scriptBytes := []byte(finishScriptContent())
-	localPath := filepath.Join(run.RunDir, "finish.sh")
-	if err := os.WriteFile(localPath, scriptBytes, 0o755); err != nil {
+	path := filepath.Join(run.RunDir, "finish.sh")
+	if err := os.WriteFile(path, []byte(finishScriptContent()), 0o755); err != nil {
 		return ""
 	}
-	if sshTarget == "" || remoteRunDir == "" {
-		return localPath
-	}
-	synced, err := d.worktree.SyncFileToRemote(ctx, sshTarget, remoteRunDir, "finish.sh", scriptBytes)
-	if err != nil {
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
-			Level:     "warn",
-			Component: "provision",
-			RunID:     run.ID,
-			Host:      run.AssignedHost,
-			Action:    "finish_script.sync",
-			Error:     err.Error(),
-			Details:   map[string]any{"ssh_target": sshTarget, "remote_run_dir": remoteRunDir},
-		})
-		return ""
-	}
-	return synced
+	return path
 }
 
 func finishScriptContent() string {

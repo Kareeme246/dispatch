@@ -21,7 +21,6 @@ func TestPruneDryRunAndApplyRespectsSafetyInvariants(t *testing.T) {
 		mu             sync.Mutex
 		returnedPaths  []string
 		poolCalls      []string
-		remoteRmCalls  []string
 		dirtyWorktrees = map[string]bool{"/tmp/wt-dirty": true}
 	)
 	cfg, st, _, d := setupTestEnv(t, func(_ string, name string, args []string) ([]byte, []byte, error) {
@@ -47,16 +46,6 @@ func TestPruneDryRunAndApplyRespectsSafetyInvariants(t *testing.T) {
 			}
 			return []byte("🌳 Dry run: would prune 1 stale worktree across 4 pools and reclaim 512 MiB.\n"), nil, nil
 		}
-		if name == "ssh" {
-			if strings.Contains(call, "treehouse prune") {
-				poolCalls = append(poolCalls, call)
-				return nil, []byte("ssh: connect to host pro16: Connection refused"), errors.New("exit status 255")
-			}
-			if strings.Contains(call, "rm -rf --") {
-				remoteRmCalls = append(remoteRmCalls, call)
-				return nil, nil, nil
-			}
-		}
 		return nil, nil, nil
 	})
 	cfg.Hosts = append(cfg.Hosts, config.HostConfig{Alias: "pro16", SSH: "pro16", RexHost: "pro16"})
@@ -66,19 +55,18 @@ func TestPruneDryRunAndApplyRespectsSafetyInvariants(t *testing.T) {
 	oldTime := now.Add(-10 * 24 * time.Hour)
 	recentTime := now.Add(-2 * time.Hour)
 
-	createAged := func(id string, status model.RunStatus, host, wt string, ref time.Time, pending bool) model.Run {
+	createAged := func(id string, status model.RunStatus, host, wt string, ref time.Time) model.Run {
 		r, err := st.CreateRun(model.Run{
-			ID:             id,
-			Project:        "dispatch",
-			Source:         "github",
-			IssueID:        "42",
-			Task:           model.TaskImplement,
-			Harness:        "claude",
-			AssignedHost:   host,
-			Status:         status,
-			WorktreePath:   wt,
-			PendingCleanup: pending,
-			CreatedAt:      ref,
+			ID:           id,
+			Project:      "dispatch",
+			Source:       "github",
+			IssueID:      "42",
+			Task:         model.TaskImplement,
+			Harness:      "claude",
+			AssignedHost: host,
+			Status:       status,
+			WorktreePath: wt,
+			CreatedAt:    ref,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -94,13 +82,13 @@ func TestPruneDryRunAndApplyRespectsSafetyInvariants(t *testing.T) {
 		return r
 	}
 
-	oldClean := createAged("run-old-clean", model.RunFinished, "local", "/tmp/wt-clean", oldTime, false)
-	oldDirty := createAged("run-old-dirty", model.RunFinished, "local", "/tmp/wt-dirty", oldTime, false)
-	oldRemote := createAged("run-old-remote", model.RunCancelled, "pro16", "", oldTime, false)
-	oldPending := createAged("run-old-pending", model.RunCancelled, "pro16", "", oldTime, true)
-	oldParked := createAged("run-old-parked", model.RunParked, "local", "/tmp/wt-parked", oldTime, false)
-	recentFin := createAged("run-recent", model.RunFinished, "local", "", recentTime, false)
-	activeRun := createAged("run-active", model.RunWorking, "local", "/tmp/wt-active", oldTime, false)
+	oldClean := createAged("run-old-clean", model.RunFinished, "local", "/tmp/wt-clean", oldTime)
+	oldDirty := createAged("run-old-dirty", model.RunFinished, "local", "/tmp/wt-dirty", oldTime)
+	oldRemote := createAged("run-old-remote", model.RunCancelled, "pro16", "", oldTime)
+	oldUnmanaged := createAged("run-old-unmanaged", model.RunCancelled, "pro16", "/tmp/wt-elsewhere", oldTime)
+	oldParked := createAged("run-old-parked", model.RunParked, "local", "/tmp/wt-parked", oldTime)
+	recentFin := createAged("run-recent", model.RunFinished, "local", "", recentTime)
+	activeRun := createAged("run-active", model.RunWorking, "local", "/tmp/wt-active", oldTime)
 
 	orphanDir := filepath.Join(st.RunsDir(), "dispatch", "run-orphan-ghost")
 	if err := os.MkdirAll(orphanDir, 0o755); err != nil {
@@ -134,13 +122,13 @@ func TestPruneDryRunAndApplyRespectsSafetyInvariants(t *testing.T) {
 		t.Fatalf("expected 1 orphan dir in preview, got %+v", dry.OrphanDirs)
 	}
 	if len(dry.Skipped) != 2 {
-		t.Fatalf("expected 2 skipped runs (oldDirty + oldPending), got %+v", dry.Skipped)
+		t.Fatalf("expected 2 skipped runs (oldDirty + oldUnmanaged), got %+v", dry.Skipped)
 	}
 	if dry.DaemonLog.ReclaimedBytes <= 0 {
 		t.Fatalf("expected daemon.log reclaim > 0, got %+v", dry.DaemonLog)
 	}
-	if len(returnedPaths) != 0 || len(remoteRmCalls) != 0 {
-		t.Fatalf("dry-run must not mutate anything: returned=%v remoteRm=%v", returnedPaths, remoteRmCalls)
+	if len(returnedPaths) != 0 {
+		t.Fatalf("dry-run must not mutate anything: returned=%v", returnedPaths)
 	}
 	if _, err := st.GetRun(oldClean.ID); err != nil {
 		t.Fatal("dry-run deleted oldClean")
@@ -165,7 +153,7 @@ func TestPruneDryRunAndApplyRespectsSafetyInvariants(t *testing.T) {
 	if _, err := os.Stat(orphanDir); !os.IsNotExist(err) {
 		t.Fatalf("expected orphanDir deleted, err=%v", err)
 	}
-	for _, preserved := range []string{oldDirty.ID, oldPending.ID, oldParked.ID, recentFin.ID, activeRun.ID} {
+	for _, preserved := range []string{oldDirty.ID, oldUnmanaged.ID, oldParked.ID, recentFin.ID, activeRun.ID} {
 		if _, err := st.GetRun(preserved); err != nil {
 			t.Fatalf("expected %s preserved, got err=%v", preserved, err)
 		}
@@ -173,11 +161,8 @@ func TestPruneDryRunAndApplyRespectsSafetyInvariants(t *testing.T) {
 	if len(returnedPaths) != 1 || returnedPaths[0] != "/tmp/wt-clean" {
 		t.Fatalf("expected only /tmp/wt-clean returned, got %v", returnedPaths)
 	}
-	if len(remoteRmCalls) != 1 || !strings.Contains(remoteRmCalls[0], oldRemote.ID) {
-		t.Fatalf("expected remote run dir cleanup for %s, got %v", oldRemote.ID, remoteRmCalls)
-	}
-	if len(applied.Pools) != 2 || !applied.Pools[0].Reachable || applied.Pools[0].Removed != 1 || applied.Pools[1].Reachable {
-		t.Fatalf("expected local pool pruned (1 removed) and pro16 unreachable, got %+v", applied.Pools)
+	if len(applied.Pools) != 1 || !applied.Pools[0].Reachable || applied.Pools[0].Removed != 1 {
+		t.Fatalf("expected only the local pool pruned (1 removed), got %+v", applied.Pools)
 	}
 	logInfo, err := os.Stat(logPath)
 	if err != nil {
@@ -204,8 +189,8 @@ func TestPruneDryRunAndApplyRespectsSafetyInvariants(t *testing.T) {
 	if _, err := st.GetRun(activeRun.ID); err != nil {
 		t.Fatal("active run must NEVER be pruned even with --all --force")
 	}
-	if _, err := st.GetRun(oldPending.ID); err != nil {
-		t.Fatal("pending cleanup run must NEVER be pruned even with --all --force")
+	if _, err := st.GetRun(oldUnmanaged.ID); err != nil {
+		t.Fatal("a run with a worktree on another machine must NEVER be pruned even with --all --force")
 	}
 }
 
@@ -836,7 +821,7 @@ func TestPruneInspectsBeforeClosingPanesAndClosesParkedOrphans(t *testing.T) {
 	}
 }
 
-func TestPruneIgnoresYoungPendingRunsOutsideAgeWindow(t *testing.T) {
+func TestPruneIgnoresYoungSkippedRunsOutsideAgeWindow(t *testing.T) {
 	_, st, _, d := setupTestEnv(t, func(_ string, _ string, _ []string) ([]byte, []byte, error) {
 		return nil, nil, nil
 	})
@@ -850,20 +835,20 @@ func TestPruneIgnoresYoungPendingRunsOutsideAgeWindow(t *testing.T) {
 		id  string
 		ref time.Time
 	}{
-		{id: "run-young-pending", ref: youngTime},
-		{id: "run-old-pending", ref: oldTime},
+		{id: "run-young-unmanaged", ref: youngTime},
+		{id: "run-old-unmanaged", ref: oldTime},
 	} {
 		r, err := st.CreateRun(model.Run{
-			ID:             tc.id,
-			Project:        "dispatch",
-			Source:         "github",
-			IssueID:        "77",
-			Task:           model.TaskImplement,
-			Harness:        "claude",
-			AssignedHost:   "pro16",
-			Status:         model.RunCancelled,
-			PendingCleanup: true,
-			CreatedAt:      tc.ref,
+			ID:           tc.id,
+			Project:      "dispatch",
+			Source:       "github",
+			IssueID:      "77",
+			Task:         model.TaskImplement,
+			Harness:      "claude",
+			AssignedHost: "pro16",
+			Status:       model.RunCancelled,
+			WorktreePath: "/tmp/wt-elsewhere",
+			CreatedAt:    tc.ref,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -883,8 +868,8 @@ func TestPruneIgnoresYoungPendingRunsOutsideAgeWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Prune(7d): %v", err)
 	}
-	if len(aged.Skipped) != 1 || aged.Skipped[0].ID != "run-old-pending" {
-		t.Fatalf("expected only old pending run in Skipped for 7d window, got %+v", aged.Skipped)
+	if len(aged.Skipped) != 1 || aged.Skipped[0].ID != "run-old-unmanaged" {
+		t.Fatalf("expected only the old unmanaged run in Skipped for 7d window, got %+v", aged.Skipped)
 	}
 
 	all, err := d.Prune(context.Background(), ipc.PruneParams{
@@ -897,6 +882,6 @@ func TestPruneIgnoresYoungPendingRunsOutsideAgeWindow(t *testing.T) {
 		t.Fatalf("Prune(All): %v", err)
 	}
 	if len(all.Skipped) != 2 {
-		t.Fatalf("expected both pending runs in Skipped for --all, got %+v", all.Skipped)
+		t.Fatalf("expected both unmanaged runs in Skipped for --all, got %+v", all.Skipped)
 	}
 }

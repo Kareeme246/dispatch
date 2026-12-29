@@ -48,7 +48,7 @@ func (d *Daemon) probeActions(ctx context.Context, run model.Run, rexHost string
 		boardURL = d.detectLavishBoardURL(ctx, run)
 	}
 	if boardURL != "" || run.Task == model.TaskDesignImplement {
-		summaryReady = d.designSummaryReady(ctx, run, state)
+		summaryReady = designSummaryReady(run)
 	}
 
 	note := ""
@@ -125,15 +125,9 @@ func (d *Daemon) cachedProbe(run model.Run, name string, state rex.BlockState, p
 	return value
 }
 
-func (d *Daemon) designSummaryReady(ctx context.Context, run model.Run, state rex.BlockState) bool {
-	host, sshTarget := d.runHostTarget(run)
-	if sshTarget == "" {
-		info, err := os.Stat(filepath.Join(run.ArtifactDir, designSummaryFile))
-		return err == nil && info.Size() > 0
-	}
-	return d.cachedProbe(run, "summary", state, func() (bool, error) {
-		return d.worktree.RemoteFileExists(ctx, host, sshTarget, remoteRunDir(run)+"/artifacts/"+designSummaryFile)
-	})
+func designSummaryReady(run model.Run) bool {
+	info, err := os.Stat(filepath.Join(run.ArtifactDir, designSummaryFile))
+	return err == nil && info.Size() > 0
 }
 
 func (d *Daemon) designAwaitsApproval(ctx context.Context, run model.Run, state rex.BlockState) bool {
@@ -149,23 +143,9 @@ func (d *Daemon) worktreeUntouched(ctx context.Context, run model.Run) (bool, er
 	if strings.TrimSpace(run.WorktreePath) == "" {
 		return false, errors.New("run has no worktree")
 	}
-	host, sshTarget := d.runHostTarget(run)
-	status, err := d.worktree.Inspect(ctx, host, sshTarget, run.WorktreePath, "")
+	status, err := d.worktree.Inspect(ctx, run.WorktreePath, "")
 	if err != nil {
 		return false, err
 	}
 	return status.Exists && !status.Dirty && status.Unpushed == 0, nil
-}
-
-func (d *Daemon) runHostTarget(run model.Run) (host, sshTarget string) {
-	host = strings.TrimSpace(run.AssignedHost)
-	if host == "" || strings.EqualFold(host, "local") {
-		return "local", ""
-	}
-	sshTarget, _ = d.hosts.ResolveTarget(host)
-	return host, sshTarget
-}
-
-func remoteRunDir(run model.Run) string {
-	return "~/.dispatch/runs/" + sanitizeSlug(run.Project) + "/" + run.ID
 }

@@ -158,8 +158,6 @@ func TestDisconnectGraceEscalationAndReconnectReconciliation(t *testing.T) {
 	d.recovery.nowFn = func() time.Time { return now }
 
 	run := newLifecycleRun(t, st, "run-disc-grace", model.RunWorking)
-	run.AssignedHost = "pro16"
-	run.RexHost = "pro16"
 	if _, err := st.UpdateRun(run); err != nil {
 		t.Fatal(err)
 	}
@@ -195,79 +193,26 @@ func TestDisconnectGraceEscalationAndReconnectReconciliation(t *testing.T) {
 	}
 }
 
-func TestPerHostCoalescingAndBackoffDoesNotStallLocalHost(t *testing.T) {
+func TestUnreachableRexIsProbedOnceThenBackedOff(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	var (
-		mu          sync.Mutex
-		pro16Probes int
-		localProbes int
-	)
-	_, st, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
-		if name != "rex" {
-			return nil, nil, nil
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		if len(args) >= 2 && args[0] == "-S" && args[1] == "pro16" {
-			pro16Probes++
-			return nil, []byte("dial tcp 100.64.0.2:443: i/o timeout"), errors.New("exit 1")
-		}
-		localProbes++
-		if len(args) >= 5 && args[4] == "program_status" {
-			return []byte(`{"records":[{"state":"idle","app":"claude","msg":"done"}]}`), nil, nil
-		}
-		return []byte(`{"last_exit":null,"child":{"pid":1,"name":"claude"}}`), nil, nil
-	})
+	world := &rexWorld{offline: true}
+	_, st, _, d := setupTestEnv(t, world.run)
 	d.recovery.nowFn = func() time.Time { return now }
-
-	r1 := newLifecycleRun(t, st, "run-p1", model.RunWorking)
-	r1.AssignedHost = "pro16"
-	r1.RexHost = "pro16"
-	r1.RexBlockID = "blk-p1"
-	_, _ = st.UpdateRun(r1)
-
-	r2 := newLifecycleRun(t, st, "run-p2", model.RunWorking)
-	r2.AssignedHost = "pro16"
-	r2.RexHost = "pro16"
-	r2.RexBlockID = "blk-p2"
-	_, _ = st.UpdateRun(r2)
-
-	rLocal := newLifecycleRun(t, st, "run-loc", model.RunWorking)
-	rLocal.RexBlockID = "blk-loc"
-	_, _ = st.UpdateRun(rLocal)
-
-	if err := d.pollStatuses(context.Background(), false); err != nil {
-		t.Fatalf("poll 1: %v", err)
+	first := newLifecycleRun(t, st, "run-p1", model.RunWorking)
+	second := newLifecycleRun(t, st, "run-p2", model.RunWorking)
+	for range 2 {
+		if err := d.pollStatuses(context.Background(), false); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Second)
 	}
-	mu.Lock()
-	p1 := pro16Probes
-	l1 := localProbes
-	mu.Unlock()
-	if p1 != 1 {
-		t.Fatalf("expected 1 coalesced probe for 2 runs on offline pro16, got %d", p1)
+	if world.probes != 1 {
+		t.Fatalf("expected one probe for both runs and none during the backoff, got %d", world.probes)
 	}
-	if l1 == 0 {
-		t.Fatalf("expected local host probed cleanly")
-	}
-	got1, _ := st.GetRun(r1.ID)
-	got2, _ := st.GetRun(r2.ID)
-	gotLoc, _ := st.GetRun(rLocal.ID)
-	if got1.Status != model.RunDisconnected || got2.Status != model.RunDisconnected {
-		t.Fatalf("expected both pro16 runs disconnected, got %s and %s", got1.Status, got2.Status)
-	}
-	if gotLoc.Status != model.RunIdle {
-		t.Fatalf("expected local run updated to idle, got %s", gotLoc.Status)
-	}
-
-	now = now.Add(1 * time.Second)
-	if err := d.pollStatuses(context.Background(), false); err != nil {
-		t.Fatalf("poll 2: %v", err)
-	}
-	mu.Lock()
-	p2 := pro16Probes
-	mu.Unlock()
-	if p2 != 1 {
-		t.Fatalf("expected pro16 skipped during 3s backoff window, got %d probes", p2)
+	for _, id := range []string{first.ID, second.ID} {
+		if got, _ := st.GetRun(id); got.Status != model.RunDisconnected {
+			t.Fatalf("expected %s disconnected, got %s", id, got.Status)
+		}
 	}
 }
 
@@ -278,8 +223,6 @@ func TestWakeGraceSuppressesPrematureDisconnect(t *testing.T) {
 	d.recovery.nowFn = func() time.Time { return now }
 
 	run := newLifecycleRun(t, st, "run-wake", model.RunWorking)
-	run.AssignedHost = "pro16"
-	run.RexHost = "pro16"
 	_, _ = st.UpdateRun(run)
 
 	d.handleWakeJump(2 * time.Minute)
@@ -296,76 +239,6 @@ func TestWakeGraceSuppressesPrematureDisconnect(t *testing.T) {
 	}
 	if got, _ := st.GetRun(run.ID); got.Status != model.RunDisconnected {
 		t.Fatalf("expected disconnect after wake grace expired, got %s", got.Status)
-	}
-}
-
-func TestOfflineForceCloseDefersCleanupAndDrainsOnReconnect(t *testing.T) {
-	var (
-		mu             sync.Mutex
-		offline        = true
-		remoteClosed   bool
-		remoteReturned bool
-	)
-	_, st, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		switch name {
-		case "gh":
-			if len(args) > 0 && args[0] == "pr" {
-				return []byte("[]"), nil, nil
-			}
-			return []byte(`{"state":"OPEN"}`), nil, nil
-		case "rex":
-			if offline {
-				return nil, []byte("dial tcp 100.64.0.2:443: i/o timeout"), errors.New("exit 1")
-			}
-			if len(args) >= 4 && args[2] == "block" && args[3] == "close" {
-				remoteClosed = true
-				return nil, nil, nil
-			}
-		case "ssh":
-			if offline {
-				return nil, []byte("ssh: connect to host pro16: Operation timed out"), errors.New("exit 255")
-			}
-			if strings.Contains(strings.Join(args, " "), "treehouse return --force") {
-				remoteReturned = true
-				return nil, nil, nil
-			}
-		}
-		return nil, nil, nil
-	})
-
-	run := newLifecycleRun(t, st, "run-offline-close", model.RunDisconnected)
-	run.AssignedHost = "pro16"
-	run.RexHost = "pro16"
-	_, _ = st.UpdateRun(run)
-
-	res, err := d.CloseRun(context.Background(), run.ID, false)
-	if err != nil || !res.NeedsForce || res.KeepReason != offlineKeepReason {
-		t.Fatalf("expected non-force close to require force when offline, got res=%+v err=%v", res, err)
-	}
-
-	res, err = d.CloseRun(context.Background(), run.ID, true)
-	if err != nil || res.NeedsForce {
-		t.Fatalf("expected offline force close to succeed, got res=%+v err=%v", res, err)
-	}
-	if res.Run.Status != model.RunCancelled || !res.Run.PendingCleanup || res.Run.WorktreePath == "" || res.Run.RexBlockID == "" {
-		t.Fatalf("expected cancelled run with pending_cleanup retaining metadata, got %+v", res.Run)
-	}
-
-	mu.Lock()
-	offline = false
-	mu.Unlock()
-
-	if err := d.PollStatuses(context.Background()); err != nil {
-		t.Fatalf("PollStatuses drain: %v", err)
-	}
-	got, _ := st.GetRun(run.ID)
-	mu.Lock()
-	rc, rr := remoteClosed, remoteReturned
-	mu.Unlock()
-	if !rc || !rr || got.PendingCleanup || got.WorktreePath != "" || got.RexBlockID != "" || got.StatusMsg != offlineClosedCleanedMsg {
-		t.Fatalf("expected deferred cleanup completed on reconnect, closed=%v returned=%v run=%+v", rc, rr, got)
 	}
 }
 
@@ -454,8 +327,6 @@ func TestReconcileProvisioningUnreachableMarksDisconnected(t *testing.T) {
 	_, st, _, d := setupTestEnv(t, world.run)
 
 	run := newLifecycleRun(t, st, "run-prov-off", model.RunProvisioning)
-	run.AssignedHost = "pro16"
-	run.RexHost = "pro16"
 	_, _ = st.UpdateRun(run)
 
 	if err := d.ReconcileInterruptedRuns(context.Background()); err != nil {

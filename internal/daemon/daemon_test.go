@@ -605,164 +605,55 @@ func TestDaemonRPCLifecycleAndSubscribe(t *testing.T) {
 	}
 }
 
-func TestDaemonRemoteHostDispatchAndReprioritize(t *testing.T) {
-	cfg, st, runner, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
-		switch name {
-		case "resource-monitor-axi":
-			return []byte(`{"local":{"host":"workstation.local","alias":"local","verdict":"saturated","cpuPct":95,"memPct":90},"hosts":[{"host":"worker1.local","verdict":"free","cpuPct":10,"memPct":25}]}`), nil, nil
-		case "ssh":
-			joined := strings.Join(args, " ")
-			if strings.Contains(joined, "treehouse get") {
-				return []byte(`{"path":"/tmp/dev/wt-worker1","branch":"dispatch/55-aaaa"}`), nil, nil
-			}
-			return nil, nil, nil
-		case "rex":
-			if len(args) > 0 && args[0] == "hosts" {
-				return []byte(`{"hosts":[]}`), nil, nil
-			}
-			if len(args) >= 3 && args[0] == "-S" && args[1] == "worker1" && args[2] == "ls" {
-				return []byte(`{"sessions":[{"session_id":"sess-remote","label":"dispatch-dispatch"}]}`), nil, nil
-			}
-			if len(args) >= 4 && args[0] == "-S" && args[1] == "worker1" && args[2] == "window" && args[3] == "new" {
-				return []byte(`{"window_id":"win-remote","block_id":"blk-remote"}`), nil, nil
-			}
-		}
-		return nil, nil, nil
-	})
-	cfg.Hosts = []config.HostConfig{
-		{Alias: "worker1", Transport: "ssh", SSH: "dev@worker1.local", RexHost: "worker1", ResourceHost: "worker1.local", ProjectsRoot: "~/Projects"},
-	}
-
-	ctx := context.Background()
-	r1, err := d.DispatchRun(ctx, model.DispatchRequest{
-		Project:    "dispatch",
-		IssueID:    "55",
-		Harness:    "claude",
-		TargetHost: "worker1",
-		Priority:   model.PriorityLow,
-	})
+func TestReprioritizeOnlyWhileQueued(t *testing.T) {
+	_, st, _, d := setupTestEnv(t, nil)
+	run, err := st.CreateRun(model.Run{ID: "run-1", Project: "dispatch", Status: model.RunQueued, Priority: model.PriorityLow})
 	if err != nil {
-		t.Fatalf("dispatch remote run: %v", err)
+		t.Fatal(err)
 	}
-
-	reprio, err := d.ReprioritizeRun(ctx, r1.ID, model.PriorityHigh)
-	if err != nil || reprio.Priority != model.PriorityHigh {
-		t.Fatalf("expected reprioritized to high, got %+v err=%v", reprio, err)
+	ctx := context.Background()
+	if got, err := d.ReprioritizeRun(ctx, run.ID, model.PriorityHigh); err != nil || got.Priority != model.PriorityHigh {
+		t.Fatalf("expected high priority, got %+v err=%v", got, err)
 	}
-
-	if err := d.TickScheduler(ctx); err != nil {
-		t.Fatalf("tick scheduler remote: %v", err)
+	run.Status = model.RunWorking
+	if _, err := st.UpdateRun(run); err != nil {
+		t.Fatal(err)
 	}
-
-	got, _ := st.GetRun(r1.ID)
-	if got.Status != model.RunWorking || got.AssignedHost != "worker1" || got.RexHost != "worker1" || got.RexBlockID != "blk-remote" {
-		t.Fatalf("unexpected remote run state: %+v", got)
-	}
-
-	if !runner.hasCall(func(c runnerCall) bool {
-		return c.Name == "ssh" && strings.Contains(strings.Join(c.Args, " "), "base64")
-	}) {
-		t.Fatalf("expected ssh prompt sync call for remote host")
-	}
-
-	if _, err := d.ReprioritizeRun(ctx, r1.ID, model.PriorityCritical); err == nil {
-		t.Fatalf("expected error reprioritizing non-queued run")
+	if _, err := d.ReprioritizeRun(ctx, run.ID, model.PriorityCritical); err == nil {
+		t.Fatal("expected an error for a run that already started")
 	}
 }
 
-func TestDaemonRemoteLavishAutoOpenAndStatus(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	boardURL := "http://127.0.0.1:4387/session/design-xyz"
-	var forwardCalls [][]string
-	var forwardMu sync.Mutex
-
-	cfg, st, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
-		switch name {
-		case "resource-monitor-axi":
-			return []byte(`{"local":{"host":"workstation.local","alias":"local","verdict":"saturated","cpuPct":95,"memPct":90},"hosts":[{"host":"worker1.local","verdict":"free","cpuPct":10,"memPct":25}]}`), nil, nil
-		case "ssh":
-			joined := strings.Join(args, " ")
-			if strings.Contains(joined, "treehouse get") {
-				return []byte(`{"path":"/tmp/dev/wt-lavish","branch":"dispatch/88-lav"}`), nil, nil
-			}
-			return nil, nil, nil
-		case "rex":
-			if len(args) > 0 && args[0] == "hosts" {
-				return []byte(`{"hosts":[]}`), nil, nil
-			}
-			if len(args) >= 3 && args[0] == "-S" && args[1] == "worker1" && args[2] == "ls" {
-				return []byte(`{"sessions":[{"session_id":"sess-rem","label":"dispatch-dispatch"}]}`), nil, nil
-			}
-			if len(args) >= 4 && args[0] == "-S" && args[1] == "worker1" && args[2] == "window" && args[3] == "new" {
-				return []byte(`{"window_id":"win-lav","block_id":"blk-lav"}`), nil, nil
-			}
-			if len(args) >= 7 && args[0] == "-S" && args[1] == "worker1" && args[2] == "block" && args[3] == "call" && args[6] == "program_status" {
-				return []byte(`{"records":[{"state":"working","app":"claude","msg":"polling lavish","updated_at":"2026-12-11T17:12:00Z"}]}`), nil, nil
-			}
-			if len(args) >= 4 && args[0] == "-S" && args[1] == "worker1" && args[2] == "capture" {
-				return []byte("Lavish session started: " + boardURL + "\nWaiting for review...\n"), nil, nil
-			}
-			if len(args) >= 4 && args[0] == "-S" && args[1] == "worker1" && args[2] == "forward" && args[3] == "open" {
-				forwardMu.Lock()
-				forwardCalls = append(forwardCalls, append([]string(nil), args...))
-				forwardMu.Unlock()
-				return []byte("http://127.0.0.1:54387\n"), nil, nil
-			}
+func TestLavishBoardBlocksTheRunOnce(t *testing.T) {
+	const boardURL = "http://127.0.0.1:4387/session/design-xyz"
+	_, st, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
+		switch call := joinedCall(name, args); {
+		case strings.HasPrefix(call, "rex block call") && strings.HasSuffix(call, "program_status"):
+			return []byte(`{"records":[{"state":"working","app":"claude","msg":"polling lavish","updated_at":"2026-12-11T17:12:00Z"}]}`), nil, nil
+		case strings.HasPrefix(call, "rex capture"):
+			return []byte("Lavish session started: " + boardURL + "\nWaiting for review...\n"), nil, nil
 		}
 		return nil, nil, nil
 	})
-	cfg.Hosts = []config.HostConfig{
-		{Alias: "worker1", Transport: "rex", SSH: "dev@worker1.local", RexHost: "worker1", ResourceHost: "worker1.local", ProjectsRoot: "~/Projects"},
+	run := newLifecycleRun(t, st, "run-lavish", model.RunWorking)
+	run.Task, run.DesignHook = model.TaskDesign, "lavish-axi"
+	if _, err := st.UpdateRun(run); err != nil {
+		t.Fatal(err)
 	}
-
-	ctx := context.Background()
-	run, err := d.DispatchRun(ctx, model.DispatchRequest{
-		Project:    "dispatch",
-		IssueID:    "88",
-		Task:       model.TaskDesign,
-		DesignHook: "lavish-axi",
-		Harness:    "claude",
-		TargetHost: "worker1",
-	})
-	if err != nil {
-		t.Fatalf("dispatch design run: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(run.RunDir, "system_prompt.md")); err != nil {
-		t.Fatalf("expected system_prompt.md created: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(run.RunDir, "task_prompt.md")); err != nil {
-		t.Fatalf("expected task_prompt.md created: %v", err)
-	}
-
-	if err := d.TickScheduler(ctx); err != nil {
-		t.Fatalf("tick scheduler: %v", err)
-	}
-
-	if err := d.PollStatuses(ctx); err != nil {
-		t.Fatalf("poll statuses 1: %v", err)
+	for range 2 {
+		if err := d.PollStatuses(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	got, _ := st.GetRun(run.ID)
-	if got.Status != model.RunBlocked || got.StatusMsg != "awaiting Lavish review: "+boardURL {
-		t.Fatalf("expected blocked awaiting Lavish review, got status=%s msg=%q", got.Status, got.StatusMsg)
+	boards := 0
+	for _, typ := range eventTypes(t, st, got) {
+		if typ == "lavish.board" {
+			boards++
+		}
 	}
-
-	if err := d.PollStatuses(ctx); err != nil {
-		t.Fatalf("poll statuses 2: %v", err)
-	}
-
-	forwardMu.Lock()
-	calls := len(forwardCalls)
-	var firstCall []string
-	if calls > 0 {
-		firstCall = forwardCalls[0]
-	}
-	forwardMu.Unlock()
-
-	if calls != 1 {
-		t.Fatalf("expected exactly 1 deduplicated rex forward open call, got %d", calls)
-	}
-	if len(firstCall) != 7 || firstCall[5] != "sess-rem" || firstCall[6] != boardURL {
-		t.Fatalf("unexpected forward open args: %v", firstCall)
+	if boards != 1 || len(got.Actions) == 0 {
+		t.Fatalf("expected one board event and an open board action, got %d %+v", boards, got.Actions)
 	}
 }
 
@@ -958,7 +849,7 @@ func TestDaemonStructuredDebugTelemetry(t *testing.T) {
 		"run.queued",
 		"scheduler.select_host",
 		"worktree.acquire",
-		"prompt.sync",
+		"prompt.render",
 		"harness.build_cmd",
 		"rex.ensure_session",
 		"rex.open_window",

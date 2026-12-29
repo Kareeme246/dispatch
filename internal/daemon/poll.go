@@ -5,13 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Kareeme246/dispatch/internal/approval"
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/rex"
+	"github.com/Kareeme246/dispatch/internal/store"
 )
 
 type runProbeOutcome struct {
@@ -42,144 +42,89 @@ func (d *Daemon) pollStatuses(ctx context.Context, forceAll bool) error {
 
 	d.checkWakeJump()
 	d.pollMu.Lock()
-	runs, err := d.store.ListActiveRuns()
+	runs, err := d.runsHere(store.RunFilter{Active: true})
 	d.pollMu.Unlock()
 	if err != nil {
 		return err
 	}
 
 	now := d.now()
-	byHost := make(map[string][]model.Run)
-	hostOrder := make([]string, 0)
+	watched := make([]model.Run, 0, len(runs))
 	for _, r := range runs {
-		if strings.TrimSpace(r.RexBlockID) == "" && !awaitsWindowReattach(r) {
-			continue
+		if strings.TrimSpace(r.RexBlockID) != "" || awaitsWindowReattach(r) {
+			watched = append(watched, r)
 		}
-		rh := d.resolveRunRexHost(r)
-		if _, seen := byHost[rh]; !seen {
-			hostOrder = append(hostOrder, rh)
-		}
-		byHost[rh] = append(byHost[rh], r)
 	}
-
-	var (
-		wg             sync.WaitGroup
-		resMu          sync.Mutex
-		reachableHosts = make(map[string]bool)
-	)
-
-	for _, rh := range hostOrder {
-		hostRuns := byHost[rh]
-		rexHost := rh
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if d.shouldSkipHostProbe(rexHost, now, forceAll) {
-				skipped := make([]runProbeOutcome, 0, len(hostRuns))
-				for _, r := range hostRuns {
-					skipped = append(skipped, runProbeOutcome{
-						runID:          r.ID,
-						blockID:        r.RexBlockID,
-						skippedBackoff: true,
-					})
-				}
-				d.applyProbeOutcomes(ctx, skipped, now)
-				return
-			}
-
-			hostOutcomes := make([]runProbeOutcome, 0, len(hostRuns))
-			hostReachable := false
-			noteUnreachable := func(rest []model.Run, perr error) {
-				d.checkWakeJump()
-				d.recordHostUnreachable(rexHost, now)
-				for _, rem := range rest {
-					hostOutcomes = append(hostOutcomes, runProbeOutcome{
-						runID:       rem.ID,
-						blockID:     rem.RexBlockID,
-						unreachable: true,
-						probeErr:    perr,
-					})
-				}
-			}
-			for i, r := range hostRuns {
-				if strings.TrimSpace(r.RexBlockID) == "" {
-					winID, blkID, unreachErr := d.findLiveRunWindow(ctx, r, rexHost, r.RexSessionID)
-					if unreachErr != nil {
-						noteUnreachable(hostRuns[i:], unreachErr)
-						break
-					}
-					hostReachable = true
-					hostOutcomes = append(hostOutcomes, runProbeOutcome{
-						runID:        r.ID,
-						liveWindowID: winID,
-						liveBlockID:  blkID,
-					})
-					continue
-				}
-				state, perr := d.rex.InspectBlockState(ctx, rexHost, r.RexBlockID)
-				if perr != nil {
-					unreachable := rex.IsConnectivityError(perr)
-					exists := false
-					if !unreachable {
-						exists, unreachable, _ = d.rex.BlockExists(ctx, rexHost, r.RexBlockID)
-					}
-					if unreachable {
-						noteUnreachable(hostRuns[i:], perr)
-						break
-					}
-					hostReachable = true
-					if !exists {
-						hostOutcomes = append(hostOutcomes, runProbeOutcome{
-							runID:        r.ID,
-							blockID:      r.RexBlockID,
-							blockMissing: true,
-							session:      d.probeSessionID(ctx, r, rexHost, now, true),
-						})
-					}
-					continue
-				}
-
-				hostReachable = true
-				state.Message = singleLine(state.Message)
-				out := runProbeOutcome{
-					runID:   r.ID,
-					blockID: r.RexBlockID,
-					state:   state,
-					session: d.probeSessionID(ctx, r, rexHost, now, state.ProcessExited),
-				}
-				if !state.ProcessExited && !state.Status.IsTerminal() {
-					out.boardURL, out.actions = d.probeActions(ctx, r, rexHost, state)
-				}
-				if state.ProcessExited {
-					if full, tail, cerr := d.rex.CaptureTail(ctx, rexHost, r.RexBlockID, maxCapturedOutputLines, maxCapturedOutputBytes); cerr == nil {
-						out.capturedFull = full
-						out.capturedTail = tail
-					}
-				}
-				hostOutcomes = append(hostOutcomes, out)
-			}
-
-			if ctx.Err() != nil {
-				return
-			}
-			if hostReachable {
-				d.recordHostReachable(rexHost)
-				resMu.Lock()
-				reachableHosts[rexHost] = true
-				resMu.Unlock()
-			}
-			d.applyProbeOutcomes(ctx, hostOutcomes, now)
-		}()
-	}
-
-	wg.Wait()
+	outcomes, reached := d.probeRuns(ctx, watched, now, forceAll)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-
-	d.drainPendingCleanups(ctx, reachableHosts, forceAll)
+	if reached {
+		d.recordHostReachable("")
+	}
+	d.applyProbeOutcomes(ctx, outcomes, now)
 	d.pruneRunActions()
 	return nil
+}
+
+func (d *Daemon) probeRuns(ctx context.Context, runs []model.Run, now time.Time, forceAll bool) (outcomes []runProbeOutcome, reached bool) {
+	if d.shouldSkipHostProbe("", now, forceAll) {
+		for _, r := range runs {
+			outcomes = append(outcomes, runProbeOutcome{runID: r.ID, blockID: r.RexBlockID, skippedBackoff: true})
+		}
+		return outcomes, false
+	}
+	for i, r := range runs {
+		out, err := d.probeRun(ctx, r, now)
+		if err != nil {
+			d.checkWakeJump()
+			d.recordHostUnreachable("", now)
+			for _, rest := range runs[i:] {
+				outcomes = append(outcomes, runProbeOutcome{runID: rest.ID, blockID: rest.RexBlockID, unreachable: true, probeErr: err})
+			}
+			return outcomes, reached
+		}
+		reached = true
+		if out.runID != "" {
+			outcomes = append(outcomes, out)
+		}
+	}
+	return outcomes, reached
+}
+
+func (d *Daemon) probeRun(ctx context.Context, r model.Run, now time.Time) (runProbeOutcome, error) {
+	if strings.TrimSpace(r.RexBlockID) == "" {
+		windowID, blockID, err := d.findLiveRunWindow(ctx, r, "", r.RexSessionID)
+		return runProbeOutcome{runID: r.ID, liveWindowID: windowID, liveBlockID: blockID}, err
+	}
+	state, err := d.rex.InspectBlockState(ctx, "", r.RexBlockID)
+	if err != nil {
+		unreachable := rex.IsConnectivityError(err)
+		exists := false
+		if !unreachable {
+			exists, unreachable, _ = d.rex.BlockExists(ctx, "", r.RexBlockID)
+		}
+		switch {
+		case unreachable:
+			return runProbeOutcome{}, err
+		case exists:
+			return runProbeOutcome{}, nil
+		}
+		return runProbeOutcome{runID: r.ID, blockID: r.RexBlockID, blockMissing: true, session: d.probeSessionID(ctx, r, now, true)}, nil
+	}
+
+	state.Message = singleLine(state.Message)
+	out := runProbeOutcome{runID: r.ID, blockID: r.RexBlockID, state: state, session: d.probeSessionID(ctx, r, now, state.ProcessExited)}
+	if !state.ProcessExited && !state.Status.IsTerminal() {
+		out.boardURL, out.actions = d.probeActions(ctx, r, "", state)
+	}
+	if state.ProcessExited {
+		if full, tail, cerr := d.rex.CaptureTail(ctx, "", r.RexBlockID, maxCapturedOutputLines, maxCapturedOutputBytes); cerr == nil {
+			out.capturedFull = full
+			out.capturedTail = tail
+		}
+	}
+	return out, nil
 }
 
 func awaitsWindowReattach(run model.Run) bool {
@@ -246,7 +191,7 @@ func (d *Daemon) applyProbeOutcome(ctx context.Context, out runProbeOutcome, now
 	run = d.applyLiveStateLocked(run, out, now)
 	d.pollMu.Unlock()
 	if out.boardURL != "" {
-		d.checkLavishBoard(ctx, run, out.boardURL)
+		d.checkLavishBoard(run, out.boardURL)
 	}
 	return false
 }

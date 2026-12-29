@@ -50,6 +50,8 @@ type HostConfig struct {
 	RexHost      string `yaml:"rex_host,omitempty" json:"rex_host,omitempty"`
 	ResourceHost string `yaml:"resource_host,omitempty" json:"resource_host,omitempty"`
 	ProjectsRoot string `yaml:"projects_root,omitempty" json:"projects_root,omitempty"`
+	Server       bool   `yaml:"server,omitempty" json:"server,omitempty"`
+	Socket       string `yaml:"socket,omitempty" json:"socket,omitempty"`
 }
 
 type HarnessConfig struct {
@@ -165,6 +167,9 @@ type Config struct {
 	AppVersion          string                     `yaml:"-" json:"-"`
 	AppCommit           string                     `yaml:"-" json:"-"`
 	AppDate             string                     `yaml:"-" json:"-"`
+	Role                string                     `yaml:"role,omitempty" json:"role,omitempty"`
+	PairedMaster        string                     `yaml:"paired_master,omitempty" json:"paired_master,omitempty"`
+	MaxRuns             int                        `yaml:"max_runs,omitempty" json:"max_runs,omitempty"`
 	Theme               string                     `yaml:"theme,omitempty" json:"theme,omitempty"`
 	OnboardingCompleted bool                       `yaml:"onboarding_completed,omitempty" json:"onboarding_completed,omitempty"`
 	Updates             UpdatesConfig              `yaml:"updates,omitempty" json:"updates,omitempty"`
@@ -343,6 +348,7 @@ func (c *Config) Save() error {
 }
 
 func mergeConfig(dst, src *Config) {
+	dst.Role, dst.PairedMaster, dst.MaxRuns = src.Role, src.PairedMaster, src.MaxRuns
 	if src.OnboardingCompleted {
 		dst.OnboardingCompleted = true
 	}

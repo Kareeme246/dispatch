@@ -125,10 +125,10 @@ func TestOverlayActionBarTruncatesToInnerWidthWithoutWrapping(t *testing.T) {
 	const boxWidth = 36
 	const maxHeight = 14
 	out := xansi.Strip(renderOverlayFrame(st, overlaySpec{
-		title:        "remote host is unreachable",
+		title:        "Rex is not answering",
 		body:         []string{"body line"},
 		hint:         "enter/x close · esc cancel",
-		primaryLabel: " enter close locally & defer cleanup ",
+		primaryLabel: " enter keep the worktree and close the run ",
 		cancelLabel:  " esc cancel ",
 		minBodyLines: 4,
 		boxWidth:     boxWidth,

@@ -15,24 +15,15 @@ import (
 )
 
 const (
-	snapshotTimeout      = 30 * time.Second
-	snapshotMaxAge       = 2 * time.Minute
-	harnessProbeTimeout  = 10 * time.Second
-	harnessCacheDuration = 10 * time.Minute
-	harnessRetryDuration = time.Minute
+	snapshotTimeout = 30 * time.Second
+	snapshotMaxAge  = 2 * time.Minute
 )
-
-type harnessProbe struct {
-	installed map[string]bool
-	expiresAt time.Time
-}
 
 type placementState struct {
 	goodSnapshot   *model.ResourceSnapshot
 	goodSnapshotAt time.Time
 	configModTime  time.Time
 	scheduler      *config.SchedulerConfig
-	harnesses      map[string]harnessProbe
 
 	startingMu sync.Mutex
 	starting   map[string]bool
@@ -103,7 +94,6 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 	}
 
 	hostList := d.hosts.ListAll(ctx, snap, activeCounts)
-	d.syncHostWatchers(hostList)
 	d.mu.Lock()
 	d.lastSnapshot = snap
 	d.lastHosts = hostList
@@ -122,7 +112,11 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 		if run.NextRetryAt != nil && now.Before(*run.NextRetryAt) {
 			continue
 		}
-		chosen, reason, ok := d.placeRun(ctx, snap, hostList, run, activeCounts, cfg)
+		if err := mayTouch(run); err != nil {
+			d.noteQueueWait(run, err.Error())
+			continue
+		}
+		chosen, reason, ok := d.placeRun(ctx, snap, run, activeCounts, cfg)
 		if !ok {
 			d.noteQueueWait(run, reason)
 			continue
@@ -233,7 +227,7 @@ func (d *Daemon) schedulingConfig() *config.Config {
 	return &cfg
 }
 
-func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, known []model.HostMetrics, run model.Run, activeCounts map[string]int, cfg *config.Config) (host, reason string, ok bool) {
+func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, run model.Run, activeCounts map[string]int, cfg *config.Config) (host, reason string, ok bool) {
 	target := strings.TrimSpace(run.RequestedHost)
 	if strings.TrimSpace(run.WorktreePath) != "" && strings.TrimSpace(run.AssignedHost) != "" {
 		target = strings.TrimSpace(run.AssignedHost)
@@ -252,9 +246,7 @@ func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, kno
 			}
 			continue
 		}
-		if why := d.unfitRemote(ctx, h, known, run.Harness, auto); why != "" {
-			excluded[h.Alias] = "host " + h.Alias + " " + why
-		}
+		excluded[h.Alias] = "host " + h.Alias + " is not set up; run dispatch server setup " + h.Alias
 	}
 	if auto && len(run.AvoidHosts) > 0 {
 		avoiding := make(map[string]string, len(excluded)+len(run.AvoidHosts))
@@ -271,25 +263,6 @@ func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, kno
 	return resources.SelectHost(snap, target, run.Priority, activeCounts, cfg, excluded)
 }
 
-func (d *Daemon) unfitRemote(ctx context.Context, h model.HostMetrics, known []model.HostMetrics, harnessName string, auto bool) string {
-	sshTarget, rexHost := d.hosts.ResolveTarget(h.Alias)
-	if d.shouldSkipHostProbe(rexHost, d.now(), false) {
-		return "is not answering Rex"
-	}
-	if !auto {
-		return ""
-	}
-	if !slices.ContainsFunc(known, func(k model.HostMetrics) bool {
-		return k.RexHost != "" && strings.EqualFold(k.RexHost, rexHost)
-	}) {
-		return "is not set up as a Rex host"
-	}
-	if installed, checked := d.harnessOnRemote(ctx, sshTarget, harnessName); checked && !installed {
-		return "does not have " + harnessName + " installed"
-	}
-	return ""
-}
-
 func (d *Daemon) harnessOnLocal(ctx context.Context, name string) bool {
 	for _, info := range d.harnesses.DetectLocal(ctx) {
 		if info.Name == name {
@@ -297,28 +270,6 @@ func (d *Daemon) harnessOnLocal(ctx context.Context, name string) bool {
 		}
 	}
 	return true
-}
-
-func (d *Daemon) harnessOnRemote(ctx context.Context, sshTarget, name string) (installed, checked bool) {
-	now := d.now()
-	probe, cached := d.placement.harnesses[sshTarget]
-	if !cached || !now.Before(probe.expiresAt) {
-		probeCtx, cancel := context.WithTimeout(ctx, harnessProbeTimeout)
-		infos, err := d.harnesses.DetectRemote(probeCtx, sshTarget)
-		cancel()
-		probe = harnessProbe{installed: make(map[string]bool), expiresAt: now.Add(harnessRetryDuration)}
-		for _, info := range infos {
-			if err == nil && info.Installed {
-				probe.installed[info.Name] = true
-				probe.expiresAt = now.Add(harnessCacheDuration)
-			}
-		}
-		if d.placement.harnesses == nil {
-			d.placement.harnesses = make(map[string]harnessProbe)
-		}
-		d.placement.harnesses[sshTarget] = probe
-	}
-	return probe.installed[name], len(probe.installed) > 0
 }
 
 func (d *Daemon) noteQueueWait(run model.Run, reason string) {
