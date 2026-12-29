@@ -248,6 +248,9 @@ func projectDetailDoc(p model.Project, hints ...string) *axi.Doc {
 	if summary := p.SourceSummary(); summary != "" {
 		fields = append(fields, [2]any{"sources", summary})
 	}
+	if p.SandboxProvider != "" {
+		fields = append(fields, [2]any{"sandbox", string(p.SandboxProvider)})
+	}
 	if !p.CreatedAt.IsZero() {
 		fields = append(fields, [2]any{"created_at", shortTime(p.CreatedAt)})
 	}

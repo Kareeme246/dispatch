@@ -1,6 +1,6 @@
 # Sandboxed Agents
 
-One global setting makes dispatch start every agent inside a sandbox: Docker Sandboxes (`sbx`), NVIDIA OpenShell (`openshell`), or none. This document builds on [architecture.md](architecture.md): the machine that owns a run starts it, so everything here happens on that machine.
+One global setting makes dispatch start every agent inside a sandbox: Docker Sandboxes (`sbx`), NVIDIA OpenShell (`openshell`), Tart macOS VMs (`tart`), or none. Individual projects (such as Mac/iOS repos) can also override their sandbox provider (`dispatch project set <name> --sandbox tart`) without ever disabling a globally enabled sandbox. This document builds on [architecture.md](architecture.md): the machine that owns a run starts it, so everything here happens on that machine.
 
 ## Goals
 
@@ -10,15 +10,17 @@ One global setting makes dispatch start every agent inside a sandbox: Docker San
 4. When a sandbox cannot start, the user sees which check failed on which machine and the command that fixes it, before a run is placed there where possible.
 5. Status, questions, approvals, resume, artifacts and cleanup work as they do for other runs.
 
-Not in the first version: copying extra host files in, the `opencode` and `pi` harnesses, repositories outside github.com, cloud sandboxes, Kubernetes, GPU. Never for Linux sandboxes: macOS and iOS builds, because Docker and OpenShell sandboxes run Linux.
+Not in the first version: copying extra host files in, the `opencode` and `pi` harnesses, repositories outside github.com, cloud sandboxes, Kubernetes, GPU. Mac and iOS builds run in ephemeral macOS VMs via Tart (`Virtualization.framework`), while Docker and OpenShell sandboxes run Linux.
 
 ## Setting
 
 ```yaml
 sandbox:
-  provider: docker        # none (default) | docker | openshell
+  provider: docker        # none (default) | docker | openshell | tart
   memory: 8g              # per sandbox
   cpus: 4
+  max_vms: 1              # Tart macOS VM cap per host (1..2; default 1 on master, 2 on server)
+  tart_base_image: ghcr.io/cirruslabs/macos-sequoia-xcode:latest
   allow_hosts: [registry.example.com]   # extra network destinations
 ```
 
@@ -60,13 +62,15 @@ type Provider interface {
 
 A driver reads memory, CPUs, extra hosts and images from the settings of its own machine. They are not part of `Spec`.
 
-| | docker | openshell |
-| --- | --- | --- |
-| Create | `sbx create --name N -t IMAGE --skills=off --static-mcp none -m 8g --cpus 4 AGENT`, no path | `openshell sandbox create --name N --from IMAGE --detach --policy F --provider ... --memory 8Gi --cpu 4 -- sleep infinity` |
-| Keep running | `sbx run -d --name N`, because a sandbox stops when its last session ends | `sleep infinity` |
-| Exec | `sbx exec -i N ...` | `openshell sandbox exec -n N --no-tty --no-login-shell -- ...` |
-| Terminal | `sbx exec -it N ...` | `openshell sandbox exec -n N --tty --no-login-shell -- ...` |
-| Isolation | microVM | container with Landlock and seccomp, or a VM, as the gateway is set up |
+| | docker | openshell | tart |
+| --- | --- | --- | --- |
+| Create | `sbx create --name N -t IMAGE --skills=off --static-mcp none -m 8g --cpus 4 AGENT`, no path | `openshell sandbox create --name N --from IMAGE --detach --policy F --provider ... --memory 8Gi --cpu 4 -- sleep infinity` | `tart clone TEMPLATE N` and `tart set N --cpu 4 --memory 8192` |
+| Keep running | `sbx run -d --name N`, because a sandbox stops when its last session ends | `sleep infinity` | headless `tart run --no-graphics --net-softnet N` |
+| Exec | `sbx exec -i N ...` | `openshell sandbox exec -n N --no-tty --no-login-shell -- ...` | `tart exec [-i] N ...` (gRPC guest agent, zero host env leaked) |
+| Terminal | `sbx exec -it N ...` | `openshell sandbox exec -n N --tty --no-login-shell -- ...` | `tart exec -it N ...` |
+| Isolation | microVM | container with Landlock and seccomp, or a VM, as the gateway is set up | Apple `Virtualization.framework` macOS VM (APFS clone) + Softnet host/LAN isolation |
+
+**Tart macOS VM limits.** Apple's `Virtualization.framework` caps concurrent macOS VMs at 2 per host. Dispatch enforces per-host Tart VM limits in both master placement and server slot scheduling: default max **1** on a master (local MacBook) and max **2** on a server (such as `pro16`), overridable via `sandbox.max_vms` (1 or 2). Because Tart has no built-in MITM credential proxy, `dispatch sandbox setup tart` stores a scoped fine-grained GitHub token and agent credential in macOS Keychain (`dispatch-tart-*`), and `Tart.Restart` writes them over `tart exec -i` stdin into a `0600` ephemeral `$HOME/dispatch/run/tart-env.sh` inside the VM (deleted on stop and destroyed with the APFS clone).
 
 **Restart** reads the sandbox's state from the tool's JSON output first. OpenShell: wait for `Provisioning`, `Starting`, `Stopping` and `Deleting` to pass (30 s), then stop, start and wait for `Ready`; `Error` is stopped and started too, and a sandbox that is gone after `Deleting` is created again. `sbx` has no start command: `sbx stop`, then `sbx run -d`. If a tool is stuck on an earlier operation, the start fails with that message and the command that clears it. Dispatch never makes a second sandbox for a run while the first may still exist.
 

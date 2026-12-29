@@ -132,7 +132,7 @@ func (d *Daemon) runSandboxTool(run model.Run) (sandbox.Provider, error) {
 		return nil, err
 	}
 	switch provider {
-	case model.SandboxDocker, model.SandboxOpenShell:
+	case model.SandboxDocker, model.SandboxOpenShell, model.SandboxTart:
 		return d.sandboxes.open(provider)
 	case model.SandboxNone:
 		return nil, fmt.Errorf("run %s has no sandbox", run.ID)

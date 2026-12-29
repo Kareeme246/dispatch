@@ -20,13 +20,26 @@ func (d *Daemon) sandboxForNewRun(project model.Project, req *model.DispatchRequ
 	if err != nil {
 		return model.RunSandbox{}, fmt.Errorf("the run was not started, because it is not known whether it needs a sandbox: %w", err)
 	}
-	chosen := model.RunSandbox{Provider: settings.Provider}
-	switch settings.Provider {
+	provider := settings.Provider
+	if project.SandboxProvider != "" {
+		override, err := model.ParseSandboxProvider(string(project.SandboxProvider))
+		if err != nil {
+			return model.RunSandbox{}, fmt.Errorf("project %s has an invalid sandbox provider: %w", project.Name, err)
+		}
+		if override == model.SandboxNone && provider != model.SandboxNone {
+			return model.RunSandbox{}, fmt.Errorf("project %s cannot disable sandboxing while sandbox.provider is %s", project.Name, provider)
+		}
+		if override != model.SandboxNone {
+			provider = override
+		}
+	}
+	chosen := model.RunSandbox{Provider: provider}
+	switch provider {
 	case model.SandboxNone:
 		return chosen, nil
-	case model.SandboxDocker, model.SandboxOpenShell:
+	case model.SandboxDocker, model.SandboxOpenShell, model.SandboxTart:
 	default:
-		return model.RunSandbox{}, fmt.Errorf("unknown sandbox provider %q", settings.Provider)
+		return model.RunSandbox{}, fmt.Errorf("unknown sandbox provider %q", provider)
 	}
 	if _, err := d.harnesses.SandboxAgent(req.Harness); err != nil {
 		return model.RunSandbox{}, err

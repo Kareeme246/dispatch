@@ -25,6 +25,9 @@ const (
 	prepareBoxScript = `set -eu
 root="$HOME/dispatch"
 mkdir -p "$root/run/artifacts"
+if [ -f "$root/run/tart-env.sh" ]; then
+  . "$root/run/tart-env.sh"
+fi
 if [ -d /usr/local/share/dispatch/home ]; then
   cp -Rn /usr/local/share/dispatch/home/. "$HOME/" || true
 fi
@@ -99,7 +102,10 @@ if [ "${1:-}" != ` + startID + ` ] || ! mkdir "$HOME/dispatch/run/start-` + star
   exit 1
 fi
 cd "$HOME/dispatch/repo"
-export PATH="$HOME/dispatch/run/bin:$PATH"
+export PATH="$HOME/dispatch/run/bin:/opt/homebrew/bin:$PATH"
+if [ -f "$HOME/dispatch/run/tart-env.sh" ]; then
+  . "$HOME/dispatch/run/tart-env.sh"
+fi
 export DISABLE_AUTOUPDATER=1
 if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
   unset ANTHROPIC_API_KEY

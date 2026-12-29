@@ -39,10 +39,10 @@ func (a *app) newSandboxCmd() *cobra.Command {
 func sandboxTool(raw string) (model.SandboxProvider, error) {
 	provider, err := model.ParseSandboxProvider(strings.ToLower(strings.TrimSpace(raw)))
 	if err == nil && provider == model.SandboxNone {
-		err = errors.New("none needs no sandbox tool (valid: docker, openshell)")
+		err = errors.New("none needs no sandbox tool (valid: docker, openshell, tart)")
 	}
 	if err != nil {
-		return "", usageError(err.Error(), "Run 'dispatch sandbox setup openshell'", "Run 'dispatch sandbox check openshell'")
+		return "", usageError(err.Error(), "Run 'dispatch sandbox setup docker'", "Run 'dispatch sandbox setup tart'")
 	}
 	return provider, nil
 }
@@ -52,12 +52,12 @@ func (a *app) newSandboxSetupCmd() *cobra.Command {
 	var replace bool
 	var host string
 	cmd := &cobra.Command{
-		Use:     "setup <docker|openshell>",
+		Use:     "setup <docker|openshell|tart>",
 		Short:   "Build the agent images and set the credentials for sandboxes",
-		Example: "dispatch sandbox setup openshell\ndispatch sandbox setup openshell --agent claude,codex --replace-credentials\ndispatch sandbox setup openshell --host worker1",
-		Args: exactArgs(1, "missing required argument <docker|openshell>",
-			"Run 'dispatch sandbox setup openshell'",
+		Example: "dispatch sandbox setup docker\ndispatch sandbox setup tart --agent claude,codex\ndispatch sandbox setup openshell --host worker1",
+		Args: exactArgs(1, "missing required argument <docker|openshell|tart>",
 			"Run 'dispatch sandbox setup docker'",
+			"Run 'dispatch sandbox setup tart'",
 		),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			provider, err := sandboxTool(args[0])
@@ -172,9 +172,9 @@ func (a *app) attach(ctx context.Context, argv []string) error {
 func (a *app) newSandboxCheckCmd() *cobra.Command {
 	var harness string
 	cmd := &cobra.Command{
-		Use:     "check [docker|openshell]",
+		Use:     "check [docker|openshell|tart]",
 		Short:   "Check whether agents can start in a sandbox, and say how to fix it",
-		Example: "dispatch sandbox check\ndispatch sandbox check openshell --harness claude",
+		Example: "dispatch sandbox check\ndispatch sandbox check tart --harness claude",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params := ipc.SandboxParams{Harness: strings.TrimSpace(harness)}
@@ -269,7 +269,7 @@ func (a *app) newSandboxTestCmd() *cobra.Command {
 			return a.writeOutput(result, doc)
 		},
 	}
-	cmd.Flags().StringVar(&provider, "provider", "", "Sandbox tool to test (docker|openshell, default=the sandbox.provider setting)")
+	cmd.Flags().StringVar(&provider, "provider", "", "Sandbox tool to test (docker|openshell|tart, default=the sandbox.provider setting)")
 	cmd.Flags().StringVar(&harness, "harness", "", "Harness to ask (default=the first one that can run in a sandbox)")
 	cmd.Flags().StringVar(&project, "project", "", "Registered project to clone (default=the first one on github.com)")
 	return cmd

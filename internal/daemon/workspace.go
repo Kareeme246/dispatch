@@ -24,7 +24,7 @@ func (d *Daemon) workspaceOf(run model.Run) (workspace, error) {
 	switch provider {
 	case model.SandboxNone:
 		return hostWorktree{d: d, run: run, path: strings.TrimSpace(run.WorktreePath)}, nil
-	case model.SandboxDocker, model.SandboxOpenShell:
+	case model.SandboxDocker, model.SandboxOpenShell, model.SandboxTart:
 		return d.boxOf(run)
 	default:
 		return nil, fmt.Errorf("run %s: unknown sandbox provider %q", run.ID, provider)

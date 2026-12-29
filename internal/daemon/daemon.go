@@ -621,7 +621,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	}
 	switch provider {
 	case model.SandboxNone:
-	case model.SandboxDocker, model.SandboxOpenShell:
+	case model.SandboxDocker, model.SandboxOpenShell, model.SandboxTart:
 		return d.provisionInSandbox(ctx, run)
 	default:
 		return failRun(fmt.Errorf("unknown sandbox provider %q", provider), false, "", "")

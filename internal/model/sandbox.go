@@ -11,9 +11,10 @@ const (
 	SandboxNone      SandboxProvider = "none"
 	SandboxDocker    SandboxProvider = "docker"
 	SandboxOpenShell SandboxProvider = "openshell"
+	SandboxTart      SandboxProvider = "tart"
 )
 
-var SandboxProviders = []SandboxProvider{SandboxNone, SandboxDocker, SandboxOpenShell}
+var SandboxProviders = []SandboxProvider{SandboxNone, SandboxDocker, SandboxOpenShell, SandboxTart}
 
 type RunSandbox struct {
 	Provider  SandboxProvider `json:"provider,omitempty"`
@@ -35,6 +36,7 @@ type SandboxCheck struct {
 type SandboxStatus struct {
 	Provider  SandboxProvider  `json:"provider"`
 	Problem   string           `json:"problem,omitempty"`
+	MaxActive int              `json:"max_active,omitempty"`
 	Harnesses []SandboxHarness `json:"harnesses"`
 }
 
@@ -124,12 +126,12 @@ func (h HostMetrics) SandboxLabel() string {
 
 func ParseSandboxProvider(raw string) (SandboxProvider, error) {
 	switch p := SandboxProvider(raw); p {
-	case SandboxNone, SandboxDocker, SandboxOpenShell:
+	case SandboxNone, SandboxDocker, SandboxOpenShell, SandboxTart:
 		return p, nil
 	case "":
-		return "", fmt.Errorf("no sandbox provider is named (valid: none, docker, openshell)")
+		return "", fmt.Errorf("no sandbox provider is named (valid: none, docker, openshell, tart)")
 	default:
-		return "", fmt.Errorf("unknown sandbox provider %q (valid: none, docker, openshell)", raw)
+		return "", fmt.Errorf("unknown sandbox provider %q (valid: none, docker, openshell, tart)", raw)
 	}
 }
 
@@ -151,7 +153,7 @@ func (r Run) HasWorkspace() bool {
 
 func (r Run) WorkspaceKind() string {
 	switch r.Sandbox.Provider {
-	case SandboxDocker, SandboxOpenShell:
+	case SandboxDocker, SandboxOpenShell, SandboxTart:
 		return "sandbox"
 	default:
 		return "worktree"

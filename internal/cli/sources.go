@@ -77,13 +77,15 @@ func (a *app) newProjectSetCmd() *cobra.Command {
 	var (
 		setSources   []string
 		unsetSources []string
+		setSandbox   string
 	)
 	cmd := &cobra.Command{
 		Use:   "set <name>",
-		Short: "Change a registered project's issue sources",
+		Short: "Change a registered project's issue sources or sandbox provider",
 		Example: strings.Join([]string{
 			"dispatch project set app --source linear=ENG",
-			"dispatch project set app --source jira=PROJ --unset-source linear",
+			"dispatch project set ios-app --sandbox tart",
+			"dispatch project set ios-app --sandbox inherit",
 		}, "\n"),
 		Args: exactArgs(1, "missing required argument <name>",
 			"Run 'dispatch project ls' to list registered projects",
@@ -92,9 +94,11 @@ func (a *app) newProjectSetCmd() *cobra.Command {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
-			if len(setSources) == 0 && len(unsetSources) == 0 {
-				return usageError("nothing to change: pass --source or --unset-source",
+			sandboxChanged := cmd.Flags().Changed("sandbox")
+			if len(setSources) == 0 && len(unsetSources) == 0 && !sandboxChanged {
+				return usageError("nothing to change: pass --source, --unset-source, or --sandbox",
 					fmt.Sprintf("Run 'dispatch project set %s --source linear=<TEAM>'", args[0]),
+					fmt.Sprintf("Run 'dispatch project set %s --sandbox tart'", args[0]),
 				)
 			}
 			proj, err := a.store.GetProject(args[0])
@@ -114,6 +118,24 @@ func (a *app) newProjectSetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if sandboxChanged {
+				raw := strings.ToLower(strings.TrimSpace(setSandbox))
+				switch raw {
+				case "", "inherit":
+					updated.SandboxProvider = ""
+				case "none":
+					return usageError("projects cannot disable sandboxing with --sandbox none; pass --sandbox inherit to follow the global sandbox.provider",
+						fmt.Sprintf("Run 'dispatch project set %s --sandbox inherit'", args[0]),
+						fmt.Sprintf("Run 'dispatch project set %s --sandbox tart'", args[0]),
+					)
+				default:
+					provider, perr := model.ParseSandboxProvider(raw)
+					if perr != nil {
+						return usageError(perr.Error(), fmt.Sprintf("Run 'dispatch project set %s --sandbox tart'", args[0]))
+					}
+					updated.SandboxProvider = provider
+				}
+			}
 			saved, err := a.store.UpsertProject(updated)
 			if err != nil {
 				return runtimeError(fmt.Errorf("save project: %w", err))
@@ -124,6 +146,7 @@ func (a *app) newProjectSetCmd() *cobra.Command {
 	}
 	cmd.Flags().StringArrayVar(&setSources, "source", nil, "Issue source to enable as name=scope, such as linear=ENG (repeatable)")
 	cmd.Flags().StringArrayVar(&unsetSources, "unset-source", nil, "Issue source to remove (repeatable)")
+	cmd.Flags().StringVar(&setSandbox, "sandbox", "", "Project sandbox provider override (inherit|docker|openshell|tart)")
 	return cmd
 }
 

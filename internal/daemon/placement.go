@@ -2,10 +2,12 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/config"
+	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/link"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/resources"
@@ -38,12 +40,50 @@ func placementTarget(run model.Run) string {
 	return strings.TrimSpace(run.RequestedHost)
 }
 
-func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, run model.Run, activeCounts map[string]int, cfg *config.Config, servers map[string]link.Status) (host, reason string, ok bool) {
+func tartCountsByHost(active []model.Run) map[string]int {
+	counts := make(map[string]int)
+	for _, r := range active {
+		if r.Sandbox.Provider != model.SandboxTart {
+			continue
+		}
+		if r.Handoff == model.HandoffSending && strings.TrimSpace(r.Owner) != "" {
+			counts[strings.TrimSpace(r.Owner)]++
+			continue
+		}
+		if !r.HoldsHostSlot() {
+			continue
+		}
+		host := strings.TrimSpace(r.AssignedHost)
+		if host == "" {
+			host = "local"
+		}
+		counts[host]++
+	}
+	return counts
+}
+
+func serverTartLimit(state ipc.ServerState) int {
+	for _, s := range state.Sandboxes {
+		if s.Provider == model.SandboxTart && s.MaxActive > 0 {
+			return s.MaxActive
+		}
+	}
+	return 2
+}
+
+func tartLimitReason(limit int) string {
+	if limit <= 1 {
+		return "tart macOS VM limit reached (1/1)"
+	}
+	return fmt.Sprintf("tart macOS VM limit reached (%d/%d)", limit, limit)
+}
+
+func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, run model.Run, activeCounts map[string]int, tartCounts map[string]int, cfg *config.Config, servers map[string]link.Status) (host, reason string, ok bool) {
 	target := placementTarget(run)
 	auto := target == "" || strings.EqualFold(target, "auto")
 	if !auto {
 		if hc, known := d.hosts.Find(target); known && hc.Server {
-			return placeOnServer(hc.Alias, run, servers[hc.Alias])
+			return placeOnServer(hc.Alias, run, servers[hc.Alias], tartCounts[hc.Alias])
 		}
 	}
 
@@ -51,6 +91,7 @@ func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, run
 	placing := *cfg
 	excluded := make(map[string]string)
 	named := auto
+	localTartLimit := d.tartVMLimit()
 	for _, h := range resources.Hosts(snap, cfg) {
 		named = named || resources.Matches(h, target)
 		switch status, server := servers[h.Alias]; {
@@ -59,6 +100,8 @@ func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, run
 		case h.IsLocal && run.Sandboxed():
 			if why := d.sandboxProblem(ctx, run.Sandbox.Provider, run.Harness); why != "" {
 				excluded[h.Alias] = h.Alias + ": " + why
+			} else if run.Sandbox.Provider == model.SandboxTart && tartCounts["local"] >= localTartLimit {
+				excluded[h.Alias] = h.Alias + ": " + tartLimitReason(localTartLimit)
 			}
 		case h.IsLocal:
 			if auto && !d.harnessOnLocal(ctx, run.Harness) {
@@ -71,7 +114,7 @@ func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, run
 			}
 			excluded[h.Alias] = notSetUp(name)
 		default:
-			if _, why, fit := placeOnServer(h.Alias, run, status); !fit {
+			if _, why, fit := placeOnServer(h.Alias, run, status, tartCounts[h.Alias]); !fit {
 				excluded[h.Alias] = why
 			}
 			placing.Scheduler = resources.WithLimit(placing.Scheduler, h, status.Server.MaxRuns)
@@ -99,7 +142,7 @@ func notSetUp(alias string) string {
 	return "host " + alias + " is not set up; run dispatch server setup " + alias
 }
 
-func placeOnServer(alias string, run model.Run, status link.Status) (host, reason string, ok bool) {
+func placeOnServer(alias string, run model.Run, status link.Status, tartUsed int) (host, reason string, ok bool) {
 	switch {
 	case status.State == link.NeedsUpdate:
 		return "", alias + " needs an update; run dispatch server update " + alias, false
@@ -108,6 +151,12 @@ func placeOnServer(alias string, run model.Run, status link.Status) (host, reaso
 	}
 	if why := sandboxOnServer(alias, run, status.Server); why != "" {
 		return "", why, false
+	}
+	if run.Sandbox.Provider == model.SandboxTart {
+		limit := serverTartLimit(status.Server)
+		if tartUsed >= limit {
+			return "", alias + ": " + tartLimitReason(limit), false
+		}
 	}
 	return alias, "requested " + alias, true
 }
