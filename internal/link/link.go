@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"time"
@@ -79,9 +80,6 @@ func (e *OfflineError) Error() string {
 }
 
 func Start(ctx context.Context, target Target, opts Options) *Link {
-	if opts.Pause == nil {
-		opts.Pause = pause
-	}
 	ctx, cancel := context.WithCancel(ctx)
 	l := &Link{
 		Target: target,
@@ -159,7 +157,11 @@ func (l *Link) run(ctx context.Context) {
 			}
 			l.enter(state, err)
 		}
-		l.rest(ctx, backoff(failures))
+		delay := backoff(failures)
+		if failures > 0 && l.opts.Pause == nil {
+			delay += time.Duration(rand.Int64N(int64(delay / 4)))
+		}
+		l.rest(ctx, delay)
 		failures++
 	}
 }
@@ -180,7 +182,11 @@ func (l *Link) rest(ctx context.Context, d time.Duration) {
 		case <-ctx.Done():
 		}
 	}()
-	_ = l.opts.Pause(ctx, d)
+	waitFn := l.opts.Pause
+	if waitFn == nil {
+		waitFn = pause
+	}
+	_ = waitFn(ctx, d)
 	cancel()
 	<-woken
 }

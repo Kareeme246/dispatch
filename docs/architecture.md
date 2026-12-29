@@ -29,7 +29,7 @@ Same binary and daemon, one config key: `role: master` (default) or `role: serve
 | Slot limit, harnesses and their accounts | its own | its own |
 | UI | all runs | its own runs; `run start` is refused |
 
-**There is no other way to run agents remotely.** The old path, where the master drove a host over SSH and `rex -S`, is removed. All worktree, trust, session-id, Rex polling and cleanup code becomes local-only. The master uses `ssh` only for the server link and for setup, and `rex -S` only for things on the user's screen (focus, jump, review block, port forwards). A missed code path therefore has no means of touching a server's worktrees or terminals.
+**There is no other way to run agents remotely.** The old path, where the master drove a host over SSH and `rex -S`, is removed. All worktree, trust, session-id, Rex polling and cleanup code becomes local-only. The master reaches a server through Rex (a persistent `dispatch` session carrying the socket forward, `rex cp` and `rex run` for setup and updates, and `rex -S` for things on the user's screen such as focus, jump, review block and port forwards). A missed code path therefore has no means of touching a server's worktrees or terminals.
 
 ## Data
 
@@ -76,7 +76,7 @@ Steps:
    - harness unknown or disabled here -> refuse `no_harness`;
    - else save it as `queued` and accept.
 3. Accepted -> `handoff` cleared, only if it is still `sending`. `no_slot` or `no_harness` -> `owner` cleared, back in the queue. `conflict` or `withdrawn` -> the run fails; sending it again cannot help. No answer -> it stays `sending` and the same call is repeated until the server answers. It is never placed elsewhere meanwhile. A run naming a server that lacks its harness waits in the queue with that reason and is not sent.
-4. **Epoch changed while sending**: the master first takes the full list from the server. Run is in it -> accepted. Run is not in it -> `failed: pro16 was reset during hand-off; check for a running agent`. Never sent again: at most once.
+4. **Epoch changed while sending**: the master first takes the full list from the server (`reset: true`). Run is in it -> accepted. Run is not in it -> the master refreshes `handoff_epoch` to the new epoch and re-submits with `recover_existing: true` and the run's deterministic branch name. Before creating anything new, the server checks Rex for a live agent window for that run and re-adopts it if present (so two agents never run on the same issue); otherwise it reuses any existing linked worktree on that branch (or existing deterministic sandbox) and starts the agent there with the recovery prompt so prior work carries on. Only if no live agent and no existing workspace exist does it start fresh.
 5. **Cancel or close while sending** -> `handoff=withdrawing`. The master stops repeating submit and repeats `server.withdraw` until answered. If the run never arrived, the server records the ID in `gone` and the master cancels it. If it did arrive, the server closes it with force, which returns its worktree, and answers with the record; the mirror then follows that cleanup to its end. It is not put in `gone`.
 6. While `handoff` is set, every other command on the run is refused with a message to try again shortly.
 
@@ -122,17 +122,19 @@ Server offline -> the command fails with `pro16 is offline; try again when it is
 
 ## Link
 
-One supervised `ssh -N -L <local>:<remote socket>` per server, over the SSH access dispatch already needs, with `BatchMode, ControlPath=none, ConnectTimeout=10, ExitOnForwardFailure, StreamLocalBindUnlink, ServerAliveInterval=15, ServerAliveCountMax=2`. The existing newline-JSON protocol runs over it unchanged (about 220 ms per request to a server on another network). The local socket is `~/.dispatch/s/<8 hex>.sock` (macOS limits socket paths to 104 bytes). The remote path is absolute and saved by setup, because ssh does not expand `~`.
+One supervised `rex -S <server> forward new -s dispatch -L <local>:<remote socket>` per server, inside a persistent named Rex session `dispatch`, over the Rex connection dispatch already uses. The existing newline-JSON protocol runs over it unchanged. The local socket is `~/.dispatch/s/<8 hex>.sock` (macOS limits socket paths to 104 bytes). The remote path defaults to `~/.dispatch/daemon.sock`, which Rex expands on the server.
 
 - States: `connecting`, `ready`, `offline`, `needs-update`. `ready` requires a good `server.hello` and a finished first `server.changes`. Only a `ready` server gets runs. A link that drops, or is new, is `connecting` until its first attempt fails; after that it stays `offline` during retries.
-- Restart with backoff from 1 s to 60 s, and at once after the master wakes. EOF with a live tunnel means the server's daemon is down, not the link.
+- **Pull-only and sleep-safe**: servers never dial or retry the master. While the master laptop sleeps, servers run their queues, agents, PR tracking and cleanup with zero server-to-master network traffic. On wake, the master reconnects once after its wake grace and catches up in a single `server.changes` round-trip using its `(epoch, rev)` cursor.
+- **Session and crash recovery**: `rex forward new` reconnects automatically across transient network drops. If a user manually closes the `dispatch` Rex session, `rex forward new` exits with status 3; the supervisor recreates `dispatch` (`rex session new dispatch`), restarts the forward and re-syncs from the saved cursor. If the master crashes while its forward block is orphaned on the server, starting the same `rex forward new` takes over the existing block instead of leaving duplicates behind.
+- When unreachable while the master is awake, the master backs off exponentially from 1 s to 60 s with jitter, and retries at once after wake. EOF with a live tunnel means the server's daemon is down, not the link.
 - Every request to a server carries `master_id` in the envelope. The server only shows or changes that master's runs; slot numbers cover all runs. It refuses a `master_id` it is not paired with.
 - Responses carry an optional `code` so the master can tell a refusal from a failure.
 - `server.hello` returns `protocol, version, epoch`. Different protocol -> `needs-update`; work already on the server carries on.
 
-Access control is the SSH login plus the 0600 socket. `master_id` is a label, not a secret.
+Access control is the Rex server login plus the 0600 Unix socket. `master_id` is a label, not a secret.
 
-Rejected: Rex forwarding (needs a session and leaves blocks behind), a TCP or HTTPS listener (new port and authentication).
+Rejected: a TCP or HTTPS listener (new port and authentication), and a separate `ssh -N -L` tunnel (requires SSH auth in addition to Rex).
 
 ## Showing an unreachable server
 
@@ -142,15 +144,15 @@ The daemon overlays `disconnected` with the last known state on active mirrors w
 
 `dispatch server setup pro16`, run on the master:
 
-1. refuses while that host has active runs from the old path (queued runs naming it stay in the master's queue), then checks SSH and the platform;
-2. uploads the same dispatch version (this binary when the platform is the same, else the release build for the server's platform, checked against the release checksums; a development build cannot be installed on another platform) beside the installed one;
-3. has that binary check the machine (`server join --check`, a hidden command): git, treehouse, Rex, signed-in `gh`, at least one harness, no pairing with another master, no unfinished runs or kept worktrees of its own (records without this `master_id`). A problem removes the uploaded file and stops here with nothing changed;
+1. refuses while that host has active runs from the old path (queued runs naming it stay in the master's queue), then ensures the `dispatch` Rex session and checks the platform over `rex run`;
+2. copies the same dispatch version via `rex cp` (this binary when the platform is the same, else the release build for the server's platform, checked against the release checksums; a development build cannot be installed on another platform) beside the installed one;
+3. runs `server join --check` via `rex run` (closing each temporary block when finished): git, treehouse, Rex, signed-in `gh`, at least one harness, no pairing with another master, no unfinished runs or kept worktrees of its own (records without this `master_id`). A problem removes the uploaded file and stops here with nothing changed;
 4. renames it over the old one and runs `server join`, which writes `role: server` and the pairing, installs a user service (launchd agent on macOS, systemd user unit on Linux) with the login shell's PATH, and waits for its daemon to answer;
-5. saves the host with `server: true` and its socket path;
-6. waits for the link to be `ready` with the new version;
+5. saves the host with `server: true`, its Rex label and its socket path;
+6. waits for the Rex link to be `ready` with the new version;
 7. hands over the host's old records that still have a worktree or are parked or awaiting merge (`server.import`), so they can be resumed and cleaned up there. Host names such as `worker1.local` count as `worker1`. The master first fills in `repo`, `hook_prompts` and the host alias, clears the old deferred-cleanup flags, and sends the task prompt and both logs along. Each record is imported on its own and becomes a mirror as it is accepted, so a second run of setup continues where the first stopped.
 
-It can be run again safely. `dispatch server update [name|--all]` replaces the binary and restarts the service; agents live in Rex and carry on. `dispatch server ls` shows version, link, slots and queue. `dispatch server remove` refuses while runs are live or being handed off. It then takes the service and the pairing off the server; if the server cannot be reached or still has live runs, it says so and leaves the server as it is. Setting such a server up again brings its runs back. Hosts that are known but not set up are listed as `not set up` and take no runs.
+It can be run again safely. `dispatch server update [name|--all]` copies the binary via `rex cp` and restarts the service via `rex run`; agents live in Rex and carry on. `dispatch server ls` shows version, link, slots and queue. `dispatch server remove` refuses while runs are live or being handed off. It then takes the service and the pairing off the server via `rex run`; if the server cannot be reached or still has live runs, it says so and leaves the server as it is. Setting such a server up again brings its runs back. Hosts that are known but not set up are listed as `not set up` and take no runs.
 
 Two checks before setup also use `ssh`: the harness probe of `host register` and `doctor`. They only read. Runs an older dispatch started on a host that is not set up can be viewed and cancelled on the master, which only ends the record; every other command points to `server setup`.
 
@@ -160,11 +162,12 @@ When Rex does not answer on the machine that owns a run, cancel, close and relea
 
 | Event | Result |
 | --- | --- |
-| Master sleeps or is off | Servers continue, including their queues, PR tracking and cleanup. `auto` runs not yet handed off wait. |
+| Master sleeps or is off | Servers continue with zero server-to-master retry traffic, including their queues, PR tracking and cleanup. `auto` runs not yet handed off wait. On wake, the master catches up in one `server.changes` round-trip. |
+| User closes the `dispatch` Rex session | `rex forward new` exits with status 3; the master recreates the `dispatch` session, reopens the forward and re-syncs state from its saved cursor. |
 | Server offline | Its live runs show as disconnected. They are never restarted elsewhere. New `auto` runs go to other hosts; runs naming it wait on the master. |
 | Server reboots | The service starts and the existing startup recovery handles interrupted runs. |
 | Reply to submit lost | Same submit repeated, one run. |
-| Server loses its state file | Rebuilt from manifests under a new epoch; anything missing is marked failed, never repeated. |
+| Server loses its state file | Rebuilt from manifests under a new epoch. Any hand-off still sending re-submits with `recover_existing`: a live agent in Rex is re-adopted, or an existing worktree/sandbox is reused with the recovery prompt so prior work carries on. |
 | Master loses its state file | Servers keep working; `server.changes` from 0 restores the mirrors. |
 
 ## Later: several masters

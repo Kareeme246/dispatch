@@ -3,7 +3,7 @@ package ipc
 import "github.com/Kareeme246/dispatch/internal/model"
 
 const (
-	Protocol = 2
+	Protocol = 3
 
 	CodeWrongMaster = "wrong_master"
 	CodeNotServer   = "not_server"
@@ -55,10 +55,11 @@ type RunPapers struct {
 }
 
 type ServerSubmitParams struct {
-	Epoch       string    `json:"epoch"`
-	Run         model.Run `json:"run"`
-	Papers      RunPapers `json:"papers"`
-	RequireSlot bool      `json:"require_slot,omitempty"`
+	Epoch           string    `json:"epoch"`
+	Run             model.Run `json:"run"`
+	Papers          RunPapers `json:"papers"`
+	RequireSlot     bool      `json:"require_slot,omitempty"`
+	RecoverExisting bool      `json:"recover_existing,omitempty"`
 }
 
 type ServerImportParams struct {

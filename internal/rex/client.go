@@ -153,7 +153,7 @@ type sessionNewResponse struct {
 	Session   *sessionEntry `json:"session"`
 }
 
-func (c *Client) EnsureProjectSession(ctx context.Context, rexHost, projectName, cwd string) (string, error) {
+func (c *Client) FindProjectSession(ctx context.Context, rexHost, projectName string) (string, error) {
 	actCtx, cancel := withProbeTimeout(ctx, defaultLaunchTimeout)
 	defer cancel()
 	sessionName := "dispatch-" + strings.TrimSpace(projectName)
@@ -180,6 +180,16 @@ func (c *Client) EnsureProjectSession(ctx context.Context, rexHost, projectName,
 			}
 		}
 	}
+	return "", nil
+}
+
+func (c *Client) EnsureProjectSession(ctx context.Context, rexHost, projectName, cwd string) (string, error) {
+	if id, err := c.FindProjectSession(ctx, rexHost, projectName); err != nil || id != "" {
+		return id, err
+	}
+	actCtx, cancel := withProbeTimeout(ctx, defaultLaunchTimeout)
+	defer cancel()
+	sessionName := "dispatch-" + strings.TrimSpace(projectName)
 
 	newArgs := []string{"new", sessionName}
 	if strings.TrimSpace(cwd) != "" {

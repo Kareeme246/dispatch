@@ -143,8 +143,8 @@ func TestResetSettlesRunsTheServerNoLongerHas(t *testing.T) {
 	if kept := storedRun(t, s, "kept"); kept.Status != model.RunWorking || kept.HandoffEpoch != "e2" {
 		t.Fatalf("kept run: %+v", kept)
 	}
-	if sending := storedRun(t, s, "sending"); sending.Status != model.RunFailed || !strings.Contains(sending.ErrorMsg, "check for a running agent") {
-		t.Fatalf("sending run: %+v", sending)
+	if sending := storedRun(t, s, "sending"); sending.Handoff != model.HandoffSending || sending.HandoffEpoch != "e2" || !sending.HandoffRecover || sending.Owner != "server1" {
+		t.Fatalf("sending run must refresh to new epoch for work-preserving resend: %+v", sending)
 	}
 	if got := storedRun(t, s, "withdrawing"); got.Handoff != model.HandoffWithdrawing {
 		t.Fatalf("a withdraw must wait for its answer: %+v", got)

@@ -94,7 +94,15 @@ func (d *Daemon) pushHandoffs(ctx context.Context, sl *serverLink) (again bool) 
 }
 
 func (d *Daemon) submission(run model.Run) (ipc.ServerSubmitParams, error) {
-	params := ipc.ServerSubmitParams{Epoch: run.HandoffEpoch, Run: run, RequireSlot: wantsAnyHost(run)}
+	params := ipc.ServerSubmitParams{
+		Epoch:           run.HandoffEpoch,
+		Run:             run,
+		RequireSlot:     wantsAnyHost(run),
+		RecoverExisting: run.HandoffRecover,
+	}
+	if strings.TrimSpace(params.Run.Branch) == "" {
+		params.Run.Branch = buildBranchName(params.Run)
+	}
 	project, err := d.runProject(run)
 	if err != nil {
 		return params, err

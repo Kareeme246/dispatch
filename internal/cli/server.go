@@ -78,7 +78,7 @@ func (a *app) newServerSetupCmd() *cobra.Command {
 
 func (a *app) setupServer(ctx context.Context, name string) error {
 	retry := fmt.Sprintf("Run 'dispatch server setup %s' again after fixing it; it continues where it stopped", name)
-	target, _ := a.hosts.ResolveSSHTarget(ctx, name)
+	target, rexHost := a.hosts.ResolveSSHTarget(ctx, name)
 	if hc, known := a.hosts.Find(name); known {
 		name = hc.Alias
 	} else {
@@ -91,16 +91,17 @@ func (a *app) setupServer(ctx context.Context, name string) error {
 	if err := a.refuseActiveRuns(name, target); err != nil {
 		return err
 	}
-	a.step("Connecting to " + target)
-	machine, err := a.reachMachine(ctx, name, target)
+	a.step("Connecting to " + rexHost)
+	machine, err := a.reachMachine(ctx, name, rexHost)
 	if err != nil {
-		return runtimeError(err, fmt.Sprintf("Check that 'ssh %s' works without a password", target), retry)
+		return runtimeError(err, fmt.Sprintf("Check that 'rex -S %s whoami' works", rexHost), retry)
 	}
+	defer machine.cleanup(ctx)
 	report, err := a.installServer(ctx, machine, a.step)
 	if err != nil {
 		return runtimeError(err, retry)
 	}
-	hc, err := a.saveServer(ctx, name, target, report.Socket)
+	hc, err := a.saveServer(ctx, name, target, rexHost, report.Socket)
 	if err != nil {
 		return runtimeError(fmt.Errorf("save config: %w", err), retry)
 	}
@@ -319,17 +320,18 @@ func (a *app) updateServers(ctx context.Context, targets []config.HostConfig) er
 }
 
 func (a *app) updateServer(ctx context.Context, hc config.HostConfig) (string, error) {
-	target, _ := a.hosts.ResolveTarget(hc.Alias)
-	a.step("Connecting to " + target)
-	machine, err := a.reachMachine(ctx, hc.Alias, target)
+	target, rexHost := a.hosts.ResolveTarget(hc.Alias)
+	a.step("Connecting to " + rexHost)
+	machine, err := a.reachMachine(ctx, hc.Alias, rexHost)
 	if err != nil {
 		return "", err
 	}
+	defer machine.cleanup(ctx)
 	report, err := a.installServer(ctx, machine, a.step)
 	if err != nil {
 		return "", err
 	}
-	if _, err := a.saveServer(ctx, hc.Alias, target, report.Socket); err != nil {
+	if _, err := a.saveServer(ctx, hc.Alias, target, rexHost, report.Socket); err != nil {
 		return "", fmt.Errorf("save config: %w", err)
 	}
 	server, err := a.waitForLink(ctx, hc.Alias, report.Version)
@@ -384,16 +386,17 @@ func (a *app) newServerRemoveCmd() *cobra.Command {
 }
 
 func (a *app) releaseServer(ctx context.Context, hc config.HostConfig) error {
-	target, _ := a.hosts.ResolveTarget(hc.Alias)
-	machine, err := a.reachMachine(ctx, hc.Alias, target)
+	_, rexHost := a.hosts.ResolveTarget(hc.Alias)
+	machine, err := a.reachMachine(ctx, hc.Alias, rexHost)
 	if err != nil {
 		return err
 	}
+	defer machine.cleanup(ctx)
 	master, err := a.cfg.MasterID()
 	if err != nil {
 		return err
 	}
-	_, err = machine.ssh(ctx, shellWord(path.Join(machine.binDir(), "dispatch"))+" server leave --json --master "+shellWord(master))
+	_, err = machine.exec(ctx, shellWord(path.Join(machine.binDir(), "dispatch"))+" server leave --json --master "+shellWord(master))
 	return err
 }
 

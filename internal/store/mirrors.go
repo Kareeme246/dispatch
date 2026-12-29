@@ -62,6 +62,7 @@ func (s *Store) BeginHandoff(id, alias, epoch string) (model.Run, error) {
 		run.Owner = alias
 		run.Handoff = model.HandoffSending
 		run.HandoffEpoch = epoch
+		run.HandoffRecover = false
 		run.AssignedHost = alias
 		run.Rev = 0
 		run.NextRetryAt = nil
@@ -101,7 +102,7 @@ func (s *Store) ReturnHandoff(id, reason string) (model.Run, error) {
 		if !run.HasWorkspace() {
 			run.AssignedHost = ""
 		}
-		run.Owner, run.Handoff, run.HandoffEpoch = "", "", ""
+		run.Owner, run.Handoff, run.HandoffEpoch, run.HandoffRecover = "", "", "", false
 		run.StatusMsg = "queued: " + reason
 		st.stamp(run)
 	})
@@ -221,7 +222,9 @@ func (s *Store) settleLost(st *persistedState, ref ServerRef, epoch string, list
 		prev := run
 		switch {
 		case run.Handoff == model.HandoffSending:
-			st.disown(&run, model.RunFailed, ref.Alias+" was reset during hand-off; check for a running agent")
+			run.HandoffEpoch = epoch
+			run.HandoffRecover = true
+			run.StatusMsg = "re-sending to " + ref.Alias + " after reset"
 		case run.Status.IsTerminal():
 			st.disown(&run, run.Status, "")
 		default:
@@ -316,6 +319,7 @@ func (st *persistedState) adopt(run *model.Run, ref ServerRef, epoch string, rec
 	run.Owner = ref.Alias
 	run.Handoff = ""
 	run.HandoffEpoch = epoch
+	run.HandoffRecover = false
 	run.AssignedHost = ref.Alias
 	run.RunDir, run.ArtifactDir = prev.RunDir, prev.ArtifactDir
 	if prev.Repo.Name != "" {

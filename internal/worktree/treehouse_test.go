@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Kareeme246/dispatch/internal/config"
+	"github.com/Kareeme246/dispatch/internal/execx"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
@@ -211,5 +212,45 @@ func TestResolveRepoPath(t *testing.T) {
 	}
 	if got := ResolveRepoPath(proj, "mini", cfg); got != "~/projects/dispatch" {
 		t.Fatalf("collapsed home fallback: got %q, want ~/projects/dispatch", got)
+	}
+}
+
+func TestFindByBranchFindsLinkedWorktree(t *testing.T) {
+	ctx := context.Background()
+	runner := execx.NewOSRunner()
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	wt := filepath.Join(root, "wt-1")
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		if _, stderr, err := runner.Run(ctx, dir, "git", args...); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, stderr)
+		}
+	}
+	runGit(root, "init", "-b", "main", repo)
+	runGit(repo, "config", "user.name", "Test")
+	runGit(repo, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(repo, "add", "README.md")
+	runGit(repo, "commit", "-m", "init")
+	runGit(repo, "worktree", "add", "-b", "dispatch/off-26-1234", wt)
+
+	mgr := NewManager(runner)
+	got, err := mgr.FindByBranch(ctx, repo, "dispatch/off-26-1234")
+	if err != nil {
+		t.Fatalf("FindByBranch: %v", err)
+	}
+	wantReal, _ := filepath.EvalSymlinks(wt)
+	gotReal, _ := filepath.EvalSymlinks(got)
+	if gotReal != wantReal {
+		t.Fatalf("FindByBranch = %q (%q), want %q (%q)", got, gotReal, wt, wantReal)
+	}
+	if primary, err := mgr.FindByBranch(ctx, repo, "main"); err != nil || primary != "" {
+		t.Fatalf("expected main worktree to be skipped, got %q err=%v", primary, err)
+	}
+	if missing, err := mgr.FindByBranch(ctx, repo, "dispatch/does-not-exist"); err != nil || missing != "" {
+		t.Fatalf("expected empty result for missing branch, got %q err=%v", missing, err)
 	}
 }

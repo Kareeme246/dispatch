@@ -223,16 +223,31 @@ func (d *Daemon) acceptRun(ctx context.Context, masterID string, params ipc.Serv
 	run.DropWorkspace()
 	run.Status, run.StatusMsg = model.RunQueued, "queued"
 	run.NextRetryAt, run.AvoidHosts = nil, nil
+	requireSlot := params.RequireSlot
+	adopted := false
+	if params.RecoverExisting {
+		if _, err := d.store.GetRun(run.ID); errors.Is(err, store.ErrNotFound) {
+			var hasWork bool
+			adopted, hasWork = d.recoverExistingEnv(ctx, &run)
+			if adopted || hasWork {
+				requireSlot = false
+			}
+		}
+	}
 	accepted, _, created, err := d.store.Submit(store.Submission{
 		Run:         run,
 		Epoch:       params.Epoch,
-		RequireSlot: params.RequireSlot,
+		RequireSlot: requireSlot,
 		MaxRuns:     d.runLimit(),
 		Refusal:     d.refuseSubmission(ctx, run),
 		Prepare:     func(r model.Run) error { return writePapers(r, params.Papers) },
 	})
 	if err != nil || !created {
 		return accepted, err
+	}
+	if adopted {
+		d.noteReceived(accepted, "adopted", "re-adopted live agent after reset")
+		return accepted, nil
 	}
 	d.noteReceived(accepted, "queued", "received from the master")
 	d.TriggerTick()
@@ -253,7 +268,7 @@ func (d *Daemon) importRun(masterID string, params ipc.ServerImportParams) (mode
 }
 
 func settleHere(run *model.Run) {
-	run.Owner, run.Handoff, run.HandoffEpoch = "", "", ""
+	run.Owner, run.Handoff, run.HandoffEpoch, run.HandoffRecover = "", "", "", false
 	run.AssignedHost, run.RexHost = "local", ""
 	run.Actions = nil
 }

@@ -687,7 +687,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 
 	cmdStart := time.Now()
 	finishScript := prepareFinishScript(run)
-	cmd, err := d.buildRunInteractiveCommand(ctx, &run, project, run.ArtifactDir, runBranch, finishScript, localSysPath, localTaskPath)
+	cmd, err := d.buildRunProvisionCommand(ctx, &run, project, run.ArtifactDir, runBranch, finishScript, localSysPath, localTaskPath)
 	if err != nil {
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
 			Level:      "error",
@@ -807,12 +807,13 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		}
 	}
 
-	windowID, blockID, _, err := d.openOrAttachAgentWindow(ctx, run, rexHost, sessionID, wtPath, cmd, cmdStr, run.ProvisionAttempts > 0)
+	windowID, blockID, _, err := d.openOrAttachAgentWindow(ctx, run, rexHost, sessionID, wtPath, cmd, cmdStr, run.ProvisionAttempts > 0 || run.StopReason != "")
 	if err != nil {
 		return failRun(fmt.Errorf("open rex agent window: %w", err), true, repoPath, wtPath)
 	}
 
 	now := time.Now().UTC()
+	clearRecoveryFields(&run)
 	run.Status = model.RunWorking
 	run.StartedAt = &now
 	run.LastSeenAt = &now
