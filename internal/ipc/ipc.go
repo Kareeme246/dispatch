@@ -153,6 +153,7 @@ type PruneParams struct {
 	PruneOrphans  bool   `json:"prune_orphans,omitempty"`
 	SkipPools     bool   `json:"skip_pools,omitempty"`
 	SkipLogs      bool   `json:"skip_logs,omitempty"`
+	MasterID      string `json:"-"`
 }
 
 type PrunedRunItem struct {

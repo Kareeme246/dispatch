@@ -94,7 +94,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		resources:        resClient,
 		rex:              rexClient,
 		worktree:         wtMgr,
-		delivery:         newDeliveryChecker(runner, issueReg),
+		delivery:         newDeliveryChecker(cfg, runner, issueReg),
 		harnesses:        harnessReg,
 		issues:           issueReg,
 		hosts:            hostsMgr,
@@ -356,6 +356,9 @@ func (d *Daemon) Snapshot() ipc.StateSnapshot {
 func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (model.Run, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if d.cfg.IsServer() {
+		return model.Run{}, errServerRole
 	}
 	req.Project = strings.TrimSpace(req.Project)
 	if req.Project == "" {
@@ -843,6 +846,15 @@ func (d *Daemon) handleConn(ctx context.Context, conn net.Conn) {
 		return
 	}
 
+	if req.MasterID != "" {
+		resp := d.serveMaster(ctx, conn, req)
+		if !resp.OK {
+			d.logger.Log(debuglog.Entry{Level: "warn", Component: "ipc", Action: "rpc." + req.Method, Error: resp.Error})
+		}
+		writeResponseWithin(conn, resp, masterReplyTimeout)
+		return
+	}
+
 	if req.Method == "subscribe" {
 		d.handleSubscribe(ctx, conn)
 		return
@@ -976,124 +988,6 @@ func (d *Daemon) dispatchRPC(ctx context.Context, req ipc.Request) (ipc.Response
 	default:
 		return d.dispatchSessionRPC(ctx, req)
 	}
-}
-
-func (d *Daemon) handleSubscribe(ctx context.Context, conn net.Conn) {
-	ch := d.addSubscriber()
-	defer d.removeSubscriber(ch)
-
-	snap := d.Snapshot()
-	if err := writeEvent(conn, ipc.Event{Type: "snapshot", Snapshot: &snap}); err != nil {
-		return
-	}
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case ev, ok := <-ch:
-			if !ok {
-				return
-			}
-			if err := writeEvent(conn, ev); err != nil {
-				return
-			}
-		}
-	}
-}
-
-func (d *Daemon) addSubscriber() chan ipc.Event {
-	ch := make(chan ipc.Event, 32)
-	d.mu.Lock()
-	if d.closedSubs {
-		close(ch)
-	} else {
-		d.subscribers[ch] = struct{}{}
-	}
-	d.mu.Unlock()
-	return ch
-}
-
-func (d *Daemon) removeSubscriber(ch chan ipc.Event) {
-	d.mu.Lock()
-	if _, ok := d.subscribers[ch]; ok {
-		delete(d.subscribers, ch)
-		close(ch)
-	}
-	d.mu.Unlock()
-}
-
-func (d *Daemon) closeAllSubscribers() {
-	d.mu.Lock()
-	d.closedSubs = true
-	for ch := range d.subscribers {
-		delete(d.subscribers, ch)
-		close(ch)
-	}
-	d.mu.Unlock()
-}
-
-func (d *Daemon) broadcastEvent(eventType string, run *model.Run) {
-	d.mu.RLock()
-	hasSubs := len(d.subscribers) > 0
-	d.mu.RUnlock()
-	if !hasSubs {
-		return
-	}
-
-	snap := d.Snapshot()
-	var runCopy *model.Run
-	if run != nil {
-		c := *run
-		runCopy = &c
-	}
-	ev := ipc.Event{
-		Type:     eventType,
-		Snapshot: &snap,
-		Run:      runCopy,
-	}
-
-	d.mu.RLock()
-	for ch := range d.subscribers {
-		select {
-		case ch <- ev:
-		default:
-		}
-	}
-	d.mu.RUnlock()
-}
-
-func okResponse(v any) ipc.Response {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return ipc.Response{OK: false, Error: err.Error()}
-	}
-	return ipc.Response{OK: true, Data: data}
-}
-
-func errResponse(err error) ipc.Response {
-	return ipc.Response{OK: false, Error: err.Error()}
-}
-
-func writeResponse(conn net.Conn, resp ipc.Response) {
-	data, err := json.Marshal(resp)
-	if err != nil {
-		return
-	}
-	data = append(data, '\n')
-	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	_, _ = conn.Write(data)
-}
-
-func writeEvent(conn net.Conn, ev ipc.Event) error {
-	data, err := json.Marshal(ev)
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	_, err = conn.Write(data)
-	return err
 }
 
 func generateRunID(now time.Time, source, issueID string) string {

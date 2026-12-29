@@ -101,7 +101,7 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 		Runs:      make([]ipc.PrunedRunItem, 0),
 	}
 
-	runs, err := d.store.ListRuns(store.RunFilter{Owned: true})
+	runs, err := d.store.ListRuns(store.RunFilter{Owned: true, MasterID: params.MasterID})
 	if err != nil {
 		return res, fmt.Errorf("list runs: %w", err)
 	}

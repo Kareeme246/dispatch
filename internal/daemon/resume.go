@@ -559,10 +559,14 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 }
 
 func (d *Daemon) ResumeAllRuns(ctx context.Context, interruptedOnly bool) (ipc.ResumeAllResult, error) {
+	return d.resumeRuns(ctx, interruptedOnly, "")
+}
+
+func (d *Daemon) resumeRuns(ctx context.Context, interruptedOnly bool, masterID string) (ipc.ResumeAllResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	runs, err := d.runsHere(store.RunFilter{Status: model.RunParked})
+	runs, err := d.runsHere(store.RunFilter{Status: model.RunParked, MasterID: masterID})
 	if err != nil {
 		return ipc.ResumeAllResult{}, err
 	}

@@ -70,6 +70,9 @@ func (d *Daemon) TickScheduler(ctx context.Context) error {
 func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), err error) {
 	d.schedMu.Lock()
 	defer d.schedMu.Unlock()
+	if d.cfg.IsServer() {
+		return d.scheduleSlots(ctx)
+	}
 
 	snap, resErr := d.resourceSnapshot(ctx)
 	if ctx.Err() != nil {
@@ -121,22 +124,10 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 			d.noteQueueWait(run, reason)
 			continue
 		}
-		if !d.claimHostStart(chosen) {
-			continue
+		if d.startOn(ctx, &batch, run, chosen, reason) {
+			activeCounts[chosen]++
+			placed++
 		}
-		if !d.assignRun(&run, chosen, reason) {
-			d.releaseHostStart(chosen)
-			continue
-		}
-		activeCounts[chosen]++
-		placed++
-		batch.Add(1)
-		go func() {
-			defer batch.Done()
-			d.provisionAndStart(ctx, run)
-			d.releaseHostStart(chosen)
-			d.TriggerTick()
-		}()
 	}
 
 	updatedHosts := d.hosts.ListAll(ctx, snap, activeCounts)

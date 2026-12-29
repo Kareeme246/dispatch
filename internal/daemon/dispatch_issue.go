@@ -61,7 +61,7 @@ func (d *Daemon) createDraftIssue(ctx context.Context, project model.Project, re
 }
 
 func (d *Daemon) closeDispatchIssues(run model.Run, state delivery.State) {
-	if state.PRState != delivery.PRMerged {
+	if state.PRState != delivery.PRMerged || d.cfg.IsServer() {
 		return
 	}
 	for _, it := range run.AllIssues() {

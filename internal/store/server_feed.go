@@ -90,6 +90,32 @@ func (s *Store) Submit(sub Submission) (run model.Run, epoch string, created boo
 	return run, epoch, created, err
 }
 
+func (s *Store) Import(run model.Run, prepare func(model.Run) error) (imported model.Run, created bool, err error) {
+	err = s.update(func(st *persistedState) error {
+		existing, known, err := st.runOfMaster(run.ID, run.MasterID)
+		if err != nil || known {
+			imported = existing
+			return err
+		}
+		if _, gone := st.Gone[run.ID]; gone {
+			return &Refusal{Code: CodeWithdrawn, Message: "run " + run.ID + " was already removed there"}
+		}
+		next := run
+		next.RunDir, next.ArtifactDir = "", ""
+		if next, err = s.PrepareRunDir(next); err != nil {
+			return err
+		}
+		if err := prepare(next); err != nil {
+			return err
+		}
+		st.stamp(&next)
+		st.Runs[next.ID] = next
+		imported, created = next, true
+		return s.WriteManifest(next)
+	})
+	return imported, created, err
+}
+
 func (s *Store) Withdraw(id, masterID string) (run *model.Run, epoch string, err error) {
 	err = s.withLock(func() error {
 		st, err := s.readStateLocked()
