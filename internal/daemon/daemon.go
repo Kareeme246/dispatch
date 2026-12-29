@@ -597,7 +597,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 			run.FinishedAt = nil
 		}
 		if !d.saveProvisioning(&run) {
-			return d.abortCancelledProvision(ctx, run, repoPath, run.WorktreePath, strings.TrimSpace(run.RexHost), "")
+			return d.abortCancelledProvision(ctx, run, repoPath, run.WorktreePath, strings.TrimSpace(run.RexHost), "", hasPriorWork)
 		}
 		_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
 			Timestamp: now,
@@ -644,14 +644,14 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 
 		wtPath, runBranch = recordWorktreeLease(&run, lease, d.now())
 		if !d.saveProvisioning(&run) {
-			return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, "")
+			return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, "", hasPriorWork)
 		}
 	} else {
 		if runBranch == "" {
 			runBranch = branch
 			run.Branch = runBranch
 			if !d.saveProvisioning(&run) {
-				return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, "")
+				return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, "", hasPriorWork)
 			}
 		}
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
@@ -751,7 +751,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	run.RexHost = rexHost
 	run.RexSessionID = sessionID
 	if !d.saveProvisioning(&run) {
-		return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, "")
+		return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, "", hasPriorWork)
 	}
 	d.logger.LogRun(run.RunDir, debuglog.Entry{
 		Level:      "info",
@@ -781,7 +781,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 			run.StatusMsg = d.onHost("running", run.AssignedHost)
 
 			if !d.saveProvisioning(&run) {
-				return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, run.RexBlockID)
+				return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, run.RexBlockID, hasPriorWork)
 			}
 
 			_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
@@ -833,7 +833,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	run.StatusMsg = d.onHost("running", run.AssignedHost)
 
 	if !d.saveProvisioning(&run) {
-		return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, blockID)
+		return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, blockID, hasPriorWork)
 	}
 
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{

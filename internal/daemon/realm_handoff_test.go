@@ -294,4 +294,30 @@ func TestEpochChangeWhileSending(t *testing.T) {
 			t.Fatalf("expected recovered worktree not to be returned, got returns=%v", returned)
 		}
 	})
+
+	t.Run("arrived and agent died keeps recovered worktree when harness check fails", func(t *testing.T) {
+		f := newRealm(t, 1)
+		srv := f.servers["server1"]
+		f.wires["server1"].rule("server.changes", wireRule{dropReply: true})
+		f.wires["server1"].rule("server.submit", wireRule{dropReply: true})
+		run := f.dispatch("server1")
+		orig := srv.waitFor(run.ID, model.RunWorking)
+		srv.tools.set(func() {
+			delete(srv.tools.blocks, orig.RexBlockID)
+			delete(srv.tools.windows, orig.RexWindowID)
+			srv.tools.missing["claude"] = true
+		})
+		f.loseState("server1", true)
+		f.wires["server1"].clear("server.submit")
+		f.wires["server1"].clear("server.changes")
+		got := f.waitRun(run.ID, "accepted on server1 with recovered worktree", func(r model.Run) bool {
+			return r.Owner == "server1" && r.Handoff == "" && r.WorktreePath == orig.WorktreePath
+		})
+		if got.Owner != "server1" || srv.run(run.ID).WorktreePath != orig.WorktreePath {
+			t.Fatalf("expected server1 to keep recovered worktree %q despite missing harness, got=%+v", orig.WorktreePath, got)
+		}
+		if returned := srv.tools.returns(); len(returned) != 0 {
+			t.Fatalf("expected recovered worktree not returned, got %v", returned)
+		}
+	})
 }

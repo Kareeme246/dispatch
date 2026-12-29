@@ -534,11 +534,38 @@ func TestCancelledProvisionKeepsWorktreeWhenReturnFails(t *testing.T) {
 	run.StatusMsg = "cancelled while provisioning"
 	run, _ = st.UpdateRun(run)
 
-	d.abortCancelledProvision(context.Background(), run, "/tmp/repo", "/tmp/wt-leased", "", "")
+	d.abortCancelledProvision(context.Background(), run, "/tmp/repo", "/tmp/wt-leased", "", "", false)
 
 	got, _ := st.GetRun(run.ID)
 	if got.Status != model.RunCancelled || got.WorktreePath != "/tmp/wt-leased" || !strings.Contains(got.StatusMsg, "worktree kept") {
 		t.Fatalf("expected leased worktree recorded as kept on the cancelled run, got status=%s wt=%q msg=%q", got.Status, got.WorktreePath, got.StatusMsg)
+	}
+}
+
+func TestCancelledProvisionKeepsRecoveredWorktree(t *testing.T) {
+	world := &lifecycleWorld{blockAlive: true, program: "working"}
+	_, st, runner, d := setupTestEnv(t, world.run)
+	run := newLifecycleRun(t, st, "run-recovered-cancel", model.RunCancelled)
+	run.WorktreePath = "/tmp/wt-recovered"
+	run.RexBlockID = "blk-open"
+	run.StatusMsg = "cancelled while provisioning"
+	run, _ = st.UpdateRun(run)
+
+	d.abortCancelledProvision(context.Background(), run, "/tmp/repo", "/tmp/wt-recovered", "", "blk-open", true)
+
+	got, _ := st.GetRun(run.ID)
+	if got.Status != model.RunCancelled || got.WorktreePath != "/tmp/wt-recovered" || !strings.Contains(got.StatusMsg, "worktree kept") {
+		t.Fatalf("expected recovered worktree preserved on cancelled provision, got status=%s wt=%q msg=%q", got.Status, got.WorktreePath, got.StatusMsg)
+	}
+	if !runner.hasCall(func(c runnerCall) bool {
+		return c.Name == "rex" && len(c.Args) >= 3 && c.Args[0] == "block" && c.Args[1] == "close" && c.Args[2] == "blk-open"
+	}) {
+		t.Fatal("expected opened rex block closed on cancelled recovered provision")
+	}
+	if runner.hasCall(func(c runnerCall) bool {
+		return c.Name == "treehouse" && len(c.Args) >= 1 && c.Args[0] == "return"
+	}) {
+		t.Fatal("expected recovered worktree not returned on cancelled provision")
 	}
 }
 

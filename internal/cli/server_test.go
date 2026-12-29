@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/model"
@@ -189,4 +191,78 @@ func TestServerCommandsNameTheNextStep(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "this machine is a server itself") {
 		t.Fatalf("expected a refusal on a server (%d): %s", code, out)
 	}
+}
+
+type ctxAwareRunner struct {
+	runFn func(ctx context.Context, name string, args ...string) ([]byte, []byte, error)
+}
+
+func (r ctxAwareRunner) Run(ctx context.Context, _ string, name string, args ...string) ([]byte, []byte, error) {
+	return r.runFn(ctx, name, args...)
+}
+
+func (r ctxAwareRunner) LookPath(file string) (string, error) {
+	return "/usr/local/bin/" + file, nil
+}
+
+func TestRemoteMachineExecRespectsCancelledContext(t *testing.T) {
+	t.Run("skips rex cp when ctx cancelled during rex run", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cpCalled := false
+		m := &remoteMachine{
+			app: &app{runner: ctxAwareRunner{runFn: func(_ context.Context, _ string, args ...string) ([]byte, []byte, error) {
+				if len(args) >= 3 && args[2] == "run" {
+					cancel()
+					return nil, nil, context.Canceled
+				}
+				if len(args) >= 3 && args[2] == "cp" {
+					cpCalled = true
+				}
+				return nil, nil, nil
+			}}},
+			alias:   "worker1",
+			rexHost: "worker1",
+			tmpDir:  "/tmp/dsp-cancel-test",
+		}
+		_, err := m.exec(ctx, "echo hi")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if cpCalled {
+			t.Fatal("expected rex cp not to run after ctx cancellation")
+		}
+	})
+
+	t.Run("cancels in-flight rex cp when ctx is cancelled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cpStarted := make(chan struct{})
+		m := &remoteMachine{
+			app: &app{runner: ctxAwareRunner{runFn: func(callCtx context.Context, _ string, args ...string) ([]byte, []byte, error) {
+				if len(args) >= 3 && args[2] == "run" {
+					return []byte("block:test-2\n"), nil, nil
+				}
+				if len(args) >= 3 && args[2] == "cp" {
+					close(cpStarted)
+					select {
+					case <-callCtx.Done():
+						return nil, nil, callCtx.Err()
+					case <-time.After(5 * time.Second):
+						return nil, nil, errors.New("cp ctx was not cancelled")
+					}
+				}
+				return nil, nil, nil
+			}}},
+			alias:   "worker1",
+			rexHost: "worker1",
+			tmpDir:  "/tmp/dsp-cancel-cp-test",
+		}
+		go func() {
+			<-cpStarted
+			cancel()
+		}()
+		_, err := m.exec(ctx, "echo hi")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled from rex cp, got %v", err)
+		}
+	})
 }

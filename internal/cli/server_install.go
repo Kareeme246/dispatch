@@ -82,6 +82,9 @@ func (m *remoteMachine) exec(ctx context.Context, script string) (string, error)
 	if blockID := parseBlockID(runOut); blockID != "" {
 		defer m.closeBlock(ctx, blockID)
 	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	localDir, mkErr := os.MkdirTemp("", "dispatch-rex-out-")
 	if mkErr != nil {
 		if runErr != nil {
@@ -91,7 +94,7 @@ func (m *remoteMachine) exec(ctx context.Context, script string) (string, error)
 	}
 	defer func() { _ = os.RemoveAll(localDir) }()
 
-	_, cpErrBytes, cpErr := m.runRex(context.WithoutCancel(ctx), remoteStepTimeout, "cp", "-r", "-s", link.DispatchSession, ":"+rdir, localDir)
+	_, cpErrBytes, cpErr := m.runRex(ctx, remoteStepTimeout, "cp", "-r", "-s", link.DispatchSession, ":"+rdir, localDir)
 	if cpErr != nil {
 		if runErr != nil {
 			return "", remoteFailure(runOut, runErrBytes, runErr)

@@ -225,9 +225,9 @@ func (d *Daemon) acceptRun(ctx context.Context, masterID string, params ipc.Serv
 	run.NextRetryAt, run.AvoidHosts = nil, nil
 	requireSlot := params.RequireSlot
 	adopted := false
+	hasWork := false
 	if params.RecoverExisting {
 		if _, err := d.store.GetRun(run.ID); errors.Is(err, store.ErrNotFound) {
-			var hasWork bool
 			adopted, hasWork = d.recoverExistingEnv(ctx, &run)
 			if adopted || hasWork {
 				requireSlot = false
@@ -237,6 +237,9 @@ func (d *Daemon) acceptRun(ctx context.Context, masterID string, params ipc.Serv
 	var refusal *store.Refusal
 	if !adopted {
 		refusal = d.refuseSubmission(ctx, run)
+		if hasWork && refusal != nil && (refusal.Code == store.CodeNoSandbox || refusal.Code == store.CodeNoHarness) {
+			refusal = nil
+		}
 	}
 	accepted, _, created, err := d.store.Submit(store.Submission{
 		Run:         run,
