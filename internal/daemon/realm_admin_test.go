@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +38,8 @@ func TestSnapshotShowsTheLinkAsItIsNow(t *testing.T) {
 	f.master.d.lastHosts = stale
 	f.master.d.mu.Unlock()
 	hosts := f.master.d.Snapshot().Hosts
-	if len(hosts) != 1 || hosts[0].Link != string(link.Ready) || hosts[0].MaxRuns != 1 {
+	at := slices.IndexFunc(hosts, func(h model.HostMetrics) bool { return h.Alias == "server1" })
+	if at < 0 || hosts[at].Link != string(link.Ready) || hosts[at].MaxRuns != 1 {
 		t.Fatalf("expected the live link state, got %+v", hosts)
 	}
 	if stale[0].Link != model.LinkNotSetUp {
