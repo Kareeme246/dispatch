@@ -29,7 +29,7 @@ Same binary and daemon, one config key: `role: master` (default) or `role: serve
 | Slot limit, harnesses and their accounts | its own | its own |
 | UI | all runs | its own runs; `run start` is refused |
 
-**There is no other way to run agents remotely.** The old path, where the master drove a host over SSH and `rex -S`, is removed. All worktree, trust, session-id, Rex polling and cleanup code becomes local-only. The master reaches a server through Rex (a persistent `dispatch` session carrying the socket forward, `rex cp` and `rex run` for setup and updates, and `rex -S` for things on the user's screen such as focus, jump, review block and port forwards). A missed code path therefore has no means of touching a server's worktrees or terminals.
+**There is no other way to run agents remotely.** The old path, where the master drove a host over SSH and `rex -S`, is removed. All worktree, trust, session-id, Rex polling and cleanup code becomes local-only. The master reaches a server through Rex (a persistent `dispatch` session carrying the socket forward, `rex cp` and `rex run` for setup, updates and removal, and `rex -S` for things on the user's screen such as focus, jump, review block and port forwards). A missed code path therefore has no means of touching a server's worktrees or terminals.
 
 ## Data
 
@@ -39,6 +39,7 @@ On `Run`:
 - `owner`: empty when this daemon owns the run, else the server's alias. Only a master stores a non-empty value; such a record is a **mirror**.
 - `handoff`: empty, `sending` or `withdrawing`.
 - `handoff_epoch`: the server epoch the hand-off was sent to, and after that the epoch its `rev` belongs to.
+- `handoff_recover`: set when a server's epoch resets while `handoff=sending`, so the re-submit carries `recover_existing: true`.
 - `rev`: the owner's store revision at the last change.
 - `repo`: `{name, path, remote_url, git_host, owner, repo}`, fixed when the run is created. Every place that loads the project to run, check or clean up a run reads this instead. Old records fall back to the project.
 - `hook_prompts`: the chosen design and review hook text, fixed when the run is created.
@@ -76,7 +77,7 @@ Steps:
    - harness unknown or disabled here -> refuse `no_harness`;
    - else save it as `queued` and accept.
 3. Accepted -> `handoff` cleared, only if it is still `sending`. `no_slot` or `no_harness` -> `owner` cleared, back in the queue. `conflict` or `withdrawn` -> the run fails; sending it again cannot help. No answer -> it stays `sending` and the same call is repeated until the server answers. It is never placed elsewhere meanwhile. A run naming a server that lacks its harness waits in the queue with that reason and is not sent.
-4. **Epoch changed while sending**: the master first takes the full list from the server (`reset: true`). Run is in it -> accepted. Run is not in it -> the master refreshes `handoff_epoch` to the new epoch and re-submits with `recover_existing: true` and the run's deterministic branch name. Before creating anything new, the server checks Rex for a live agent window for that run and re-adopts it if present (so two agents never run on the same issue); otherwise it reuses any existing linked worktree on that branch (or existing deterministic sandbox) and starts the agent there with the recovery prompt so prior work carries on. Only if no live agent and no existing workspace exist does it start fresh.
+4. **Epoch changed while sending**: the master first takes the full list from the server (`reset: true`). Run is in it -> accepted. Run is not in it -> the master refreshes `handoff_epoch` to the new epoch and re-submits with `recover_existing: true` and the run's deterministic branch name. Before creating anything new, the server checks Rex for a live agent window for that run and re-adopts it if present (so two agents never run on the same issue); otherwise it reuses any existing linked worktree on that branch (or existing deterministic sandbox) and starts the agent there with the recovery prompt so prior work carries on. When a live agent or existing workspace is found, `require_slot` and transient `no_harness` / `no_sandbox` refusals are bypassed so the run stays with its workspace instead of starting over elsewhere, and a recovered worktree is kept rather than discarded if provisioning fails or is cancelled. Only if no live agent and no existing workspace exist does it start fresh.
 5. **Cancel or close while sending** -> `handoff=withdrawing`. The master stops repeating submit and repeats `server.withdraw` until answered. If the run never arrived, the server records the ID in `gone` and the master cancels it. If it did arrive, the server closes it with force, which returns its worktree, and answers with the record; the mirror then follows that cleanup to its end. It is not put in `gone`.
 6. While `handoff` is set, every other command on the run is refused with a message to try again shortly.
 
