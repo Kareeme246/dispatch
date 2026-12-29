@@ -10,12 +10,16 @@ import (
 
 var (
 	dockerSecrets = map[string]string{"claude": "anthropic", "codex": "openai", "agy": "google"}
-	hostSettings  = []struct{ key, safe, fix string }{
-		{"browser.enabled", "false", "set browser.enabled false"},
-		{"claude.chrome", "false", "set claude.chrome false"},
-		{"clipboard.imagePaste", "false", "set clipboard.imagePaste false"},
-		{"clipboard.textCopy", "false", "set clipboard.textCopy false"},
-		{"ssh.agentSocketPath", "", "unset ssh.agentSocketPath"},
+	hostSettings  = []struct {
+		key, safe, fix string
+		restart        bool
+	}{
+		{"browser.enabled", "false", "set browser.enabled false", false},
+		{"claude.chrome", "false", "set claude.chrome false", false},
+		{"clipboard.imagePaste", "false", "set clipboard.imagePaste false", false},
+		{"clipboard.textCopy", "false", "set clipboard.textCopy false", false},
+		{"ssh.agentForwardingEnabled", "false", "set ssh.agentForwardingEnabled false", true},
+		{"ssh.agentSocketPath", "", "unset ssh.agentSocketPath", true},
 	}
 	closedTargets = []struct{ target, open string }{
 		{"dispatch-check.example.com", "the sandbox network policy lets agents reach every host"},
@@ -87,7 +91,11 @@ func (d *Docker) checkHostAccess(ctx context.Context) CheckResult {
 			return failed("host-access", fmt.Sprintf("sbx does not say whether %s is on: %s", setting.key, err), "run 'sbx settings get "+setting.key+"'")
 		}
 		if value := strings.Trim(strings.TrimSpace(string(out)), `"`); value != setting.safe {
-			return failed("host-access", fmt.Sprintf("sbx lets sandboxes use this machine through %s", setting.key), "run 'sbx settings "+setting.fix+"'")
+			fix := "sbx settings " + setting.fix
+			if setting.restart {
+				fix += " && sbx daemon restart"
+			}
+			return failed("host-access", fmt.Sprintf("sbx lets sandboxes use this machine through %s", setting.key), "run '"+fix+"'")
 		}
 	}
 	return passed("host-access", "sandboxes cannot use the browser, clipboard or ssh agent")
