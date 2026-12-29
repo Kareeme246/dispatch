@@ -17,6 +17,9 @@ func (d *Daemon) readyServers(activeCounts map[string]int, active []model.Run) m
 		status := sl.Status()
 		alias := sl.Target.Alias
 		servers[alias] = status
+		if status.State != link.Ready {
+			continue
+		}
 		used := status.Server.SlotsInUse + status.Server.QueuedRuns
 		for _, run := range active {
 			if run.Owner == alias && run.Handoff == model.HandoffSending {
@@ -58,7 +61,11 @@ func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, run
 				excluded[h.Alias] = "host " + h.Alias + " does not have " + run.Harness + " installed"
 			}
 		case !server:
-			excluded[h.Alias] = notSetUp(h.Alias)
+			name := model.HostDisplayName(h.Alias, nil)
+			if !auto {
+				name = target
+			}
+			excluded[h.Alias] = notSetUp(name)
 		default:
 			if _, why, fit := placeOnServer(h.Alias, run, status); !fit {
 				excluded[h.Alias] = why

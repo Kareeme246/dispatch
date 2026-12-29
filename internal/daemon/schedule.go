@@ -259,7 +259,7 @@ func (d *Daemon) assignRun(run *model.Run, host, reason string) bool {
 	run.AssignedHost = host
 	run.NextRetryAt = nil
 	run.Status = model.RunProvisioning
-	run.StatusMsg = "provisioning on " + host
+	run.StatusMsg = d.onHost("provisioning", host)
 	untrack := d.trackProvisioning(run.ID)
 	if !d.saveIfStatus(run, model.RunQueued) {
 		untrack()

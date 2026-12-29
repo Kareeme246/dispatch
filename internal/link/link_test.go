@@ -14,13 +14,13 @@ import (
 
 func TestSSHTunnelReportsWhySSHFailed(t *testing.T) {
 	bin, base := t.TempDir(), t.TempDir()
-	script := "#!/bin/sh\necho \"$@\" > " + filepath.Join(base, "args") + "\necho 'Permission denied (publickey).' >&2\nexit 255\n"
+	script := "#!/bin/sh\necho \"$@\" > " + filepath.Join(base, "args") + "\necho 'Warning: added a host key' >&2\necho 'Permission denied (publickey).' >&2\nexit 255\n"
 	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	_, err := SSH{Runner: execx.NewOSRunner(), BaseDir: base}.Open(context.Background(), Target{Alias: "server1", SSH: "server1.local", Socket: "/home/me/.dispatch/daemon.sock"})
-	if err == nil || !strings.Contains(err.Error(), "Permission denied") {
+	if err == nil || err.Error() != "Permission denied (publickey)." {
 		t.Fatalf("expected ssh's own message, got %v", err)
 	}
 	args, _ := os.ReadFile(filepath.Join(base, "args"))

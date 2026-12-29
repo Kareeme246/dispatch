@@ -258,17 +258,34 @@ func (s *Store) applyGone(st *persistedState, ref ServerRef, gone model.GoneRun)
 	return MirrorChange{Prev: prev, Run: run}, true, s.WriteManifest(run)
 }
 
+func (st *persistedState) serverInUse(alias string) error {
+	live := 0
+	for _, run := range st.Runs {
+		if run.Owner == alias && (run.Handoff != "" || run.Status.IsLive()) {
+			live++
+		}
+	}
+	if live > 0 {
+		return fmt.Errorf("%s still has %d unfinished run(s)", alias, live)
+	}
+	return nil
+}
+
+func (s *Store) ServerInUse(alias string) error {
+	return s.withLock(func() error {
+		st, err := s.readStateLocked()
+		if err != nil {
+			return err
+		}
+		return st.serverInUse(alias)
+	})
+}
+
 func (s *Store) ForgetServer(ref ServerRef, force bool) ([]MirrorChange, error) {
 	var changes []MirrorChange
 	err := s.update(func(st *persistedState) error {
-		live := 0
-		for _, run := range st.Runs {
-			if run.Owner == ref.Alias && (run.Handoff != "" || run.Status.IsLive()) {
-				live++
-			}
-		}
-		if live > 0 && !force {
-			return fmt.Errorf("%s still has %d unfinished run(s)", ref.Alias, live)
+		if err := st.serverInUse(ref.Alias); err != nil && !force {
+			return err
 		}
 		for id, run := range st.Runs {
 			if run.Owner != ref.Alias {

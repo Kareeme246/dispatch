@@ -83,3 +83,10 @@ func (d *Daemon) startOn(ctx context.Context, batch *sync.WaitGroup, run model.R
 	}()
 	return true
 }
+
+func (d *Daemon) onHost(doing, host string) string {
+	if d.cfg.IsServer() {
+		return doing
+	}
+	return doing + " on " + host
+}

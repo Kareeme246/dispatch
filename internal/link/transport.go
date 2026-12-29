@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Kareeme246/dispatch/internal/execx"
@@ -50,7 +52,19 @@ type sshTunnel struct {
 
 func (t *sshTunnel) Socket() string        { return t.socket }
 func (t *sshTunnel) Done() <-chan struct{} { return t.stream.Done() }
-func (t *sshTunnel) Err() error            { return t.stream.Err() }
+func (t *sshTunnel) Err() error            { return plainFailure(t.stream.Err()) }
+
+func plainFailure(err error) error {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return err
+	}
+	said := strings.TrimSpace(strings.TrimPrefix(err.Error(), exit.Error()+":"))
+	if said == "" {
+		return err
+	}
+	return errors.New(strings.TrimSpace(said[strings.LastIndex(said, "\n")+1:]))
+}
 
 func (t *sshTunnel) Close() {
 	t.cancel()

@@ -366,7 +366,7 @@ func (w *dispatchWizard) optionsForStep(step wizardStep) []wizardOption {
 			detail := fmt.Sprintf("%s · %s", h.State(), h.RunsLabel())
 			switch {
 			case h.Link == model.LinkNotSetUp:
-				detail = "not set up · dispatch server setup " + alias
+				detail = "not set up · takes no runs yet"
 			case h.CPUPct != 0 || h.MemPct != 0:
 				detail += fmt.Sprintf(" · CPU %.0f%% MEM %.0f%%", h.CPUPct, h.MemPct)
 			}

@@ -110,7 +110,7 @@ func (d *Daemon) reconcileInterruptedRuns(ctx context.Context) error {
 				run.StartedAt = &now
 			}
 			run.LastSeenAt = &now
-			run.StatusMsg = "running on " + host
+			run.StatusMsg = d.onHost("running", host)
 			if updated, uerr := d.store.UpdateRun(run); uerr == nil {
 				run = updated
 			}

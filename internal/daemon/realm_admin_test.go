@@ -81,7 +81,9 @@ func TestForgetServer(t *testing.T) {
 	if _, err := f.client.ForgetServer(ctx, "server1", false); err == nil || !strings.Contains(err.Error(), "1 unfinished run") {
 		t.Fatalf("expected a refusal, got %v", err)
 	}
-	f.waitLink("server1", link.Ready)
+	if got := f.master.d.serverLink("server1").Status().State; got != link.Ready {
+		t.Fatalf("a refusal must not touch the link, it is %s", got)
+	}
 	if saved, _ := config.Load(f.master.home); !saved.Hosts[0].Server || saved.Hosts[0].Socket == "" {
 		t.Fatalf("a refusal must keep the server: %+v", saved.Hosts[0])
 	}

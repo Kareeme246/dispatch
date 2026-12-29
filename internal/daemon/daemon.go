@@ -745,7 +745,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 			run.Branch = runBranch
 			run.RexHost = rexHost
 			run.RexSessionID = sessionID
-			run.StatusMsg = "running on " + run.AssignedHost
+			run.StatusMsg = d.onHost("running", run.AssignedHost)
 
 			if !d.saveProvisioning(&run) {
 				return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, run.RexBlockID)
@@ -796,7 +796,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	run.RexHost = rexHost
 	run.RexSessionID = sessionID
 	recordAgentBlock(&run, windowID, blockID)
-	run.StatusMsg = "running on " + run.AssignedHost
+	run.StatusMsg = d.onHost("running", run.AssignedHost)
 
 	if !d.saveProvisioning(&run) {
 		return d.abortCancelledProvision(ctx, run, repoPath, wtPath, rexHost, blockID)

@@ -156,6 +156,11 @@ func (d *Daemon) editHost(alias string, change func(*config.HostConfig)) error {
 }
 
 func (d *Daemon) forgetServer(params ipc.ServerAliasParams) ([]string, error) {
+	if !params.Force {
+		if err := d.store.ServerInUse(params.Alias); err != nil {
+			return nil, err
+		}
+	}
 	var socket string
 	err := d.editHost(params.Alias, func(hc *config.HostConfig) {
 		if hc.Server {

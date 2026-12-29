@@ -144,6 +144,10 @@ func TestServerCommandsNameTheNextStep(t *testing.T) {
 	if err := cfg.Update(func(c *config.Config) { c.Role = config.RoleServer }); err != nil {
 		t.Fatal(err)
 	}
+	code, out, _ = runCLI(t, dir, runner, nil, "run", "start", "--project", "app", "--issue", "4")
+	if code == 0 || !strings.Contains(out, "start runs on its master") {
+		t.Fatalf("a server must not start runs (%d): %s", code, out)
+	}
 	code, out, _ = runCLI(t, dir, runner, nil, "server", "ls")
 	if code == 0 || !strings.Contains(out, "this machine is a server itself") {
 		t.Fatalf("expected a refusal on a server (%d): %s", code, out)

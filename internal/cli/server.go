@@ -81,6 +81,12 @@ func (a *app) setupServer(ctx context.Context, name string) error {
 	target, _ := a.hosts.ResolveSSHTarget(ctx, name)
 	if hc, known := a.hosts.Find(name); known {
 		name = hc.Alias
+	} else {
+		servers, err := a.client.ListServers(ctx)
+		if err != nil {
+			return runtimeError(err, "Run 'dispatch daemon status' to check the daemon")
+		}
+		name = model.HostDisplayName(name, servers)
 	}
 	if err := a.refuseActiveRuns(name, target); err != nil {
 		return err

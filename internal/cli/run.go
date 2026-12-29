@@ -75,6 +75,11 @@ func (a *app) newRunCmd() *cobra.Command {
 				ctx = context.Background()
 			}
 
+			if a.cfg.IsServer() {
+				return runtimeError(errors.New("this machine is a server; start runs on its master"),
+					"Run 'dispatch run ls' to see the runs it has",
+				)
+			}
 			projectName := strings.TrimSpace(startProject)
 			if projectName == "" {
 				return usageError("missing required flag --project",
@@ -329,7 +334,7 @@ func (a *app) newRunCmd() *cobra.Command {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run resume %s' to resume in the preserved worktree", run.ID))
 			}
 			hints = append(hints, releaseHints(run)...)
-			if !run.Status.IsTerminal() {
+			if !run.Status.IsTerminal() && run.Status != model.RunDisconnected {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run cancel %s' to cancel this run", run.ID))
 			}
 			if run.WorktreePath != "" && (run.Status.IsTerminal() || run.Status == model.RunParked) {
@@ -498,76 +503,7 @@ func (a *app) newRunCmd() *cobra.Command {
 
 	resumeCmd := a.newRunResumeCmd()
 
-	var (
-		logsLines int
-		logsFull  bool
-	)
-	logsCmd := &cobra.Command{
-		Use:     "logs <run-id>",
-		Short:   "Show structured debug telemetry logs for a run",
-		Example: "dispatch run logs 20261211-120000-github42-ab12\ndispatch run logs <run-id> --lines 100 --full\ndispatch run logs <run-id> --json",
-		Args: exactArgs(1, "missing required argument <run-id>",
-			"Run 'dispatch run ls' to list runs and find a run ID",
-			"Run 'dispatch run logs <run-id>'",
-		),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.initRuntime(); err != nil {
-				return err
-			}
-			if logsLines < 0 {
-				return usageError(
-					fmt.Sprintf("invalid --lines %d (must be >= 0)", logsLines),
-					fmt.Sprintf("Run 'dispatch run logs %s --lines 50'", strings.TrimSpace(args[0])),
-				)
-			}
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			run, err := a.loadRun(ctx, args[0])
-			if err != nil {
-				return err
-			}
-			copyNote := a.refreshRunFiles(ctx, run)
-			logPath := debuglog.RunLogPath(run.RunDir)
-			entries, err := debuglog.ReadFile(logPath, logsLines)
-			if err != nil {
-				return runtimeError(fmt.Errorf("read run debug log: %w", err),
-					fmt.Sprintf("Run 'dispatch run inspect %s' to check run metadata", run.ID),
-					"Run 'dispatch daemon logs' to inspect global daemon logs",
-				)
-			}
-			if a.jsonOut {
-				return a.writeJSON(map[string]any{
-					"run_id":   run.ID,
-					"log_path": logPath,
-					"entries":  entries,
-				})
-			}
-
-			cols, rows := buildLogTable(entries, false, logsFull)
-			hints := make([]string, 0, 3)
-			if !logsFull {
-				hints = append(hints, fmt.Sprintf("Run 'dispatch run logs %s --full' to include commands, stdout, stderr, and details", run.ID))
-			}
-			hints = append(hints,
-				fmt.Sprintf("Run 'dispatch run inspect %s' to inspect run metadata, events, and artifacts", run.ID),
-				"Run 'dispatch daemon logs' to inspect global daemon telemetry",
-			)
-			doc := axi.NewDoc().
-				KV("run_id", run.ID).
-				KV("log_path", axi.CollapseHome(logPath))
-			if copyNote != "" {
-				doc.KV("note", copyNote)
-			}
-			doc.Table("logs", cols, rows).Help(hints...)
-			return a.writeDoc(doc)
-		},
-	}
-	logsCmd.Flags().IntVar(&logsLines, "lines", 50, "Number of most recent log entries to show (0 for all)")
-	logsCmd.Flags().BoolVar(&logsFull, "full", false, "Include full command, stdout, stderr, and details columns")
-
-	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), logsCmd, focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunReleaseCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), cancelCmd, cleanupCmd)
+	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), a.newRunLogsCmd(), focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunReleaseCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), cancelCmd, cleanupCmd)
 	return cmd
 }
 
