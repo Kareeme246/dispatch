@@ -26,7 +26,7 @@ const (
 	openInterval = 25 * time.Millisecond
 )
 
-var rexAmbientEnv = []string{"REX_SESSION", "REX_WINDOW", "REX_BLOCK", "REX_CLIENT"}
+var RexAmbientEnv = []string{"REX_SESSION", "REX_WINDOW", "REX_BLOCK", "REX_CLIENT"}
 
 type Target struct {
 	Alias   string
@@ -126,14 +126,14 @@ func (r Rex) Open(ctx context.Context, target Target) (Tunnel, error) {
 	}
 	spec := socket + ":" + target.remoteSocket()
 	for attempt := range 2 {
-		if err := r.ensureSession(ctx, server); err != nil {
+		if err := r.EnsureSession(ctx, server); err != nil {
 			return nil, err
 		}
 		if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
 		runCtx, cancel := context.WithCancel(ctx)
-		stream, err := streamer.StartStream(runCtx, rexAmbientEnv, r.binary(), rexForwardArgs(server, spec)...)
+		stream, err := streamer.StartStream(runCtx, RexAmbientEnv, r.binary(), rexForwardArgs(server, spec)...)
 		if err != nil {
 			cancel()
 			return nil, err
@@ -162,7 +162,7 @@ func (r Rex) run(ctx context.Context, args ...string) ([]byte, error) {
 	var stdout, stderr []byte
 	var err error
 	if er, ok := r.Runner.(execx.EnvRunner); ok {
-		stdout, stderr, err = er.RunWithoutEnv(runCtx, "", rexAmbientEnv, r.binary(), args...)
+		stdout, stderr, err = er.RunWithoutEnv(runCtx, "", RexAmbientEnv, r.binary(), args...)
 	} else {
 		stdout, stderr, err = r.Runner.Run(runCtx, "", r.binary(), args...)
 	}
@@ -175,7 +175,7 @@ func (r Rex) run(ctx context.Context, args ...string) ([]byte, error) {
 	return stdout, nil
 }
 
-func (r Rex) ensureSession(ctx context.Context, server string) error {
+func (r Rex) EnsureSession(ctx context.Context, server string) error {
 	exists, err := r.hasDispatchSession(ctx, server)
 	if err != nil {
 		return fmt.Errorf("rex session check on %s: %w", server, err)

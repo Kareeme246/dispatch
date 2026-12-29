@@ -117,6 +117,7 @@ func (s *Store) FailHandoff(id, reason string) (model.Run, error) {
 func (s *Store) WithdrawHandoff(id string) (model.Run, error) {
 	return s.changeHandoff(id, model.HandoffSending, func(_ *persistedState, run *model.Run) {
 		run.Handoff = model.HandoffWithdrawing
+		run.HandoffRecover = false
 		run.StatusMsg = "cancelling on " + run.Owner
 	})
 }
@@ -335,7 +336,7 @@ func (st *persistedState) adopt(run *model.Run, ref ServerRef, epoch string, rec
 
 func (st *persistedState) disown(run *model.Run, status model.RunStatus, reason string) {
 	now := time.Now().UTC()
-	run.Owner, run.Handoff, run.HandoffEpoch = "", "", ""
+	run.Owner, run.Handoff, run.HandoffEpoch, run.HandoffRecover = "", "", "", false
 	run.DropWorkspace()
 	run.RexHost, run.RexSessionID, run.RexWindowID, run.RexBlockID, run.ReviewBlockID = "", "", "", "", ""
 	run.Actions = nil

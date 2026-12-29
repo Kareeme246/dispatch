@@ -25,6 +25,11 @@ func (d *Daemon) recoverExistingEnv(ctx context.Context, run *model.Run) (adopte
 						run.Sandbox.Name = name
 						run.Sandbox.Launched = true
 						run.Sandbox.Running = list[at].Running
+						if run.Sandbox.Running {
+							if home, herr := probeSandboxHome(ctx, tool, name); herr == nil {
+								run.Sandbox.Home = home
+							}
+						}
 						hasWork = true
 					}
 				}
@@ -59,6 +64,13 @@ func (d *Daemon) recoverExistingEnv(ctx context.Context, run *model.Run) (adopte
 					}
 					run.Sandbox.Launched = true
 					run.Sandbox.Running = true
+					if run.Sandbox.Home == "" && run.Sandbox.Name != "" {
+						if tool, terr := d.runSandboxTool(*run); terr == nil {
+							if home, herr := probeSandboxHome(ctx, tool, run.Sandbox.Name); herr == nil {
+								run.Sandbox.Home = home
+							}
+						}
+					}
 				}
 				return true, true
 			}

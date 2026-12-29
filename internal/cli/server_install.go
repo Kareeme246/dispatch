@@ -27,8 +27,6 @@ const (
 	stagedName          = ".dispatch.new"
 )
 
-var rexSetupAmbientEnv = []string{"REX_SESSION", "REX_WINDOW", "REX_BLOCK", "REX_CLIENT"}
-
 type remoteMachine struct {
 	app     *app
 	alias   string
@@ -55,53 +53,9 @@ func (m *remoteMachine) runRex(ctx context.Context, timeout time.Duration, args 
 	defer cancel()
 	full := append([]string{"-S", m.rexHost}, args...)
 	if er, ok := m.app.runner.(execx.EnvRunner); ok {
-		return er.RunWithoutEnv(runCtx, "", rexSetupAmbientEnv, "rex", full...)
+		return er.RunWithoutEnv(runCtx, "", link.RexAmbientEnv, "rex", full...)
 	}
 	return m.app.runner.Run(runCtx, "", "rex", full...)
-}
-
-func (m *remoteMachine) ensureSession(ctx context.Context) error {
-	exists, err := m.hasDispatchSession(ctx)
-	if err != nil {
-		return err
-	}
-	if exists {
-		return nil
-	}
-	stdout, stderr, err := m.runRex(ctx, remoteStepTimeout, "session", "new", link.DispatchSession)
-	if err != nil {
-		if nowExists, lerr := m.hasDispatchSession(ctx); lerr == nil && nowExists {
-			return nil
-		}
-		return remoteFailure(stdout, stderr, err)
-	}
-	return nil
-}
-
-func (m *remoteMachine) hasDispatchSession(ctx context.Context) (bool, error) {
-	stdout, stderr, err := m.runRex(ctx, remoteStepTimeout, "session", "ls", "--json")
-	if err != nil {
-		return false, remoteFailure(stdout, stderr, err)
-	}
-	type entry struct {
-		Label string `json:"label"`
-		Name  string `json:"name"`
-	}
-	var sessions []entry
-	var wrapped struct {
-		Sessions []entry `json:"sessions"`
-	}
-	if err := json.Unmarshal(stdout, &wrapped); err == nil && wrapped.Sessions != nil {
-		sessions = wrapped.Sessions
-	} else if err := json.Unmarshal(stdout, &sessions); err != nil {
-		return false, fmt.Errorf("parse rex session list: %w", err)
-	}
-	for _, s := range sessions {
-		if s.Label == link.DispatchSession || s.Name == link.DispatchSession {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 func (m *remoteMachine) closeBlock(ctx context.Context, blockID string) {
@@ -198,7 +152,7 @@ func (a *app) reachMachine(ctx context.Context, alias, rexHost string) (*remoteM
 		rexHost: rexHost,
 		tmpDir:  "/tmp/dsp-setup-" + randomHex(8),
 	}
-	if err := m.ensureSession(ctx); err != nil {
+	if err := (link.Rex{Runner: m.app.runner}).EnsureSession(ctx, m.rexHost); err != nil {
 		return nil, fmt.Errorf("cannot reach %s over rex: %w", rexHost, err)
 	}
 	out, err := m.exec(ctx, `printf 'dispatch-probe %s %s %s\n' "$(uname -s)" "$(uname -m)" "$HOME"`)

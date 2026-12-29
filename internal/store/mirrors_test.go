@@ -34,7 +34,7 @@ func sentRun(t *testing.T, s *Store, id, epoch string) model.Run {
 }
 
 func record(run model.Run, status model.RunStatus, rev int64) model.Run {
-	run.Owner, run.Handoff, run.HandoffEpoch = "", "", ""
+	run.Owner, run.Handoff, run.HandoffEpoch, run.HandoffRecover = "", "", "", false
 	run.AssignedHost = "local"
 	run.RexHost = "local"
 	run.RunDir, run.ArtifactDir = "/srv/runs/x", "/srv/runs/x/artifacts"
@@ -342,5 +342,45 @@ func TestForgetServerNeedsForceForUnfinishedRuns(t *testing.T) {
 	}
 	if got := storedRun(t, s, "run-1"); got.Status != model.RunCancelled || got.Owner != "" {
 		t.Fatalf("run: %+v", got)
+	}
+}
+
+func TestDisownAndWithdrawClearHandoffRecover(t *testing.T) {
+	s := openTestStore(t)
+	for _, id := range []string{"fail", "withdraw", "forget"} {
+		sentRun(t, s, id, "e1")
+	}
+	if _, err := s.ApplyChanges(server1, model.ChangeSet{Epoch: "e2", Rev: 1, Reset: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"fail", "withdraw", "forget"} {
+		if got := storedRun(t, s, id); !got.HandoffRecover {
+			t.Fatalf("expected %s to have HandoffRecover after epoch reset", id)
+		}
+	}
+	if got, err := s.FailHandoff("fail", "refused"); err != nil || got.HandoffRecover {
+		t.Fatalf("FailHandoff left HandoffRecover: %+v err=%v", got, err)
+	}
+	if got, err := s.WithdrawHandoff("withdraw"); err != nil || got.HandoffRecover {
+		t.Fatalf("WithdrawHandoff left HandoffRecover: %+v err=%v", got, err)
+	}
+	if got, err := s.SettleWithdraw("withdraw", server1, "e2", nil); err != nil || got.HandoffRecover {
+		t.Fatalf("SettleWithdraw left HandoffRecover: %+v err=%v", got, err)
+	}
+	if _, err := s.ForgetServer(server1, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"fail", "withdraw", "forget"} {
+		got := storedRun(t, s, id)
+		if got.HandoffRecover {
+			t.Fatalf("%s still has HandoffRecover in state", id)
+		}
+		raw, err := os.ReadFile(filepath.Join(got.RunDir, "manifest.json"))
+		if err != nil {
+			t.Fatalf("read manifest for %s: %v", id, err)
+		}
+		if strings.Contains(string(raw), "handoff_recover") {
+			t.Fatalf("%s manifest still contains handoff_recover: %s", id, raw)
+		}
 	}
 }

@@ -542,6 +542,7 @@ func (d *Daemon) ReconcileInterruptedRuns(ctx context.Context) error {
 func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 	defer d.trackProvisioning(run.ID)()
 	provStart := time.Now()
+	hasPriorWork := strings.TrimSpace(run.WorktreePath) != "" && strings.TrimSpace(run.StopReason) != ""
 	failRun := func(err error, leased bool, repoPath, wtPath string) bool {
 		if d.maybeRetryProvisionError(ctx, &run, err) {
 			return false
@@ -573,6 +574,8 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 					"worktree_path": wtPath,
 				},
 			})
+		} else if wtPath != "" {
+			_ = d.closeRunPanes(ctx, &run)
 		}
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
 			Level:      "error",
@@ -588,6 +591,11 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		run.ErrorMsg = err.Error()
 		run.StatusMsg = "provision failed"
 		run.FinishedAt = &now
+		if !leased && hasPriorWork {
+			run.Status = model.RunParked
+			run.StatusMsg = "provision failed · " + run.WorkspaceKept()
+			run.FinishedAt = nil
+		}
 		if !d.saveProvisioning(&run) {
 			return d.abortCancelledProvision(ctx, run, repoPath, run.WorktreePath, strings.TrimSpace(run.RexHost), "")
 		}
@@ -595,7 +603,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 			Timestamp: now,
 			RunID:     run.ID,
 			Type:      "failed",
-			Status:    model.RunFailed,
+			Status:    run.Status,
 			Message:   err.Error(),
 			Source:    "daemon",
 		})
@@ -703,7 +711,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 				"effort":  run.Effort,
 			},
 		})
-		return failRun(fmt.Errorf("build harness command: %w", err), true, repoPath, wtPath)
+		return failRun(fmt.Errorf("build harness command: %w", err), !hasPriorWork, repoPath, wtPath)
 	}
 	cmdStr := strings.Join(cmd, " ")
 	d.logger.LogRun(run.RunDir, debuglog.Entry{
@@ -738,7 +746,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 				"worktree_path": wtPath,
 			},
 		})
-		return failRun(fmt.Errorf("ensure rex session: %w", err), true, repoPath, wtPath)
+		return failRun(fmt.Errorf("ensure rex session: %w", err), !hasPriorWork, repoPath, wtPath)
 	}
 	run.RexHost = rexHost
 	run.RexSessionID = sessionID
@@ -809,7 +817,7 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 
 	windowID, blockID, _, err := d.openOrAttachAgentWindow(ctx, run, rexHost, sessionID, wtPath, cmd, cmdStr, run.ProvisionAttempts > 0 || run.StopReason != "")
 	if err != nil {
-		return failRun(fmt.Errorf("open rex agent window: %w", err), true, repoPath, wtPath)
+		return failRun(fmt.Errorf("open rex agent window: %w", err), !hasPriorWork, repoPath, wtPath)
 	}
 
 	now := time.Now().UTC()

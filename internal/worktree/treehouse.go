@@ -126,8 +126,9 @@ func (m *Manager) FindByBranch(ctx context.Context, repoPath, branch string) (st
 	cleanRepo := resolvedPath(repoPath)
 	var currentPath string
 	var currentRef string
+	var prunable bool
 	match := func() string {
-		if currentPath != "" && currentRef == wantRef && resolvedPath(currentPath) != cleanRepo {
+		if !prunable && currentPath != "" && currentRef == wantRef && resolvedPath(currentPath) != cleanRepo {
 			return currentPath
 		}
 		return ""
@@ -139,11 +140,13 @@ func (m *Manager) FindByBranch(ctx context.Context, repoPath, branch string) (st
 			if found := match(); found != "" {
 				return found, nil
 			}
-			currentPath, currentRef = "", ""
+			currentPath, currentRef, prunable = "", "", false
 		case strings.HasPrefix(line, "worktree "):
 			currentPath = strings.TrimSpace(strings.TrimPrefix(line, "worktree "))
 		case strings.HasPrefix(line, "branch "):
 			currentRef = strings.TrimSpace(strings.TrimPrefix(line, "branch "))
+		case line == "prunable" || strings.HasPrefix(line, "prunable "):
+			prunable = true
 		}
 	}
 	return match(), nil

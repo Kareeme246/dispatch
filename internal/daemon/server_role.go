@@ -234,12 +234,16 @@ func (d *Daemon) acceptRun(ctx context.Context, masterID string, params ipc.Serv
 			}
 		}
 	}
+	var refusal *store.Refusal
+	if !adopted {
+		refusal = d.refuseSubmission(ctx, run)
+	}
 	accepted, _, created, err := d.store.Submit(store.Submission{
 		Run:         run,
 		Epoch:       params.Epoch,
 		RequireSlot: requireSlot,
 		MaxRuns:     d.runLimit(),
-		Refusal:     d.refuseSubmission(ctx, run),
+		Refusal:     refusal,
 		Prepare:     func(r model.Run) error { return writePapers(r, params.Papers) },
 	})
 	if err != nil || !created {

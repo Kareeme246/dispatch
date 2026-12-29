@@ -379,3 +379,57 @@ func TestBackoffGrowsToAMinute(t *testing.T) {
 		}
 	}
 }
+
+type failingTransport struct{}
+
+func (failingTransport) Open(context.Context, Target) (Tunnel, error) {
+	return nil, errors.New("unreachable")
+}
+
+func TestLinkAppliesJitterWithCustomPause(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var (
+		mu     sync.Mutex
+		delays []time.Duration
+	)
+	peer := &stubPeer{ready: make(chan struct{}, 1)}
+	l := Start(ctx, Target{Alias: "server1", RexHost: "pro16"}, Options{
+		Transport: failingTransport{},
+		MasterID:  "m1",
+		Peer:      peer,
+		Pause: func(_ context.Context, d time.Duration) error {
+			mu.Lock()
+			delays = append(delays, d)
+			n := len(delays)
+			mu.Unlock()
+			if n >= 8 {
+				cancel()
+			}
+			return nil
+		},
+	})
+	<-l.done
+
+	if len(delays) < 8 {
+		t.Fatalf("expected at least 8 delays, got %d", len(delays))
+	}
+	if delays[0] != backoff(0) {
+		t.Fatalf("first delay = %s, want %s", delays[0], backoff(0))
+	}
+	jittered := false
+	for i := 1; i < len(delays); i++ {
+		base := backoff(i)
+		limit := base + base/4
+		if delays[i] < base || delays[i] >= limit {
+			t.Fatalf("delay[%d] = %s, want in [%s, %s)", i, delays[i], base, limit)
+		}
+		if delays[i] > base {
+			jittered = true
+		}
+	}
+	if !jittered {
+		t.Fatalf("expected jittered backoff with custom Pause, got exact bases: %v", delays)
+	}
+}

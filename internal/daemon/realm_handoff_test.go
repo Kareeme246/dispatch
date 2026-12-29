@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -249,6 +250,48 @@ func TestEpochChangeWhileSending(t *testing.T) {
 		rec := srv.run(run.ID)
 		if _, err := os.Stat(filepath.Join(rec.RunDir, resumePromptFileName)); err != nil {
 			t.Fatalf("expected recovery prompt to be written when reusing existing worktree: %v", err)
+		}
+	})
+
+	t.Run("arrived and lost state re-adopts even when harness check fails", func(t *testing.T) {
+		f := newRealm(t, 1)
+		srv := f.servers["server1"]
+		f.wires["server1"].rule("server.changes", wireRule{dropReply: true})
+		f.wires["server1"].rule("server.submit", wireRule{dropReply: true})
+		run := f.dispatch("server1")
+		orig := srv.waitFor(run.ID, model.RunWorking)
+		srv.tools.set(func() { srv.tools.missing["claude"] = true })
+		f.loseState("server1", true)
+		f.wires["server1"].clear("server.submit")
+		f.wires["server1"].clear("server.changes")
+		got := f.waitStatus(run.ID, model.RunWorking)
+		if got.Owner != "server1" || got.RexBlockID != orig.RexBlockID {
+			t.Fatalf("expected live agent %q to be re-adopted despite missing harness check, got %+v", orig.RexBlockID, got)
+		}
+	})
+
+	t.Run("recovered worktree is preserved when provision fails permanently", func(t *testing.T) {
+		f := newRealm(t, 1)
+		srv := f.servers["server1"]
+		f.wires["server1"].rule("server.changes", wireRule{dropReply: true})
+		f.wires["server1"].rule("server.submit", wireRule{dropReply: true})
+		run := f.dispatch("server1")
+		orig := srv.waitFor(run.ID, model.RunWorking)
+		srv.tools.set(func() {
+			delete(srv.tools.blocks, orig.RexBlockID)
+			delete(srv.tools.windows, orig.RexWindowID)
+			srv.tools.opened = func([]string) error { return errors.New("rex window refused") }
+		})
+		f.loseState("server1", true)
+		f.wires["server1"].clear("server.submit")
+		f.wires["server1"].clear("server.changes")
+		got := f.waitStatus(run.ID, model.RunParked)
+		rec := srv.run(run.ID)
+		if rec.WorktreePath != orig.WorktreePath || got.WorktreePath != orig.WorktreePath {
+			t.Fatalf("expected recovered worktree %q preserved on provision failure, got=%q rec=%q", orig.WorktreePath, got.WorktreePath, rec.WorktreePath)
+		}
+		if returned := srv.tools.returns(); len(returned) != 0 {
+			t.Fatalf("expected recovered worktree not to be returned, got returns=%v", returned)
 		}
 	})
 }
