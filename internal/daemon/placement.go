@@ -32,7 +32,7 @@ func (d *Daemon) readyServers(activeCounts map[string]int, active []model.Run) m
 }
 
 func placementTarget(run model.Run) string {
-	if strings.TrimSpace(run.WorktreePath) != "" && strings.TrimSpace(run.AssignedHost) != "" {
+	if run.HasWorkspace() && strings.TrimSpace(run.AssignedHost) != "" {
 		return strings.TrimSpace(run.AssignedHost)
 	}
 	return strings.TrimSpace(run.RequestedHost)

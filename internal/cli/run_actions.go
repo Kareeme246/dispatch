@@ -48,8 +48,8 @@ func (a *app) newRunSuspendCmd() *cobra.Command {
 				)
 			}
 			doc := runDetailDoc(run,
-				fmt.Sprintf("Run 'dispatch run resume %s' to restart the agent in its kept worktree", run.ID),
-				fmt.Sprintf("Run 'dispatch run close %s' to close and return the worktree", run.ID),
+				fmt.Sprintf("Run 'dispatch run resume %s' to restart the agent in its kept %s", run.ID, run.WorkspaceKind()),
+				fmt.Sprintf("Run 'dispatch run close %s' to close and return the %s", run.ID, run.WorkspaceKind()),
 			)
 			return a.writeOutput(run, doc)
 		},
@@ -105,24 +105,24 @@ func (a *app) newRunCloseCmd() *cobra.Command {
 			}
 			if res.NeedsForce && res.KeepReason == "Rex is not answering" {
 				return runtimeError(
-					fmt.Errorf("cannot close run %s: Rex is not answering, so its agent and worktree cannot be checked", res.Run.ID),
+					fmt.Errorf("cannot close run %s: Rex is not answering, so its agent and %s cannot be checked", res.Run.ID, res.Run.WorkspaceKind()),
 					"Check that Rex is running where the agent runs, then try again",
 				)
 			}
 			if res.NeedsForce {
 				reason := strings.TrimSpace(res.KeepReason)
 				if reason == "" {
-					reason = "unverified worktree changes"
+					reason = "unverified changes"
 				}
 				hints := []string{
 					fmt.Sprintf("Run 'dispatch run close %s --save-progress' to snapshot changes onto a dispatch/saved/... git branch and return the worktree", res.Run.ID),
-					fmt.Sprintf("Run 'dispatch run close %s --force' to close and discard the worktree", res.Run.ID),
+					fmt.Sprintf("Run 'dispatch run close %s --force' to close and discard the %s", res.Run.ID, res.Run.WorkspaceKind()),
 				}
 				if res.Run.Status.IsActive() && res.Run.Status != model.RunProvisioning && res.Run.Status != model.RunDisconnected {
-					hints = append(hints, fmt.Sprintf("Run 'dispatch run suspend %s' to stop the agent while keeping its worktree", res.Run.ID))
+					hints = append(hints, fmt.Sprintf("Run 'dispatch run suspend %s' to stop the agent while keeping its %s", res.Run.ID, res.Run.WorkspaceKind()))
 				}
 				return runtimeError(
-					fmt.Errorf("refusing to close run %s without --force: %s", res.Run.ID, worktree.DescribeKeepReason(reason)),
+					fmt.Errorf("refusing to close run %s without --force: %s", res.Run.ID, worktree.DescribeKeepReason(res.Run.WorkspaceKind(), reason)),
 					hints...,
 				)
 			}

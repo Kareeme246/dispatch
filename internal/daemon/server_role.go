@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Kareeme246/dispatch/internal/config"
@@ -215,7 +214,8 @@ func (d *Daemon) acceptRun(ctx context.Context, masterID string, params ipc.Serv
 	run.MasterID = masterID
 	settleHere(&run)
 	clearPaneIDs(&run)
-	run.RexSessionID, run.WorktreePath = "", ""
+	run.RexSessionID = ""
+	run.DropWorkspace()
 	run.Status, run.StatusMsg = model.RunQueued, "queued"
 	run.NextRetryAt, run.AvoidHosts = nil, nil
 	accepted, _, created, err := d.store.Submit(store.Submission{
@@ -280,7 +280,7 @@ func (d *Daemon) withdrawRun(ctx context.Context, masterID, id string) (ipc.Serv
 	if err != nil || run == nil {
 		return ipc.ServerWithdrawResult{}, err
 	}
-	if run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) == "" {
+	if run.Status.IsTerminal() && !run.HasWorkspace() {
 		return ipc.ServerWithdrawResult{Run: run}, nil
 	}
 	res, err := d.CloseRun(ctx, id, true)

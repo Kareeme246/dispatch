@@ -330,15 +330,15 @@ func (a *app) newRunCmd() *cobra.Command {
 			if run.Status == model.RunDisconnected {
 				hints = append(hints, "Run 'dispatch server ls' to check the link to its server; the run carries on there")
 			}
-			if (run.Status == model.RunFailed || run.Status == model.RunParked) && run.WorktreePath != "" {
-				hints = append(hints, fmt.Sprintf("Run 'dispatch run resume %s' to resume in the preserved worktree", run.ID))
+			if (run.Status == model.RunFailed || run.Status == model.RunParked) && run.HasWorkspace() {
+				hints = append(hints, fmt.Sprintf("Run 'dispatch run resume %s' to resume in the preserved %s", run.ID, run.WorkspaceKind()))
 			}
 			hints = append(hints, releaseHints(run)...)
 			if !run.Status.IsTerminal() && run.Status != model.RunDisconnected {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run cancel %s' to cancel this run", run.ID))
 			}
-			if run.WorktreePath != "" && (run.Status.IsTerminal() || run.Status == model.RunParked) {
-				hints = append(hints, fmt.Sprintf("Run 'dispatch run cleanup %s' to return the leased worktree", run.ID))
+			if run.HasWorkspace() && (run.Status.IsTerminal() || run.Status == model.RunParked) {
+				hints = append(hints, fmt.Sprintf("Run 'dispatch run cleanup %s' to return the leased %s", run.ID, run.WorkspaceKind()))
 			}
 			if len(artifacts) > 0 {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch artifact open %s' to open the run artifact", run.ID))
@@ -417,8 +417,8 @@ func (a *app) newRunCmd() *cobra.Command {
 			hints := []string{
 				"Run 'dispatch run ls' to view remaining runs",
 			}
-			if run.WorktreePath != "" {
-				hints = append([]string{fmt.Sprintf("Run 'dispatch run cleanup %s' to return the leased worktree", run.ID)}, hints...)
+			if run.HasWorkspace() {
+				hints = append([]string{fmt.Sprintf("Run 'dispatch run cleanup %s' to return the leased %s", run.ID, run.WorkspaceKind())}, hints...)
 			}
 			doc := runDetailDoc(run, hints...)
 			return a.writeOutput(run, doc)

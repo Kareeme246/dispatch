@@ -519,7 +519,7 @@ func (d *Daemon) newerWorktreeOwner(run model.Run, host, wtPath string) (string,
 	}
 	cleanTarget := filepath.Clean(strings.TrimSpace(wtPath))
 	for _, other := range runs {
-		if other.ID == run.ID || strings.TrimSpace(other.WorktreePath) == "" {
+		if other.ID == run.ID || !other.HasWorkspace() {
 			continue
 		}
 		if !strings.EqualFold(d.runHost(other), host) || filepath.Clean(strings.TrimSpace(other.WorktreePath)) != cleanTarget {

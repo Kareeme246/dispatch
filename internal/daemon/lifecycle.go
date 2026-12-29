@@ -12,7 +12,6 @@ import (
 	"github.com/Kareeme246/dispatch/internal/delivery"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/store"
-	"github.com/Kareeme246/dispatch/internal/worktree"
 )
 
 const deliveryCheckInterval = 45 * time.Second
@@ -178,11 +177,11 @@ func (d *Daemon) wrapUpDelivered(ctx context.Context, run model.Run, state deliv
 		Host:      run.AssignedHost,
 		Action:    "lifecycle.delivered",
 		Details: map[string]any{
-			"pr_number":     run.PRNumber,
-			"pr_state":      run.PRState,
-			"issue_closed":  state.IssueClosed,
-			"closed_block":  closedBlock,
-			"worktree_kept": run.WorktreePath,
+			"pr_number":    run.PRNumber,
+			"pr_state":     run.PRState,
+			"issue_closed": state.IssueClosed,
+			"closed_block": closedBlock,
+			"workspace":    run.WorkspaceLabel(),
 		},
 	})
 	_, _ = d.store.SyncRunArtifacts(run)
@@ -197,12 +196,15 @@ func (d *Daemon) returnWorktreeIfSafe(ctx context.Context, run *model.Run, deliv
 }
 
 func (d *Daemon) tryReturnWorktree(ctx context.Context, run *model.Run, deliveredHead string) (string, error) {
-	wtPath := strings.TrimSpace(run.WorktreePath)
-	if wtPath == "" {
+	if !run.HasWorkspace() {
 		return "", nil
 	}
 	host := d.runHost(*run)
-	status, err := d.worktree.Inspect(ctx, wtPath, deliveredHead)
+	ws, err := d.workspaceOf(*run)
+	if err != nil {
+		return "could not inspect it", err
+	}
+	status, err := ws.inspect(ctx, deliveredHead)
 	if err != nil {
 		d.logWorktreeKept(*run, host, "inspect failed", err)
 		return "could not inspect it", err
@@ -212,45 +214,43 @@ func (d *Daemon) tryReturnWorktree(ctx context.Context, run *model.Run, delivere
 		return status.KeepReason(), nil
 	}
 	if status.Exists {
-		project, perr := d.runProject(*run)
-		if perr != nil {
-			d.logWorktreeKept(*run, host, "project lookup failed", perr)
-			return "could not return it", perr
-		}
-		repoPath := worktree.ExpandHome(project.LocalPath)
-		if rerr := d.returnLease(ctx, *run, repoPath, wtPath, false); rerr != nil && !isWorktreeAlreadyReturnedErr(rerr) {
-			d.logWorktreeKept(*run, host, "return failed", rerr)
-			return "could not return it", rerr
+		if err := ws.giveBack(ctx, false); err != nil {
+			d.logWorktreeKept(*run, host, "return failed", err)
+			return "could not return it", err
 		}
 	}
 	d.logger.LogRun(run.RunDir, debuglog.Entry{
 		Level:     "info",
-		Component: "worktree",
+		Component: run.WorkspaceKind(),
 		RunID:     run.ID,
 		Host:      host,
-		Action:    "worktree.return",
-		Details:   map[string]any{"worktree_path": wtPath, "existed": status.Exists, "reason": "delivered"},
+		Action:    run.WorkspaceKind() + ".return",
+		Details:   map[string]any{run.WorkspaceKind(): run.WorkspaceLabel(), "existed": status.Exists, "reason": "delivered"},
 	})
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
 		Timestamp: time.Now().UTC(),
 		RunID:     run.ID,
 		Type:      "cleanup",
 		Status:    run.Status,
-		Message:   "returned worktree " + wtPath,
+		Message:   returnedMsg(*run),
 		Source:    "daemon",
 	})
-	run.WorktreePath = ""
+	run.DropWorkspace()
 	return "", nil
+}
+
+func returnedMsg(run model.Run) string {
+	return "returned " + run.WorkspaceKind() + " " + run.WorkspaceLabel()
 }
 
 func (d *Daemon) logWorktreeKept(run model.Run, host, reason string, err error) {
 	entry := debuglog.Entry{
 		Level:     "info",
-		Component: "worktree",
+		Component: run.WorkspaceKind(),
 		RunID:     run.ID,
 		Host:      host,
-		Action:    "worktree.kept",
-		Details:   map[string]any{"worktree_path": run.WorktreePath, "reason": reason},
+		Action:    run.WorkspaceKind() + ".kept",
+		Details:   map[string]any{run.WorkspaceKind(): run.WorkspaceLabel(), "reason": reason},
 	}
 	if err != nil {
 		entry.Level = "warn"
@@ -268,9 +268,9 @@ func (d *Daemon) settleStoppedRun(ctx context.Context, run model.Run, reason str
 	}
 	now := time.Now().UTC()
 	evType := "parked"
-	if strings.TrimSpace(run.WorktreePath) != "" {
+	if run.HasWorkspace() {
 		run.Status = model.RunParked
-		run.StatusMsg = reason + " · worktree kept"
+		run.StatusMsg = reason + " · " + run.WorkspaceKept()
 		run.FinishedAt = nil
 	} else {
 		evType = "failed"
@@ -307,11 +307,11 @@ func (d *Daemon) settleStoppedRun(ctx context.Context, run model.Run, reason str
 		Host:      run.AssignedHost,
 		Action:    "lifecycle." + evType,
 		Details: map[string]any{
-			"reason":        reason,
-			"stop_reason":   run.StopReason,
-			"rex_host":      run.RexHost,
-			"block_id":      run.RexBlockID,
-			"worktree_path": run.WorktreePath,
+			"reason":      reason,
+			"stop_reason": run.StopReason,
+			"rex_host":    run.RexHost,
+			"block_id":    run.RexBlockID,
+			"workspace":   run.WorkspaceLabel(),
 		},
 	})
 	d.broadcastEvent("run.updated", &run)
@@ -391,7 +391,7 @@ func (d *Daemon) retireParkedRun(ctx context.Context, run *model.Run) {
 		return
 	}
 	run.Status = model.RunCancelled
-	run.StatusMsg = "discarded: worktree cleaned up"
+	run.StatusMsg = "discarded: " + run.WorkspaceKind() + " cleaned up"
 }
 
 func (d *Daemon) migrateLegacyRuns() {
@@ -401,7 +401,7 @@ func (d *Daemon) migrateLegacyRuns() {
 		return
 	}
 	for _, run := range runs {
-		if strings.TrimSpace(run.WorktreePath) == "" {
+		if !run.HasWorkspace() {
 			continue
 		}
 		run.Status = model.RunParked
@@ -411,14 +411,14 @@ func (d *Daemon) migrateLegacyRuns() {
 			run.ErrorMsg = ""
 			reason = "Rex terminal closed"
 		}
-		run.StatusMsg = reason + " · worktree kept"
+		run.StatusMsg = reason + " · " + run.WorkspaceKept()
 		if saved, uerr := d.store.UpdateRun(run); uerr == nil {
 			_ = d.store.AppendEvent(saved.RunDir, model.RunEvent{
 				Timestamp: time.Now().UTC(),
 				RunID:     saved.ID,
 				Type:      "parked",
 				Status:    model.RunParked,
-				Message:   "worktree preserved; run can be resumed or cleaned up",
+				Message:   run.WorkspaceKind() + " preserved; run can be resumed or cleaned up",
 				Source:    "daemon",
 			})
 		}

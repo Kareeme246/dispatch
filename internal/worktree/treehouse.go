@@ -152,11 +152,11 @@ func (s Status) KeepReason() string {
 
 const UninspectableReason = "could not inspect worktree"
 
-func DescribeKeepReason(reason string) string {
+func DescribeKeepReason(kind, reason string) string {
 	if reason == UninspectableReason {
-		return reason
+		return "could not inspect " + kind
 	}
-	return "worktree has " + reason
+	return kind + " has " + reason
 }
 
 func (m *Manager) Inspect(ctx context.Context, worktreePath string, deliveredHead string) (Status, error) {

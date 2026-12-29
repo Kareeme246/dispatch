@@ -171,8 +171,8 @@ func runNextSteps(r model.Run) []string {
 	switch r.Status {
 	case model.RunParked:
 		return []string{
-			fmt.Sprintf("Run 'dispatch run resume %s' to restart the agent in its preserved worktree", r.ID),
-			fmt.Sprintf("Run 'dispatch run close %s' to close the run and clean up its worktree", r.ID),
+			fmt.Sprintf("Run 'dispatch run resume %s' to restart the agent in its preserved %s", r.ID, r.WorkspaceKind()),
+			fmt.Sprintf("Run 'dispatch run close %s' to close the run and clean up its %s", r.ID, r.WorkspaceKind()),
 		}
 	case model.RunAwaitingMerge:
 		return awaitingMergeSteps(r)
@@ -189,7 +189,7 @@ func runNextSteps(r model.Run) []string {
 	case model.RunWorking:
 		return []string{
 			fmt.Sprintf("Run 'dispatch run wait %s' to block until it needs attention or ends", r.ID),
-			fmt.Sprintf("Run 'dispatch run suspend %s' to pause it and keep its worktree", r.ID),
+			fmt.Sprintf("Run 'dispatch run suspend %s' to pause it and keep its %s", r.ID, r.WorkspaceKind()),
 		}
 	case model.RunQueued:
 		return []string{
@@ -203,8 +203,8 @@ func runNextSteps(r model.Run) []string {
 		}
 	}
 	hints := []string{fmt.Sprintf("Run 'dispatch run inspect %s' to view run details and events", r.ID)}
-	if strings.TrimSpace(r.WorktreePath) != "" {
-		hints = append(hints, fmt.Sprintf("Run 'dispatch run close %s' to return its kept worktree", r.ID))
+	if r.HasWorkspace() {
+		hints = append(hints, fmt.Sprintf("Run 'dispatch run close %s' to return its kept %s", r.ID, r.WorkspaceKind()))
 	}
 	return hints
 }

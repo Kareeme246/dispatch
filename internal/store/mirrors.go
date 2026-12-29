@@ -98,7 +98,7 @@ func (s *Store) AdoptImported(id string, ref ServerRef, epoch string, record mod
 
 func (s *Store) ReturnHandoff(id, reason string) (model.Run, error) {
 	return s.changeHandoff(id, model.HandoffSending, func(st *persistedState, run *model.Run) {
-		if strings.TrimSpace(run.WorktreePath) == "" {
+		if !run.HasWorkspace() {
 			run.AssignedHost = ""
 		}
 		run.Owner, run.Handoff, run.HandoffEpoch = "", "", ""
@@ -332,7 +332,7 @@ func (st *persistedState) adopt(run *model.Run, ref ServerRef, epoch string, rec
 func (st *persistedState) disown(run *model.Run, status model.RunStatus, reason string) {
 	now := time.Now().UTC()
 	run.Owner, run.Handoff, run.HandoffEpoch = "", "", ""
-	run.WorktreePath = ""
+	run.DropWorkspace()
 	run.RexHost, run.RexSessionID, run.RexWindowID, run.RexBlockID, run.ReviewBlockID = "", "", "", "", ""
 	run.Actions = nil
 	run.DisconnectedAt, run.PreDisconnectStatus, run.DisconnectEscalated = nil, "", false
@@ -372,7 +372,7 @@ func (st *persistedState) closeInternalIssues(run model.Run) {
 }
 
 func whereabouts(run model.Run) string {
-	parts := slices.DeleteFunc([]string{labelled("branch ", run.Branch), labelled("worktree ", run.WorktreePath)}, func(s string) bool { return s == "" })
+	parts := slices.DeleteFunc([]string{labelled("branch ", run.Branch), labelled(run.WorkspaceKind()+" ", run.WorkspaceLabel())}, func(s string) bool { return s == "" })
 	if len(parts) == 0 {
 		return ""
 	}

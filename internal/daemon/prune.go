@@ -290,18 +290,21 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 		}
 	}
 
-	wtPath := strings.TrimSpace(run.WorktreePath)
 	item := &ipc.PrunedRunItem{
 		ID:           run.ID,
 		Project:      run.Project,
 		Status:       run.Status,
 		Host:         host,
-		WorktreePath: wtPath,
+		WorktreePath: run.WorkspaceLabel(),
 		LocalBytes:   store.DirSize(run.RunDir),
 	}
 
-	if wtPath != "" {
-		ownerID, oerr := d.newerWorktreeOwner(run, host, wtPath)
+	if run.HasWorkspace() {
+		ws, werr := d.workspaceOf(run)
+		if werr != nil {
+			return skip(werr.Error())
+		}
+		ownerID, oerr := ws.reassignedTo()
 		if oerr != nil {
 			return skip(oerr.Error())
 		}
@@ -321,13 +324,13 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 			needsSnapshot := false
 			forceReturn := params.Force
 			if !params.Force || params.SaveProgress {
-				status, ierr := d.worktree.Inspect(ctx, wtPath, "")
+				status, ierr := ws.inspect(ctx, "")
 				if ierr != nil {
-					return skip("could not inspect worktree: " + ierr.Error())
+					return skip("could not inspect " + run.WorkspaceKind() + ": " + ierr.Error())
 				}
 				if !status.SafeToReturn() {
 					if !params.SaveProgress {
-						return skip(worktree.DescribeKeepReason(status.KeepReason()) + " (use --save-progress or --force)")
+						return skip(worktree.DescribeKeepReason(run.WorkspaceKind(), status.KeepReason()) + " (use --save-progress or --force)")
 					}
 					needsSnapshot = true
 					forceReturn = true
@@ -347,7 +350,7 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 				if !params.Apply {
 					item.SavedBranch = worktree.SavedBranchName(run.Branch, run.ID)
 				} else {
-					snap, serr := d.saveWorktreeProgress(ctx, run, wtPath)
+					snap, serr := d.saveWorktreeProgress(ctx, run)
 					if serr != nil {
 						return skip("save progress branch: " + serr.Error())
 					}
@@ -360,10 +363,10 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 				}
 			}
 			if params.Apply {
-				if rerr := d.returnWorktreeDirect(ctx, run, wtPath, forceReturn); rerr != nil {
-					return skip("return worktree: " + rerr.Error())
+				if rerr := d.returnWorktreeDirect(ctx, run, forceReturn); rerr != nil {
+					return skip("return " + run.WorkspaceKind() + ": " + rerr.Error())
 				}
-				run.WorktreePath = ""
+				run.DropWorkspace()
 				dirtyRun = true
 			}
 			item.WorktreeReturned = true
@@ -453,7 +456,8 @@ func (d *Daemon) pruneDaemonLog(apply bool) ipc.PruneLogResult {
 	return res
 }
 
-func (d *Daemon) saveWorktreeProgress(ctx context.Context, run model.Run, wtPath string) (worktree.SnapshotResult, error) {
+func (d *Daemon) saveWorktreeProgress(ctx context.Context, run model.Run) (worktree.SnapshotResult, error) {
+	wtPath := strings.TrimSpace(run.WorktreePath)
 	host := d.runHost(run)
 	branchName := worktree.SavedBranchName(run.Branch, run.ID)
 	msg := fmt.Sprintf("dispatch: saved worktree snapshot for %s (%s)", run.ID, strings.TrimSpace(run.Branch))
@@ -509,15 +513,15 @@ func (d *Daemon) validateSaveProgressClose(run model.Run) error {
 	return nil
 }
 
-func (d *Daemon) snapshotBeforeClose(ctx context.Context, run model.Run, wtPath string) (string, error) {
-	ownerID, oerr := d.newerWorktreeOwner(run, d.runHost(run), wtPath)
+func (d *Daemon) snapshotBeforeClose(ctx context.Context, run model.Run) (string, error) {
+	ownerID, oerr := d.newerWorktreeOwner(run, d.runHost(run), run.WorktreePath)
 	if oerr != nil {
 		return "", oerr
 	}
 	if ownerID != "" {
 		return "", nil
 	}
-	snap, serr := d.saveWorktreeProgress(ctx, run, wtPath)
+	snap, serr := d.saveWorktreeProgress(ctx, run)
 	if serr != nil {
 		return "", serr
 	}
@@ -554,7 +558,7 @@ func (d *Daemon) recoverCloseAfterPanesClosed(run, preClaim model.Run, claimed b
 		clearDisconnectFields(&fresh)
 		fresh.Status = model.RunParked
 		fresh.StopReason = model.StopReasonUserSuspend
-		fresh.StatusMsg = "agent stopped · worktree kept"
+		fresh.StatusMsg = "agent stopped · " + fresh.WorkspaceKept()
 		fresh.ErrorMsg = ""
 		fresh.FinishedAt = nil
 		changed = true
@@ -628,8 +632,7 @@ func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRu
 	if err != nil {
 		return model.Run{}, err
 	}
-	wtPath := strings.TrimSpace(run.WorktreePath)
-	if wtPath == "" {
+	if !run.HasWorkspace() {
 		return run, nil
 	}
 	if run.Status.IsActive() || run.Status == model.RunQueued {
@@ -637,7 +640,7 @@ func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRu
 	}
 
 	if run.Status == model.RunAwaitingMerge {
-		return run, fmt.Errorf("run %s is awaiting merge and keeps its worktree; close it to stop tracking its PR and return the worktree", run.ID)
+		return run, fmt.Errorf("run %s is awaiting merge and keeps its %s; close it to stop tracking its PR and return the %s", run.ID, run.WorkspaceKind(), run.WorkspaceKind())
 	}
 
 	dirtyRun := false
@@ -662,13 +665,13 @@ func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRu
 
 	savedBranch := ""
 	if params.SaveProgress {
-		ownerID, oerr := d.newerWorktreeOwner(run, d.runHost(run), wtPath)
+		ownerID, oerr := d.newerWorktreeOwner(run, d.runHost(run), run.WorktreePath)
 		if oerr != nil {
 			persistPartial()
 			return run, oerr
 		}
 		if ownerID == "" {
-			snap, serr := d.saveWorktreeProgress(ctx, run, wtPath)
+			snap, serr := d.saveWorktreeProgress(ctx, run)
 			if serr != nil {
 				persistPartial()
 				return run, serr
@@ -682,19 +685,20 @@ func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRu
 		}
 	}
 
-	if err := d.returnWorktreeDirect(ctx, run, wtPath, params.SaveProgress); err != nil {
+	if err := d.returnWorktreeDirect(ctx, run, params.SaveProgress); err != nil {
 		persistPartial()
 		return run, err
 	}
 
-	run.WorktreePath = ""
+	returned := returnedMsg(run)
+	run.DropWorkspace()
 	if savedBranch != "" {
 		run.SavedBranch = savedBranch
 	}
 	if run.Status == model.RunParked {
 		d.retireParkedRun(ctx, &run)
 	} else if run.StatusMsg == "" || !strings.Contains(run.StatusMsg, "cleaned up") {
-		run.StatusMsg = "worktree cleaned up"
+		run.StatusMsg = run.WorkspaceKind() + " cleaned up"
 	}
 	appendSavedBranchMsg(&run, savedBranch)
 
@@ -709,7 +713,7 @@ func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRu
 		RunID:     run.ID,
 		Type:      "cleanup",
 		Status:    run.Status,
-		Message:   "returned worktree " + wtPath,
+		Message:   returned,
 		Source:    "daemon",
 	})
 	d.broadcastEvent("run.updated", &run)

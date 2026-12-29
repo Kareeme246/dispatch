@@ -1166,7 +1166,7 @@ func resumeUnavailableMessage(run model.Run) string {
 	if run.Status.IsActive() || run.Status == model.RunQueued {
 		return fmt.Sprintf("Run %s is %s - cannot resume active run", run.ID, run.Status)
 	}
-	return fmt.Sprintf("Run %s has no preserved worktree to resume", run.ID)
+	return fmt.Sprintf("Run %s has no preserved %s to resume", run.ID, run.WorkspaceKind())
 }
 
 func (m *Model) resumeRun(run model.Run) tea.Cmd {
@@ -1174,7 +1174,7 @@ func (m *Model) resumeRun(run model.Run) tea.Cmd {
 		m.setToast(resumeUnavailableMessage(run), true)
 		return nil
 	}
-	if strings.TrimSpace(run.WorktreePath) == "" {
+	if !run.HasWorkspace() {
 		m.setToast(resumeUnavailableMessage(run), true)
 		return nil
 	}

@@ -388,7 +388,7 @@ func inboxChips(run model.Run) []actionChip {
 	if canFocusRun(run) {
 		chips = append(chips, actionChip{actJumpToBlock, "jump"})
 	}
-	if !run.Status.IsActive() && strings.TrimSpace(run.WorktreePath) != "" {
+	if !run.Status.IsActive() && run.HasWorkspace() {
 		chips = append(chips, actionChip{actResume, "resume"})
 	}
 	if !run.Status.IsActive() || run.Status == model.RunDisconnected {

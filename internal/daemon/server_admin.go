@@ -83,7 +83,7 @@ func (d *Daemon) importTo(ctx context.Context, alias string) (ipc.ServerImportRe
 		return res, err
 	}
 	for _, run := range runs {
-		if !leftOn(run, cfg.Hosts[at]) || run.Status.IsTerminal() && strings.TrimSpace(run.WorktreePath) == "" {
+		if !leftOn(run, cfg.Hosts[at]) || run.Status.IsTerminal() && !run.HasWorkspace() {
 			continue
 		}
 		if err := d.importOne(ctx, sl, client, run, cfg); err != nil {

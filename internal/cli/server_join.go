@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/Kareeme246/dispatch/internal/axi"
@@ -139,7 +138,7 @@ func (a *app) joinProblems(ctx context.Context, master string, report *joinRepor
 	}
 	own := 0
 	for _, run := range runs {
-		if run.MasterID != master && (run.Status.IsLive() || strings.TrimSpace(run.WorktreePath) != "") {
+		if run.MasterID != master && (run.Status.IsLive() || run.HasWorkspace()) {
 			own++
 		}
 	}

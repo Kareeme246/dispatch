@@ -11,11 +11,10 @@ import (
 )
 
 func (d *Daemon) verifyWorktreeClean(ctx context.Context, run model.Run, deliveredHead string) string {
-	wtPath := strings.TrimSpace(run.WorktreePath)
-	if wtPath == "" {
+	if !run.HasWorkspace() {
 		return ""
 	}
-	status, err := d.worktree.Inspect(ctx, wtPath, deliveredHead)
+	status, err := d.inspectWorkspace(ctx, run, deliveredHead)
 	if err != nil {
 		return worktree.UninspectableReason
 	}
@@ -25,39 +24,34 @@ func (d *Daemon) verifyWorktreeClean(ctx context.Context, run model.Run, deliver
 	return ""
 }
 
-func (d *Daemon) returnWorktreeDirect(ctx context.Context, run model.Run, wtPath string, force bool) error {
-	project, err := d.runProject(run)
+func (d *Daemon) inspectWorkspace(ctx context.Context, run model.Run, deliveredHead string) (worktree.Status, error) {
+	ws, err := d.workspaceOf(run)
 	if err != nil {
-		return err
+		return worktree.Status{}, err
 	}
-	host := d.runHost(run)
-	repoPath := worktree.ExpandHome(project.LocalPath)
-	retStart := time.Now()
-	if err := d.returnLease(ctx, run, repoPath, wtPath, force); err != nil {
-		if !isWorktreeAlreadyReturnedErr(err) {
-			d.logger.LogRun(run.RunDir, debuglog.Entry{
-				Level:      "error",
-				Component:  "worktree",
-				RunID:      run.ID,
-				Host:       host,
-				Action:     "worktree.return",
-				DurationMS: time.Since(retStart).Milliseconds(),
-				Error:      err.Error(),
-				Details:    map[string]any{"repo_path": repoPath, "worktree_path": wtPath},
-			})
-			return err
-		}
+	return ws.inspect(ctx, deliveredHead)
+}
+
+func (d *Daemon) returnWorktreeDirect(ctx context.Context, run model.Run, force bool) error {
+	start := time.Now()
+	ws, err := d.workspaceOf(run)
+	if err == nil {
+		err = ws.giveBack(ctx, force)
 	}
-	d.logger.LogRun(run.RunDir, debuglog.Entry{
+	entry := debuglog.Entry{
 		Level:      "info",
-		Component:  "worktree",
+		Component:  run.WorkspaceKind(),
 		RunID:      run.ID,
-		Host:       host,
-		Action:     "worktree.return",
-		DurationMS: time.Since(retStart).Milliseconds(),
-		Details:    map[string]any{"repo_path": repoPath, "worktree_path": wtPath},
-	})
-	return nil
+		Host:       d.runHost(run),
+		Action:     run.WorkspaceKind() + ".return",
+		DurationMS: time.Since(start).Milliseconds(),
+		Details:    map[string]any{run.WorkspaceKind(): run.WorkspaceLabel()},
+	}
+	if err != nil {
+		entry.Level, entry.Error = "error", err.Error()
+	}
+	d.logger.LogRun(run.RunDir, entry)
+	return err
 }
 
 func (d *Daemon) returnLease(ctx context.Context, run model.Run, repoPath, wtPath string, force bool) error {

@@ -387,8 +387,8 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		run.RexWindowID = ""
 	}
 
-	if strings.TrimSpace(run.WorktreePath) == "" {
-		err := fmt.Errorf("run %s has no preserved worktree to resume", run.ID)
+	if !run.HasWorkspace() {
+		err := fmt.Errorf("run %s has no preserved %s to resume", run.ID, run.WorkspaceKind())
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
 			Level:     "warn",
 			Component: "daemon",
@@ -493,7 +493,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		clearDisconnectFields(&run)
 		run.Status = model.RunParked
 		run.StopReason = model.StopReasonBlockVanished
-		run.StatusMsg = "Rex terminal closed · worktree kept"
+		run.StatusMsg = "Rex terminal closed · " + run.WorkspaceKept()
 	}
 	run, err = d.commitRun(run)
 	if err != nil {
@@ -513,7 +513,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	if reattached {
 		run.StatusMsg = "already running in rex"
 	} else {
-		run.StatusMsg = "resumed in preserved worktree"
+		run.StatusMsg = "resumed in preserved " + run.WorkspaceKind()
 		run.SessionRecheckFrom = nil
 		if run.HarnessSessionID != "" && d.harnesses.NeedsSessionDiscovery(run.Harness) {
 			run.SessionRecheckFrom = &launchedAt
@@ -537,7 +537,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		RunID:     run.ID,
 		Type:      "resumed",
 		Status:    model.RunWorking,
-		Message:   "resumed in preserved worktree",
+		Message:   "resumed in preserved " + run.WorkspaceKind(),
 		Source:    "daemon",
 	})
 
@@ -577,7 +577,7 @@ func (d *Daemon) resumeRuns(ctx context.Context, interruptedOnly bool, masterID 
 		Resumed: make([]model.Run, 0),
 	}
 	for _, r := range runs {
-		if strings.TrimSpace(r.WorktreePath) == "" {
+		if !r.HasWorkspace() {
 			continue
 		}
 		if interruptedOnly && !r.WasInterrupted() {

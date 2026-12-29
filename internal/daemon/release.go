@@ -155,7 +155,7 @@ func (d *Daemon) announceReleased(run model.Run) {
 		RunID:     run.ID,
 		Host:      run.AssignedHost,
 		Action:    "run.released",
-		Details:   map[string]any{"pr_number": run.PRNumber, "worktree_path": run.WorktreePath},
+		Details:   map[string]any{"pr_number": run.PRNumber, "workspace": run.WorkspaceLabel()},
 	})
 	d.broadcastEvent("run.updated", &run)
 	d.TriggerTick()
@@ -259,10 +259,10 @@ func (d *Daemon) returnDeliveredWorktree(ctx context.Context, run *model.Run, cl
 	if closeErr == nil {
 		kept, _ = d.tryReturnWorktree(ctx, run, head)
 	}
-	if kept == "" || strings.TrimSpace(run.WorktreePath) == "" && run.Status == model.RunAwaitingMerge {
+	if kept == "" || !run.HasWorkspace() && run.Status == model.RunAwaitingMerge {
 		return ""
 	}
-	return "; worktree kept (" + kept + ")"
+	return "; " + run.WorkspaceKept() + " (" + kept + ")"
 }
 
 func buildReviewFollowUpPrompt(run model.Run) string {

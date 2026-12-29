@@ -140,7 +140,7 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 	run.ReviewBlockID = reviewBlockID
 	run.Status = model.RunParked
 	run.StopReason = model.StopReasonUserSuspend
-	run.StatusMsg = "suspended · worktree kept"
+	run.StatusMsg = "suspended · " + run.WorkspaceKept()
 	run.ErrorMsg = ""
 	run.FinishedAt = nil
 
@@ -167,9 +167,9 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 		Host:      run.AssignedHost,
 		Action:    "run.suspended",
 		Details: map[string]any{
-			"closed_block":  blockID != "",
-			"block_id":      blockID,
-			"worktree_path": run.WorktreePath,
+			"closed_block": blockID != "",
+			"block_id":     blockID,
+			"workspace":    run.WorkspaceLabel(),
 		},
 	})
 	d.broadcastEvent("run.updated", &run)
@@ -224,8 +224,8 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 		return ipc.CloseRunResult{Run: d.rollbackClaimedRun(preClaim, claimedAt, false)}, err
 	}
 	returnedWT := false
-	if wt := strings.TrimSpace(run.WorktreePath); wt != "" && !isProvActive {
-		if err := d.returnWorktreeDirect(ctx, run, wt, true); err != nil {
+	if run.HasWorkspace() && !isProvActive {
+		if err := d.returnWorktreeDirect(ctx, run, true); err != nil {
 			return ipc.CloseRunResult{Run: d.rollbackClaimedRun(preClaim, claimedAt, true)}, err
 		}
 		returnedWT = true
@@ -242,7 +242,7 @@ func (d *Daemon) closeProvisioningRun(ctx context.Context, id string, force bool
 	}
 	run.ReviewBlockID = ""
 	if returnedWT {
-		run.WorktreePath = ""
+		run.DropWorkspace()
 	}
 	updated, uerr := d.store.UpdateRun(run)
 	d.pollMu.Unlock()
@@ -355,8 +355,8 @@ func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, rep
 		switch {
 		case wtPath != "" && (blockOpen || !returned):
 			fresh.WorktreePath = wtPath
-			if !strings.Contains(fresh.StatusMsg, "worktree kept") {
-				fresh.StatusMsg += "; worktree kept (could not return it)"
+			if !strings.Contains(fresh.StatusMsg, fresh.WorkspaceKept()) {
+				fresh.StatusMsg += "; " + fresh.WorkspaceKept() + " (could not return it)"
 			}
 			changed = true
 		case !blockOpen && fresh.WorktreePath != "":
@@ -393,7 +393,6 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		state    delivery.State
 		stateErr error
 		hasState bool
-		wtPath   = strings.TrimSpace(run.WorktreePath)
 	)
 
 	if !run.Status.IsTerminal() {
@@ -409,7 +408,7 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		}, nil
 	}
 
-	if !force && !saveProgress && wtPath != "" {
+	if !force && !saveProgress && run.HasWorkspace() {
 		deliveredHead := ""
 		if hasState && stateErr == nil && state.Delivered() {
 			deliveredHead = state.PRHeadOID
@@ -445,18 +444,19 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		return ipc.CloseRunResult{Run: run}, err
 	}
 
-	returnedPath := strings.TrimSpace(run.WorktreePath)
+	returned := run.HasWorkspace()
+	returnedWhat := returnedMsg(run)
 	savedBranch := ""
-	if saveProgress && returnedPath != "" {
+	if saveProgress && returned {
 		var serr error
-		savedBranch, serr = d.snapshotBeforeClose(ctx, run, returnedPath)
+		savedBranch, serr = d.snapshotBeforeClose(ctx, run)
 		if serr != nil {
 			run = d.recoverCloseAfterPanesClosed(run, preClaim, claimed, claimedAt, "")
 			return ipc.CloseRunResult{Run: run}, serr
 		}
 	}
-	if returnedPath != "" {
-		if rerr := d.returnWorktreeDirect(ctx, run, returnedPath, force || saveProgress); rerr != nil {
+	if returned {
+		if rerr := d.returnWorktreeDirect(ctx, run, force || saveProgress); rerr != nil {
 			run = d.recoverCloseAfterPanesClosed(run, preClaim, claimed, claimedAt, savedBranch)
 			return ipc.CloseRunResult{Run: run, SavedBranch: savedBranch}, rerr
 		}
@@ -472,8 +472,8 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 	run.RexBlockID = ""
 	run.RexWindowID = ""
 	run.ReviewBlockID = ""
-	if returnedPath != "" {
-		run.WorktreePath = ""
+	if returned {
+		run.DropWorkspace()
 	}
 	if savedBranch != "" {
 		run.SavedBranch = savedBranch
@@ -482,8 +482,8 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 	evType := "closed"
 	switch {
 	case wasTerminal:
-		if returnedPath != "" && (run.StatusMsg == "" || !strings.Contains(run.StatusMsg, "cleaned up")) {
-			run.StatusMsg = "worktree cleaned up"
+		if returned && (run.StatusMsg == "" || !strings.Contains(run.StatusMsg, "cleaned up")) {
+			run.StatusMsg = run.WorkspaceKind() + " cleaned up"
 		}
 	case hasState && stateErr == nil && state.Delivered():
 		run = applyPR(run, state)
@@ -514,13 +514,13 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 	run = updated
 
 	_, _ = d.store.SyncRunArtifacts(run)
-	if returnedPath != "" {
+	if returned {
 		_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
 			Timestamp: now,
 			RunID:     run.ID,
 			Type:      "cleanup",
 			Status:    run.Status,
-			Message:   "returned worktree " + returnedPath,
+			Message:   returnedWhat,
 			Source:    "user",
 		})
 	}
@@ -545,7 +545,7 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 			"was_active":   wasActive,
 			"was_terminal": wasTerminal,
 			"closed_block": closedBlock,
-			"returned_wt":  returnedPath,
+			"returned":     returned,
 			"final_status": string(run.Status),
 		},
 	})

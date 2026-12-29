@@ -1,9 +1,6 @@
 package model
 
-import (
-	"strings"
-	"time"
-)
+import "time"
 
 type RunActionKind string
 
@@ -110,7 +107,7 @@ func (r Run) NeedsUser() bool {
 	case RunAwaitingMerge:
 		return r.PRProblem != ""
 	case RunFailed:
-		return strings.TrimSpace(r.WorktreePath) != ""
+		return r.HasWorkspace()
 	default:
 		_, pending := r.PendingAction()
 		return pending

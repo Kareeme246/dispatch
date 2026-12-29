@@ -1,6 +1,9 @@
 package model
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 type SandboxProvider string
 
@@ -14,6 +17,7 @@ var SandboxProviders = []SandboxProvider{SandboxNone, SandboxDocker, SandboxOpen
 
 type RunSandbox struct {
 	Provider SandboxProvider `json:"provider,omitempty"`
+	Name     string          `json:"name,omitempty"`
 }
 
 func ParseSandboxProvider(raw string) (SandboxProvider, error) {
@@ -37,4 +41,33 @@ func (r Run) SandboxProvider() (SandboxProvider, error) {
 
 func (r Run) Sandboxed() bool {
 	return r.Sandbox.Provider != SandboxNone
+}
+
+func (r Run) HasWorkspace() bool {
+	return strings.TrimSpace(r.WorktreePath) != "" || r.Sandbox.Name != ""
+}
+
+func (r Run) WorkspaceKind() string {
+	switch r.Sandbox.Provider {
+	case SandboxDocker, SandboxOpenShell:
+		return "sandbox"
+	default:
+		return "worktree"
+	}
+}
+
+func (r Run) WorkspaceLabel() string {
+	if r.Sandbox.Name != "" {
+		return r.Sandbox.Name
+	}
+	return strings.TrimSpace(r.WorktreePath)
+}
+
+func (r Run) WorkspaceKept() string {
+	return r.WorkspaceKind() + " kept"
+}
+
+func (r *Run) DropWorkspace() {
+	r.WorktreePath = ""
+	r.Sandbox.Name = ""
 }

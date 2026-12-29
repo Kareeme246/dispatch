@@ -140,10 +140,10 @@ func (d *Daemon) designAwaitsApproval(ctx context.Context, run model.Run, state 
 }
 
 func (d *Daemon) worktreeUntouched(ctx context.Context, run model.Run) (bool, error) {
-	if strings.TrimSpace(run.WorktreePath) == "" {
-		return false, errors.New("run has no worktree")
+	if !run.HasWorkspace() {
+		return false, errors.New("run has no workspace")
 	}
-	status, err := d.worktree.Inspect(ctx, run.WorktreePath, "")
+	status, err := d.inspectWorkspace(ctx, run, "")
 	if err != nil {
 		return false, err
 	}

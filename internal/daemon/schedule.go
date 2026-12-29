@@ -279,7 +279,7 @@ func (d *Daemon) assignRun(run *model.Run, host, reason string) bool {
 
 func avoidFailedHost(run *model.Run) {
 	requested := strings.TrimSpace(run.RequestedHost)
-	if (requested != "" && !strings.EqualFold(requested, "auto")) || strings.TrimSpace(run.WorktreePath) != "" {
+	if (requested != "" && !strings.EqualFold(requested, "auto")) || run.HasWorkspace() {
 		return
 	}
 	if host := strings.TrimSpace(run.AssignedHost); host != "" && !slices.Contains(run.AvoidHosts, host) {

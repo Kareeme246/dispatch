@@ -256,8 +256,8 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 	if r.PRProblem != "" {
 		fields = append(fields, [2]any{"pr_problem", r.PRProblem})
 	}
-	if r.WorktreePath != "" {
-		fields = append(fields, [2]any{"worktree", axi.CollapseHome(r.WorktreePath)})
+	if r.HasWorkspace() {
+		fields = append(fields, [2]any{r.WorkspaceKind(), axi.CollapseHome(r.WorkspaceLabel())})
 	}
 	if r.RexHost != "" {
 		fields = append(fields, [2]any{"rex_host", r.RexHost})
