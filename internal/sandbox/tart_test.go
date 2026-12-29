@@ -206,10 +206,15 @@ func TestTartRestartStopsVMWhenWaitReadyFails(t *testing.T) {
 }
 
 func TestTartSetupBuildsExpectedSteps(t *testing.T) {
+	img := builtTartImage("claude", (config.SandboxConfig{}).TartBase())
+	listed := `[]`
 	f := &tartFakeRunner{
 		handle: func(_ context.Context, call Call) error {
-			if strings.Join(call.Args, " ") == "--version" {
+			switch strings.Join(call.Args, " ") {
+			case "--version":
 				_, _ = io.WriteString(call.Stdout, "2.22.0\n")
+			case "list --format json":
+				_, _ = io.WriteString(call.Stdout, listed)
 			}
 			return nil
 		},
@@ -224,5 +229,23 @@ func TestTartSetupBuildsExpectedSteps(t *testing.T) {
 	}
 	if strings.Join(ids, ",") != "image,github,claude" {
 		t.Fatalf("unexpected setup steps: %v", ids)
+	}
+
+	listed = `[{"Source":"local","Name":"` + img + `","State":"stopped","Running":false}]`
+	tt.hasSecret = func(context.Context, string) (bool, error) { return true, nil }
+	steps, err = tt.Setup(context.Background(), []string{"claude"}, t.TempDir(), false)
+	must(t, err)
+	if len(steps) != 0 {
+		t.Fatalf("expected idempotent 0 steps when template and secrets are ready, got %+v", steps)
+	}
+
+	steps, err = tt.Setup(context.Background(), []string{"claude"}, t.TempDir(), true)
+	must(t, err)
+	ids = ids[:0]
+	for _, s := range steps {
+		ids = append(ids, s.ID)
+	}
+	if strings.Join(ids, ",") != "image,github,claude" {
+		t.Fatalf("expected --replace to rebuild template and secrets, got %v", ids)
 	}
 }

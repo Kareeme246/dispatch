@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Kareeme246/dispatch/internal/config"
+	"github.com/Kareeme246/dispatch/internal/hosts"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/store"
 )
@@ -265,4 +266,41 @@ func TestRemoteMachineExecRespectsCancelledContext(t *testing.T) {
 			t.Fatalf("expected context.Canceled from rex cp, got %v", err)
 		}
 	})
+}
+
+func TestServerSetupIdempotentWithMirroredServerRuns(t *testing.T) {
+	_, cfg, st := openTestHome(t)
+	if err := cfg.Update(func(c *config.Config) {
+		c.Hosts = []config.HostConfig{{Alias: "pro16", Transport: "rex", RexHost: "pro16", Server: true}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ApplyMirror(store.ServerRef{Alias: "pro16", RexHost: "pro16"}, "epoch-1", model.Run{
+		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
+		ID:           "run-srv-1",
+		AssignedHost: "local",
+		Project:      "alpha",
+		Harness:      "claude",
+		Status:       model.RunWorking,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{cfg: cfg, store: st, hosts: hosts.NewManager(cfg, nil, nil, nil, nil)}
+	if err := a.refuseActiveRuns("pro16", "pro16"); err != nil {
+		t.Fatalf("expected re-running setup on server with mirrored runs to be allowed, got %v", err)
+	}
+
+	if _, err := st.CreateRun(model.Run{
+		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
+		Harness:      "claude",
+		ID:           "run-legacy-1",
+		AssignedHost: "pro16",
+		Project:      "alpha",
+		Status:       model.RunWorking,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.refuseActiveRuns("pro16", "pro16"); err == nil {
+		t.Fatal("expected legacy master-owned active run on pro16 to still be refused")
+	}
 }

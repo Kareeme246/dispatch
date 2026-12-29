@@ -41,7 +41,7 @@ func (t *Tart) Setup(ctx context.Context, agents []string, dir string, replace b
 	}
 	baseImage := settings.TartBase()
 	for _, agent := range agents {
-		if image, own := tartImageFor(settings, agent); !own {
+		if image, own := tartImageFor(settings, agent); !own && (replace || !t.checkImage(ctx, agent, image, own).OK) {
 			steps = append(steps, Step{
 				ID:    "image",
 				Title: "Build the " + agent + " macOS Tart template VM",
