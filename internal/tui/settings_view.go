@@ -225,7 +225,7 @@ func (m *harnessSettingsModal) view(st styles, maxWidth int, maxHeight int, spin
 	if m.busy {
 		primaryLabel = ""
 		cancelLabel = " esc cancel "
-		hint = "working...  esc cancel"
+		hint = ""
 	}
 	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, hint, primaryLabel, cancelLabel)
 }
@@ -238,13 +238,13 @@ func (m *harnessSettingsModal) renderHarnessesTab(st styles, innerWidth int) ([]
 	}
 	if len(m.items) == 0 {
 		body = append(body, st.overlayMuted.Render("   no harnesses configured"))
-		return body, "q/e section  n add profile  o setup", ""
+		return body, "q/e tab · n add profile · o setup", ""
 	}
 	end := minInt(len(m.items), m.offset+settingsMaxRows)
 	for i := m.offset; i < end; i++ {
 		body = append(body, renderHarnessCheckRow(st, m.items[i], innerWidth, i == m.cursor))
 	}
-	return body, "j/k select  q/e section  n add profile  o setup", " ↵ toggle "
+	return body, "j/k move · q/e tab · n add profile · o setup", " ↵ toggle "
 }
 
 func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]string, string, string) {
@@ -286,15 +286,16 @@ func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]stri
 			}
 		}
 	}
-	hint := "j/k select  q/e section  c check  i install  u update  I/U all  o setup"
+	hint := "j/k move · q/e tab · c check · i install · u update · I/U all · o setup"
 	if m.manualURL != "" {
 		body = append(body, "", st.overlaySection.Render(" manual install · "+m.manualTool))
 		urlWidth := maxInt(10, innerWidth-2)
 		for _, line := range wrapVerbatim(m.manualURL, urlWidth) {
 			body = append(body, st.overlayAuto.Render(" "+line))
 		}
-		body = append(body, st.overlayMuted.Render(" y copy url  O open url"))
-		hint += "  y copy url  O open url"
+		body = append(body, st.overlayLine.Render(" ")+joinCaps(
+			st.capFor(capText("y"), "copy url", st.overlayLine),
+			st.capFor(capText("O"), "open url", st.overlayLine)))
 	}
 	return body, hint, primaryLabel
 }
@@ -308,12 +309,12 @@ func (m *harnessSettingsModal) renderConnectorsTab(st styles, innerWidth int) ([
 	}
 	if c == nil || len(c.items) == 0 {
 		body = append(body, st.overlayMuted.Render("   no issue source connectors registered"))
-		return body, "q/e section", ""
+		return body, "q/e tab", ""
 	}
 	for i, item := range c.items {
 		body = append(body, renderConnectorCheckRow(st, item, innerWidth, i == c.cursor))
 	}
-	hint := "j/k select  q/e section"
+	hint := "j/k move · q/e tab"
 	primaryLabel := ""
 	if sel, ok := c.selected(); ok && sel.name == model.SourceLinear {
 		oauth := issues.NewLinearOAuthClient(c.cfg)
@@ -326,17 +327,19 @@ func (m *harnessSettingsModal) renderConnectorsTab(st styles, innerWidth int) ([
 			st.overlaySection.Render(" linear auth"),
 			st.overlayMuted.Render(truncateText(" oauth client id: "+clientStatus+" · callback: "+oauth.RedirectURI, innerWidth)),
 		)
-		hint = "j/k select  q/e section  a api key  c client id  o oauth  y copy  O open  x clear"
+		hint = "j/k move · q/e tab · a api key · c client id · o oauth · x clear"
 		primaryLabel = " ↵ api key "
 		if strings.TrimSpace(c.lastAuthorizeURL) != "" {
 			body = append(body, "", st.overlaySection.Render(" authorize url"))
 			for _, line := range wrapVerbatim(c.lastAuthorizeURL, maxInt(10, innerWidth-3)) {
 				body = append(body, " "+st.overlayAuto.Render(line))
 			}
-			body = append(body, st.overlayMuted.Render(" y copy url  O open url"))
+			body = append(body, st.overlayLine.Render(" ")+joinCaps(
+				st.capFor(capText("y"), "copy url", st.overlayLine),
+				st.capFor(capText("O"), "open url", st.overlayLine)))
 		}
 		if c.confirmClear {
-			body = append(body, st.overlayWarn.Render(" press x again to clear stored Linear credentials · Esc cancel"))
+			hint = strings.TrimSuffix(hint, " · x clear")
 		}
 	}
 	return body, hint, primaryLabel
@@ -351,9 +354,9 @@ func (m *harnessSettingsModal) viewAddHarnessForm(st styles, boxWidth, innerWidt
 	if m.formField == 0 {
 		nameLbl = st.overlaySection.Render(" ▸ profile name")
 	}
-	adapterLbl := st.overlaySubtitle.Render("   base adapter (h/l or 1-5)")
+	adapterLbl := st.overlaySubtitle.Render("   base adapter")
 	if m.formField == 1 {
-		adapterLbl = st.overlaySection.Render(" ▸ base adapter (h/l or 1-5)")
+		adapterLbl = st.overlaySection.Render(" ▸ base adapter")
 	}
 	envLbl := st.overlaySubtitle.Render("   env override (optional, e.g. CLAUDE_CONFIG_DIR=~/.claude-work)")
 	if m.formField == 2 {
@@ -374,7 +377,11 @@ func (m *harnessSettingsModal) viewAddHarnessForm(st styles, boxWidth, innerWidt
 		renderOverlayFormField(st, &m.envInput, innerWidth, m.formField == 2),
 	}
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "tab field  enter next/save", " ↵ save ", " esc back ")
+	hint := "tab next field"
+	if m.formField == 1 {
+		hint = "tab next field · h/l choose"
+	}
+	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, hint, " ↵ save ", " esc back ")
 }
 
 func (m *harnessSettingsModal) viewConnectorsForm(st styles, boxWidth, innerWidth int, maxHeight int, spinnerFrame string) string {
@@ -402,7 +409,7 @@ func (m *harnessSettingsModal) viewConnectorsForm(st styles, boxWidth, innerWidt
 		renderOverlayFormField(st, &c.input, innerWidth, true),
 	}
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "paste or type  enter save", " ↵ save ", " esc back ")
+	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "paste or type", " ↵ save ", " esc back ")
 }
 
 func parseEnvOverrides(raw string) (map[string]string, error) {

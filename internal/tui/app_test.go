@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image/color"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -318,6 +319,16 @@ func sendKey(m *Model, s string) tea.Cmd {
 	return cmd
 }
 
+func pickNth(m *Model, n int) tea.Cmd {
+	for range 20 {
+		sendKey(m, "k")
+	}
+	for range n - 1 {
+		sendKey(m, "j")
+	}
+	return sendKey(m, "enter")
+}
+
 func viewText(m *Model) string {
 	return xansi.Strip(m.View().Content)
 }
@@ -325,6 +336,11 @@ func viewText(m *Model) string {
 func bgSequence(c color.Color) string {
 	r, g, b, _ := c.RGBA()
 	return fmt.Sprintf("48;2;%d;%d;%dm", r>>8, g>>8, b>>8)
+}
+
+func withoutCaps(m *Model, text string) string {
+	before, after, _ := strings.Cut(m.styles.keyCap.Render("Z"), "Z")
+	return regexp.MustCompile(regexp.QuoteMeta(before)+"[^\x1b]{1,8}"+regexp.QuoteMeta(after)).ReplaceAllString(text, "")
 }
 
 func viewRaw(m *Model) string {
@@ -444,11 +460,11 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 	if len(m.issues) != 3 {
 		t.Fatalf("expected 3 issues loaded after switching back to Issues, got %d", len(m.issues))
 	}
-	sendKey(m, "1")
-	sendKey(m, "2")
-	sendKey(m, "3")
-	if m.currentTab() != tabIssues {
-		t.Fatalf("expected 1/2/3 not to jump tabs, got %d", m.currentTab())
+	for _, key := range []string{"1", "2", "3"} {
+		sendKey(m, key)
+	}
+	if m.currentTab() != tabIssues || m.issueCursor != 0 || m.hasOpenModal() {
+		t.Fatalf("expected digits to do nothing, got tab %d", m.currentTab())
 	}
 	sendKey(m, "q")
 	if m.currentTab() != tabAgents {
@@ -459,8 +475,8 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 	if m.filterAgentsByProject || len(m.visibleRuns()) != 3 {
 		t.Fatalf("expected all 3 runs visible with filter off, got filter=%v len=%d", m.filterAgentsByProject, len(m.visibleRuns()))
 	}
-	if !strings.Contains(viewRaw(m), "· all projects") {
-		t.Fatalf("expected the header to say when agents from all projects are shown")
+	if !strings.Contains(viewText(m), " f  this project") {
+		t.Fatalf("expected the filter key to offer the way back to this project")
 	}
 	selectAgentByID(t, m, "run-1")
 	pumpCmd(m, sendKey(m, "enter"))

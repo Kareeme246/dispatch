@@ -184,6 +184,8 @@ type Model struct {
 	releaseConfirm  *releaseConfirmModal
 	pruneModal      *pruneModal
 	messagesOverlay *messagesOverlay
+	palette         *paletteState
+	held            heldKey
 	showHelp        bool
 	helpScroll      int
 
@@ -650,6 +652,9 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.showHelp {
 			m.updateHelp(msg.String())
 			return m, nil
+		}
+		if m.palette != nil {
+			return m, m.updatePalette(msg)
 		}
 		if m.hasOpenModal() && m.modalAllowsHelp() && m.keys.action(ctxMain, msg.String()) == actHelp {
 			m.showHelp = true

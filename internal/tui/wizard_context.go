@@ -17,7 +17,7 @@ const (
 )
 
 func newContextInput() textarea.Model {
-	ta := newFormTextarea("optional - Enter to skip", maxContextRunes, 36, 4)
+	ta := newFormTextarea("optional", maxContextRunes, 36, 4)
 	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "ctrl+j", "alt+enter"))
 	return ta
 }

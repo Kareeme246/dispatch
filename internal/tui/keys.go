@@ -64,86 +64,9 @@ const (
 	actApprove      keyAction = "approve"
 	actDeny         keyAction = "deny"
 	actCopyError    keyAction = "copy_error"
+	actPalette      keyAction = "palette"
+	actAddProject   keyAction = "add_project"
 )
-
-type keyBindingDoc struct {
-	action keyAction
-	about  string
-}
-
-var keyBindingDocs = map[keyContext][]keyBindingDoc{
-	ctxMain: {
-		{actBack, "Go back"},
-		{actFocusList, "Move focus into the main pane"},
-		{actPrevTab, "Previous tab (Agents, Issues, History)"},
-		{actNextTab, "Next tab (Agents, Issues, History)"},
-		{actMoveDown, "Move down"},
-		{actMoveUp, "Move up"},
-		{actTop, "Jump to the top"},
-		{actBottom, "Jump to the bottom"},
-		{actOpen, "Open selection"},
-		{actSelectIssue, "Toggle issue selection for multi-issue dispatch"},
-		{actCreateIssue, "Create a new issue in a configured source (drafts auto-save)"},
-		{actExploreIssue, "Explore the selected issue in the full workspace"},
-		{actOpenBrowser, "Open the original GitHub or Linear issue in your browser"},
-		{actInfo, "Show details of the selection"},
-		{actDispatch, "Dispatch the selected issue"},
-		{actNewAgent, "Start an agent without an issue (creates a dispatch issue)"},
-		{actJumpToBlock, "Jump to the agent's Rex block"},
-		{actSuspend, "Suspend an active run and keep its worktree"},
-		{actResume, "Resume a parked run in its kept worktree"},
-		{actProxy, "Open a remote run's board or server locally"},
-		{actStartReview, "Open the no-mistakes review pipeline in a split Rex block"},
-		{actClose, "Close a run and clean up its worktree, or close a dispatch issue"},
-		{actPrune, "Prune old runs, stale worktrees, pools, and logs"},
-		{actToggleFilter, "Show agents for this project or all projects"},
-		{actRefresh, "Refresh issues, hosts and daemon state"},
-		{actSettings, "Settings (project sources, harnesses, tools, connectors, workflow, about)"},
-		{actAddHost, "Add a host"},
-		{actInbox, "Jump to the current project's agents that need you"},
-		{actFocusInbox, "Move focus to the current project's needs-you inbox"},
-		{actMessages, "Open this session's message log"},
-		{actHelp, "Show key bindings"},
-		{actQuit, "Quit"},
-	},
-	ctxDetail: {
-		{actBack, "Go back"},
-		{actScrollDown, "Scroll down"},
-		{actScrollUp, "Scroll up"},
-		{actPageDown, "Page down"},
-		{actPageUp, "Page up"},
-		{actScrollTop, "Scroll to the top"},
-		{actScrollBottom, "Scroll to the bottom"},
-		{actJumpToBlock, "Run view: jump to the agent's Rex block"},
-		{actStartReview, "Run view: open no-mistakes review in a split Rex block"},
-		{actSuspend, "Run view: suspend and keep worktree"},
-		{actResume, "Run view: resume"},
-		{actClose, "Run view: close or clean up worktree"},
-		{actToggleDebug, "Run view: toggle debug details"},
-		{actDispatch, "Issue view: dispatch this issue"},
-		{actOpenBrowser, "Issue view: open original GitHub or Linear URL in browser"},
-		{actOpen, "Run view: do what the agent is waiting for"},
-		{actCopyError, "Run view: copy the error"},
-		{actMessages, "Open this session's message log"},
-		{actSettings, "Open settings"},
-	},
-	ctxInbox: {
-		{actBack, "Back to the agent list"},
-		{actMoveDown, "Next card"},
-		{actMoveUp, "Previous card"},
-		{actScrollDown, "Scroll a long prompt down"},
-		{actScrollUp, "Scroll a long prompt up"},
-		{actPageDown, "Page a long prompt down"},
-		{actPageUp, "Page a long prompt up"},
-		{actApprove, "Approve the permission prompt or the design"},
-		{actDeny, "Deny the permission prompt"},
-		{actOpen, "Open the board or review, or jump to the agent"},
-		{actJumpToBlock, "Jump to the agent's Rex block"},
-		{actInfo, "Show run details"},
-		{actResume, "Resume a stopped run"},
-		{actClose, "Close a run and clean up its worktree"},
-	},
-}
 
 var defaultKeyBindings = map[keyContext]map[string]keyAction{
 	ctxMain: {
@@ -174,6 +97,9 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"r":      actRefresh,
 		",":      actSettings,
 		"n":      actAddHost,
+		"A":      actAddProject,
+		":":      actPalette,
+		"ctrl+p": actPalette,
 		"!":      actInbox,
 		"tab":    actFocusInbox,
 		"m":      actMessages,
@@ -200,6 +126,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"enter": actOpen,
 		"y":     actCopyError,
 		"m":     actMessages,
+		":":     actPalette, "ctrl+p": actPalette,
 	},
 	ctxInbox: {
 		"tab": actBack, "esc": actBack, "h": actBack, "left": actBack,
@@ -211,6 +138,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"a": actApprove, "n": actDeny,
 		"enter": actOpen, "b": actJumpToBlock,
 		"i": actInfo, "u": actResume, "x": actClose,
+		":": actPalette, "ctrl+p": actPalette,
 	},
 }
 
@@ -275,9 +203,14 @@ func loadKeyMap(path string) (keyMap, []string) {
 }
 
 func actionAllowed(ctx keyContext, action keyAction) bool {
-	for _, doc := range keyBindingDocs[ctx] {
-		if doc.action == action {
-			return true
+	for _, c := range commandTable {
+		if !c.hasAction(action) {
+			continue
+		}
+		for _, place := range c.places {
+			if place.ctx == ctx {
+				return true
+			}
 		}
 	}
 	return false
@@ -315,6 +248,8 @@ func keyRank(key string) int {
 		return 0
 	case len(key) == 1 && (key[0] >= 'a' && key[0] <= 'z' || key[0] >= 'A' && key[0] <= 'Z' || key[0] >= '0' && key[0] <= '9'):
 		return 1
+	case key == ":":
+		return 5
 	case len(key) == 1:
 		return 2
 	case strings.Contains(key, "+"):
@@ -358,67 +293,18 @@ func (k keyMap) helpKeysFor(ctx keyContext, action keyAction) []string {
 	return out
 }
 
-func (k keyMap) hint(ctx keyContext, action keyAction, label string) string {
-	keys := k.keysFor(ctx, action)
-	if len(keys) == 0 {
-		return ""
+func (k keyMap) first(ctx keyContext, action keyAction) string {
+	if keys := k.keysFor(ctx, action); len(keys) > 0 {
+		return keys[0]
 	}
-	return displayKey(keys[0]) + " " + label
+	return ""
 }
 
-func (k keyMap) pairHint(ctx keyContext, first, second keyAction, label string) string {
-	k1 := k.keysFor(ctx, first)
-	k2 := k.keysFor(ctx, second)
-	switch {
-	case len(k1) > 0 && len(k2) > 0:
-		return displayKey(k1[0]) + "/" + displayKey(k2[0]) + " " + label
-	case len(k1) > 0:
-		return displayKey(k1[0]) + " " + label
-	case len(k2) > 0:
-		return displayKey(k2[0]) + " " + label
-	default:
-		return ""
-	}
-}
-
-func displayKey(key string) string {
-	switch key {
-	case "esc":
-		return "Esc"
-	case "enter":
-		return "Enter"
-	case "tab":
-		return "Tab"
-	case "shift+tab":
-		return "Shift+Tab"
-	case "space":
-		return "Space"
-	case "I":
-		return "Shift+I"
-	case "N":
-		return "Shift+N"
-	case "P":
-		return "Shift+P"
-	case "ctrl+c":
-		return "Ctrl+C"
-	case "ctrl+d":
-		return "Ctrl+D"
-	case "ctrl+u":
-		return "Ctrl+U"
-	case "pgdown":
-		return "PgDn"
-	case "pgup":
-		return "PgUp"
-	}
-	return key
-}
-
-func joinHints(hints ...string) string {
-	out := make([]string, 0, len(hints))
-	for _, h := range hints {
-		if h != "" {
-			out = append(out, h)
+func (k keyMap) firstOutside(ctx keyContext, action keyAction, above keyContext) string {
+	for _, key := range k.keysFor(ctx, action) {
+		if k.action(above, key) == "" {
+			return key
 		}
 	}
-	return strings.Join(out, " · ")
+	return ""
 }

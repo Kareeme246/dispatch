@@ -85,7 +85,7 @@ func (m *Model) releaseRun(run model.Run, force bool) tea.Cmd {
 func (m *Model) handleReleased(msg runCloseMsg) (tea.Model, tea.Cmd) {
 	if msg.needsForce {
 		if m.hasOpenModal() {
-			m.setToast(fmt.Sprintf("Run %s needs confirmation to close its agent; press x again once this dialog is closed", msg.run.ID), true)
+			m.setToast(fmt.Sprintf("Run %s needs confirmation to close its agent; close it again once this dialog is closed", msg.run.ID), true)
 			return m, nil
 		}
 		m.releaseConfirm = &releaseConfirmModal{run: msg.run, blocker: msg.keepReason}
@@ -106,7 +106,7 @@ func (c *releaseConfirmModal) awaiting() bool {
 }
 
 type releaseText struct {
-	title, explain, keep, stop, hint, primary, cancel string
+	title, explain, stop, primary, cancel string
 }
 
 func (c *releaseConfirmModal) text() releaseText {
@@ -115,19 +115,15 @@ func (c *releaseConfirmModal) text() releaseText {
 		return releaseText{
 			title:   "stop tracking PR?",
 			explain: "The agent is closed. Dispatch finishes this run on its own when the PR merges.",
-			keep:    "Keep tracking PR",
 			stop:    "Stop tracking PR & clean up " + c.run.WorkspaceKind(),
-			hint:    "enter/esc keep tracking · d stop tracking",
-			primary: " enter keep tracking ",
+			primary: " ↵/esc keep tracking ",
 			cancel:  "",
 		}
 	case c.run.Status == model.RunParked:
 		return releaseText{
 			title:   "close run?",
 			explain: "The agent has stopped. Dispatch can keep the " + c.run.WorkspaceKind() + " and finish this run when the PR merges.",
-			keep:    "Keep tracking PR",
 			stop:    "Close run and stop tracking PR",
-			hint:    "enter/x keep tracking · d stop tracking · esc cancel",
 			primary: " enter keep tracking ",
 			cancel:  " esc cancel ",
 		}
@@ -135,9 +131,7 @@ func (c *releaseConfirmModal) text() releaseText {
 		return releaseText{
 			title:   "close agent?",
 			explain: "Closing the agent frees its host slot. The " + c.run.WorkspaceKind() + " stays, and this run finishes when the PR merges.",
-			keep:    "Close agent, keep tracking PR",
 			stop:    "Close agent and stop tracking PR",
-			hint:    "enter/x keep tracking · d stop tracking · esc cancel",
 			primary: " enter close agent ",
 			cancel:  " esc cancel ",
 		}
@@ -170,19 +164,8 @@ func (c *releaseConfirmModal) view(st styles, maxWidth int, maxHeight int) strin
 	for _, line := range wrapText(text.explain, textBudget) {
 		body = append(body, st.overlayLine.Render(" "+line))
 	}
-	body = append(body, "")
-	row := func(key, label string) {
-		body = append(body, st.overlayLine.Render(" ")+st.overlayAuto.Render(fmt.Sprintf("%-11s", key))+st.overlayLine.Render(label))
-	}
-	if c.awaiting() {
-		row("Enter / Esc", " "+text.keep)
-		row("d", " "+text.stop)
-	} else {
-		row("Enter / x", text.keep)
-		row("d", text.stop)
-		row("Esc", "Cancel")
-	}
-	body = append(body, "")
+	rows, hint := overlayOptions(st, []overlayOption{{"d", text.stop, "stop tracking PR"}}, maxHeight)
+	body = append(body, rows...)
 	subtitle := formatRunIssueBadge(c.run) + " · " + c.run.ID
 	if c.run.Project != "" {
 		subtitle = c.run.Project + " · " + subtitle
@@ -191,7 +174,7 @@ func (c *releaseConfirmModal) view(st styles, maxWidth int, maxHeight int) strin
 		title:        text.title,
 		subtitle:     subtitle,
 		body:         body,
-		hint:         text.hint,
+		hint:         hint,
 		primaryLabel: text.primary,
 		cancelLabel:  text.cancel,
 		minBodyLines: 8,

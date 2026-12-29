@@ -28,7 +28,7 @@ func TestOverlayToastReservesActionBarWithinMaxHeight(t *testing.T) {
 	if len(lines) > 20 {
 		t.Fatalf("overlay height %d exceeds maxHeight 20:\n%s", len(lines), out)
 	}
-	if !strings.Contains(out, "esc close") || !strings.Contains(out, "enter save") {
+	if !strings.Contains(out, "esc close") || !strings.Contains(out, "↵ save") {
 		t.Fatalf("expected action bar to remain visible alongside toast:\n%s", out)
 	}
 	if !strings.Contains(out, "saved draft") {

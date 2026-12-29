@@ -47,7 +47,7 @@ func TestInlineThreePaneVerticalDispatchAndIssueContext(t *testing.T) {
 		t.Fatalf("expected clickable OSC 8 hyperlink in dispatch issue context pane")
 	}
 
-	sendKey(m, "2")
+	pickNth(m, 2)
 	if m.wizard.currentStep() != stepContext {
 		t.Fatalf("expected stepContext after selecting Implement, got %v", m.wizard.currentStep())
 	}
@@ -222,7 +222,7 @@ func TestExtensibleGhosttyThemeImportAndKanagawaDefault(t *testing.T) {
 func TestKeyBindingsAndHelpSectionsOverhaul(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
 	m.width = 140
-	m.height = 42
+	m.height = 90
 
 	sendKey(m, "?")
 	help := viewText(m)
@@ -233,10 +233,10 @@ func TestKeyBindingsAndHelpSectionsOverhaul(t *testing.T) {
 		"issues",
 		"history",
 		"detail views",
-		"modals & dispatch",
-		"q / e",
-		"j / k",
-		"Ctrl+C",
+		"dialogs & dispatch",
+		"q/e",
+		"j/k",
+		"^C",
 	} {
 		if !strings.Contains(help, want) {
 			t.Fatalf("expected %q in help overlay:\n%s", want, help)

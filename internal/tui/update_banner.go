@@ -94,7 +94,7 @@ func (m *Model) handleUpdateCheckDone(msg updateCheckDoneMsg) (tea.Model, tea.Cm
 	case installed:
 		s.statusMsg = fmt.Sprintf("dispatch %s is installed - restart to use it", m.installedUpdate)
 	case notice.UpdateAvail && notice.CanSelfUpdate:
-		s.statusMsg = fmt.Sprintf("Update available: %s - press u to update", notice.LatestVersion)
+		s.statusMsg = fmt.Sprintf("Update available: %s", notice.LatestVersion)
 	case notice.UpdateAvail:
 		s.statusMsg = fmt.Sprintf("Update available: %s - use the command above", notice.LatestVersion)
 	case !tools.IsComparableVersion(notice.CurrentVersion):
@@ -107,20 +107,18 @@ func (m *Model) handleUpdateCheckDone(msg updateCheckDoneMsg) (tea.Model, tea.Cm
 
 func (m *Model) renderFooter(width int) string {
 	avail := maxInt(16, width-2)
-	bar := renderFooterBar(m.styles, avail, m.footerHints(), m.toastText, m.toastErr, m.toastCLI, m.keys.hint(ctxMain, actMessages, "details"))
+	line := m.footerLine()
+	bar := renderFooterBar(m.styles, avail, line, m.toastText, m.toastErr, m.toastCLI, m.hintFor(cmdMessages, m.app()))
 	if m.toastText == "" && m.updateNotice != nil && m.updateNotice.UpdateAvail {
-		bar = joinFooterPill(m.styles, avail, m.footerHints(), m.styles.selectionPill, m.updatePillLabel(), "", false)
+		line.settings = ""
+		bar = joinFooterPill(m.styles, avail, line, m.styles.selectionPill, m.updatePillLabel(), "", false)
 	}
 	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(" " + bar)
 }
 
 func (m *Model) updatePillLabel() string {
-	ctx := ctxMain
-	if m.hasFocusView() {
-		ctx = ctxDetail
-	}
 	label := "↑ " + m.updateNotice.LatestVersion
-	if hint := m.keys.hint(ctx, actSettings, "settings"); hint != "" {
+	if hint := m.hintFor(cmdSettings, m.app()); hint != "" {
 		label += " (" + hint + ")"
 	}
 	return label

@@ -117,8 +117,8 @@ func TestRunDetailSendsPermissionsToTheInbox(t *testing.T) {
 	run := permissionRun("run-a", "OFF-21", testPrompt, "h1", time.Minute)
 	m, acts := inboxModel(t, 160, 45, boardRun("run-b", time.Hour), run)
 	m.openRunDetail(run, "")
-	if view := viewText(m); !strings.Contains(view, "◆ ACTIONS") || !strings.Contains(view, "read and answer the permission prompt") {
-		t.Fatalf("no actions section:\n%s", view)
+	if view := viewText(m); !strings.Contains(view, " ↵  answer") {
+		t.Fatalf("no answer key:\n%s", view)
 	}
 	pumpCmd(m, sendKey(m, "enter"))
 	if m.runDetail != nil || !m.inboxFocused() || m.inbox.runID != "run-a" || len(acts.acted) != 0 {

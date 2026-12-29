@@ -16,41 +16,21 @@ import (
 	xansi "github.com/charmbracelet/x/ansi"
 )
 
-func TestHelpListsEveryKeyBindingDocForItsContext(t *testing.T) {
+func TestHelpListsEveryBoundKey(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
-	m.width, m.height = 160, 120
-	specs := allHelpRowSpecs()
-	for ctx, docs := range keyBindingDocs {
-		for _, doc := range docs {
-			covered := false
-			for _, spec := range specs {
-				if spec.ctx != ctx {
-					continue
-				}
-				for _, action := range spec.actions {
-					if action == doc.action {
-						covered = true
-					}
-				}
-			}
-			if !covered {
-				t.Fatalf("help specs are missing %s context action %s", ctx, doc.action)
+	for ctx, bindings := range defaultKeyBindings {
+		for key, action := range bindings {
+			if !actionAllowed(ctx, action) {
+				t.Fatalf("[%s] %q runs %s, which no command describes", ctx, key, action)
 			}
 		}
 	}
+	m.width, m.height = 160, 120
 	sendKey(m, "?")
 	help := viewText(m)
-	if !strings.Contains(help, "key bindings") {
-		t.Fatalf("help overlay did not open:\n%s", help)
-	}
 	for _, want := range []string{
-		"Shift+P", "Prune old runs",
-		"R", "Open no-mistakes review",
-		"Jump to the agent's Rex block",
-		"Show run details",
-		"Resume a stopped run",
-		"Close a run and clean up its worktree",
-		"modal keys are fixed",
+		"key bindings", "⇧P", "Prune old runs and worktrees", "⇧R", "Review in a split Rex block", "Jump to the agent",
+		"Show details", "Resume in the kept worktree", "Close the run", "Commands", "^P / :", "⇧A", "Add a project", "dialog keys are fixed",
 	} {
 		if !strings.Contains(help, want) {
 			t.Fatalf("help is missing %q:\n%s", want, help)
@@ -96,8 +76,8 @@ func TestHelpDerivesKeysPathAndCloseHintFromConfigAndKeymap(t *testing.T) {
 	m.keys = km
 	m.showHelp = true
 	help = viewText(m)
-	if !strings.Contains(help, "h or z to close") {
-		t.Fatalf("help close hint not derived from the keymap:\n%s", help)
+	if !strings.Contains(help, "z                All keys") && !strings.Contains(help, "z              All keys") {
+		t.Fatalf("help does not list the rebound help key:\n%s", help)
 	}
 	sendKey(m, "z")
 	if m.showHelp {
@@ -113,7 +93,7 @@ func TestHelpSupportsTopBottomAndFitsInsideModals(t *testing.T) {
 		t.Fatalf("initial help view missing the top:\n%s", viewText(m))
 	}
 	sendKey(m, "G")
-	if m.helpScroll == 0 || !strings.Contains(viewText(m), "Ctrl+S") {
+	if m.helpScroll == 0 || !strings.Contains(viewText(m), "^S/^D") {
 		t.Fatalf("G did not jump to the bottom of help:\n%s", viewText(m))
 	}
 	sendKey(m, "g")
@@ -150,75 +130,52 @@ func TestHelpSupportsTopBottomAndFitsInsideModals(t *testing.T) {
 	}
 }
 
-func TestConditionalFooterHints(t *testing.T) {
+func TestDetailCapsShowOnlyWhatWorks(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
 	m.width, m.height = 180, 36
-	m.activePane = paneMain
-	m.mainTab = tabIssues
-	m.issueCursor = 0
+	m.activePane, m.mainTab, m.issueCursor = paneMain, tabIssues, 0
 
 	noLink := model.Issue{Source: "github", ID: "42", Title: "No link yet", State: "open"}
 	m.issues[0].URL = ""
-	m.issueDetailCache[issueDetailKey("alpha", "github", "42")] = &model.IssueDetail{Issue: noLink, Body: "Body"}
+	key := issueDetailKey("alpha", "github", "42")
+	m.issueDetailCache[key] = &model.IssueDetail{Issue: noLink, Body: "Body"}
 	m.openSelectedIssueDetail()
-	_ = viewText(m)
-	if hints := m.detailFooterHints(); strings.Contains(hints, "open link") {
-		t.Fatalf("issue detail advertised open link without a URL: %q", hints)
+	if view := viewText(m); strings.Contains(view, " o  ↗") {
+		t.Fatalf("issue detail shows a link key without a link:\n%s", view)
 	}
 	m.issueDetail = nil
-
 	withLink := noLink
 	withLink.URL = "https://github.com/acme/alpha/issues/42"
-	m.issueDetailCache[issueDetailKey("alpha", "github", "42")] = &model.IssueDetail{Issue: withLink, Body: "Body"}
+	m.issueDetailCache[key] = &model.IssueDetail{Issue: withLink, Body: "Body"}
 	m.openSelectedIssueDetail()
-	_ = viewText(m)
-	if hints := m.detailFooterHints(); !strings.Contains(hints, "o open link") {
-		t.Fatalf("issue detail with a URL did not advertise open link: %q", hints)
+	if view := viewText(m); !strings.Contains(view, " o  ↗ github.com/acme/alpha/issues/42") {
+		t.Fatalf("issue detail has no key before the link:\n%s", view)
 	}
 	m.issueDetail = nil
 
-	longRun := model.Run{
+	m.openRunDetail(model.Run{
 		ID: "run-long", Project: "alpha", Source: "github", IssueID: "9", IssueTitle: "Long run",
 		Status: model.RunFailed, ErrorMsg: strings.Repeat("boom error detail ", 300),
 		LastOutputTail: strings.Repeat("output line\n", 20),
-	}
-	m.openRunDetail(longRun, "")
+	}, "")
 	_ = viewText(m)
-	if hints := m.detailFooterHints(); !strings.Contains(hints, "j/k scroll") {
-		t.Fatalf("overflowing run detail did not advertise scroll keys: %q", hints)
+	if view := viewText(m); !strings.Contains(view, "j/k scroll") {
+		t.Fatalf("overflowing run detail does not show the scroll keys:\n%s", view)
 	}
-	m.runDetail = nil
 
-	activeRun := model.Run{
+	active := model.Run{
 		ID: "run-review", Project: "alpha", Source: "github", IssueID: "10", IssueTitle: "Review",
 		Status: model.RunWorking, RexSessionID: "sess", RexBlockID: "block", WorktreePath: "/tmp/wt",
+		Sandbox: model.RunSandbox{Provider: model.SandboxNone},
 	}
-	m.openRunDetail(activeRun, "")
-	_ = viewText(m)
-	if hints := m.detailFooterHints(); !strings.Contains(hints, "R review") {
-		t.Fatalf("active run detail did not advertise review: %q", hints)
+	m.openRunDetail(active, "")
+	if view := viewText(m); !strings.Contains(view, " b  jump   s  suspend   ⇧R  review   x  close") {
+		t.Fatalf("active run detail is missing its keys:\n%s", view)
 	}
-	activeRun.RexBlockID = ""
-	m.openRunDetail(activeRun, "")
-	_ = viewText(m)
-	if hints := m.detailFooterHints(); strings.Contains(hints, "R review") {
-		t.Fatalf("run detail advertised review without a Rex block: %q", hints)
-	}
-	m.runDetail = nil
-
-	m.mainTab = tabAgents
-	m.agentCursor = 0
-	m.runs = []model.Run{{ID: "r1", Project: "alpha", Status: model.RunWorking, StatusMsg: "working"}}
-	if hint := m.runsTabActionHint(); strings.Contains(hint, "jump") {
-		t.Fatalf("list footer advertised jump for a run without a live Rex block: %q", hint)
-	}
-	m.runs[0].RexSessionID = "sess-1"
-	if hint := m.runsTabActionHint(); !strings.Contains(hint, "b jump") {
-		t.Fatalf("list footer did not advertise jump for a focusable run: %q", hint)
-	}
-	m.runs = nil
-	if hint := m.runsTabActionHint(); hint != "" {
-		t.Fatalf("empty list footer should not advertise a jump key: %q", hint)
+	active.RexBlockID = ""
+	m.openRunDetail(active, "")
+	if view := viewText(m); strings.Contains(view, "review ") {
+		t.Fatalf("run detail offers a review without a Rex block:\n%s", view)
 	}
 }
 
@@ -272,7 +229,7 @@ func styleContrastFailures(st styles) []string {
 			failures = append(failures, fmt.Sprintf("%s: fg %s on %s = %.2f < %.1f", name, fgHex, bgHex, got, minTextContrast))
 		}
 	}
-	decorative := map[string]bool{"dividerMuted": true, "dividerActive": true, "overlayRule": true}
+	decorative := map[string]bool{"dividerMuted": true, "dividerActive": true, "overlayRule": true, "screenDim": true}
 	v := reflect.ValueOf(&st).Elem()
 	typ := v.Type()
 	styleType := reflect.TypeOf(lipgloss.Style{})
@@ -355,7 +312,7 @@ func TestInboxCardShowsRunStatusGlyphAndStylesErrors(t *testing.T) {
 		IssueTitle: "Crashed card", Status: model.RunFailed, ErrorMsg: "agent crashed",
 		UpdatedAt: now, FinishedAt: &now,
 	}
-	card := m.buildInboxCard(run, 1, 60, true, true, now)
+	card := m.buildInboxCard(run, 60, true, true, now)
 	plain := xansi.Strip(strings.Join(card.lines, "\n"))
 	if !strings.Contains(plain, "✗") || !strings.Contains(plain, "agent crashed") {
 		t.Fatalf("inbox card is missing the failed glyph or error note:\n%s", plain)
@@ -398,7 +355,7 @@ func TestIssueExploreAndCrumbUseTheSharedBadgeAndOpenedBy(t *testing.T) {
 	if strings.Contains(view, "◇ #42") {
 		t.Fatalf("issue explore still shows the mismatched #42 badge:\n%s", view)
 	}
-	header := xansi.Strip(m.renderMainHeader(m.computeLayout(), true, 1))
+	header := xansi.Strip(m.renderMainHeader(m.computeLayout(), true))
 	if !strings.Contains(header, "Issue gh#42") || strings.Contains(header, "Issue #42") {
 		t.Fatalf("focus breadcrumb uses a mismatched badge: %q", header)
 	}
@@ -569,18 +526,18 @@ func TestSingleFocusInvariantAcrossTabsViewsAndModals(t *testing.T) {
 		m.mainTab = tab
 		m.activePane = paneProjects
 		lay := m.computeLayout()
-		if !strings.Contains(m.renderProjectsPane(lay), selectBg) {
+		if !strings.Contains(withoutCaps(m, m.renderProjectsPane(lay)), selectBg) {
 			t.Fatalf("tab %v: projects pane lost its single focus highlight", tab)
 		}
-		if strings.Contains(m.renderMainPane(lay), selectBg) {
+		if strings.Contains(withoutCaps(m, m.renderMainPane(lay)), selectBg) {
 			t.Fatalf("tab %v: unfocused main pane has a focus highlight", tab)
 		}
 		m.activePane = paneMain
 		lay = m.computeLayout()
-		if strings.Contains(m.renderProjectsPane(lay), selectBg) {
+		if strings.Contains(withoutCaps(m, m.renderProjectsPane(lay)), selectBg) {
 			t.Fatalf("tab %v: unfocused projects pane has a focus highlight", tab)
 		}
-		if tab != tabHistory && !strings.Contains(m.renderMainPane(lay), selectBg) {
+		if tab != tabHistory && !strings.Contains(withoutCaps(m, m.renderMainPane(lay)), selectBg) {
 			t.Fatalf("tab %v: focused main pane lost its selection highlight", tab)
 		}
 	}
@@ -590,10 +547,10 @@ func TestSingleFocusInvariantAcrossTabsViewsAndModals(t *testing.T) {
 	m.issueCursor = 0
 	pumpCmd(m, sendKey(m, "I"))
 	lay := m.computeLayout()
-	if strings.Contains(m.renderProjectsPane(lay), selectBg) {
+	if strings.Contains(withoutCaps(m, m.renderProjectsPane(lay)), selectBg) {
 		t.Fatal("issue detail focus view must not leave the sidebar highlighted")
 	}
-	if strings.Contains(m.renderMainPane(lay), selectBg) {
+	if strings.Contains(withoutCaps(m, m.renderMainPane(lay)), selectBg) {
 		t.Fatal("issue detail focus view should not draw a list-selection highlight")
 	}
 	sendKey(m, "esc")
@@ -601,7 +558,7 @@ func TestSingleFocusInvariantAcrossTabsViewsAndModals(t *testing.T) {
 	m.agentCursor = 0
 	m.openRunDetail(m.runs[0], "")
 	lay = m.computeLayout()
-	if strings.Contains(m.renderProjectsPane(lay), selectBg) || strings.Contains(m.renderMainPane(lay), selectBg) {
+	if strings.Contains(withoutCaps(m, m.renderProjectsPane(lay)), selectBg) || strings.Contains(withoutCaps(m, m.renderMainPane(lay)), selectBg) {
 		t.Fatal("run detail focus view should have no list-selection highlight")
 	}
 	sendKey(m, "esc")

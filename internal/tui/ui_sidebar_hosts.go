@@ -30,13 +30,31 @@ func (m *Model) renderSidebarHosts(width int, rows int) []string {
 		more := fmt.Sprintf("  +%d more hosts", moreCount)
 		lines = append(lines, m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText(more, width)))
 	}
-	label := truncateText("+ add host", width-2)
-	if m.activePane == paneProjects && m.projectCursor == m.sidebarAddHostIdx() {
-		lines = append(lines, m.styles.rowAddSelected.Width(width).MaxWidth(width).MaxHeight(1).Render("▸ "+label))
-	} else {
-		lines = append(lines, m.styles.rowAdd.MaxWidth(width).MaxHeight(1).Render("  "+label))
+	selected := m.activePane == paneProjects && m.projectCursor == m.sidebarAddHostIdx()
+	return append(lines, m.renderAddRow(cmdAddHost, width, selected))
+}
+
+func (m *Model) renderAddRow(id commandID, width int, selected bool) string {
+	st := m.styles
+	c := commandByID(id)
+	lead, row, keyCap := "  ", st.rowAdd, st.keyCap
+	if selected {
+		lead, row, keyCap = "▸ ", st.rowAddSelected, st.keyCapRaised
 	}
-	return lines
+	label := c.short
+	line := row.Render(lead)
+	if key := capText(m.liveKey(c.action)); key != "" {
+		pressed := keyCap.Render(key)
+		if lipgloss.Width(lead+pressed+label)+1 <= width {
+			line += pressed
+			label = " " + label
+		}
+	}
+	line += row.Render(truncateText(label, width-lipgloss.Width(line)))
+	if selected {
+		line += row.Render(strings.Repeat(" ", maxInt(0, width-lipgloss.Width(line))))
+	}
+	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(line)
 }
 
 func (m *Model) renderSidebarHost(h model.HostMetrics, width int) []string {

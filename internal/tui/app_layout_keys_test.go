@@ -119,16 +119,16 @@ func TestSingleFocusHighlightInvariant(t *testing.T) {
 
 		leftView := m.renderProjectsPane(lay)
 		mainView := m.renderMainPane(lay)
-		if !strings.Contains(leftView, selectBgANSI) {
+		if !strings.Contains(withoutCaps(m, leftView), selectBgANSI) {
 			t.Fatalf("tab=%d paneProjects: expected selected background in projects pane", tabIdx)
 		}
-		if strings.Contains(mainView, selectBgANSI) {
+		if strings.Contains(withoutCaps(m, mainView), selectBgANSI) {
 			t.Fatalf("tab=%d paneProjects: expected ZERO selected background in unfocused main pane:\n%s", tabIdx, mainView)
 		}
 		fullView := viewRaw(m)
 		bgLines := 0
 		for _, line := range strings.Split(fullView, "\n") {
-			if strings.Contains(line, selectBgANSI) {
+			if strings.Contains(withoutCaps(m, line), selectBgANSI) {
 				bgLines++
 			}
 		}
@@ -139,19 +139,19 @@ func TestSingleFocusHighlightInvariant(t *testing.T) {
 		m.activePane = paneMain
 		leftView = m.renderProjectsPane(lay)
 		mainView = m.renderMainPane(lay)
-		if strings.Contains(leftView, selectBgANSI) {
+		if strings.Contains(withoutCaps(m, leftView), selectBgANSI) {
 			t.Fatalf("tab=%d paneMain: expected ZERO selected background in unfocused projects pane:\n%s", tabIdx, leftView)
 		}
-		if !strings.Contains(leftView, "• alpha") || !strings.Contains(leftView, "  + add project") {
+		if !strings.Contains(leftView, "• alpha") || !strings.Contains(leftView, "+ add project") {
 			t.Fatalf("tab=%d paneMain: expected subtle non-highlighted markers in unfocused projects pane:\n%s", tabIdx, leftView)
 		}
-		if !strings.Contains(mainView, selectBgANSI) {
+		if !strings.Contains(withoutCaps(m, mainView), selectBgANSI) {
 			t.Fatalf("tab=%d paneMain: expected selected background in focused main pane", tabIdx)
 		}
 		fullView = viewRaw(m)
 		bgLines = 0
 		for _, line := range strings.Split(fullView, "\n") {
-			if strings.Contains(line, selectBgANSI) {
+			if strings.Contains(withoutCaps(m, line), selectBgANSI) {
 				bgLines++
 			}
 		}
@@ -268,7 +268,7 @@ func TestReboundKeysDriveTheTUIAndHelp(t *testing.T) {
 	m.height = 40
 	sendKey(m, "?")
 	help := viewText(m)
-	if !strings.Contains(help, "Jump to the agent's Rex block") || !strings.Contains(help, "keys.toml") {
+	if !strings.Contains(help, "Jump to the agent") || !strings.Contains(help, "keys.toml") {
 		t.Fatalf("expected the help screen generated from the keymap:\n%s", help)
 	}
 }
@@ -384,9 +384,9 @@ func TestOverviewListsEveryAgentWhenNoProjectIsSelected(t *testing.T) {
 		t.Fatalf("expected j to select the second agent, got cursor %d", m.agentCursor)
 	}
 	selectAgentByID(t, m, "run-2")
-	pumpCmd(m, sendKey(m, "enter"))
+	pumpCmd(m, sendKey(m, "b"))
 	if len(daemon.focusedIDs) != 1 || daemon.focusedIDs[0] != "run-2" {
-		t.Fatalf("expected enter in the overview to jump to run-2, got %v", daemon.focusedIDs)
+		t.Fatalf("expected b in the overview to jump to run-2, got %v", daemon.focusedIDs)
 	}
 
 	m.activePane = paneProjects

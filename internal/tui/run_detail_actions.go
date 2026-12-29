@@ -25,13 +25,21 @@ const errorBelowHint = "error below ↓"
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	selected, hadRun := m.selectedRun()
-	_, isKey := msg.(tea.KeyPressMsg)
+	press, isKey := msg.(tea.KeyPressMsg)
+	if isKey && m.held.swallow(press) {
+		return m, nil
+	}
+	inInbox, inPalette := m.inboxFocused(), m.palette != nil
 	next, cmd := m.handleMsg(msg)
 	switch msg.(type) {
 	case snapshotLoadedMsg, subEventMsg, runActionMsg, runCloseMsg:
 		if hadRun {
 			m.reselectRun(selected.ID)
 		}
+	}
+	moved := !inInbox && m.inboxFocused() || inPalette && m.palette == nil
+	if isKey && moved && m.keys.opens(press.String()) {
+		m.held.start(press)
 	}
 	m.syncInbox(isKey)
 	return next, cmd
@@ -69,42 +77,46 @@ func (m *Model) primaryDetailAction(run model.Run) tea.Cmd {
 	case model.ActionJump:
 		return m.jumpToRun(run)
 	default:
-		cmd := m.jumpToInbox()
-		m.selectInboxRun(run.ID)
-		m.syncInbox(true)
-		return cmd
+		return m.openInboxCard(run)
 	}
 }
 
-func (m *runDetailView) renderActionsSection(st styles, km keyMap, width int) []string {
-	act, ok := m.run.PendingAction()
-	if !ok {
-		return nil
+func (m *runDetailView) actionCaps(st styles, km keyMap) []string {
+	t := commandTarget{run: m.run}
+	capFor := func(id commandID) string {
+		c := commandByID(id)
+		if c.refusal(t) != "" {
+			return ""
+		}
+		_, short := c.text(t)
+		return st.capFor(capText(km.first(ctxDetail, c.action)), short, st.detailValue)
 	}
-	enter, jump := km.keysFor(ctxDetail, actOpen), km.keysFor(ctxDetail, actJumpToBlock)
-	label := act.Label
-	switch act.Kind {
-	case model.ActionApprove, model.ActionDeny:
-		label = "read and answer the permission prompt"
-	case model.ActionApproveDesign:
-		label = "open in needs-you"
-	case model.ActionJump:
-		label = "jump to the agent"
-	}
-	line := strings.Repeat(" ", detailIndentWidth)
-	if len(enter) > 0 {
-		line += st.detailAccentVal.Render(displayKey(enter[0])) + " " + st.detailValue.Render(label)
-	}
-	if act.Kind != model.ActionJump && len(jump) > 0 && canFocusRun(m.run) {
-		line += "   " + st.detailAccentVal.Render(displayKey(jump[0])) + " " + st.detailValue.Render("jump")
-	}
-	out := []string{st.sectionLabel.Render("◆ ACTIONS"), line}
-	if act.Note != "" {
-		for _, l := range wrapText(act.Note, maxInt(10, width-detailIndentWidth)) {
-			out = append(out, strings.Repeat(" ", detailIndentWidth)+st.detailMutedVal.Render(l))
+	var caps []string
+	if act, ok := m.run.PendingAction(); ok {
+		if _, board := boardAction(m.run); board {
+			caps = append(caps, capFor(cmdRunBoard))
+		} else if act.Kind != model.ActionJump {
+			caps = append(caps, capFor(cmdRunAnswer))
 		}
 	}
-	return out
+	for _, id := range []commandID{cmdRunJump, cmdRunResume, cmdRunSuspend, cmdRunReview, cmdRunClose} {
+		caps = append(caps, capFor(id))
+	}
+	return caps
+}
+
+func (m *runDetailView) renderActionLines(st styles, km keyMap, width int) []string {
+	lines := flowCaps(m.actionCaps(st, km), width-detailIndentWidth)
+	if act, ok := m.run.PendingAction(); ok && act.Note != "" {
+		for _, l := range wrapText(act.Note, maxInt(10, width-detailIndentWidth)) {
+			lines = append(lines, st.detailMutedVal.Render(l))
+		}
+	}
+	indent := strings.Repeat(" ", detailIndentWidth)
+	for i, line := range lines {
+		lines[i] = indent + line
+	}
+	return lines
 }
 
 func (m *runDetailView) renderStatusLines(st styles, width int, hasErr bool) []string {
@@ -164,8 +176,8 @@ func (m *runDetailView) errorText() string {
 
 func (m *runDetailView) renderErrorWithCopy(st styles, km keyMap, width int) []string {
 	lines := renderRunDiagnosticSection(m, st, width, time.Now())
-	if hint := km.hint(ctxDetail, actCopyError, "copy error"); hint != "" && m.errorText() != "" {
-		lines = append(lines, st.syncTag.Render(strings.Repeat(" ", detailIndentWidth)+hint))
+	if m.errorText() != "" {
+		lines[0] = joinCaps(lines[0], st.capFor(capText(km.first(ctxDetail, actCopyError)), "copy", st.detailValue))
 	}
 	return lines
 }
@@ -197,6 +209,10 @@ func (m *Model) proxySelectedRun() tea.Cmd {
 		m.setToast("No agent run selected", true)
 		return nil
 	}
+	return m.forwardRun(run)
+}
+
+func (m *Model) forwardRun(run model.Run) tea.Cmd {
 	if m.daemon == nil {
 		m.setToast("Daemon client unavailable", true)
 		return nil

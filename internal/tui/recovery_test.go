@@ -193,9 +193,7 @@ func TestOfflineCloseModalWrapsTextAndUsesConsistentWording(t *testing.T) {
 		for _, want := range []string{
 			"The worktree cannot be checked while Rex is not answering.",
 			"Closing stops the agent and discards the worktree. If Rex still does not answer, nothing changes.",
-			"Close & discard worktree",
-			"enter/x close & discard",
-			"enter close & discard",
+			"↵ close & discard",
 		} {
 			if !strings.Contains(collapsed, want) {
 				t.Fatalf("%dx%d: expected %q in offline close modal:\n%s", sz.w, sz.h, want, plain)

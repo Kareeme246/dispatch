@@ -90,7 +90,11 @@ func (m *Model) render() string {
 	body := lipgloss.JoinHorizontal(lipgloss.Top, leftPane, sep, mainPane)
 	footer := m.renderFooter(lay.width)
 
-	return lipgloss.JoinVertical(lipgloss.Left, body, footer)
+	screen := lipgloss.JoinVertical(lipgloss.Left, body, footer)
+	if m.palette != nil {
+		return m.renderPaletteOver(screen, lay)
+	}
+	return screen
 }
 
 func (m *Model) renderColumnSeparator(height int) string {
@@ -127,12 +131,7 @@ func (m *Model) renderProjectsPane(lay layoutMetrics) string {
 	end := minInt(total, m.projectOffset+lay.projectsListRows)
 	for i := m.projectOffset; i < end; i++ {
 		if i == 0 {
-			label := truncateText("+ add project", lay.leftInnerW-2)
-			if focused && i == m.projectCursor {
-				lines = append(lines, m.styles.rowAddSelected.Width(lay.leftInnerW).MaxWidth(lay.leftInnerW).MaxHeight(1).Render("▸ "+label))
-			} else {
-				lines = append(lines, m.styles.rowAdd.MaxWidth(lay.leftInnerW).MaxHeight(1).Render("  "+label))
-			}
+			lines = append(lines, m.renderAddRow(cmdAddProject, lay.leftInnerW, focused && i == m.projectCursor))
 			continue
 		}
 		p := m.projects[i-1]
@@ -166,11 +165,7 @@ func (m *Model) renderProjectsPane(lay layoutMetrics) string {
 
 func (m *Model) renderMainPane(lay layoutMetrics) string {
 	if m.wizard != nil {
-		retryHint := ""
-		if m.wizard.canRetryIssueDetails() {
-			retryHint = m.issueDetailRetryHint()
-		}
-		lines := m.wizard.renderMainWorkspace(m.styles, lay.mainInnerW, lay.paneInnerH, m.spinner.View(), retryHint)
+		lines := m.wizard.renderMainWorkspace(m.styles, lay.mainInnerW, lay.paneInnerH, m.spinner.View())
 		for len(lines) < lay.paneInnerH {
 			lines = append(lines, "")
 		}
@@ -189,7 +184,7 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 
 	sources := m.availableIssueSources()
 
-	header := m.renderMainHeader(lay, focused, len(sources))
+	header := m.renderMainHeader(lay, focused)
 
 	lines := make([]string, 0, lay.paneInnerH)
 	lines = append(lines, header)
@@ -226,6 +221,9 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 			for i := m.issueOffset; i < end; i++ {
 				isCursor := i == m.issueCursor
 				lines = append(lines, m.renderIssueRow(m.issues[i], lay.mainInnerW, focused && isCursor, !focused && isCursor))
+			}
+			if end == len(m.issues) {
+				lines = append(lines[:headerCount], m.withAddRow(lines[headerCount:], cmdNewIssue, lay.mainInnerW, listRows)...)
 			}
 			for len(lines) < headerCount+listRows {
 				lines = append(lines, "")

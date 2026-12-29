@@ -90,9 +90,6 @@ func (m *onboardingModal) updateAddHarnessForm(msg tea.Msg) (onboardingOutcome, 
 		case "right", "l":
 			m.harnessAdapterIdx = (m.harnessAdapterIdx + 1) % len(baseAdapterChoices)
 			return onboardNone, false, nil
-		case "1", "2", "3", "4", "5":
-			m.harnessAdapterIdx = int(keyMsg.String()[0] - '1')
-			return onboardNone, false, nil
 		case "enter":
 			m.harnessField = 2
 			return onboardNone, false, m.focusHarnessFormField()
@@ -259,6 +256,13 @@ func (m *onboardingModal) updateSandboxStep(msg tea.Msg) (onboardingOutcome, boo
 	return onboardNone, false, nil
 }
 
+func (m *onboardingModal) sandboxNavHint() string {
+	if m.sandboxForm.inTextInput() {
+		return "^P back · ^N next"
+	}
+	return "q back · e next"
+}
+
 func (m *onboardingModal) startSandboxCheck(save bool) (onboardingOutcome, bool, tea.Cmd) {
 	cmd, note, err := m.sandboxForm.checkCmd(&m.req, save)
 	if err != nil {
@@ -383,9 +387,9 @@ func (m *onboardingModal) renderAddHarnessBody(st styles, innerWidth int) ([]str
 	if m.harnessField == 0 {
 		nameLbl = st.overlaySection.Render(" ▸ profile name")
 	}
-	adapterLbl := st.overlaySubtitle.Render("   base adapter (h/l or 1-5)")
+	adapterLbl := st.overlaySubtitle.Render("   base adapter")
 	if m.harnessField == 1 {
-		adapterLbl = st.overlaySection.Render(" ▸ base adapter (h/l or 1-5)")
+		adapterLbl = st.overlaySection.Render(" ▸ base adapter")
 	}
 	envLbl := st.overlaySubtitle.Render("   env override (optional, e.g. CLAUDE_CONFIG_DIR=~/.claude-work)")
 	if m.harnessField == 2 {
@@ -404,7 +408,11 @@ func (m *onboardingModal) renderAddHarnessBody(st styles, innerWidth int) ([]str
 		envLbl,
 		renderOverlayFormField(st, &m.harnessEnvInput, innerWidth, m.harnessField == 2),
 	}
-	return body, "tab field  enter next/save  esc back", " ↵ save "
+	hint := "tab next field"
+	if m.harnessField == 1 {
+		hint = "tab next field · h/l choose"
+	}
+	return body, hint, " ↵ save "
 }
 
 func (m *onboardingModal) renderServersBody(st styles, innerWidth int) ([]string, string, string) {
@@ -418,7 +426,7 @@ func (m *onboardingModal) renderServersBody(st styles, innerWidth int) ([]string
 		body = append(body, st.overlayMuted.Render("   no remote servers configured yet (local machine is always ready)"))
 	} else {
 		for i, h := range remotes {
-			meta := truncateText(remoteHostSummary(h)+" · y copy server setup", maxInt(10, innerWidth-24))
+			meta := truncateText(remoteHostSummary(h), maxInt(10, innerWidth-24))
 			body = append(body, renderOverlayCheckRow(
 				st,
 				innerWidth,
@@ -444,7 +452,7 @@ func (m *onboardingModal) renderServersBody(st styles, innerWidth int) ([]string
 	} else if m.serverCursor >= 0 && m.serverCursor < len(remotes) {
 		primary = " ↵ copy setup "
 	}
-	return body, "j/k move  enter select  y copy setup  q back  e next", primary
+	return body, "j/k move · q back · e next", primary
 }
 
 func remoteHostSummary(h config.HostConfig) string {

@@ -102,11 +102,15 @@ func issueByline(issue model.Issue) string {
 	return strings.Join(parts, " · ")
 }
 
-func issueLink(st styles, url string, width int) string {
-	return renderHyperlink(st, url, truncateText("↗ "+shortDisplayURL(url), max(10, width)))
+func issueLink(st styles, url, key string, width int) string {
+	lead := ""
+	if key != "" {
+		lead = st.keyCap.Render(capText(key)) + " "
+	}
+	return lead + renderHyperlink(st, url, truncateText("↗ "+shortDisplayURL(url), max(10, width-lipgloss.Width(lead))))
 }
 
-func issueOpenedLines(st styles, issue model.Issue, width int) []string {
+func issueOpenedLines(st styles, issue model.Issue, key string, width int) []string {
 	byline := issueByline(issue)
 	if byline != "" {
 		byline = "opened by " + byline
@@ -118,20 +122,24 @@ func issueOpenedLines(st styles, issue model.Issue, width int) []string {
 	case url == "":
 		return []string{st.previewMeta.Render(truncateText(byline, width))}
 	case byline == "":
-		return []string{issueLink(st, url, width)}
+		return []string{issueLink(st, url, key, width)}
 	}
 	room := width - lipgloss.Width(byline) - 3
-	if room >= min(24, lipgloss.Width(shortDisplayURL(url))+2) {
-		return []string{st.previewMeta.Render(byline+" · ") + issueLink(st, url, room)}
+	capWidth := 0
+	if key != "" {
+		capWidth = lipgloss.Width(st.keyCap.Render(capText(key))) + 1
 	}
-	return []string{st.previewMeta.Render(truncateText(byline, width)), issueLink(st, url, width)}
+	if room-capWidth >= min(24, lipgloss.Width(shortDisplayURL(url))+2) {
+		return []string{st.previewMeta.Render(byline+" · ") + issueLink(st, url, key, room)}
+	}
+	return []string{st.previewMeta.Render(truncateText(byline, width)), issueLink(st, url, key, width)}
 }
 
 func issueHeadingPart(st styles, issue model.Issue) metaPart {
 	return st.issueIDPart(issue.Source, formatIssueBadge(issue.Source, issue.ID))
 }
 
-func issueDetailStatusLines(st styles, state issueDetailFetchState, unavailable, spinnerFrame, retryHint string, width int) []string {
+func issueDetailStatusLines(st styles, state issueDetailFetchState, unavailable, spinnerFrame, retryKey string, width int) []string {
 	width = maxInt(20, width)
 	switch {
 	case state.loading:
@@ -153,12 +161,12 @@ func issueDetailStatusLines(st styles, state issueDetailFetchState, unavailable,
 		return out
 	case state.err != "":
 		warn := "▲ details failed: " + state.err
-		if strings.TrimSpace(retryHint) != "" {
-			warn += " · " + strings.TrimSpace(retryHint)
-		}
 		out := make([]string, 0, 2)
 		for _, l := range wrapText(warn, width) {
 			out = append(out, st.badgeWarn.Render(l))
+		}
+		if retryKey != "" {
+			out = append(out, st.capFor(capText(retryKey), "retry", st.rowMuted))
 		}
 		return out
 	case strings.TrimSpace(unavailable) != "":
@@ -175,7 +183,7 @@ func buildIssueContextLines(st styles, issue model.Issue, detail *model.IssueDet
 	return buildIssueContextLinesWithState(st, issue, detail, issueDetailFetchState{}, "", "", "", width)
 }
 
-func buildIssueContextLinesWithState(st styles, issue model.Issue, detail *model.IssueDetail, state issueDetailFetchState, unavailable, spinnerFrame, retryHint string, width int) []string {
+func buildIssueContextLinesWithState(st styles, issue model.Issue, detail *model.IssueDetail, state issueDetailFetchState, unavailable, spinnerFrame, retryKey string, width int) []string {
 	width = maxInt(20, width)
 	issue = mergeIssue(issue, detail)
 
@@ -186,7 +194,7 @@ func buildIssueContextLinesWithState(st styles, issue model.Issue, detail *model
 		lines = append(lines, st.previewTitle.Render(tl))
 	}
 	lines = append(lines, flowMetaParts(st.issueMetaParts(issue, true, true), width)...)
-	lines = append(lines, issueOpenedLines(st, issue, width)...)
+	lines = append(lines, issueOpenedLines(st, issue, "", width)...)
 	lines = append(lines, st.dividerMuted.Render(strings.Repeat("─", width)))
 
 	body := ""
@@ -195,7 +203,7 @@ func buildIssueContextLinesWithState(st styles, issue model.Issue, detail *model
 	}
 	if body == "" {
 		if detail == nil {
-			if status := issueDetailStatusLines(st, state, unavailable, spinnerFrame, retryHint, width); len(status) > 0 {
+			if status := issueDetailStatusLines(st, state, unavailable, spinnerFrame, retryKey, width); len(status) > 0 {
 				return append(lines, status...)
 			}
 		}
@@ -204,7 +212,7 @@ func buildIssueContextLinesWithState(st styles, issue model.Issue, detail *model
 	return append(lines, renderMarkdownWith(st, body, width)...)
 }
 
-func buildMultiIssueContextLinesWithState(st styles, list []model.Issue, details map[string]*model.IssueDetail, states map[string]issueDetailFetchState, project, spinnerFrame, retryHint string, width int) []string {
+func buildMultiIssueContextLinesWithState(st styles, list []model.Issue, details map[string]*model.IssueDetail, states map[string]issueDetailFetchState, project, spinnerFrame, retryKey string, width int) []string {
 	width = maxInt(20, width)
 	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
 	lines := []string{
@@ -247,7 +255,7 @@ func buildMultiIssueContextLinesWithState(st styles, list []model.Issue, details
 				if states != nil {
 					state = states[key]
 				}
-				if status := issueDetailStatusLines(st, state, "", spinnerFrame, retryHint, width); len(status) > 0 {
+				if status := issueDetailStatusLines(st, state, "", spinnerFrame, retryKey, width); len(status) > 0 {
 					lines = append(lines, status...)
 					continue
 				}
@@ -281,7 +289,7 @@ func (m *Model) renderIssuePreview(width int, maxLines int) []string {
 	if meta := joinMetaParts(st, st.issueMetaParts(issue, true, true), width); meta != "" {
 		out = append(out, clamp.Render(meta))
 	}
-	for _, line := range issueOpenedLines(st, issue, width) {
+	for _, line := range issueOpenedLines(st, issue, m.liveKey(actOpenBrowser), width) {
 		out = append(out, clamp.Render(line))
 	}
 	switch {
@@ -296,7 +304,7 @@ func (m *Model) renderIssuePreview(width int, maxLines int) []string {
 				unavailable = ""
 			}
 		}
-		for _, line := range issueDetailStatusLines(st, state, unavailable, m.spinner.View(), m.issueDetailRetryHint(), width) {
+		for _, line := range issueDetailStatusLines(st, state, unavailable, m.spinner.View(), m.liveKey(actRefresh), width) {
 			out = append(out, clamp.Render(line))
 		}
 	}

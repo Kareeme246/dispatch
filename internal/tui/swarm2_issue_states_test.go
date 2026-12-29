@@ -89,7 +89,7 @@ func TestIssueEmptyLoadingAndErrorStatesWrapFullPaneAt60x20(t *testing.T) {
 		m.rebuildIssueList()
 		view := viewText(m)
 		flat := mainPaneFlat(m)
-		if !strings.Contains(flat, "No open issues. Press c to start an agent without one.") {
+		if !strings.Contains(flat, "No open issues. c start an agent without an issue") {
 			t.Fatalf("expected wrapped full recovery copy at 60 columns:\n%s", view)
 		}
 		if strings.Contains(view, "Select an issue") {
@@ -129,7 +129,7 @@ func TestIssueEmptyLoadingAndErrorStatesWrapFullPaneAt60x20(t *testing.T) {
 		flat := mainPaneFlat(m)
 		for _, want := range []string{
 			"GitHub: API rate limit exceeded while listing issues",
-			"Press r to retry.",
+			"r retry",
 		} {
 			if !strings.Contains(flat, want) {
 				t.Fatalf("expected %q in wrapped error state:\n%s", want, view)
@@ -140,7 +140,7 @@ func TestIssueEmptyLoadingAndErrorStatesWrapFullPaneAt60x20(t *testing.T) {
 		}
 	})
 
-	t.Run("no source command on own line and derives settings key", func(t *testing.T) {
+	t.Run("no source command on own line and names settings", func(t *testing.T) {
 		m := newIssueStateModel(t, &fakeIssueProvider{name: "github", available: false})
 		m.issueProviders = nil
 		keysPath := filepath.Join(t.TempDir(), "keys.toml")
@@ -155,8 +155,8 @@ func TestIssueEmptyLoadingAndErrorStatesWrapFullPaneAt60x20(t *testing.T) {
 		m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
 		view := viewText(m)
 		flat := mainPaneFlat(m)
-		if !strings.Contains(flat, "Press s for Settings (project tab), or run:") {
-			t.Fatalf("expected settings key from keymap:\n%s", view)
+		if !strings.Contains(flat, "Open Settings (project tab), or run:") {
+			t.Fatalf("expected the way to settings:\n%s", view)
 		}
 		if !strings.Contains(flat, "dispatch project set alpha --source linear=TEAM") {
 			t.Fatalf("expected CLI recovery command:\n%s", view)
@@ -331,7 +331,7 @@ func TestWizardContextShowsDetailLoadingFailureAndUnavailableNote(t *testing.T) 
 		t.Fatal("expected detail fetch command for wizard")
 	}
 	contextFlat := func() string {
-		return flatText(strings.Join(m.wizard.contextLines(m.styles, 44, m.spinner.View(), m.issueDetailRetryHint()), "\n"))
+		return flatText(strings.Join(m.wizard.contextLines(m.styles, 44, m.spinner.View()), "\n"))
 	}
 	if got := contextFlat(); !strings.Contains(got, "loading details...") || strings.Contains(got, "(no description)") {
 		t.Fatalf("expected loading line in wizard context, got %q", got)
@@ -339,10 +339,8 @@ func TestWizardContextShowsDetailLoadingFailureAndUnavailableNote(t *testing.T) 
 	key := issueDetailKey("alpha", "github", "42")
 	m.Update(issueDetailLoadedMsg{key: key, err: errors.New("wizard boom")})
 	failedFlat := contextFlat()
-	for _, want := range []string{"details failed: wizard boom", "r retry"} {
-		if !strings.Contains(failedFlat, want) {
-			t.Fatalf("expected %q in wizard context failure, got %q", want, failedFlat)
-		}
+	if !strings.Contains(failedFlat, "details failed: wizard boom") || !strings.Contains(m.wizardHint(), "r retry details") {
+		t.Fatalf("expected the failure and its retry hint, got %q and %q", failedFlat, m.wizardHint())
 	}
 
 	unavailable := &fakeIssueProvider{name: "linear", available: false, note: "set LINEAR_API_KEY"}
@@ -356,7 +354,7 @@ func TestWizardContextShowsDetailLoadingFailureAndUnavailableNote(t *testing.T) 
 	if m2.wizard == nil {
 		t.Fatal("expected wizard open for unavailable provider")
 	}
-	contextFlat2 := flatText(strings.Join(m2.wizard.contextLines(m2.styles, 44, "", ""), "\n"))
+	contextFlat2 := flatText(strings.Join(m2.wizard.contextLines(m2.styles, 44, ""), "\n"))
 	if !strings.Contains(contextFlat2, "(full description unavailable: set LINEAR_API_KEY)") {
 		t.Fatalf("expected provider StatusNote in wizard context, got %q", contextFlat2)
 	}
@@ -399,8 +397,8 @@ func TestWizardDetailStateIgnoresForeignKeysClearsNilAndGatesRetryHint(t *testin
 	if !m.wizard.canRetryIssueDetails() {
 		t.Fatal("expected retry enabled on stepTask")
 	}
-	if flat := mainPaneFlat(m); !strings.Contains(flat, "r retry") {
-		t.Fatalf("expected retry hint on stepTask:\n%s", flat)
+	if hint := m.wizardHint(); !strings.Contains(hint, "r retry") {
+		t.Fatalf("expected retry hint on stepTask: %s", hint)
 	}
 
 	for i, step := range m.wizard.steps {
@@ -413,7 +411,7 @@ func TestWizardDetailStateIgnoresForeignKeysClearsNilAndGatesRetryHint(t *testin
 	if m.wizard.canRetryIssueDetails() {
 		t.Fatal("retry must be disabled while typing in stepContext")
 	}
-	if flat := mainPaneFlat(m); strings.Contains(flat, "r retry") {
+	if flat := m.wizardHint(); strings.Contains(flat, "r retry") {
 		t.Fatalf("stepContext must not advertise r retry:\n%s", flat)
 	}
 	sendKey(m, "r")
@@ -432,7 +430,7 @@ func TestWizardDetailStateIgnoresForeignKeysClearsNilAndGatesRetryHint(t *testin
 	if m.wizard.canRetryIssueDetails() {
 		t.Fatal("retry must be disabled while editingCustomModel")
 	}
-	if flat := mainPaneFlat(m); strings.Contains(flat, "r retry") {
+	if flat := m.wizardHint(); strings.Contains(flat, "r retry") {
 		t.Fatalf("editingCustomModel must not advertise r retry:\n%s", flat)
 	}
 
@@ -447,7 +445,7 @@ func TestWizardDetailStateIgnoresForeignKeysClearsNilAndGatesRetryHint(t *testin
 		},
 		"alpha",
 		"",
-		"r retry",
+		"r",
 		60,
 	)
 	multiFlat := flatText(strings.Join(multiLines, "\n"))
@@ -475,7 +473,7 @@ func TestIssueExploreHeaderHidesListBadgesForCrumb(t *testing.T) {
 	m.rebuildIssueList()
 	m.toggleCurrentIssueSelection()
 
-	listHeader := xansi.Strip(m.renderMainHeader(m.computeLayout(), true, 1))
+	listHeader := xansi.Strip(m.renderMainHeader(m.computeLayout(), true))
 	for _, want := range []string{"Linear unavailable", "1 selected"} {
 		if !strings.Contains(listHeader, want) {
 			t.Fatalf("expected list badge %q before opening explore, got %q", want, listHeader)
@@ -483,7 +481,7 @@ func TestIssueExploreHeaderHidesListBadgesForCrumb(t *testing.T) {
 	}
 
 	m.openSelectedIssueDetail()
-	focusHeader := xansi.Strip(m.renderMainHeader(m.computeLayout(), true, 1))
+	focusHeader := xansi.Strip(m.renderMainHeader(m.computeLayout(), true))
 	if !strings.Contains(focusHeader, "› Issue gh#42") {
 		t.Fatalf("expected focus breadcrumb in header, got %q", focusHeader)
 	}

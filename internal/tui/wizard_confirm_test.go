@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -11,9 +12,9 @@ import (
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
-func approveDispatch(t *testing.T, m *Model, lastAnswer string) tea.Cmd {
+func approveDispatch(t *testing.T, m *Model, lastAnswer int) tea.Cmd {
 	t.Helper()
-	pumpCmd(m, sendKey(m, lastAnswer))
+	pumpCmd(m, pickNth(m, lastAnswer))
 	if m.wizard == nil || m.wizard.currentStep() != stepConfirm {
 		t.Fatalf("expected the last answer to open the confirm step, got wizard=%+v", m.wizard)
 	}
@@ -21,16 +22,16 @@ func approveDispatch(t *testing.T, m *Model, lastAnswer string) tea.Cmd {
 }
 
 func TestOnlyApprovalOnTheConfirmStepDispatches(t *testing.T) {
-	for _, task := range []string{"1", "2", "3"} {
-		for _, key := range []string{"l", "right", "e", "enter", "1"} {
-			t.Run(task+"/"+key, func(t *testing.T) {
+	for _, task := range []int{1, 2, 3} {
+		for _, key := range []string{"l", "right", "e", "enter"} {
+			t.Run(fmt.Sprintf("%d/%s", task, key), func(t *testing.T) {
 				m, daemon, _, _ := newTestHarnessModel(t)
 				m.activePane = paneMain
 				m.mainTab = tabIssues
 				sendKey(m, "d")
 				clock := time.Now()
 				m.wizard.now = func() time.Time { return clock }
-				sendKey(m, task)
+				pickNth(m, task)
 				for range 40 {
 					clock = clock.Add(100 * time.Millisecond)
 					press := key
@@ -99,7 +100,7 @@ func TestConfirmPromptStaysVisibleInShortTerminals(t *testing.T) {
 	w.issues = []model.Issue{{ID: "OFF-4"}, {ID: "OFF-6"}}
 	for _, height := range []int{12, 16, 21, 34} {
 		view := xansi.Strip(strings.Join(w.renderVerticalAccordion(defaultStyles(), 50, height, ""), "\n"))
-		for _, want := range []string{"confirm", "these 2 issues?", "Enter/y dispatch"} {
+		for _, want := range []string{"confirm", "these 2 issues?"} {
 			if !strings.Contains(view, want) {
 				t.Errorf("height %d: missing %q:\n%s", height, want, view)
 			}

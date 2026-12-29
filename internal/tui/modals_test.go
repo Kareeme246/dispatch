@@ -296,7 +296,7 @@ func TestHarnessSettingsModalToggleAndPersist(t *testing.T) {
 	m.activePane = paneMain
 	m.mainTab = tabIssues
 	sendKey(m, "d")
-	sendKey(m, "2")
+	pickNth(m, 2)
 	for _, opt := range m.wizard.optionsForStep(stepHarness) {
 		if opt.Value == "claude-alt" {
 			t.Fatalf("expected disabled claude-alt hidden from Dispatch Wizard")
@@ -351,7 +351,7 @@ func TestHarnessSettingsModalToggleAndPersist(t *testing.T) {
 	m.activePane = paneMain
 	m.mainTab = tabIssues
 	sendKey(m, "d")
-	sendKey(m, "2")
+	pickNth(m, 2)
 	foundSec := false
 	foundWork := false
 	for _, opt := range m.wizard.optionsForStep(stepHarness) {
@@ -414,7 +414,7 @@ func TestFirstRunOnboardingFlowAndPersistence(t *testing.T) {
 	}
 
 	step1View := viewRaw(m)
-	for _, want := range []string{"1 tools", "rex", "treehouse", "gh-axi", "resource-monitor-axi", "lavish-axi", "no-mistakes", "(required)", "(optional)", "✓", "○", "192;163;110"} {
+	for _, want := range []string{"tools", "rex", "treehouse", "gh-axi", "resource-monitor-axi", "lavish-axi", "no-mistakes", "(required)", "(optional)", "✓", "○", "192;163;110"} {
 		if !strings.Contains(step1View, want) {
 			t.Fatalf("expected %q in onboarding step 1 view:\n%s", want, step1View)
 		}
@@ -454,7 +454,7 @@ func TestFirstRunOnboardingFlowAndPersistence(t *testing.T) {
 		t.Fatalf("expected Enter to advance to step 2 (harnesses), got %v", m.onboardingModal.step)
 	}
 	step2View := viewRaw(m)
-	for _, want := range []string{"2 harnesses", "claude", "claude-alt", "agy", "codex", "pi", "opencode"} {
+	for _, want := range []string{"harnesses", "claude", "claude-alt", "agy", "codex", "pi", "opencode"} {
 		if !strings.Contains(step2View, want) {
 			t.Fatalf("expected %q in onboarding step 2 view:\n%s", want, step2View)
 		}
@@ -707,7 +707,7 @@ func TestSidebarAddHostPicksADiscoveredMachine(t *testing.T) {
 	if m.projectCursor != m.sidebarAddHostIdx() {
 		t.Fatalf("expected G in the sidebar to land on [+ Add Host], got cursor %d", m.projectCursor)
 	}
-	if !strings.Contains(viewText(m), "▸ + add host") {
+	if !strings.Contains(viewText(m), "▸  n  + add host") {
 		t.Fatalf("expected + add host highlighted in the sidebar")
 	}
 	sendKey(m, "enter")

@@ -37,8 +37,8 @@ func TestEmptyStatesWrapAndDeriveFilterKey(t *testing.T) {
 	agentsFlat := mainPaneFlat(m)
 	for _, want := range []string{
 		"No agents running for alpha.",
-		"or press c to start one without an issue.",
-		"Press F to show all projects.",
+		"or start an agent without one. c + new agent",
+		"F show all projects",
 	} {
 		if !strings.Contains(agentsFlat, want) {
 			t.Fatalf("expected %q in empty Agents copy, got %q", want, agentsFlat)
@@ -49,7 +49,7 @@ func TestEmptyStatesWrapAndDeriveFilterKey(t *testing.T) {
 	historyFlat := mainPaneFlat(m)
 	for _, want := range []string{
 		"No past runs for alpha.",
-		"Press F to show all projects.",
+		"F show all projects",
 		"Delivered, failed and cancelled runs land here.",
 	} {
 		if !strings.Contains(historyFlat, want) {
@@ -83,14 +83,14 @@ func TestFilterKeyIsGatedAndAdvertisedOnAgentsAndHistory(t *testing.T) {
 	if strings.Contains(m.toastText, "Agents filter") {
 		t.Fatalf("f on Issues must not toast about Agents filter: %q", m.toastText)
 	}
-	if strings.Contains(mainPaneFlat(m), "f filter") {
+	if strings.Contains(mainPaneFlat(m), "f all projects") {
 		t.Fatalf("Issues header must not advertise filter key:\n%s", mainPaneFlat(m))
 	}
 
 	for _, tab := range []mainTab{tabAgents, tabHistory} {
 		m.mainTab = tab
 		m.filterAgentsByProject = true
-		if !strings.Contains(mainPaneFlat(m), "f filter") {
+		if !strings.Contains(mainPaneFlat(m), "f all projects") {
 			t.Fatalf("tab %v header should advertise f filter:\n%s", tab, mainPaneFlat(m))
 		}
 		sendKey(m, "f")

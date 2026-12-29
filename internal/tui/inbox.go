@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -76,8 +77,8 @@ func (m *Model) focusInbox() {
 	}
 	m.activePane = paneMain
 	m.inbox.focused = true
-	if run, ok := m.selectedRun(); ok && run.NeedsUser() {
-		m.selectInboxRun(run.ID)
+	if run, ok := m.selectedRun(); ok {
+		m.showInboxCard(run.ID)
 	}
 	m.syncInbox(true)
 }
@@ -87,6 +88,26 @@ func (m *Model) jumpToInbox() tea.Cmd {
 	cmd := m.selectMainTab(tabAgents)
 	m.focusInbox()
 	return cmd
+}
+
+func (m *Model) hasInboxCard(runID string) bool {
+	return m.inboxVisible() && slices.ContainsFunc(m.inboxRuns(), func(r model.Run) bool { return r.ID == runID })
+}
+
+func (m *Model) openInboxCard(run model.Run) tea.Cmd {
+	cmd := m.jumpToInbox()
+	m.showInboxCard(run.ID)
+	return cmd
+}
+
+func (m *Model) showInboxCard(runID string) {
+	if runID == m.inbox.runID || !m.hasInboxCard(runID) {
+		return
+	}
+	m.selectInboxRun(runID)
+	m.inbox.hash, m.inbox.scroll = "", 0
+	m.clearDesignArmed()
+	m.syncInbox(true)
 }
 
 func (m *Model) selectInboxRun(runID string) {
@@ -132,7 +153,7 @@ func (m *Model) syncInbox(byUser bool) {
 			m.inbox.changedAt = time.Now()
 		}
 	}
-	if m.inboxFocused() && approve.PromptHash != "" {
+	if m.inboxFocused() && !m.hasOpenModal() && approve.PromptHash != "" {
 		width, rows := m.inboxArea()
 		if m.layoutInbox(width, rows).promptEndShown {
 			m.inbox.readHash = approve.PromptHash
@@ -148,39 +169,27 @@ func (m *Model) inboxArea() (width, rows int) {
 	return lay.mainInnerW, lay.paneInnerH - 2
 }
 
-func (m *Model) handleInboxKey(key string) (bool, tea.Cmd) {
+func (m *Model) handleInboxAction(action keyAction) tea.Cmd {
 	runs := m.inboxRuns()
-	if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
-		if n := int(key[0] - '1'); n < len(runs) {
-			m.inbox.runID, m.inbox.index = runs[n].ID, n
-			m.inbox.hash = ""
-			m.syncInbox(true)
-		}
-		return true, nil
-	}
 	run, ok := m.inboxRun()
 	if !ok {
-		return false, nil
+		return nil
 	}
 	move := func(delta int) {
-		next := maxInt(0, minInt(m.inbox.index+delta, len(runs)-1))
-		if next != m.inbox.index {
-			m.inbox.runID, m.inbox.index, m.inbox.hash = runs[next].ID, next, ""
-			m.syncInbox(true)
-		}
+		m.showInboxCard(runs[maxInt(0, minInt(m.inbox.index+delta, len(runs)-1))].ID)
 	}
 	scroll := func(delta int) {
 		m.inbox.scroll = maxInt(0, m.inbox.scroll+delta)
 		width, rows := m.inboxArea()
 		m.inbox.scroll = minInt(m.inbox.scroll, m.layoutInbox(width, rows).maxScroll)
 	}
-	action := m.keys.action(ctxInbox, key)
 	if action != actApprove {
 		m.clearDesignArmed()
 	}
 	switch action {
 	case actBack:
 		m.inbox.focused = false
+		m.reselectRun(run.ID)
 	case actMoveDown:
 		move(1)
 	case actMoveUp:
@@ -194,23 +203,23 @@ func (m *Model) handleInboxKey(key string) (bool, tea.Cmd) {
 	case actPageUp:
 		scroll(-inboxPageLines)
 	case actApprove:
-		return true, m.approveFromInbox(run)
+		return m.approveFromInbox(run)
 	case actDeny:
-		return true, m.answerFromInbox(run, model.ActionDeny)
+		return m.answerFromInbox(run, model.ActionDeny)
 	case actOpen:
-		return true, m.primaryInboxAction(run)
+		return m.primaryInboxAction(run)
 	case actJumpToBlock:
-		return true, m.jumpToRun(run)
+		return m.jumpToRun(run)
 	case actInfo:
 		m.openRunDetail(run, "")
 	case actResume:
-		return true, m.resumeRun(run)
+		return m.resumeRun(run)
 	case actClose:
-		return true, m.requestClose(run)
-	default:
-		return false, nil
+		return m.requestClose(run)
+	case actPalette:
+		return m.openPalette()
 	}
-	return true, nil
+	return nil
 }
 
 func (m *Model) inboxJustChanged() bool {
@@ -234,11 +243,7 @@ func (m *Model) approveFromInbox(run model.Run) tea.Cmd {
 		hash := designGateHash(run)
 		if m.inbox.designArmedRun != run.ID || m.inbox.designArmedHash != hash {
 			m.inbox.designArmedRun, m.inbox.designArmedHash = run.ID, hash
-			key := m.inboxKey(actApprove)
-			if key == "" {
-				key = "a"
-			}
-			m.setToast("Review the design summary, then press "+key+" again to approve", false)
+			m.setToast("Review the design summary, then "+m.approveAgain()+" to approve", false)
 			return nil
 		}
 		m.clearDesignArmed()
@@ -249,7 +254,7 @@ func (m *Model) approveFromInbox(run model.Run) tea.Cmd {
 		m.inbox.scroll += inboxPageLines
 		width, rows := m.inboxArea()
 		m.inbox.scroll = minInt(m.inbox.scroll, m.layoutInbox(width, rows).maxScroll)
-		m.setToast("Read the whole prompt first, then press "+m.inboxKey(actApprove)+" again", false)
+		m.setToast("Read the whole prompt first, then "+m.approveAgain(), false)
 		return nil
 	}
 	return m.answerFromInbox(run, model.ActionApprove)
@@ -349,81 +354,31 @@ func (m *Model) handleRunActedMsg(msg runActedMsg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-func (m *Model) inboxKey(action keyAction) string {
-	if keys := m.keys.keysFor(ctxInbox, action); len(keys) > 0 {
-		return displayKey(keys[0])
+func (m *Model) approveAgain() string {
+	if key := m.keys.first(ctxInbox, actApprove); key != "" {
+		return "press " + keyText(key) + " again"
 	}
-	return ""
+	return "approve again"
 }
 
-func (m *Model) inboxFooterHints() string {
-	hints := []string{m.keys.hint(ctxInbox, actBack, "back"), m.keys.pairHint(ctxInbox, actMoveDown, actMoveUp, "cards")}
-	if run, ok := m.inboxRun(); ok {
-		for _, chip := range inboxChips(run) {
-			hints = append(hints, m.keys.hint(ctxInbox, chip.action, chip.label))
-		}
-	}
-	hints = append(hints, m.keys.hint(ctxMain, actMessages, "messages"), m.keys.hint(ctxMain, actHelp, "keys"))
-	return joinHints(hints...)
-}
-
-type actionChip struct {
-	action keyAction
-	label  string
-}
-
-func inboxChips(run model.Run) []actionChip {
-	var chips []actionChip
-	for _, act := range run.AvailableActions() {
-		switch act.Kind {
-		case model.ActionApprove, model.ActionApproveDesign:
-			chips = append(chips, actionChip{actApprove, act.Label})
-		case model.ActionDeny:
-			chips = append(chips, actionChip{actDeny, act.Label})
-		case model.ActionOpenBoard, model.ActionOpenReview:
-			if first, _ := run.PendingAction(); first.Kind == act.Kind {
-				chips = append(chips, actionChip{actOpen, act.Label})
-			}
-		}
-	}
-	if canFocusRun(run) {
-		chips = append(chips, actionChip{actJumpToBlock, "jump"})
-	}
-	if !run.Status.IsActive() && run.HasWorkspace() {
-		chips = append(chips, actionChip{actResume, "resume"})
-	}
-	if !run.Status.IsActive() || run.Status == model.RunDisconnected {
-		chips = append(chips, actionChip{actClose, "close"})
-	}
-	return append(chips, actionChip{actInfo, "info"})
-}
-
-func (m *Model) renderChips(ctx keyContext, chips []actionChip, width int) []string {
+func (m *Model) inboxCaps(run model.Run) []string {
 	st := m.styles
-	var lines []string
-	cur, curW := "", 0
-	for _, chip := range chips {
-		keys := m.keys.keysFor(ctx, chip.action)
-		if len(keys) == 0 {
-			continue
-		}
-		key := displayKey(keys[0])
-		w := lipgloss.Width(key) + 1 + lipgloss.Width(chip.label)
-		if cur != "" && curW+3+w > width {
-			lines = append(lines, cur)
-			cur, curW = "", 0
-		}
-		if cur != "" {
-			cur += "   "
-			curW += 3
-		}
-		cur += st.detailAccentVal.Render(key) + " " + st.detailValue.Render(chip.label)
-		curW += w
+	t := m.forRun(run)
+	caps := make([]string, 0, 7)
+	for _, id := range []commandID{cmdRunApprove, cmdRunDeny, cmdRunBoard, cmdRunJump, cmdRunDetails, cmdRunResume, cmdRunClose} {
+		caps = append(caps, m.capForCommand(id, t, st.detailValue))
 	}
-	if cur != "" {
-		lines = append(lines, cur)
+	return caps
+}
+
+func (m *Model) inboxTitle() string {
+	st := m.styles
+	title := st.groupStyle(groupNeedsYou).Bold(true).Render("NEEDS YOU") + st.syncTag.Render(fmt.Sprintf(" %d", len(m.inboxRuns())))
+	id := cmdNeedsYou
+	if m.inboxFocused() {
+		id = cmdBack
 	}
-	return lines
+	return joinCaps(title, m.capForCommand(id, m.app(), st.detailValue))
 }
 
 func wrapVerbatim(text string, width int) []string {
@@ -475,7 +430,7 @@ type inboxCard struct {
 	promptEnd int
 }
 
-func (m *Model) buildInboxCard(run model.Run, number, width int, selected, full bool, now time.Time) inboxCard {
+func (m *Model) buildInboxCard(run model.Run, width int, selected, full bool, now time.Time) inboxCard {
 	st := m.styles
 	focused := selected && m.inboxFocused()
 	bar := "  "
@@ -491,12 +446,8 @@ func (m *Model) buildInboxCard(run model.Run, number, width int, selected, full 
 		card.lines = append(card.lines, lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(bar+line))
 	}
 
-	num := " "
-	if number <= 9 {
-		num = fmt.Sprint(number)
-	}
 	statusGlyph, statusStyle := runStatusGlyphParts(st, run, m.spinner.View())
-	head := []textSeg{{statusGlyph + " ", statusStyle}, {num + " ", st.syncTag}, runSourceMark(run, st), {formatRunIssueBadge(run), st.badgeIssue}}
+	head := []textSeg{{statusGlyph + " ", statusStyle}, runSourceMark(run, st), {formatRunIssueBadge(run), st.badgeIssue}}
 	if label := waitingLabel(run); label != "" {
 		head = append(head, textSeg{" · " + label, st.tinted(st.theme.Peach)})
 	}
@@ -543,11 +494,9 @@ func (m *Model) buildInboxCard(run model.Run, number, width int, selected, full 
 	case m.runPendingLabel(run.ID) != "":
 		add("  " + st.syncTag.Render("⠋ "+m.runPendingLabel(run.ID)))
 	case focused:
-		for _, line := range m.renderChips(ctxInbox, inboxChips(run), inner-2) {
+		for _, line := range flowCaps(m.inboxCaps(run), inner-2) {
 			add("  " + line)
 		}
-	case selected:
-		add("  " + st.syncTag.Render(m.keys.hint(ctxMain, actFocusInbox, "to answer")))
 	}
 	return card
 }
@@ -620,12 +569,12 @@ func (m *Model) stackInboxCards(width int, allFull bool) inboxStack {
 	now := time.Now()
 	var lines []string
 	start, end, promptEnd := 0, 0, -1
-	for i, run := range m.inboxRuns() {
+	for _, run := range m.inboxRuns() {
 		if len(lines) > 0 {
 			lines = append(lines, "")
 		}
 		selected := run.ID == m.inbox.runID
-		card := m.buildInboxCard(run, i+1, width, selected, selected || allFull, now)
+		card := m.buildInboxCard(run, width, selected, selected || allFull, now)
 		if selected {
 			start, end = len(lines), len(lines)+len(card.lines)
 			if card.promptEnd >= 0 {
@@ -660,7 +609,7 @@ func (m *Model) layoutInbox(width, rows int) inboxLayout {
 	last := offset + len(shown)
 	if height > rows {
 		last--
-		hint := fmt.Sprintf("  ↕ %d%% · %s/%s scroll", minInt(100, (m.inbox.scroll*100)/maxInt(1, maxScroll)), m.inboxKey(actScrollDown), m.inboxKey(actScrollUp))
+		hint := fmt.Sprintf("  ↕ %d%%", minInt(100, (m.inbox.scroll*100)/maxInt(1, maxScroll)))
 		out.lines[len(out.lines)-1] = m.styles.syncTag.Render(truncateText(hint, width))
 	}
 	out.promptEndShown = promptEnd >= 0 && promptEnd < last
@@ -677,8 +626,7 @@ func (m *Model) joinInbox(lines []string, width, inboxW int) {
 	if m.inboxFocused() {
 		div = st.dividerActive
 	}
-	title := st.groupStyle(groupNeedsYou).Bold(true).Render("NEEDS YOU") + st.syncTag.Render(fmt.Sprintf(" %d", len(m.inboxRuns())))
-	title = renderTopRightHeader(st, title, inboxW, m.version)
+	title := renderTopRightHeader(st, m.inboxTitle(), inboxW, m.version)
 	right := append([]string{title, div.Render(strings.Repeat("─", inboxW))}, m.renderInbox(inboxW, len(lines)-2)...)
 	for i := range lines {
 		pad := strings.Repeat(" ", maxInt(0, width-lipgloss.Width(lines[i])))

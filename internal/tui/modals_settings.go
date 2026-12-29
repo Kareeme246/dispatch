@@ -224,9 +224,6 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 			case "right", "l":
 				m.adapterIdx = (m.adapterIdx + 1) % len(baseAdapterChoices)
 				return false, false, false, nil
-			case "1", "2", "3", "4", "5":
-				m.adapterIdx = int(keyMsg.String()[0] - '1')
-				return false, false, false, nil
 			case "enter":
 				m.formField = 2
 				return false, false, false, m.focusFormField()
@@ -305,7 +302,7 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 			return false, false, false, updateToolCmd(ctx, "settings", seq, m.toolMgr, t.Name)
 		case "i":
 			if m.toolCursor == 0 {
-				m.statusMsg = "dispatch is already installed - press u to update or c to check"
+				m.statusMsg = "dispatch is already installed. Update it instead"
 				return false, false, false, nil
 			}
 			idx := m.toolCursor - 1
@@ -347,13 +344,13 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 			return false, false, false, updateInstalledToolsCmd(ctx, "settings", seq, m.toolMgr)
 		case "y":
 			if m.manualURL == "" {
-				m.statusMsg = "Highlight a manual-only tool and press Enter to show its URL first"
+				m.statusMsg = "Highlight a manual-only tool and open it to show its URL first"
 				return false, false, false, nil
 			}
 			return false, false, false, m.copyCommand(m.manualURL)
 		case "O":
 			if m.manualURL == "" {
-				m.statusMsg = "Highlight a manual-only tool and press Enter to show its URL first"
+				m.statusMsg = "Highlight a manual-only tool and open it to show its URL first"
 				return false, false, false, nil
 			}
 			return false, false, false, openExternalURLCmd(m.manualURL)

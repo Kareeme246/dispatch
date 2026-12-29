@@ -493,28 +493,45 @@ func (m *Model) renderAgentList(width, rows int, focused bool) []string {
 		copy(lines[row.start:], m.renderAgentItem(runs[row.run], row.group, cols[row.group], width, row.run == m.agentCursor, focused, now))
 	}
 	offset := maxInt(0, minInt(m.agentOffset, total-rows))
-	return lines[offset:minInt(total, offset+rows)]
+	return m.withAddRow(lines[offset:minInt(total, offset+rows)], cmdNewAgent, width, rows)
+}
+
+func (m *Model) withAddRow(lines []string, id commandID, width, rows int) []string {
+	row := m.capForCommand(id, m.app(), m.styles.rowMuted)
+	if row == "" || len(lines) >= rows {
+		return lines
+	}
+	if rows >= groupSpacingMinRow && len(lines)+1 < rows {
+		lines = append(lines, "")
+	}
+	return append(lines, lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render("  "+row))
 }
 
 func (m *Model) agentCounts(width int) string {
 	groups := m.agentGroups()
 	labels := [groupCount]string{"needs you", "working", "queued", "awaiting merge", "parked", ""}
-	out, used := "", 0
-	for g, label := range labels {
-		if label == "" || len(groups[g]) == 0 {
+	order := []agentGroup{groupNeedsYou, groupWorking, groupQueued, groupAwaitingMerge, groupParked}
+	if m.inboxVisible() && m.inboxWide() {
+		order = append(order[1:], groupNeedsYou)
+	}
+	var counts [groupCount]string
+	used := 0
+	for _, g := range order {
+		label := labels[g]
+		if len(groups[g]) == 0 {
 			continue
 		}
-		if agentGroup(g) == groupNeedsYou && len(groups[g]) > 1 {
+		if g == groupNeedsYou && len(groups[g]) > 1 {
 			label = "need you"
 		}
 		text := fmt.Sprintf("● %d %s", len(groups[g]), label)
-		if used+2+lipgloss.Width(text) > width {
-			break
+		if used+len(capGap)+lipgloss.Width(text) > width {
+			continue
 		}
-		out += "  " + m.styles.groupStyle(agentGroup(g)).Render(text)
-		used += 2 + lipgloss.Width(text)
+		counts[g] = capGap + m.styles.groupStyle(g).Render(text)
+		used += len(capGap) + lipgloss.Width(text)
 	}
-	return out
+	return strings.Join(counts[:], "")
 }
 
 func (m *Model) renderRunsPane(lay layoutMetrics, focused bool, divStyle lipgloss.Style) string {
@@ -532,8 +549,10 @@ func (m *Model) renderRunsPane(lay layoutMetrics, focused bool, divStyle lipglos
 
 	offline := m.daemonStatusTag(width)
 	header := fitWorkspaceHeader(m.styles, width, offline, inboxW == 0, m.version, func(leftBudget int) string {
-		left := m.renderTabs(focused)
-		left = m.appendFilterHeaderTags(left, leftBudget)
+		if inboxOnly {
+			return m.inboxTitle()
+		}
+		left, _ := m.runsHeader(leftBudget)
 		if m.isAgentsTab() {
 			room := leftBudget - lipgloss.Width(left)
 			if room > 0 {

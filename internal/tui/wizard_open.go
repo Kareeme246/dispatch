@@ -106,43 +106,11 @@ func (m *Model) hasConnectedIssueSource() bool {
 }
 
 func (m *Model) emptyIssuesText() string {
-	newAgent := strings.TrimSpace(m.keys.hint(ctxMain, actNewAgent, ""))
 	if m.hasConnectedIssueSource() {
-		if newAgent == "" {
-			return "No open issues found."
-		}
-		return "No open issues. Press " + newAgent + " to start an agent without one."
+		return "No open issues."
 	}
-	if newAgent == "" {
+	if m.keys.first(ctxMain, actNewAgent) == "" {
 		return m.noIssueSourcesNote()
 	}
-	if key := m.settingsKeyDisplay(); key != "" {
-		return "No issues yet. Press " + newAgent + " to start an agent, or press " + key + " to connect GitHub or Linear."
-	}
-	return "No issues yet. Press " + newAgent + " to start an agent, or open Settings to connect GitHub or Linear."
-}
-
-func (m *Model) onDispatchIssue() bool {
-	return m.issueCursor >= 0 && m.issueCursor < len(m.issues) && issues.IsInternal(m.issues[m.issueCursor].Source)
-}
-
-func (m *Model) selectedDispatchIssueHint() string {
-	if !m.onDispatchIssue() {
-		return ""
-	}
-	return m.keys.hint(ctxMain, actClose, "close")
-}
-
-func (m *Model) selectedIssueLinkHint() string {
-	if m.onDispatchIssue() {
-		return ""
-	}
-	return m.keys.hint(ctxMain, actOpenBrowser, "open link")
-}
-
-func (m *Model) agentsNewAgentHint() string {
-	if !m.isAgentsTab() || m.inOverview() {
-		return ""
-	}
-	return m.keys.hint(ctxMain, actNewAgent, "new agent")
+	return "No issues yet. Open Settings to connect GitHub or Linear."
 }

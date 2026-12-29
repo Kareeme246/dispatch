@@ -39,6 +39,7 @@ func releaseModel(t *testing.T) (*Model, *fakeDaemon) {
 	m.mainTab = tabAgents
 	run := &m.runs[0]
 	run.Task, run.ReviewMethod, run.MergePolicy = model.TaskImplement, model.ReviewSelf, model.MergeHuman
+	run.WorktreePath = "/tmp/wt-42"
 	run.Status, run.PRNumber, run.PRState = model.RunIdle, 58, "open"
 	selectAgentByID(t, m, run.ID)
 	return m, daemon
@@ -48,7 +49,7 @@ func TestCloseOfHumanReviewRunOffersToKeepTracking(t *testing.T) {
 	m, daemon := releaseModel(t)
 	sendKey(m, "x")
 	view := viewText(m)
-	for _, want := range []string{"close agent?", "PR #58 is open and waiting for human review.", "Close agent, keep tracking PR", "Close agent and stop tracking PR", "Cancel"} {
+	for _, want := range []string{"close agent?", "PR #58 is open and waiting for human review.", "↵ close agent", " d  Close agent and stop tracking PR", "esc cancel"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("missing %q in:\n%s", want, view)
 		}

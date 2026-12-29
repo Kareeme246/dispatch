@@ -411,7 +411,7 @@ func (m *addProjectModal) update(msg tea.Msg) (closed bool, added *model.Project
 				if entry.kind == entryAddCurrent || (entry.kind == entryDir && entry.isGit) {
 					return false, nil, m.submitPathCmd(entry.path)
 				}
-				m.errText = "Not a git repository - highlight a [git] folder or press Enter to browse"
+				m.errText = "Not a git repository - highlight a [git] folder, or open this one to browse"
 			}
 			return false, nil, nil
 		}
@@ -438,11 +438,11 @@ func (m *addProjectModal) view(st styles, maxWidth int, maxHeight int) string {
 	}
 	primaryLabel := " ↵ add project "
 	cancelLabel := " esc back "
-	hint := "paste or type  enter add  esc back"
+	hint := "paste or type"
 	if m.busy {
 		primaryLabel = ""
 		cancelLabel = " esc cancel "
-		hint = "inspecting repository...  esc cancel"
+		hint = "inspecting repository..."
 	}
 
 	if m.manualMode {
@@ -528,12 +528,12 @@ func (m *addProjectModal) view(st styles, maxWidth int, maxHeight int) string {
 	if m.cursor >= 0 && m.cursor < len(m.entries) && m.entries[m.cursor].kind == entryAddCurrent {
 		primary = " ↵ add project "
 	}
-	explorerHint := "j/k move  enter/l open  a add [git]  h/bksp up  q/e manual path"
+	explorerHint := "j/k move · a add [git] · h up · q/e manual path"
 	explorerCancel := " esc close "
 	if m.busy {
 		primary = ""
 		explorerCancel = " esc cancel "
-		explorerHint = "inspecting repository...  esc cancel"
+		explorerHint = "inspecting repository..."
 	}
 	return renderOverlayFrame(st, overlaySpec{
 		title:        "add project",

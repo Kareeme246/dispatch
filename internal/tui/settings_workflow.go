@@ -157,11 +157,7 @@ func (m *harnessSettingsModal) renderWorkflowTab(st styles, innerWidth int) ([]s
 	case workflowRowReplayOnboarding:
 		primary = " ↵ replay onboarding "
 	}
-	return body, "j/k select  q/e section  f sandbox form  o replay onboarding", primary
-}
-
-func (m *runDetailView) canStartReview() bool {
-	return m.run.Status.IsActive() && m.run.Status != model.RunDisconnected && strings.TrimSpace(m.run.RexBlockID) != "" && strings.TrimSpace(m.run.WorktreePath) != ""
+	return body, "j/k move · q/e tab · f sandbox form · o replay onboarding", primary
 }
 
 func (m *Model) startReviewSelectedRun() tea.Cmd {
@@ -177,8 +173,8 @@ func (m *Model) startReviewRun(run model.Run) tea.Cmd {
 		m.setToast(fmt.Sprintf("Run %s has no active Rex block to split", run.ID), true)
 		return nil
 	}
-	if strings.TrimSpace(run.WorktreePath) == "" {
-		m.setToast(fmt.Sprintf("Run %s has no worktree path", run.ID), true)
+	if refused := refuseReview(m.forRun(run)); refused != "" {
+		m.setToast(fmt.Sprintf("Run %s cannot be reviewed here: %s", run.ID, refused), true)
 		return nil
 	}
 	if m.daemon == nil {

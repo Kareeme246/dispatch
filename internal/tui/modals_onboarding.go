@@ -265,7 +265,7 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 	stepNames := []string{"tools", "harnesses", "sandboxes", "servers", "project"}
 	tabs := make([]tabItem, 0, len(stepNames))
 	for i, name := range stepNames {
-		lbl := fmt.Sprintf("%d %s", i+1, name)
+		lbl := name
 		if i < int(m.step) {
 			lbl = "✓ " + name
 		}
@@ -291,7 +291,7 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 				body = append(body, renderToolCheckRow(st, t, innerWidth, i == m.toolCursor))
 			}
 		}
-		hint = "j/k move  i install  u update  I/U all  e/enter next"
+		hint = "j/k move · i install · u update · I/U all"
 		primary = " ↵ next "
 
 	case onboardStepHarnesses:
@@ -301,7 +301,7 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 		} else {
 			body = append(body,
 				st.overlaySection.Render(" harnesses & accounts"),
-				st.overlaySubtitle.Render(truncateText(" toggle detected harnesses or press n to add a named profile", innerWidth)),
+				st.overlaySubtitle.Render(truncateText(" toggle detected harnesses or add a named profile", innerWidth)),
 				"",
 			)
 			if len(m.harnesses) == 0 {
@@ -312,13 +312,13 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 					body = append(body, renderHarnessCheckRow(st, m.harnesses[i], innerWidth, i == m.harnessCursor))
 				}
 			}
-			hint = "j/k move  enter toggle  n add profile  q back  e next"
+			hint = "j/k move · n add profile · q back · e next"
 			primary = " ↵ toggle "
 		}
 
 	case onboardStepSandboxes:
 		body = m.sandboxForm.renderLines(st, innerWidth, "configure Docker, OpenShell, or Tart macOS VM sandboxes (per-project overrides live in project settings)")
-		hint = "tab field  ctrl+s save  ctrl+r check  ctrl+y copy setup  q/ctrl+p back  e/ctrl+n next"
+		hint = joinHints(m.sandboxForm.hint(), m.sandboxNavHint())
 		primary = " ctrl+s save "
 
 	case onboardStepServers:
@@ -336,11 +336,10 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 			st.overlaySubtitle.Render(truncateText(sub, innerWidth)),
 			"",
 			renderOverlayChoiceRow(st, innerWidth, "open directory explorer to add a project", true),
-			overlayPadLine(st, st.overlayMuted.Render("   press s or esc to skip and go straight to the dashboard"), innerWidth),
 			"",
 			overlayPadLine(st, st.overlayMuted.Render("   tip: configure per-project sandbox overrides (such as tart) in settings → project"), innerWidth),
 		)
-		hint = "enter open explorer  q back  s skip"
+		hint = "q back"
 		primary = " ↵ add project "
 		cancel = " esc skip "
 	}
@@ -348,7 +347,7 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 	if m.busy {
 		primary = ""
 		cancel = " esc cancel "
-		hint = "working...  esc cancel"
+		hint = ""
 	}
 	var statusLines []string
 	if m.busy && m.busyText != "" {

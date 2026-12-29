@@ -262,7 +262,7 @@ func (p *pruneModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame s
 		if on {
 			state = "[x]"
 		}
-		return st.overlayLine.Render(" ") + st.overlayAuto.Render(key+" ") + st.overlayMuted.Render(state+" ") + st.overlayLine.Render(label)
+		return overlayCapRow(st, key, state+" "+label)
 	}
 
 	var body []string
@@ -329,18 +329,18 @@ func (p *pruneModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame s
 			body = append(body, "", st.overlayWarn.Render(" "+truncateText(fmt.Sprintf("Skipped %d run(s) for safety (pending cleanup or dirty worktree)", len(res.Skipped)), innerWidth-1)))
 		}
 		if !p.canExecute() {
-			body = append(body, "", st.overlayMuted.Render(" Nothing to prune with current filters (try toggling 'a' for all ages)."))
+			body = append(body, "", st.overlayMuted.Render(" Nothing to prune with current filters."))
 		}
 	}
 
-	primary := " enter prune now "
+	primary := " enter prune "
 	if !p.canExecute() {
 		primary = ""
 	}
-	hint := "a/p/s/f/o toggle · r refresh · enter prune · esc cancel"
+	hint := "r refresh"
 	cancel := " esc cancel "
 	if p.applying {
-		hint = "pruning in progress...  esc cancel"
+		hint = "pruning in progress..."
 		primary = ""
 		cancel = " esc cancel "
 	}

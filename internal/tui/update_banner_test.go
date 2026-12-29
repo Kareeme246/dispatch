@@ -236,7 +236,7 @@ func TestTUIUpdatePillFollowsKeyBindings(t *testing.T) {
 	m.updateNotice = &tools.UpdateNotice{LatestVersion: "v0.5.0", UpdateAvail: true}
 	delete(m.keys.bindings[ctxMain], ",")
 	m.keys.bindings[ctxMain]["S"] = actSettings
-	if view := viewText(m); !strings.Contains(view, "↑ v0.5.0 (S settings)") {
+	if view := viewText(m); !strings.Contains(view, "↑ v0.5.0 (⇧S settings)") {
 		t.Fatalf("expected the rebound key in the pill:\n%s", view)
 	}
 	delete(m.keys.bindings[ctxMain], "S")

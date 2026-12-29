@@ -76,7 +76,7 @@ func (d *Daemon) forgetReadiness(provider model.SandboxProvider) {
 	defer d.sandboxes.mu.Unlock()
 	for key, result := range d.sandboxes.ready {
 		if key.provider == provider {
-			result.at = time.Time{}
+			d.sandboxes.ready[key] = &readyResult{results: result.results}
 		}
 	}
 }
