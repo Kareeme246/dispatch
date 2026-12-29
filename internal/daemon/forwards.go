@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -93,15 +94,28 @@ func isWebURL(target string) bool {
 	return strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://")
 }
 
+func isLoopbackURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
 func (d *Daemon) ForwardRun(ctx context.Context, params ipc.ForwardRunParams) (ipc.ForwardRunResult, error) {
 	run, err := d.store.GetRun(strings.TrimSpace(params.ID))
 	if err != nil {
 		return ipc.ForwardRunResult{}, err
 	}
-	if err := refuseInSandbox(run, "nothing in it can be opened from here"); err != nil {
-		return ipc.ForwardRunResult{}, err
-	}
 	target := strings.TrimSpace(params.Target)
+	if run.Sandboxed() {
+		boardURL := d.runBoardURL(ctx, run)
+		if boardURL == "" || (target != "" && target != boardURL) {
+			return ipc.ForwardRunResult{}, refuseInSandbox(run, "only its host-managed Lavish board can be opened from here")
+		}
+		target = boardURL
+	}
 	if target == "" {
 		target = d.runBoardURL(ctx, run)
 	}
@@ -119,7 +133,7 @@ func (d *Daemon) ForwardRun(ctx context.Context, params ipc.ForwardRunParams) (i
 }
 
 func (d *Daemon) reachableURL(ctx context.Context, run model.Run, target string) (string, error) {
-	if isWebURL(target) && !isRemoteRexHost(d.resolveRunRexHost(run)) {
+	if isWebURL(target) && (!isRemoteRexHost(d.resolveRunRexHost(run)) || !isLoopbackURL(target)) {
 		return target, nil
 	}
 	return d.forwardForRun(ctx, run, target, true)

@@ -184,7 +184,7 @@ func renderTaskSection(b *strings.Builder, cfg *config.Config, run model.Run, ar
 		} else {
 			b.WriteString("Complete the **design phase** for this issue only. Do not implement, ship, or merge production code in this run.\n\n")
 		}
-		renderDesignHook(b, cfg, run.DesignHook, artifactDir)
+		renderDesignHook(b, cfg, run.DesignHook, artifactDir, run.Sandboxed())
 		fmt.Fprintf(b, "Save all finalized design artifacts and a concise `design-summary.md` into %s.\n", artifactText)
 
 	case model.TaskDesignImplement:
@@ -196,7 +196,7 @@ func renderTaskSection(b *strings.Builder, cfg *config.Config, run model.Run, ar
 			b.WriteString("1. **Design Phase (Phase Gate)**: Complete the design first using the design hook below, save finalized design artifacts and `design-summary.md` into " + artifactText + ", and STOP until the user explicitly approves the design before writing any implementation code.\n")
 			fmt.Fprintf(b, "2. **Implementation Phase**: Only after explicit user approval, proceed as the same agent to implement the approved design cleanly in %s and complete the Delivery workflow below.\n\n", branchText)
 		}
-		renderDesignHook(b, cfg, run.DesignHook, artifactDir)
+		renderDesignHook(b, cfg, run.DesignHook, artifactDir, run.Sandboxed())
 
 	default:
 		if issueCount > 1 {
@@ -209,7 +209,7 @@ func renderTaskSection(b *strings.Builder, cfg *config.Config, run model.Run, ar
 	}
 }
 
-func renderDesignHook(b *strings.Builder, cfg *config.Config, hookName string, artifactDir string) {
+func renderDesignHook(b *strings.Builder, cfg *config.Config, hookName string, artifactDir string, sandboxed bool) {
 	hook, ok := cfg.FindDesignHook(hookName)
 	resolvedName := strings.TrimSpace(hookName)
 	if ok {
@@ -234,6 +234,9 @@ func renderDesignHook(b *strings.Builder, cfg *config.Config, hookName string, a
 		b.WriteString("- Activate the live `lavish-axi` / `lavish` skill rather than guessing CLI flags.\n")
 		b.WriteString("- Save the HTML board inside `$DISPATCH_ARTIFACT_DIR`.\n")
 		b.WriteString("- Write the live Lavish session URL to `$DISPATCH_ARTIFACT_DIR/board-url.txt` as soon as the session starts.\n")
+		if sandboxed {
+			b.WriteString("- In a sandbox, run `lavish-axi` directly (dispatch bridges it to the owning host's strict-CSP Lavish server) and keep CSS, scripts, SVG, and sibling assets inline or inside `$DISPATCH_ARTIFACT_DIR` because the strict CSP blocks external CDN requests.\n")
+		}
 		b.WriteString("- Write a concise `design-summary.md` into `$DISPATCH_ARTIFACT_DIR` once the design is approved.\n\n")
 	case "native-plan":
 		b.WriteString("Native plan contract:\n")

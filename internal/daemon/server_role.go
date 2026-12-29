@@ -29,6 +29,7 @@ var (
 	masterRunMethods = []string{
 		"run.get", "run.close", "run.cancel", "run.suspend", "run.resume", "run.release", "run.finish",
 		"run.review", "run.cleanup", "run.act", "queue.reprioritize", "run.files", "run.file", "server.observe",
+		"sandbox.open_board",
 	}
 )
 

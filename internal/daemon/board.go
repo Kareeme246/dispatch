@@ -14,6 +14,9 @@ import (
 var lavishSessionURLPattern = regexp.MustCompile(`https?://[^\s"'<>]+/session/[a-zA-Z0-9_-]+`)
 
 func (d *Daemon) detectLavishBoardURL(ctx context.Context, run model.Run) string {
+	if run.Sandboxed() {
+		return d.sandboxBoardURL(run)
+	}
 	if strings.TrimSpace(run.ArtifactDir) != "" {
 		if raw, err := os.ReadFile(filepath.Join(run.ArtifactDir, "board-url.txt")); err == nil {
 			if match := lavishSessionURLPattern.FindString(strings.TrimSpace(string(raw))); match != "" {
@@ -41,6 +44,9 @@ func (d *Daemon) runBoardURL(ctx context.Context, run model.Run) string {
 		}
 		return ""
 	}
+	if run.Sandboxed() {
+		return d.sandboxBoardURL(run)
+	}
 	if !isLavishDesignRun(run) {
 		return ""
 	}
@@ -48,7 +54,7 @@ func (d *Daemon) runBoardURL(ctx context.Context, run model.Run) string {
 }
 
 func isLavishDesignRun(run model.Run) bool {
-	if run.Sandboxed() || run.Task != model.TaskDesign && run.Task != model.TaskDesignImplement {
+	if run.Task != model.TaskDesign && run.Task != model.TaskDesignImplement {
 		return false
 	}
 	hook := strings.TrimSpace(run.DesignHook)
@@ -65,13 +71,27 @@ func (d *Daemon) checkLavishBoard(run model.Run, boardURL string) {
 		return
 	}
 	key := run.ID + "|" + boardURL
+	now := d.now()
 	d.pollMu.Lock()
-	opened := d.openedBoards[key]
-	d.openedBoards[key] = true
-	d.pollMu.Unlock()
-	if opened {
+	if d.openedBoards[key] {
+		d.pollMu.Unlock()
 		return
 	}
+	fresh, err := d.store.GetRun(run.ID)
+	if err != nil || !fresh.Status.IsActive() {
+		d.pollMu.Unlock()
+		return
+	}
+	fresh.Status = model.RunBlocked
+	fresh.StatusMsg = "awaiting Lavish review: " + boardURL
+	updated, uerr := d.store.UpdateRun(fresh)
+	if uerr != nil {
+		d.pollMu.Unlock()
+		return
+	}
+	d.openedBoards[key] = true
+	d.pollMu.Unlock()
+	run = updated
 	d.logger.LogRun(run.RunDir, debuglog.Entry{
 		Level:     "info",
 		Component: "lavish",
@@ -80,12 +100,6 @@ func (d *Daemon) checkLavishBoard(run model.Run, boardURL string) {
 		Action:    "lavish.board_opened",
 		Details:   map[string]any{"board_url": boardURL, "rex_host": run.RexHost},
 	})
-	now := d.now()
-	run.Status = model.RunBlocked
-	run.StatusMsg = "awaiting Lavish review: " + boardURL
-	if updated, uerr := d.commitRun(run); uerr == nil {
-		run = updated
-	}
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
 		Timestamp: now,
 		RunID:     run.ID,

@@ -34,19 +34,7 @@ func (d *Daemon) sandboxForNewRun(project model.Project, req *model.DispatchRequ
 	if err := sandboxRepo(project); err != nil {
 		return model.RunSandbox{}, err
 	}
-	if designs(req.Task) {
-		switch strings.TrimSpace(req.DesignHook) {
-		case lavishHook:
-			return model.RunSandbox{}, fmt.Errorf("a sandboxed run cannot open a Lavish board; use --design-hook %s", writtenPlanHook)
-		case "":
-			req.DesignHook = writtenPlanHook
-		}
-	}
 	return chosen, nil
-}
-
-func designs(task model.TaskType) bool {
-	return task == model.TaskDesign || task == model.TaskDesignImplement
 }
 
 func sandboxRepo(project model.Project) error {

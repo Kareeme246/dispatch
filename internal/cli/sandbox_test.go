@@ -60,7 +60,8 @@ func TestPagesFromASandboxAreNotOpened(t *testing.T) {
 	}{
 		{boxed, "design.html", false, false, false},
 		{boxed, "design.HTM", false, false, false},
-		{boxed, "design.html", true, false, true},
+		{boxed, "design.html", true, true, false},
+		{boxed, "plan.md", true, false, true},
 		{boxed, "plan.md", false, true, false},
 		{boxed, "shot.png", false, true, false},
 		{boxed, "run.command", false, false, false},

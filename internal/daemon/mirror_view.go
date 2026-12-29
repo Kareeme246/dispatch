@@ -102,8 +102,10 @@ func (d *Daemon) openMirrorBoard(run model.Run, url string) {
 	}
 	go func() {
 		entry := debuglog.Entry{Level: "info", Component: "lavish", RunID: run.ID, Host: run.AssignedHost, Action: "lavish.board_opened", Details: map[string]any{"board_url": url}}
-		if _, err := d.forwardForRun(ctx, run, url, false); err != nil {
-			entry.Level, entry.Error = "warn", err.Error()
+		if isLoopbackURL(url) {
+			if _, err := d.forwardForRun(ctx, run, url, false); err != nil {
+				entry.Level, entry.Error = "warn", err.Error()
+			}
 		}
 		d.logger.Log(entry)
 	}()

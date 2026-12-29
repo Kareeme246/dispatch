@@ -57,10 +57,16 @@ type Limits struct {
 
 var ArtifactLimits = Limits{Files: 200, FileBytes: 20 << 20, TotalBytes: 200 << 20}
 
+type Stream interface {
+	io.ReadWriteCloser
+	Wait() error
+}
+
 type Provider interface {
 	Check(ctx context.Context, agent string) []CheckResult
 	Restart(ctx context.Context, spec Spec) error
 	Exec(ctx context.Context, name string, stdin io.Reader, argv ...string) ([]byte, int, error)
+	Stream(ctx context.Context, name string, argv ...string) (Stream, error)
 	CopyOut(ctx context.Context, name, from, to string, limits Limits) ([]string, error)
 	TerminalCommand(name string, argv ...string) ([]string, error)
 	Stop(ctx context.Context, name string) error

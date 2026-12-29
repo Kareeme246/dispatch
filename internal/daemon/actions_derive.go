@@ -44,7 +44,7 @@ func (d *Daemon) probeActions(ctx context.Context, run model.Run, rexHost string
 	var actions []model.RunAction
 	boardURL := ""
 	summaryReady := false
-	if isLavishDesignRun(run) {
+	if isLavishDesignRun(run) || run.Sandboxed() {
 		boardURL = d.detectLavishBoardURL(ctx, run)
 	}
 	if boardURL != "" || run.Task == model.TaskDesignImplement {

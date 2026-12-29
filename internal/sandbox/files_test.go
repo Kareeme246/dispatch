@@ -181,3 +181,87 @@ func TestTheRunnerDropsTheSSHAgentAndKillsAtTheLimit(t *testing.T) {
 	defer cancel()
 	mustFail(t, OSRunner{}.Run(ctx, Call{Name: "sleep", Args: []string{"30"}}), "did not answer in time")
 }
+
+func TestUnpackPreservesDirectoryAndUnchangedFiles(t *testing.T) {
+	dir := artifactDir(t)
+	samePath := filepath.Join(dir, "same.html")
+	must(t, os.WriteFile(samePath, []byte("xxx"), 0o644))
+	past := time.Now().Add(-time.Hour).Truncate(time.Second)
+	must(t, os.Chtimes(samePath, past, past))
+	dirBefore, err := os.Stat(dir)
+	must(t, err)
+
+	limits := Limits{Files: 10, FileBytes: 100, TotalBytes: 1000}
+	_, err = unpack(bytes.NewReader(tarOf(t,
+		entry{name: "same.html", size: 3},
+		entry{name: "fresh.html", size: 5},
+	)), dir, limits)
+	must(t, err)
+
+	dirAfter, err := os.Stat(dir)
+	must(t, err)
+	if !os.SameFile(dirBefore, dirAfter) {
+		t.Fatal("unpack replaced the artifact directory inode")
+	}
+	sameAfter, err := os.Stat(samePath)
+	must(t, err)
+	if !sameAfter.ModTime().Equal(past) {
+		t.Fatalf("unchanged file mtime changed: %v -> %v", past, sameAfter.ModTime())
+	}
+	if got := names(t, dir); got != "fresh.html same.html" {
+		t.Fatalf("files: %s", got)
+	}
+}
+
+func TestUnpackHandlesCaseRenameAndNonRegularCollisions(t *testing.T) {
+	dir := artifactDir(t)
+	must(t, os.WriteFile(filepath.Join(dir, "Board.html"), []byte("xxx"), 0o644))
+	must(t, os.WriteFile(filepath.Join(dir, "Diff.html"), []byte("old"), 0o644))
+	must(t, os.Mkdir(filepath.Join(dir, "dir-collision.html"), 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, "dir-collision.html", "nested.txt"), []byte("nested"), 0o644))
+	must(t, os.Symlink("/etc/passwd", filepath.Join(dir, "link-collision.html")))
+
+	limits := Limits{Files: 10, FileBytes: 100, TotalBytes: 1000}
+	_, err := unpack(bytes.NewReader(tarOf(t,
+		entry{name: "board.html", size: 3},
+		entry{name: "diff.html", size: 5},
+		entry{name: "dir-collision.html", size: 4},
+		entry{name: "link-collision.html", size: 2},
+	)), dir, limits)
+	must(t, err)
+
+	if got := names(t, dir); got != "board.html diff.html dir-collision.html link-collision.html" {
+		t.Fatalf("files: %s", got)
+	}
+	for name, want := range map[string]string{
+		"board.html":          "xxx",
+		"diff.html":           "xxxxx",
+		"dir-collision.html":  "xxxx",
+		"link-collision.html": "xx",
+	} {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		must(t, err)
+		if !info.Mode().IsRegular() {
+			t.Fatalf("%s is not a regular file: %v", name, info.Mode())
+		}
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		must(t, err)
+		if string(data) != want {
+			t.Fatalf("%s content = %q, want %q", name, data, want)
+		}
+	}
+}
+
+func TestToolStreamBidirectionalIO(t *testing.T) {
+	s, err := (tool{name: "sh", runner: OSRunner{}}).stream(context.Background(), "-c", `while IFS= read -r line; do printf 'echo:%s\n' "$line"; done`)
+	must(t, err)
+	if _, err := io.WriteString(s, "hello\n"); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 32)
+	n, err := s.Read(buf)
+	if err != nil || string(buf[:n]) != "echo:hello\n" {
+		t.Fatalf("read %q, %v", buf[:n], err)
+	}
+	must(t, s.Close())
+}
