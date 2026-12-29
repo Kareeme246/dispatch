@@ -360,6 +360,9 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 	if m.errText != "" {
 		statusLines = append(statusLines, st.overlayErr.Render(" "+truncateText(m.errText, maxInt(10, innerWidth-2))))
 	}
+	if m.step == onboardStepSandboxes {
+		statusLines = append(statusLines, m.sandboxForm.statusLines(st, innerWidth)...)
+	}
 
 	return renderOverlayFrame(st, overlaySpec{
 		title:        "dispatch setup",

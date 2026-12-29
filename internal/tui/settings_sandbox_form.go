@@ -254,6 +254,7 @@ func (m *harnessSettingsModal) viewWorkflowSubView(st styles, boxWidth, innerWid
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
 	if m.workflow.sandboxFormOpen {
 		body := m.workflow.sandboxForm.renderLines(st, innerWidth, "edit sandbox provider, memory, cpus, Tart macOS VM limits, and allowed hosts")
+		statusLines = append(statusLines, m.workflow.sandboxForm.statusLines(st, innerWidth)...)
 		hint := "tab field  ctrl+s save  ctrl+r check  ctrl+y copy setup"
 		primary := " ctrl+s save "
 		cancel := " esc back "

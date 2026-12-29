@@ -371,19 +371,6 @@ func (f *sandboxForm) renderLines(st styles, innerWidth int, subtitle string) []
 		"",
 		labelFor(sandboxFieldProvider, "provider (h/l or 1-4)"),
 		st.overlayLine.Render("   ") + renderOverlayTabBar(st, providerTabs, maxInt(8, innerWidth-3)),
-	}
-	if f.readyNote != "" {
-		body = append(body, st.overlayDone.Render("   ✓ "+truncateText(f.readyNote, maxInt(10, innerWidth-6))))
-	}
-	if f.problem != "" {
-		for _, line := range wrapText(f.problem, maxInt(10, innerWidth-6)) {
-			body = append(body, st.overlayWarn.Render("   "+line))
-		}
-	}
-	if cmdStr := f.setupCommand(); cmdStr != "" {
-		body = append(body, st.overlayMuted.Render(truncateText("   interactive setup: "+cmdStr+"  (ctrl+y copy)", innerWidth)))
-	}
-	body = append(body,
 		"",
 		labelFor(sandboxFieldMemory, "memory limit (e.g. 8g or 4096m)"),
 		renderOverlayFormField(st, &f.memoryInput, innerWidth, f.field == sandboxFieldMemory),
@@ -399,6 +386,30 @@ func (f *sandboxForm) renderLines(st styles, innerWidth int, subtitle string) []
 		"",
 		labelFor(sandboxFieldAllowHosts, "extra allowed hosts (comma or space separated)"),
 		renderOverlayFormField(st, &f.allowInput, innerWidth, f.field == sandboxFieldAllowHosts),
-	)
+	}
 	return body
+}
+
+func (f *sandboxForm) statusLines(st styles, innerWidth int) []string {
+	if f == nil {
+		return nil
+	}
+	var out []string
+	if f.readyNote != "" {
+		out = append(out, st.overlayDone.Render(" ✓ "+truncateText(f.readyNote, maxInt(10, innerWidth-4))))
+	}
+	if f.problem != "" {
+		wrapped := wrapText(f.problem, maxInt(10, innerWidth-2))
+		if len(wrapped) > sandboxProblemLines {
+			wrapped = wrapped[:sandboxProblemLines]
+			wrapped[sandboxProblemLines-1] = truncateText(wrapped[sandboxProblemLines-1]+"...", maxInt(10, innerWidth-2))
+		}
+		for _, line := range wrapped {
+			out = append(out, st.overlayWarn.Render(" "+line))
+		}
+	}
+	if cmdStr := f.setupCommand(); cmdStr != "" {
+		out = append(out, st.overlayMuted.Render(truncateText(" interactive setup: "+cmdStr+"  (ctrl+y copy)", innerWidth)))
+	}
+	return out
 }

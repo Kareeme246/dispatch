@@ -353,14 +353,30 @@ func TestSandboxFormStatusAndSetupVisibleOnStandardTerminal(t *testing.T) {
 	pumpCmd(m, sendKey(m, "ctrl+r"))
 	obFailView := viewText(m)
 	if !strings.Contains(obFailView, "sbx is not installed") || !strings.Contains(obFailView, "dispatch sandbox setup tart") {
-		t.Fatalf("expected readiness problem and setup command visible at 80x24 in onboarding:\n%s", obFailView)
+		t.Fatalf("expected readiness problem and setup command visible at 80x24 in onboarding field 0:\n%s", obFailView)
 	}
 
+	for range sandboxFieldAllowHosts {
+		sendKey(m, "tab")
+	}
+	if m.onboardingModal.sandboxForm.field != sandboxFieldAllowHosts {
+		t.Fatalf("expected focus on sandboxFieldAllowHosts, got %d", m.onboardingModal.sandboxForm.field)
+	}
+	pumpCmd(m, sendKey(m, "enter"))
+	obLowerFailView := viewText(m)
+	if !strings.Contains(obLowerFailView, "sbx is not installed") || !strings.Contains(obLowerFailView, "dispatch sandbox setup tart") {
+		t.Fatalf("expected readiness problem and setup command visible at 80x24 when submitting from allow_hosts in onboarding:\n%s", obLowerFailView)
+	}
+
+	sendKey(m, "tab")
 	sendKey(m, "3")
+	for range sandboxFieldAllowHosts {
+		sendKey(m, "tab")
+	}
 	pumpCmd(m, sendKey(m, "ctrl+r"))
 	obReadyView := viewText(m)
 	if !strings.Contains(obReadyView, "openshell is ready") || !strings.Contains(obReadyView, "dispatch sandbox setup openshell") {
-		t.Fatalf("expected ready note and setup command visible at 80x24 in onboarding:\n%s", obReadyView)
+		t.Fatalf("expected ready note and setup command visible at 80x24 when checking from allow_hosts in onboarding:\n%s", obReadyView)
 	}
 
 	sendKey(m, "esc")
@@ -371,10 +387,16 @@ func TestSandboxFormStatusAndSetupVisibleOnStandardTerminal(t *testing.T) {
 		t.Fatal("expected f from workflow cursor 0 to open sandbox form")
 	}
 	sendKey(m, "4")
-	pumpCmd(m, sendKey(m, "ctrl+r"))
+	for range sandboxFieldAllowHosts {
+		sendKey(m, "tab")
+	}
+	if m.settingsModal.workflow.sandboxForm.field != sandboxFieldAllowHosts {
+		t.Fatalf("expected settings sandbox form on sandboxFieldAllowHosts, got %d", m.settingsModal.workflow.sandboxForm.field)
+	}
+	pumpCmd(m, sendKey(m, "enter"))
 	settingsFailView := viewText(m)
 	if !strings.Contains(settingsFailView, "sbx is not installed") || !strings.Contains(settingsFailView, "dispatch sandbox setup tart") {
-		t.Fatalf("expected readiness problem and setup command visible at 80x24 in settings sandbox form:\n%s", settingsFailView)
+		t.Fatalf("expected readiness problem and setup command visible at 80x24 when submitting from allow_hosts in settings:\n%s", settingsFailView)
 	}
 }
 
