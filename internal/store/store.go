@@ -38,6 +38,10 @@ type Store struct {
 	statePath string
 	lockPath  string
 	runsDir   string
+
+	watchMu sync.Mutex
+	watch   chan struct{}
+	seenRev int64
 }
 
 func Open(statePath string, runsDir string) (*Store, error) {
@@ -170,6 +174,7 @@ func (s *Store) writeStateLocked(st *persistedState) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
+	s.announce(st.Rev)
 	return nil
 }
 
@@ -317,8 +322,12 @@ func (s *Store) UpdateRun(r model.Run) (model.Run, error) {
 		if err != nil {
 			return err
 		}
-		if _, ok := st.Runs[r.ID]; !ok {
+		current, ok := st.Runs[r.ID]
+		if !ok {
 			return ErrNotFound
+		}
+		if current.Owner != "" || r.Owner != "" {
+			return ErrNotOwner
 		}
 		st.stamp(&r)
 		st.Runs[r.ID] = r
@@ -354,6 +363,10 @@ type RunFilter struct {
 	Project string
 	Status  model.RunStatus
 	Limit   int
+
+	Owned    bool
+	Active   bool
+	MasterID string
 }
 
 func (s *Store) ListRuns(filter RunFilter) ([]model.Run, error) {
@@ -369,6 +382,12 @@ func (s *Store) ListRuns(filter RunFilter) ([]model.Run, error) {
 				continue
 			}
 			if filter.Status != "" && r.Status != filter.Status {
+				continue
+			}
+			if filter.Owned && r.Owner != "" || filter.Active && !r.Status.IsActive() {
+				continue
+			}
+			if filter.MasterID != "" && r.MasterID != filter.MasterID {
 				continue
 			}
 			out = append(out, r)
@@ -405,27 +424,7 @@ func (s *Store) ListQueuedRuns() ([]model.Run, error) {
 }
 
 func (s *Store) ListActiveRuns() ([]model.Run, error) {
-	var out []model.Run
-	err := s.withLock(func() error {
-		st, err := s.readStateLocked()
-		if err != nil {
-			return err
-		}
-		out = make([]model.Run, 0)
-		for _, r := range st.Runs {
-			if r.Status.IsActive() {
-				out = append(out, r)
-			}
-		}
-		sort.Slice(out, func(i, j int) bool {
-			if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
-				return out[i].CreatedAt.After(out[j].CreatedAt)
-			}
-			return out[i].ID > out[j].ID
-		})
-		return nil
-	})
-	return out, err
+	return s.ListRuns(RunFilter{Active: true})
 }
 
 func (s *Store) WriteManifest(r model.Run) error {

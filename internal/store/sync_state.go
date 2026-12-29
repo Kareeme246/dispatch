@@ -3,6 +3,7 @@ package store
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"time"
 
 	"github.com/Kareeme246/dispatch/internal/model"
@@ -25,6 +26,40 @@ type GoneRun struct {
 type ServerCursor struct {
 	Epoch string `json:"epoch"`
 	Rev   int64  `json:"rev"`
+}
+
+var ErrNotOwner = errors.New("this run belongs to a server")
+
+func (s *Store) update(fn func(st *persistedState) error) error {
+	return s.withLock(func() error {
+		st, err := s.readStateLocked()
+		if err != nil {
+			return err
+		}
+		if err := fn(st); err != nil {
+			return err
+		}
+		return s.writeStateLocked(st)
+	})
+}
+
+func (s *Store) Watch() <-chan struct{} {
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	if s.watch == nil {
+		s.watch = make(chan struct{})
+	}
+	return s.watch
+}
+
+func (s *Store) announce(rev int64) {
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	if s.watch != nil && rev != s.seenRev {
+		close(s.watch)
+		s.watch = nil
+	}
+	s.seenRev = rev
 }
 
 func newEpoch() string {

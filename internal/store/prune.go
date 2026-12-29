@@ -49,6 +49,9 @@ func (s *Store) DeleteRuns(ids []string) error {
 			if !ok {
 				continue
 			}
+			if run.Owner != "" {
+				return ErrNotOwner
+			}
 			if err := s.removeManifest(run); err != nil {
 				return err
 			}
