@@ -45,16 +45,19 @@ Package `internal/sandbox`. Both tools are driven through their command line, as
 
 ```go
 type Provider interface {
-	Check(ctx, harness) []CheckResult
-	Restart(ctx, Spec) error              // create if missing; else stop, then start; returns when Exec works
+	Check(ctx, agent) []CheckResult
+	Restart(ctx, Spec) error              // create if missing, or ErrGone with Spec.MustExist; else stop, then start; returns when Exec works
 	Exec(ctx, name, stdin, argv) (stdout, exitCode, error)   // stdout at most 1 MB
-	CopyOut(ctx, name, dir, limits) error // streams tar; kills the command at a limit or after 60 s
-	TerminalCommand(name, argv) []string
+	CopyOut(ctx, name, from, to, limits) (refused, error)    // streams tar; kills the command at a limit or after 60 s
+	TerminalCommand(name, argv) ([]string, error)
 	Stop(ctx, name) error
 	Remove(ctx, name) error               // returns when it is gone, or an error
 	List(ctx) ([]Info, error)
+	Blocked(ctx, name) (hosts, error)     // destinations the tool refused
 }
 ```
+
+A driver reads memory, CPUs, extra hosts and images from the settings of its own machine. They are not part of `Spec`.
 
 | | docker | openshell |
 | --- | --- | --- |
@@ -66,14 +69,14 @@ type Provider interface {
 
 **Restart** reads the sandbox's state from the tool's JSON output first. OpenShell: wait for `Provisioning`, `Starting`, `Stopping` and `Deleting` to pass (30 s), then stop, start and wait for `Ready`; `Error` is stopped and started too, and a sandbox that is gone after `Deleting` is created again. `sbx` has no start command: `sbx stop`, then `sbx run -d`. If a tool is stuck on an earlier operation, the start fails with that message and the command that clears it. Dispatch never makes a second sandbox for a run while the first may still exist.
 
-Every call to either tool runs without `SSH_AUTH_SOCK`: `sbx` forwards the SSH agent of whichever client asks. That includes the command in the Rex tab.
+Every call to either tool runs without `SSH_AUTH_SOCK`: `sbx` forwards the SSH agent of whichever client asks. That includes the command in the Rex tab, which also gets `PATH`, `HOME` and the tool's own variables from the daemon, so that it talks to the same gateway.
 
-**Name**: `dsp-<8 hex of the dispatch home>-<12 hex of SHA-256 of the run ID>`, 25 characters, always valid for both tools. The run ID is also set as a label where the tool has labels.
+**Name**: `dsp-<6 characters for the dispatch home>-<8 characters for the run ID>`, base32 of a SHA-256. OpenShell 0.1.12 allows 19 characters, and this uses all of them. A start fails if another run of the same home already has the name. The run ID is also set as a label where the tool has labels.
 
 **Files** move as a `tar` stream over `Exec`.
 
 - In: only the prompts, scripts, instruction file and first-run state, at most 2 MB together (OpenShell limits piped input to 4 MiB).
-- Out: read by Go's `archive/tar` behind a hard byte limit. Accepted: regular files directly in the artifact directory (flat, as in architecture.md), a plain name without a leading dot or control characters, no two names that differ only in case, 200 files, 20 MB each, 200 MB together. Owner, mode and time in the archive are ignored. Files are written with mode 0644 into a new directory that then replaces the old one.
+- Out: read by Go's `archive/tar` behind a hard byte limit. Accepted: regular files directly in the artifact directory (flat, as in architecture.md), a plain name without a leading dot or control characters, no two names that differ only in case, 200 files, 20 MB each, 200 MB together. A file that is refused or too large is left out and logged; more files or bytes than allowed, or a broken archive, fail the copy and keep the last one. Owner, mode and time in the archive are ignored. Files are written with mode 0644 into a new directory that then replaces the old one.
 
 Everything a sandbox prints is untrusted input, also from `git` or `tar`, because the agent can replace those programs. The worst it can do is lie about its own run.
 
@@ -83,13 +86,13 @@ Everything a sandbox prints is untrusted input, also from `git` or `tar`, becaus
 2. Save `run.sandbox.running`, then `Restart` the sandbox. Restarting ends whatever ran in it before (tested, also for detached processes).
 3. Clone into a temporary directory and rename it, then create or switch to the run's branch. A repeated start skips a finished clone.
 4. Copy in the prompts, `finish.sh`, `launch.sh`, `user.name` and `user.email` from the global git settings (read outside any repository), the agent's global instruction file (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` or `~/.gemini/GEMINI.md` of the machine that runs it, if there is one; at most 256 KB; a link is followed only to a regular file), and the agent's first-run state so that it does not stop at a theme, login or trust question. For Claude that is `hasCompletedOnboarding`, `lastOnboardingVersion`, `theme`, `bypassPermissionsModeAccepted` and the checkout's `hasTrustDialogAccepted` in `~/.claude.json`, and never `.credentials.json` beside `CLAUDE_CODE_OAUTH_TOKEN`. Agents do not update themselves in a sandbox.
-5. Open the Rex tab with `TerminalCommand(sh launch.sh)`.
+5. Save `run.sandbox.launched`, then open the Rex tab with `TerminalCommand(sh launch.sh START_ID)`. A sandbox that was never launched holds no work: a failed or cancelled start removes it. After `launched` it is kept, and a run that cannot start is parked.
 
-**An agent is only ever started in a sandbox that dispatch restarted in the same operation.** That one rule covers a crash after the tab opened, a tab that timed out, and resume: the earlier agent is dead before the next one starts.
+**An agent is only ever started in a sandbox that dispatch restarted in the same operation.** That one rule covers a crash after the tab opened, a tab that timed out, and resume: the earlier agent is dead before the next one starts. A tab can also open after dispatch gave up on it. `launch.sh` therefore starts only for the ID of the newest start, only once, and it is deleted before the sandbox is stopped.
 
 Layout inside, the same for both tools: `$HOME/dispatch/repo` is the checkout, `$HOME/dispatch/run` holds the prompts and scripts, `$HOME/dispatch/run/artifacts` is `DISPATCH_ARTIFACT_DIR`. Prompts are rendered with these paths.
 
-**Environment.** Only a fixed list goes in: `TERM`, `COLORTERM`, `TERM_PROGRAM`, `LANG`, the `DISPATCH_*` values for the run with sandbox paths, and the harness's `env` entries. The pane's own environment is never passed: it holds `OSC7577_TOKEN`, with which a program can register a command that Rex later runs on the host. A harness whose `env` names an account, a secret or a network route (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `*_TOKEN`, `*_KEY`, `*_SECRET`, `*_PASSWORD`, `*_BASE_URL`, `*_PROXY`, `SSH_*`, `SSL_*`, `NODE_EXTRA_CA_CERTS`) is refused by the check that names the entry; nothing is dropped silently.
+**Environment.** Only a fixed list goes in: `TERM`, `COLORTERM` and `TERM_PROGRAM` of the pane, `LANG=C.UTF-8`, the `DISPATCH_*` values for the run with sandbox paths, and the harness's `env` entries. The pane's own environment is never passed: it holds `OSC7577_TOKEN`, with which a program can register a command that Rex later runs on the host. A harness whose `env` names an account, a secret or a network route (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `*_TOKEN`, `*_KEY`, `*_SECRET`, `*_PASSWORD`, `*_BASE_URL`, `*_PROXY`, `SSH_*`, `SSL_*`, `NODE_EXTRA_CA_CERTS`) is refused by the check that names the entry; nothing is dropped silently.
 
 **Permission prompts** are off (`--dangerously-skip-permissions` and the equivalents) unless `extra_args` already contains one of the harness's permission flags. The sandbox is the boundary, and the user's allow rules are not in there. Codex's own sandbox is switched off too; it does not work under OpenShell's seccomp filter.
 
@@ -114,9 +117,9 @@ Tested in OpenShell 0.1.12 with fake values: the sandbox sees only a placeholder
 
 - **OpenShell profiles** ship with dispatch and are imported by setup, with `stable_placeholder: true`, `enforcement: enforce` and rules by host (`binaries: ["/**"]`, because an empty list matches nothing), so that a user's own image keeps working. They leave out `mcp-proxy.anthropic.com`, which would open the user's claude.ai connectors, and deny the GitHub calls that make lasting access: SSH and deploy keys, webhooks and runners. For docker, `mcp-proxy.anthropic.com` is denied when the sandbox is created; the GitHub calls cannot be. Values are passed to `openshell` through the environment, never as arguments.
 - **git inside**: a credential helper that answers with `x-access-token` and `$GITHUB_TOKEN` (OpenShell); `sbx` adds the header itself.
-- **GitHub's reach is the largest risk left.** Hiding the token does not limit it, and path rules cannot: `gh` needs GraphQL, which can change any repository the token reaches. Only the token's own scope is a limit. Setup therefore offers a fine-grained token for the repositories you dispatch to first (typed into the tool's own prompt, so dispatch never sees it). The `gh` login is the second choice, with a plain warning: `sbx secret set github --command 'gh auth token' --refresh on-demand`, or for OpenShell an update before a start when the value changed.
+- **GitHub's reach is the largest risk left.** Hiding the token does not limit it, and path rules cannot: `gh` needs GraphQL, which can change any repository the token reaches. Only the token's own scope is a limit. Setup therefore offers a fine-grained token for the repositories you dispatch to first (typed into the tool's own prompt, so dispatch never sees it). The `gh` login is the second choice, with a plain warning: `sbx secret set github --command 'gh auth token' --refresh on-demand`, or for OpenShell the value of `gh auth token` at the time of setup. OpenShell has no source that it asks again, so a changed `gh` login needs `--replace-credentials`.
 - **Machines without a screen** cannot use a browser login. Over SSH, setup offers only what works there: a Docker access token for `sbx login`, API keys, and `claude setup-token`.
-- **Expiry.** The minute-by-minute check only sees that a credential exists. An expired one shows on the run as "waiting for credentials" with the setup command. Nothing is concluded for other runs, because an agent can fake that state. `dispatch sandbox test` tries the credential for real.
+- **Expiry.** The minute-by-minute check only sees that a credential exists. With an expired one the agent shows its own error in its terminal; dispatch does not recognize it. `dispatch sandbox test` tries the credential for real.
 - Credentials are set up on each machine. Nothing is copied to servers.
 
 ## Host access that is closed
@@ -125,7 +128,7 @@ Tested in OpenShell 0.1.12 with fake values: the sandbox sees only a placeholder
 
 **openshell.** Defaults are lenient. The policy sets `landlock.compatibility: hard_requirement` (tested to start on Docker Desktop) and `enforcement: enforce`.
 
-**Artifacts.** `dispatch artifact open` opens only file types that show and do not run: text, Markdown, JSON, images and PDF. For anything else it prints the path. HTML opens for normal runs as today. For a sandboxed run it is not opened, because a page opened from disk runs scripts on this machine without the sandbox's network rules; `--lavish` is refused for the same reason.
+**Artifacts.** `dispatch artifact open` opens only file types that show and do not run: text, Markdown, JSON, images and PDF. For anything else it prints the path; SVG is one of these, because it can hold scripts. HTML opens for normal runs as today. For a sandboxed run it is not opened, because a page opened from disk runs scripts on this machine without the sandbox's network rules; `--lavish` is refused for the same reason.
 
 **Terminal text.** `design-summary.md` and other agent text shown in the TUI goes through `approval.Sanitize`; links are shown only for http and https.
 
@@ -140,7 +143,7 @@ The daemon that would start the run does the checks, in its own environment, bec
 Each check has a stable ID, a message and the command that fixes it: tool installed and new enough; signed in (`sbx`); service or gateway reachable (from its JSON output, because `openshell status` can exit 0 when it is not); OpenShell compute driver present (releases after 0.1.12 do not include the Docker driver); virtualization available; host access closed as above; image present and current; GitHub credential; agent credential; agent supported; repository on github.com.
 
 - The scheduler places a sandboxed run only where its provider and agent are ready. The host does not need the agent's own program. Otherwise the run waits in the queue with the reason, such as `pro16: docker sandbox not signed in; run 'sbx login' there`.
-- Servers report `sandboxes: [{provider, problem, harnesses: [{name, problem}]}]` and `sandbox_required`, so the master does not offer a run without a sandbox to a server that refuses it; a change wakes `server.changes` through its own signal, because it does not write the state file. Readiness for a sandboxed run replaces the check for the agent's program on that machine, in placement and in `server.submit`. A server that reports nothing, such as an older version, gets no sandboxed runs. `server.submit` refuses with `no_sandbox` and the problem; the master stores it in its copy of the server's state, as it does for `no_harness`, so it does not send the run again until the server reports a change. `sandbox_required` returns the run to the queue the same way. A server checks readiness again before it starts a run from its own queue.
+- Servers report `sandboxes: [{provider, problem, harnesses: [{name, problem}]}]` and `sandbox_required`, so the master does not offer a run without a sandbox to a server that refuses it. A server reports the providers that were set up or used there and the one in its own setting, so nothing is asked of a tool that nobody chose; a change wakes `server.changes` through its own signal, because it does not write the state file. Readiness for a sandboxed run replaces the check for the agent's program on that machine, in placement and in `server.submit`. A server that reports nothing, such as an older version, gets no sandboxed runs. `server.submit` refuses with `no_sandbox` and the problem; the master stores it in its copy of the server's state, as it does for `no_harness`, so it does not send the run again until the server reports a change. `sandbox_required` returns the run to the queue the same way. A server checks readiness again before it starts a run from its own queue.
 - `dispatch doctor`, `host ls` and the settings screen show the same results.
 - `dispatch sandbox test [--harness claude]` creates a sandbox, clones a repository, asks the agent for one short answer, and removes it.
 
@@ -151,7 +154,7 @@ Each check has a stable ID, a message and the command that fixes it: tool instal
 - docker: allow the build's hosts for that one sandbox, run the script in a new sandbox of the agent's kit (`sbx/antigravity` for agy), then `sbx template save`. This is Docker's own way and needs no Docker Engine, which `sbx` does not install. The sandbox is new and has no login, and dispatch writes the agent's settings at each start, so nothing is lost or captured.
 - openshell: `docker build` from a Dockerfile that runs the script.
 
-The tag contains a hash of the script. Running setup again updates the agent. `sandbox.image.<agent>` names the user's own image.
+The tag contains a hash of the script. Running setup again updates the agent. Setup asks only for credentials that are missing, unless `--replace-credentials` is given. `sandbox.image.<agent>` names the user's own image.
 
 ## Network
 
@@ -160,18 +163,18 @@ Allowed: the agent's API, GitHub (`github.com`, `api.github.com`, `codeload`, `o
 ## Running, finishing, cleaning up
 
 - **Stop.** One rule instead of a call at every exit: a run that is not active must not have a running sandbox. Every path that starts a sandbox (`Restart`, `run shell`, the check before removal) saves `run.sandbox.running` first; it is cleared after a successful `Stop`. The status loop stops the sandbox of every owned run that is not active, has `running` set, and has no operation or shell open. That covers failed starts, crashes, closed tabs and merged PRs. A command from the user (cancel, suspend, close, release) also calls `Stop` itself and fails with the reason if that fails. Before every stop dispatch copies the files back once more and saves the inspection result, if the sandbox still answers.
-- **Files come back** when a run's state or question changes. The status loop finds the change first, starts the copy beside the loop so that one slow sandbox does not hold up the others, and works out the actions when it is done. Copies of one run never overlap, and a stop waits for the one in progress. When the master fetches files on request (`run.sync_files`), its first `run.files` call to the server carries `refresh: true`, which copies from a running sandbox first. The calls it repeats until nothing changes do not. Also, the master fetches when a run's actions change, not only its state. On a stopped sandbox dispatch shows the last copy and does not start it.
+- **Files come back** when a run's state or question changes. The status loop finds the change first, starts the copy beside the loop so that one slow sandbox does not hold up the others, and works out the actions when it is done. Copies of one run never overlap, and a stop waits for the one in progress. When the master fetches files on request (`run.sync_files`), its first `run.files` call to the server carries `refresh: true`, which copies from a running sandbox first. So does the first call when it fetches after a change. The calls it repeats until nothing changes do not. Also, the master fetches when a run's actions change, not only its state. On a stopped sandbox dispatch shows the last copy and does not start it.
 - **Resume** restarts the sandbox and runs the agent's own resume. Claude gets its session ID from dispatch as today. For Codex and Antigravity dispatch reads the ID of the first conversation with `Exec` when files come back, accepts only `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, and saves it. The last one could belong to a reviewer that `no-mistakes` started. If the sandbox is gone, the run starts fresh from its branch on GitHub if that exists, with the recovery prompt and a new session ID, else it fails with that reason.
 - **Finish.** `dispatch` and `rex` do not exist inside. `finish.sh` checks the PR with git and gh, as it does today without them, and exits. When the agent then goes idle, the existing delivery check sees the merged PR and wraps the run up. A sandboxed run that only reports "finished" without a delivery is parked, not finished.
 - **Checks before removal**: the script that inspects a worktree runs inside the sandbox. A stopped sandbox is started for it when dispatch is about to remove it (about a second), and stopped again if it is kept. The check holds the run's operation lock, so the status loop does not stop the sandbox under it. `prune --dry-run` starts nothing and shows the result saved at the last stop, which opening a shell clears. Uncommitted or unpushed work keeps the sandbox: `sandbox kept (uncommitted changes)`. `--save-progress` is refused for these runs, because its branch would be deleted with the sandbox; the message points to `dispatch run shell` and `--force`, and the TUI does not offer it.
 - **Removal.** Dispatch sets `run.sandbox.discard`, removes the sandbox, then clears `run.sandbox.name`. The provider stays.
-- **Orphans.** At startup and hourly, for every installed provider and not only the current one: remove sandboxes with `discard` set, and sandboxes with this home's prefix that no run names and that are older than an hour. Never start one to look inside. `dispatch prune` lists them.
+- **Orphans.** At startup and hourly, for every provider this home has ever used (one empty file each in `<home>/sandboxes`) and not only the current one, so that `sbx` is never started for somebody who does not use it: remove sandboxes with `discard` set, and sandboxes with this home's prefix that no run names and that are older than an hour. One without a known age is left alone. Never start one to look inside. `dispatch prune` lists them.
 
 **In the code**, a run has a *workspace*: `run.HasWorkspace()` is `WorktreePath != "" || Sandbox.Name != ""`. Acquire, inspect, stop and return go through one interface with two implementations. Every use of `WorktreePath` is one of three kinds and is changed accordingly: "is there something to keep" asks `HasWorkspace`; "do something in it" goes through the interface; "show it" uses `run.WorkspaceLabel()`. Places that need care: pinning a retry to its machine, `settleStoppedRun` (parked, not failed), `designAwaitsApproval`, `ResumeRun` and `ResumeAllRuns`, `pruneSingleRun` and `CleanupRunWithOptions`, `NeedsUser`, history and inbox in the TUI, `ReturnHandoff`, `disown` and `whereabouts` in the store, the withdraw and import paths of a server, and `mayTouch`.
 
 ## Commands
 
-`dispatch sandbox setup <docker|openshell> [--host pro16]`, `sandbox check`, `sandbox test`, `dispatch run shell <run-id>`, and `config set sandbox.provider docker`, which refuses if no machine is ready unless `--force`. With `--host`, setup runs over `ssh -t` on that machine. Both uses of `ssh -t` pass `-o ForwardAgent=no`.
+`dispatch sandbox setup <docker|openshell> [--host pro16]`, `sandbox check`, `sandbox test`, `dispatch run shell <run-id>`, and `config set sandbox.provider docker`, which refuses if no machine is ready unless `--force`. In the settings screen the setting moves to the next tool only when that tool is ready. With `--host`, setup runs over `ssh -t` on that machine. Both uses of `ssh -t` pass `-o ForwardAgent=no`.
 
 `run shell` gives you a shell in the sandbox in the terminal you are in. The command asks the daemon to open the sandbox and keeps that connection open for as long as the shell lasts; while it is open, resume, close and prune are refused, and when it ends, also by a crash, the sandbox is stopped. It is refused while an agent is running. For a run on a server the master runs the same command there over `ssh -t`: the server still does the work on its own run.
 
@@ -183,7 +186,7 @@ An agent dispatch cannot run in a sandbox (`opencode`, `pi`, an unsupported prof
 | --- | --- |
 | Tool missing, signed out or stopped before placement | Host skipped; run waits with the reason |
 | Same, during the start | Existing provisioning retry on the same machine, then `failed` with the check's message; never without a sandbox |
-| Create or clone fails | Sandbox removed, run retried or failed with the tool's last lines |
+| Create or clone fails | Sandbox removed, its name kept so that the retry stays on this machine, run retried or failed with the tool's last lines |
 | Daemon stops at any point of a start | The name is on the run; the next start restarts that sandbox and continues |
 | The agent's tab opens but the answer is lost | Retried in the same sandbox; the restart ends the first agent |
 | Tab closed, client killed or tool restarted | Sandbox stopped, run parked; resume continues in it |
@@ -192,6 +195,21 @@ An agent dispatch cannot run in a sandbox (`opencode`, `pi`, an unsupported prof
 | Setting changed while runs are live | Live and parked runs keep their provider |
 | Disk full | Create fails with the tool's message; `dispatch prune` is suggested |
 
+## What was tested
+
+Run against OpenShell 0.1.12 with fake credentials and a stub agent: setup, checks, `sandbox test`, a start, status, files coming back, suspend, `run shell`, resume, a killed daemon, a merged PR with and without uncommitted work, and removal. The images for all three agents were built.
+
 ## Not tested yet
 
-All of `sbx` (it needs a Docker sign-in), above all `sbx run -d`, `sbx exec -i`, what closing the terminal does, and saving and reusing an image of the `sbx/antigravity` kit; a real login in either tool; a push from a sandbox; `no-mistakes` in a sandbox; a fine-grained token with every `gh` command dispatch uses, such as reading check results; anything on a server. The implementation starts with these, before any code that depends on them.
+- All of `sbx`: it needs a Docker sign-in. The driver was written from the help output and the documentation of 0.57.0. These are assumptions:
+  - `sbx ls --json` prints an array of objects with `name`; `status` and an RFC 3339 `created_at` are guesses. Without an age an orphan is never removed.
+  - `sbx run --detach --name N` starts an existing sandbox and starts no agent; `sbx stop` returns when everything in it has ended.
+  - `sbx exec` without `-t` passes binary output through and returns the exit code of the command, and `-i` ends with the input.
+  - `sbx policy check network --json` answers with `allowed` or `decision`. Any other answer is a failed check.
+  - `sbx settings get KEY` prints only the value, and nothing for an empty one.
+  - `sbx template ls --quiet` prints names with tags, `sbx secret ls --global --quiet` prints service names, and a Claude login is listed as `anthropic`.
+  - `sbx policy log --json` has `blocked_hosts` with `host`. If not, no blocked hosts are shown.
+  - A saved image works with the kit it came from, also for `sbx/antigravity`, and `--deny-network`, `--static-mcp none` and `--skills=off` do what their help says.
+- A real login in either tool, a push from a sandbox, `no-mistakes` in a sandbox, a real agent's questions and status, and a fine-grained token with every `gh` command dispatch uses.
+- A real server. Two daemons on one machine were tested over Unix sockets; `--host` and `run shell` over `ssh -t` were not.
+- Codex over WebSocket: the OpenShell rules refuse the upgrade, and Codex is expected to fall back to HTTP. Antigravity with only `GEMINI_API_KEY`.
