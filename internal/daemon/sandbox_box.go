@@ -194,12 +194,19 @@ func (b *box) stop(ctx context.Context) error {
 			last = &model.SandboxCheck{Head: status.Head, Dirty: status.Dirty, Unpushed: status.Unpushed}
 		}
 	}
+	b.voidLaunch(ctx)
 	if err := b.tool.Stop(ctx, b.run.Sandbox.Name); err != nil {
 		b.log("sandbox.stop", err, nil)
 		return err
 	}
 	b.log("sandbox.stop", nil, nil)
 	return b.update(func(s *model.RunSandbox) { s.Running, s.LastCheck = false, last })
+}
+
+func (b *box) voidLaunch(ctx context.Context) {
+	if b.run.Sandbox.Home != "" {
+		_, _, _ = b.Run(ctx, "", "rm", "-f", b.runFile("launch.sh"))
+	}
 }
 
 func (b *box) copyBack(ctx context.Context) {

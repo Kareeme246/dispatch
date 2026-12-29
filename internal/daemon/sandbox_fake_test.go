@@ -156,6 +156,10 @@ func (f *fakeSandboxes) Exec(ctx context.Context, name string, stdin io.Reader, 
 	if b == nil || !b.running {
 		return nil, 1, errors.New("the sandbox does not run")
 	}
+	if argv[0] == "rm" {
+		delete(b.files, "dispatch/run/launch.sh")
+		return nil, 0, nil
+	}
 	if strings.HasSuffix(argv[1], "/launch.sh") {
 		return []byte(f.answer), 0, nil
 	}

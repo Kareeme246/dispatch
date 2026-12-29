@@ -231,7 +231,7 @@ func (d *Daemon) askInSandbox(ctx context.Context, tool sandbox.Provider, harnes
 	if err != nil {
 		return "", err
 	}
-	if _, _, err := tool.Exec(ctx, name, packed, "sh", "-c", unpackBoxScript); err != nil {
+	if _, _, err := tool.Exec(ctx, name, packed, "sh", "-c", unpackBoxScript, "unpack", "new"); err != nil {
 		return "", fmt.Errorf("copy files into the sandbox: %w", err)
 	}
 	out, err = run(testAgentLimit, "sh", home+"/"+boxRunDir+"launch.sh", id)

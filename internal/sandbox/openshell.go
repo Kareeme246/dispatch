@@ -18,7 +18,6 @@ import (
 const (
 	openShellMinimum = "0.1.12"
 	maxPages         = 100
-	setupOpenShell   = "run 'dispatch sandbox setup openshell'"
 )
 
 var (

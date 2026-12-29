@@ -58,7 +58,11 @@ if [ -d "$HOME/dispatch/run/first" ]; then
     sed "s/@API_KEY@/$known/" "$HOME/dispatch/run/first/.claude.json" >"$HOME/dispatch/run/first/.claude.new"
     mv "$HOME/dispatch/run/first/.claude.new" "$HOME/dispatch/run/first/.claude.json"
   fi
-  cp -Rn "$HOME/dispatch/run/first/." "$HOME/" || true
+  if [ "${1:-}" = new ]; then
+    cp -R "$HOME/dispatch/run/first/." "$HOME/"
+  else
+    cp -Rn "$HOME/dispatch/run/first/." "$HOME/" || true
+  fi
   rm -rf "$HOME/dispatch/run/first"
 fi`
 )
