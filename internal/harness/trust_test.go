@@ -263,6 +263,19 @@ func TestTrustRefusesUnexpectedDirectories(t *testing.T) {
 	}
 }
 
+func TestTrustAcceptsRepoPathInOtherCase(t *testing.T) {
+	env := newTrustEnv(t)
+	other := filepath.Join(filepath.Dir(env.repo), strings.ToUpper(filepath.Base(env.repo)))
+	if _, err := os.Stat(other); err != nil {
+		t.Skip("this file system tells upper and lower case apart")
+	}
+	env.write(t, filepath.Join(env.home, ".claude.json"), "{}")
+	env.repo = other
+	if outcome := env.trust(t, "claude"); !outcome.Recorded {
+		t.Fatalf("expected the worktree to be trusted, got %+v", outcome)
+	}
+}
+
 func TestTrustResolvesSymlinkedWorktree(t *testing.T) {
 	env := newTrustEnv(t)
 	path := env.write(t, filepath.Join(env.home, ".claude.json"), "{}")

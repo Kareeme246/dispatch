@@ -34,10 +34,10 @@ home=$(cd "$HOME" 2>/dev/null && pwd -P) || refuse "the home directory could not
 case "${home%/}/" in "${wt%/}/"*) refuse "the worktree path is the home directory or a parent of it";; esac
 case "$wt" in *"
 "*) refuse "the worktree path contains a line break";; esac
-[ "$(git_path "$wt" --show-toplevel)" = "$wt" ] || refuse "the path is not the root of a git worktree"
+[ "$(git_path "$wt" --show-toplevel)" -ef "$wt" ] || refuse "the path is not the root of a git worktree"
 common=$(git_path "$wt" --git-common-dir)
-if [ -z "$common" ] || [ "$common" != "$(git_path "$repo" --git-common-dir)" ]; then refuse "the path is not a worktree of the registered project's repository"; fi
-[ "$(git_path "$wt" --git-dir)" != "$common" ] || refuse "the path is the project's own checkout, not a leased worktree"
+if [ -z "$common" ] || [ ! "$common" -ef "$(git_path "$repo" --git-common-dir)" ]; then refuse "the path is not a worktree of the registered project's repository"; fi
+[ ! "$(git_path "$wt" --git-dir)" -ef "$common" ] || refuse "the path is the project's own checkout, not a leased worktree"
 say worktree "$wt"
 [ "$(basename "$common")" != .git ] || say main "$(dirname "$common")"
 `
