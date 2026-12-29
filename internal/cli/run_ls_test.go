@@ -104,7 +104,7 @@ func TestRunWaitReturnsWhenRunNeedsAttention(t *testing.T) {
 
 func TestSkillShowPrintsGuide(t *testing.T) {
 	code, out, _ := runCLI(t, t.TempDir(), newFakeRunner(), nil, "skill", "show")
-	if code != 0 || !strings.HasPrefix(out, "# Dispatch") || !strings.Contains(out, "dispatch run start --project app --issue 42 --host pro16") {
+	if code != 0 || !strings.HasPrefix(out, "# Dispatch") || !strings.Contains(out, "dispatch run start --project app --issue 42 --host worker1") {
 		t.Fatalf("expected the agent guide (%d):\n%s", code, out)
 	}
 }

@@ -34,10 +34,10 @@ home=$(cd "$HOME" 2>/dev/null && pwd -P) || refuse "the home directory could not
 case "${home%/}/" in "${wt%/}/"*) refuse "the worktree path is the home directory or a parent of it";; esac
 case "$wt" in *"
 "*) refuse "the worktree path contains a line break";; esac
-[ "$(git_path "$wt" --show-toplevel)" = "$wt" ] || refuse "the path is not the root of a git worktree"
+[ "$(git_path "$wt" --show-toplevel)" -ef "$wt" ] || refuse "the path is not the root of a git worktree"
 common=$(git_path "$wt" --git-common-dir)
-if [ -z "$common" ] || [ "$common" != "$(git_path "$repo" --git-common-dir)" ]; then refuse "the path is not a worktree of the registered project's repository"; fi
-[ "$(git_path "$wt" --git-dir)" != "$common" ] || refuse "the path is the project's own checkout, not a leased worktree"
+if [ -z "$common" ] || [ ! "$common" -ef "$(git_path "$repo" --git-common-dir)" ]; then refuse "the path is not a worktree of the registered project's repository"; fi
+[ ! "$(git_path "$wt" --git-dir)" -ef "$common" ] || refuse "the path is the project's own checkout, not a leased worktree"
 say worktree "$wt"
 [ "$(basename "$common")" != .git ] || say main "$(dirname "$common")"
 `
@@ -98,15 +98,10 @@ func recordScript(file trustFile, edit textEdit) string {
 	)
 }
 
-func (r *Registry) runTrustScript(ctx context.Context, sshTarget string, hc config.HarnessConfig, body string) (trustReport, error) {
+func (r *Registry) runTrustScript(ctx context.Context, hc config.HarnessConfig, body string) (trustReport, error) {
 	steps := append([]string{remotePathExport}, buildEnvExports(hc.Env, nil)...)
 	script := strings.Join(steps, "\n") + "\n" + body
-	name, args := "sh", []string{"-lc", script}
-	if target := strings.TrimSpace(sshTarget); target != "" {
-		name = "ssh"
-		args = []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", target, "sh", "-lc", shellQuote(script)}
-	}
-	stdout, stderr, err := r.runner.Run(ctx, "", name, args...)
+	stdout, stderr, err := r.runner.Run(ctx, "", "sh", "-lc", script)
 	if err != nil {
 		if detail := strings.TrimSpace(string(stderr)); detail != "" {
 			return trustReport{}, fmt.Errorf("trust check failed: %w: %s", err, detail)

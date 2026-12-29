@@ -147,7 +147,7 @@ func (c *releaseConfirmModal) text() releaseText {
 func (c *releaseConfirmModal) warning() string {
 	switch {
 	case c.blocker == offlineCloseKeepReason:
-		return "The remote host is unreachable. Its agent will be stopped once the host reconnects."
+		return "Rex is not answering, so the agent cannot be closed right now."
 	case c.blocker != "":
 		reason := worktree.DescribeKeepReason(c.blocker)
 		return strings.ToUpper(reason[:1]) + reason[1:] + ". It stays in the worktree but is not in the PR."

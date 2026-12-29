@@ -92,8 +92,11 @@ func (a *app) newRunReviewCmd() *cobra.Command {
 					}
 				}
 				if _, err := a.store.GetRun(runID); err == nil {
-					d := daemon.New(a.cfg, a.store, a.runner)
-					res, err := d.StartReview(ctx, params)
+					var res ipc.StartReviewResult
+					ops, err := a.opsForRun(ctx, runID)
+					if err == nil {
+						res, err = ops.StartReview(ctx, params)
+					}
 					if err != nil {
 						return runtimeError(err,
 							fmt.Sprintf("Run 'dispatch run inspect %s' to check run state", runID),
@@ -237,12 +240,6 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 	}
 	if s := optTimeStr(r.DisconnectedAt); s != "" {
 		fields = append(fields, [2]any{"disconnected_at", s})
-	}
-	if r.PendingCleanup {
-		fields = append(fields, [2]any{"pending_cleanup", true})
-	}
-	if r.PendingWorktreeCleanup {
-		fields = append(fields, [2]any{"pending_worktree_cleanup", true})
 	}
 	if strings.TrimSpace(r.LastOutputTail) != "" {
 		fields = append(fields, [2]any{"last_output_tail", r.LastOutputTail})

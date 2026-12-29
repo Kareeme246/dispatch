@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/model"
@@ -33,6 +32,21 @@ func (d *Daemon) detectLavishBoardURL(ctx context.Context, run model.Run) string
 	return ""
 }
 
+func (d *Daemon) runBoardURL(ctx context.Context, run model.Run) string {
+	if run.IsMirror() {
+		for _, action := range run.Actions {
+			if action.Kind == model.ActionOpenBoard {
+				return action.URL
+			}
+		}
+		return ""
+	}
+	if !isLavishDesignRun(run) {
+		return ""
+	}
+	return d.detectLavishBoardURL(ctx, run)
+}
+
 func isLavishDesignRun(run model.Run) bool {
 	if run.Task != model.TaskDesign && run.Task != model.TaskDesignImplement {
 		return false
@@ -46,7 +60,7 @@ func isRemoteRexHost(rexHost string) bool {
 	return h != "" && !strings.EqualFold(h, "local")
 }
 
-func (d *Daemon) checkLavishBoard(ctx context.Context, run model.Run, boardURL string) {
+func (d *Daemon) checkLavishBoard(run model.Run, boardURL string) {
 	if boardURL == "" {
 		return
 	}
@@ -58,37 +72,13 @@ func (d *Daemon) checkLavishBoard(ctx context.Context, run model.Run, boardURL s
 	if opened {
 		return
 	}
-	var (
-		fwdURL   string
-		fwdErr   error
-		fwdDurMS int64
-	)
-	remote := isRemoteRexHost(run.RexHost)
-	if remote {
-		fwdStart := time.Now()
-		fwdURL, fwdErr = d.forwardForRun(ctx, run, boardURL, false)
-		fwdDurMS = time.Since(fwdStart).Milliseconds()
-	}
-	lavishLevel := "info"
-	lavishErr := ""
-	if fwdErr != nil {
-		lavishLevel = "warn"
-		lavishErr = fwdErr.Error()
-	}
 	d.logger.LogRun(run.RunDir, debuglog.Entry{
-		Level:      lavishLevel,
-		Component:  "lavish",
-		RunID:      run.ID,
-		Host:       run.AssignedHost,
-		Action:     "lavish.board_opened",
-		DurationMS: fwdDurMS,
-		Error:      lavishErr,
-		Details: map[string]any{
-			"board_url":     boardURL,
-			"forwarded_url": fwdURL,
-			"rex_host":      run.RexHost,
-			"remote":        remote,
-		},
+		Level:     "info",
+		Component: "lavish",
+		RunID:     run.ID,
+		Host:      run.AssignedHost,
+		Action:    "lavish.board_opened",
+		Details:   map[string]any{"board_url": boardURL, "rex_host": run.RexHost},
 	})
 	now := d.now()
 	run.Status = model.RunBlocked

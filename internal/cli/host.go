@@ -16,7 +16,7 @@ import (
 func (a *app) newHostCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "host",
-		Short:   "Manage remote execution hosts via Rex",
+		Short:   "Manage the machines dispatch knows about",
 		Example: "dispatch host ls\ndispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor\ndispatch host sync",
 		Args:    groupArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -71,12 +71,13 @@ func (a *app) newHostCmd() *cobra.Command {
 				return a.writeJSON(hostList)
 			}
 
-			allCols := []string{"alias", "host", "verdict", "cpuPct", "memPct", "activeRuns", "rexHost", "reason"}
+			allCols := []string{"alias", "host", "link", "verdict", "cpuPct", "memPct", "activeRuns", "rexHost", "reason"}
 			allRows := make([][]string, 0, len(hostList))
 			for _, h := range hostList {
 				allRows = append(allRows, []string{
 					h.Alias,
 					h.Host,
+					h.Link,
 					h.Verdict,
 					formatPct(h.CPUPct),
 					formatPct(h.MemPct),
@@ -95,14 +96,11 @@ func (a *app) newHostCmd() *cobra.Command {
 
 			doc := axi.NewDoc().
 				Table("hosts", cols, rows).
-				Help(
-					"Run 'dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor' to register a remote host",
-					"Run 'dispatch host sync' to import hosts from rex and resource-monitor-axi",
-				)
+				Help(hostHints(hostList)...)
 			return a.writeDoc(doc)
 		},
 	}
-	lsCmd.Flags().StringVar(&lsFields, "fields", "", "Comma-separated columns (alias,host,verdict,cpuPct,memPct,activeRuns,rexHost,reason)")
+	lsCmd.Flags().StringVar(&lsFields, "fields", "", "Comma-separated columns (alias,host,link,verdict,cpuPct,memPct,activeRuns,rexHost,reason)")
 
 	var (
 		regEndpoint     string
@@ -116,7 +114,7 @@ func (a *app) newHostCmd() *cobra.Command {
 	)
 	registerCmd := &cobra.Command{
 		Use:     "register <alias> [endpoint]",
-		Short:   "Register a remote execution host via Rex",
+		Short:   "Register a host; set it up as a server afterwards",
 		Example: "dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor\ndispatch host register gpu1 --endpoint ssh://dev@gpu1.local --projects-root /srv/repos --skip-probe",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) < 1 {
@@ -205,9 +203,8 @@ func (a *app) newHostCmd() *cobra.Command {
 				doc.List("warnings", res.Warnings)
 			}
 			doc.Help(
+				fmt.Sprintf("Run 'dispatch server setup %s' next, so this host can run agents", res.Host.Alias),
 				"Run 'dispatch host ls' to view all hosts and readiness",
-				fmt.Sprintf("Run 'dispatch harness ls --host %s' to probe installed harnesses on %s", res.Host.Alias, res.Host.Alias),
-				fmt.Sprintf("Run 'dispatch run start --project <name> --issue <id> --host %s --harness claude' to target this host", res.Host.Alias),
 			)
 			return a.writeDoc(doc)
 		},
@@ -232,6 +229,11 @@ func (a *app) newHostCmd() *cobra.Command {
 		RunE: func(_ *cobra.Command, args []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
+			}
+			if hc, known := a.hosts.Find(args[0]); known && hc.Server {
+				return runtimeError(fmt.Errorf("%s is a server", hc.Alias),
+					fmt.Sprintf("Run 'dispatch server remove %s' first", hc.Alias),
+				)
 			}
 			if err := a.hosts.Remove(args[0]); err != nil {
 				return runtimeError(err,
@@ -294,6 +296,20 @@ func (a *app) newHostCmd() *cobra.Command {
 
 	cmd.AddCommand(lsCmd, registerCmd, removeCmd, syncCmd)
 	return cmd
+}
+
+func hostHints(list []model.HostMetrics) []string {
+	hints := make([]string, 0, 3)
+	for _, h := range list {
+		if h.Link == model.LinkNotSetUp {
+			hints = append(hints, fmt.Sprintf("Run 'dispatch server setup %s' to let %s run agents", h.Alias, h.Alias))
+			break
+		}
+	}
+	return append(hints,
+		"Run 'dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor' to register a remote host",
+		"Run 'dispatch host sync' to import hosts from rex and resource-monitor-axi",
+	)
 }
 
 func firstNonEmptyStr(vals ...string) string {

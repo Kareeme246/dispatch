@@ -21,6 +21,7 @@ func TestDoctorDiscoveredHostUsesMonitorSSHTargetAndFlagsBrokenBinaries(t *testi
 			return []byte(strings.Join([]string{
 				"tool:rex=/home/dev/.local/bin/rex",
 				"tool:treehouse=/home/dev/.local/bin/treehouse",
+				"tool:gh=/opt/homebrew/bin/gh",
 				"tool:gh-axi=/opt/homebrew/bin/gh-axi",
 				"broken-tool:gh-axi=dyld[1]: Library not loaded: /opt/homebrew/opt/llhttp/lib/libllhttp.9.4.dylib",
 				"tool:lavish-axi=",
@@ -69,7 +70,7 @@ func TestDoctorDiscoveredHostUsesMonitorSSHTargetAndFlagsBrokenBinaries(t *testi
 		}
 	}
 	joined := strings.Join(rep.Hints, "\n")
-	for _, want := range []string{"gh-axi on worker worker2 is installed at /opt/homebrew/bin/gh-axi but fails to start: dyld[1]", "Harness codex on worker worker2 is installed but fails to start"} {
+	for _, want := range []string{"gh-axi on worker2 is installed at /opt/homebrew/bin/gh-axi but fails to start: dyld[1]", "Harness codex on worker2 is installed but fails to start"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("hints missing %q:\n%s", want, joined)
 		}

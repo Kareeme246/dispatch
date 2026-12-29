@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -29,12 +28,9 @@ const (
 
 var agyLogSessionPattern = regexp.MustCompile(`(?:Created|Streaming) conversation ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`)
 
-func (d *Daemon) agyLogPathForRun(run model.Run, rexHost string) string {
+func (d *Daemon) agyLogPathForRun(run model.Run) string {
 	if d.harnesses == nil || d.harnesses.AdapterFor(run.Harness) != "agy" {
 		return ""
-	}
-	if isRemoteRexHost(rexHost) {
-		return "~/.dispatch/runs/" + sanitizeSlug(run.Project) + "/" + run.ID + "/" + agyLogFileName
 	}
 	if strings.TrimSpace(run.RunDir) == "" {
 		return ""
@@ -42,7 +38,7 @@ func (d *Daemon) agyLogPathForRun(run model.Run, rexHost string) string {
 	return filepath.Join(run.RunDir, agyLogFileName)
 }
 
-func (d *Daemon) buildRunInteractiveCommand(ctx context.Context, run *model.Run, project model.Project, envArtifactDir, runBranch, finishScript, sysPromptPath, taskPromptPath, rexHost string) ([]string, error) {
+func (d *Daemon) buildRunInteractiveCommand(ctx context.Context, run *model.Run, project model.Project, envArtifactDir, runBranch, finishScript, sysPromptPath, taskPromptPath string) ([]string, error) {
 	if strings.TrimSpace(run.HarnessSessionID) == "" && d.harnesses != nil {
 		if sid := d.harnesses.NewSessionID(run.Harness); sid != "" {
 			run.HarnessSessionID = sid
@@ -55,7 +51,7 @@ func (d *Daemon) buildRunInteractiveCommand(ctx context.Context, run *model.Run,
 		TaskPromptFile:   taskPromptPath,
 		Env:              dispatchEnv,
 		SessionID:        run.HarnessSessionID,
-		LogFile:          d.agyLogPathForRun(*run, rexHost),
+		LogFile:          d.agyLogPathForRun(*run),
 	})
 }
 
@@ -106,7 +102,7 @@ type sessionProbe struct {
 	id  string
 }
 
-func (d *Daemon) probeSessionID(ctx context.Context, run model.Run, rexHost string, now time.Time, force bool) sessionProbe {
+func (d *Daemon) probeSessionID(ctx context.Context, run model.Run, now time.Time, force bool) sessionProbe {
 	if d.harnesses == nil || !d.harnesses.NeedsSessionDiscovery(run.Harness) {
 		return sessionProbe{}
 	}
@@ -117,7 +113,7 @@ func (d *Daemon) probeSessionID(ctx context.Context, run model.Run, rexHost stri
 		return sessionProbe{}
 	}
 	exclude := d.collectAssignedSessionIDs(run.ID)
-	discovered := d.discoverHarnessSessionID(ctx, run, rexHost, exclude)
+	discovered := d.discoverHarnessSessionID(ctx, run, exclude)
 	if discovered != "" {
 		d.clearSessionProbe(run.ID)
 	}
@@ -142,7 +138,7 @@ func (d *Daemon) bindSessionProbe(run *model.Run, probe sessionProbe, now time.T
 }
 
 func (d *Daemon) captureSessionID(ctx context.Context, run *model.Run) {
-	probe := d.probeSessionID(ctx, *run, d.resolveRunRexHost(*run), d.now(), true)
+	probe := d.probeSessionID(ctx, *run, d.now(), true)
 	d.pollMu.Lock()
 	defer d.pollMu.Unlock()
 	if !d.bindSessionProbe(run, probe, d.now()) {
@@ -178,7 +174,7 @@ func (d *Daemon) logDiscoveredSessionID(run model.Run, now time.Time) {
 	})
 }
 
-func (d *Daemon) discoverHarnessSessionID(ctx context.Context, run model.Run, rexHost string, exclude map[string]bool) string {
+func (d *Daemon) discoverHarnessSessionID(ctx context.Context, run model.Run, exclude map[string]bool) string {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -193,12 +189,7 @@ func (d *Daemon) discoverHarnessSessionID(ctx context.Context, run model.Run, re
 		startedAt = *run.SessionRecheckFrom
 	}
 
-	adapter := d.harnesses.AdapterFor(run.Harness)
-	if isRemoteRexHost(rexHost) {
-		return d.discoverRemoteSessionID(probeCtx, adapter, run, startedAt, exclude)
-	}
-
-	switch adapter {
+	switch d.harnesses.AdapterFor(run.Harness) {
 	case "agy":
 		return d.discoverLocalAgySessionID(probeCtx, run, startedAt, exclude)
 	case "codex":
@@ -248,78 +239,6 @@ func (d *Daemon) discoverLocalCodexSessionID(run model.Run, startedAt time.Time,
 		return ""
 	}
 	return matchCodexRolloutHeaders(headers, localWorktreeCandidates(run.WorktreePath), startedAt, exclude)
-}
-
-func (d *Daemon) discoverRemoteSessionID(ctx context.Context, adapter string, run model.Run, startedAt time.Time, exclude map[string]bool) string {
-	if d.runner == nil || d.hosts == nil {
-		return ""
-	}
-	sshTarget, _ := d.hosts.ResolveTarget(d.runHost(run))
-	if strings.TrimSpace(sshTarget) == "" {
-		return ""
-	}
-	switch adapter {
-	case "agy":
-		remoteLog := fmt.Sprintf("$HOME/.dispatch/runs/%s/%s/%s", sanitizeSlug(run.Project), run.ID, agyLogFileName)
-		script := fmt.Sprintf(
-			`if [ -f %q ]; then printf '===LOG===\n'; cat %q; fi; DB="$HOME/.gemini/antigravity-cli/conversation_summaries.db"; if command -v sqlite3 >/dev/null 2>&1 && [ -f "$DB" ]; then printf '\n===DB===\n'; sqlite3 -readonly -separator "$(printf '\t')" "$DB" %s; fi`,
-			remoteLog,
-			remoteLog,
-			shellQuoteArg(agySummarySQL),
-		)
-		out, err := d.runRemoteScript(ctx, sshTarget, script)
-		if err != nil || len(out) == 0 {
-			return ""
-		}
-		raw := string(out)
-		logPart, dbPart, _ := strings.Cut(raw, "===DB===")
-		if sid := parseAgyLogSessionID(logPart); sid != "" && !exclude[sid] {
-			return sid
-		}
-		if strings.TrimSpace(run.WorktreePath) == "" || strings.TrimSpace(dbPart) == "" {
-			return ""
-		}
-		return matchAgySummaryRows(dbPart, []string{filepath.Clean(run.WorktreePath)}, startedAt, exclude)
-
-	case "codex":
-		if strings.TrimSpace(run.WorktreePath) == "" {
-			return ""
-		}
-		codexHomeExpr := expandRemoteHomeExpr(d.harnesses.CodexHomeRaw(run.Harness))
-		script := fmt.Sprintf(
-			`SDIR=%s"/sessions"; if [ -d "$SDIR" ]; then find "$SDIR" -type f -name 'rollout-*.jsonl' 2>/dev/null | sort -r | head -n 30 | while IFS= read -r f; do head -n 1 "$f" 2>/dev/null; done; fi`,
-			codexHomeExpr,
-		)
-		out, err := d.runRemoteScript(ctx, sshTarget, script)
-		if err != nil || len(out) == 0 {
-			return ""
-		}
-		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		return matchCodexRolloutHeaders(lines, []string{filepath.Clean(run.WorktreePath)}, startedAt, exclude)
-
-	default:
-		return ""
-	}
-}
-
-func (d *Daemon) runRemoteScript(ctx context.Context, sshTarget, script string) ([]byte, error) {
-	out, _, err := d.runner.Run(ctx, "", "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", sshTarget, "sh", "-lc", shellQuoteArg(script))
-	return out, err
-}
-
-func shellQuoteArg(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-func expandRemoteHomeExpr(p string) string {
-	trimmed := strings.TrimSpace(p)
-	if trimmed == "" || trimmed == "~" {
-		return `"$HOME"`
-	}
-	if strings.HasPrefix(trimmed, "~/") {
-		return `"$HOME/"` + shellQuoteArg(strings.TrimPrefix(trimmed, "~/"))
-	}
-	return shellQuoteArg(trimmed)
 }
 
 func localWorktreeCandidates(worktreePath string) []string {

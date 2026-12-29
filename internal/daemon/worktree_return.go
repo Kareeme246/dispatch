@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -16,9 +15,7 @@ func (d *Daemon) verifyWorktreeClean(ctx context.Context, run model.Run, deliver
 	if wtPath == "" {
 		return ""
 	}
-	host := d.runHost(run)
-	sshTarget, _ := d.hosts.ResolveTarget(host)
-	status, err := d.worktree.Inspect(ctx, host, sshTarget, wtPath, deliveredHead)
+	status, err := d.worktree.Inspect(ctx, wtPath, deliveredHead)
 	if err != nil {
 		return worktree.UninspectableReason
 	}
@@ -29,15 +26,14 @@ func (d *Daemon) verifyWorktreeClean(ctx context.Context, run model.Run, deliver
 }
 
 func (d *Daemon) returnWorktreeDirect(ctx context.Context, run model.Run, wtPath string, force bool) error {
-	project, err := d.store.GetProject(run.Project)
+	project, err := d.runProject(run)
 	if err != nil {
-		return fmt.Errorf("load project: %w", err)
+		return err
 	}
 	host := d.runHost(run)
-	sshTarget, _ := d.hosts.ResolveTarget(host)
-	repoPath := worktree.ResolveRepoPath(project, host, d.cfg)
+	repoPath := worktree.ExpandHome(project.LocalPath)
 	retStart := time.Now()
-	if err := d.returnLease(ctx, run, sshTarget, repoPath, wtPath, force); err != nil {
+	if err := d.returnLease(ctx, run, repoPath, wtPath, force); err != nil {
 		if !isWorktreeAlreadyReturnedErr(err) {
 			d.logger.LogRun(run.RunDir, debuglog.Entry{
 				Level:      "error",
@@ -47,7 +43,7 @@ func (d *Daemon) returnWorktreeDirect(ctx context.Context, run model.Run, wtPath
 				Action:     "worktree.return",
 				DurationMS: time.Since(retStart).Milliseconds(),
 				Error:      err.Error(),
-				Details:    map[string]any{"repo_path": repoPath, "ssh_target": sshTarget, "worktree_path": wtPath},
+				Details:    map[string]any{"repo_path": repoPath, "worktree_path": wtPath},
 			})
 			return err
 		}
@@ -59,12 +55,12 @@ func (d *Daemon) returnWorktreeDirect(ctx context.Context, run model.Run, wtPath
 		Host:       host,
 		Action:     "worktree.return",
 		DurationMS: time.Since(retStart).Milliseconds(),
-		Details:    map[string]any{"repo_path": repoPath, "ssh_target": sshTarget, "worktree_path": wtPath},
+		Details:    map[string]any{"repo_path": repoPath, "worktree_path": wtPath},
 	})
 	return nil
 }
 
-func (d *Daemon) returnLease(ctx context.Context, run model.Run, sshTarget, repoPath, wtPath string, force bool) error {
+func (d *Daemon) returnLease(ctx context.Context, run model.Run, repoPath, wtPath string, force bool) error {
 	host := d.runHost(run)
 	ownerID, err := d.newerWorktreeOwner(run, host, wtPath)
 	if err != nil {
@@ -75,9 +71,9 @@ func (d *Daemon) returnLease(ctx context.Context, run model.Run, sshTarget, repo
 		return nil
 	}
 	if force {
-		return d.worktree.ReturnForce(ctx, host, sshTarget, repoPath, wtPath)
+		return d.worktree.ReturnForce(ctx, repoPath, wtPath)
 	}
-	return d.worktree.Return(ctx, host, sshTarget, repoPath, wtPath)
+	return d.worktree.Return(ctx, repoPath, wtPath)
 }
 
 func (d *Daemon) runHost(run model.Run) string {

@@ -14,7 +14,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
-const offlineCloseKeepReason = "remote host is unreachable"
+const offlineCloseKeepReason = "Rex is not answering"
 
 type daemonStarter interface {
 	EnsureRunning(ctx context.Context, cfg *config.Config) error
@@ -118,6 +118,12 @@ func formatDisconnectedRunMessage(run model.Run, now time.Time) string {
 		host = "host"
 	}
 	host = model.HostDisplayName(host, nil)
+	if run.IsMirror() && strings.TrimSpace(run.StatusMsg) != "" {
+		if run.DisconnectedAt == nil {
+			return run.StatusMsg
+		}
+		return fmt.Sprintf("%s (%s)", run.StatusMsg, formatRunDuration(now.Sub(*run.DisconnectedAt)))
+	}
 	if run.DisconnectedAt != nil {
 		dur := formatRunDuration(now.Sub(*run.DisconnectedAt))
 		if run.DisconnectEscalated {
@@ -186,7 +192,7 @@ func renderRunDiagnosticSection(m *runDetailView, st styles, innerWidth int, now
 		}
 		addWarn(formatDisconnectedRunMessage(run, now))
 		if run.DisconnectEscalated {
-			addWarn("Host remained unreachable past grace timeout; press x to close locally and defer remote cleanup.")
+			addWarn("Still not answering. The run is kept as it is; press x to close it once the host is back.")
 		} else {
 			addWarn("Waiting for host to reconnect automatically (no duplicate agent will be launched).")
 		}
@@ -196,20 +202,10 @@ func renderRunDiagnosticSection(m *runDetailView, st styles, innerWidth int, now
 	heading := "▲ ERROR"
 	if run.WasInterrupted() {
 		heading = "▲ INTERRUPTED · " + formatStopReasonLabel(run.StopReason)
-	} else if run.PendingCleanup && m.extraErr == "" && strings.TrimSpace(run.ErrorMsg) == "" {
-		heading = "⊘ REMOTE CLEANUP PENDING"
-		if !run.PendingWorktreeCleanup {
-			heading = "⊘ REMOTE STOP PENDING"
-		}
 	}
 
 	barStyle := st.detailErrBoxBar
 	lineStyle := st.errorLine
-	if run.PendingCleanup && !run.WasInterrupted() && m.extraErr == "" && strings.TrimSpace(run.ErrorMsg) == "" {
-		barStyle = st.detailWarnBoxBar
-		lineStyle = st.badgeWarn
-	}
-
 	lines := []string{barStyle.Render(heading)}
 	addCallout := func(text string) {
 		for _, line := range wrapText(text, msgBudget) {
@@ -228,14 +224,6 @@ func renderRunDiagnosticSection(m *runDetailView, st styles, innerWidth int, now
 	if statusMsg := strings.TrimSpace(run.StatusMsg); statusMsg != "" && statusMsg != strings.TrimSpace(run.ErrorMsg) {
 		addCallout("Status: " + statusMsg)
 	}
-	if run.PendingCleanup {
-		if run.PendingWorktreeCleanup {
-			addCallout("Remote terminal/worktree cleanup will run automatically once the host reconnects.")
-		} else {
-			addCallout("The remote terminal will be closed automatically once the host reconnects; the worktree is kept.")
-		}
-	}
-
 	if tail := strings.TrimSpace(run.LastOutputTail); tail != "" {
 		lines = append(lines, "")
 		lines = append(lines, st.detailLabel.Render("  Last terminal output:"))

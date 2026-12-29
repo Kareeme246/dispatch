@@ -2,37 +2,24 @@ package daemon
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/model"
-	"github.com/Kareeme246/dispatch/internal/resources"
+	"github.com/Kareeme246/dispatch/internal/store"
 )
 
 const (
-	snapshotTimeout      = 30 * time.Second
-	snapshotMaxAge       = 2 * time.Minute
-	harnessProbeTimeout  = 10 * time.Second
-	harnessCacheDuration = 10 * time.Minute
-	harnessRetryDuration = time.Minute
+	snapshotTimeout = 30 * time.Second
+	snapshotMaxAge  = 2 * time.Minute
 )
-
-type harnessProbe struct {
-	installed map[string]bool
-	expiresAt time.Time
-}
 
 type placementState struct {
 	goodSnapshot   *model.ResourceSnapshot
 	goodSnapshotAt time.Time
-	configModTime  time.Time
-	scheduler      *config.SchedulerConfig
-	harnesses      map[string]harnessProbe
 
 	startingMu sync.Mutex
 	starting   map[string]bool
@@ -79,12 +66,16 @@ func (d *Daemon) TickScheduler(ctx context.Context) error {
 func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), err error) {
 	d.schedMu.Lock()
 	defer d.schedMu.Unlock()
+	if d.cfg.IsServer() {
+		return d.scheduleSlots(ctx)
+	}
 
 	snap, resErr := d.resourceSnapshot(ctx)
 	if ctx.Err() != nil {
 		return 0, nil, ctx.Err()
 	}
-	cfg := d.schedulingConfig()
+	cfg := d.freshConfig()
+	d.reconcileLinks(cfg)
 
 	activeRuns, err := d.store.ListActiveRuns()
 	if err != nil {
@@ -102,8 +93,7 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 		activeCounts[host]++
 	}
 
-	hostList := d.hosts.ListAll(ctx, snap, activeCounts)
-	d.syncHostWatchers(hostList)
+	hostList := d.describeLinks(d.hosts.ListAll(ctx, snap, activeCounts))
 	d.mu.Lock()
 	d.lastSnapshot = snap
 	d.lastHosts = hostList
@@ -111,10 +101,11 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 	d.resourceErr = resErr
 	d.mu.Unlock()
 
-	queued, err := d.store.ListQueuedRuns()
+	queued, err := d.store.ListRuns(store.RunFilter{Status: model.RunQueued, Owned: true})
 	if err != nil {
 		return 0, nil, err
 	}
+	servers := d.readyServers(activeCounts, activeRuns)
 
 	now := d.now()
 	var batch sync.WaitGroup
@@ -122,30 +113,29 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 		if run.NextRetryAt != nil && now.Before(*run.NextRetryAt) {
 			continue
 		}
-		chosen, reason, ok := d.placeRun(ctx, snap, hostList, run, activeCounts, cfg)
+		if err := mayTouch(run); err != nil {
+			d.noteQueueWait(run, err.Error())
+			continue
+		}
+		chosen, reason, ok := d.placeRun(ctx, snap, run, activeCounts, cfg, servers)
 		if !ok {
 			d.noteQueueWait(run, reason)
 			continue
 		}
-		if !d.claimHostStart(chosen) {
+		if sl := d.serverLink(chosen); sl != nil {
+			if d.handOff(run, sl, reason) {
+				activeCounts[chosen]++
+				placed++
+			}
 			continue
 		}
-		if !d.assignRun(&run, chosen, reason) {
-			d.releaseHostStart(chosen)
-			continue
+		if d.startOn(ctx, &batch, run, chosen, reason) {
+			activeCounts[chosen]++
+			placed++
 		}
-		activeCounts[chosen]++
-		placed++
-		batch.Add(1)
-		go func() {
-			defer batch.Done()
-			d.provisionAndStart(ctx, run)
-			d.releaseHostStart(chosen)
-			d.TriggerTick()
-		}()
 	}
 
-	updatedHosts := d.hosts.ListAll(ctx, snap, activeCounts)
+	updatedHosts := d.describeLinks(d.hosts.ListAll(ctx, snap, activeCounts))
 	d.mu.Lock()
 	d.lastHosts = updatedHosts
 	d.mu.Unlock()
@@ -219,77 +209,6 @@ func (d *Daemon) resourceSnapshot(ctx context.Context) (*model.ResourceSnapshot,
 	return snap, resErr
 }
 
-func (d *Daemon) schedulingConfig() *config.Config {
-	cfg := *d.cfg
-	if info, err := os.Stat(d.cfg.ConfigPath()); err == nil && !info.ModTime().Equal(d.placement.configModTime) {
-		if fresh, lerr := config.Load(d.cfg.BaseDir); lerr == nil {
-			d.placement.scheduler = &fresh.Scheduler
-			d.placement.configModTime = info.ModTime()
-		}
-	}
-	if d.placement.scheduler != nil {
-		cfg.Scheduler = *d.placement.scheduler
-	}
-	return &cfg
-}
-
-func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, known []model.HostMetrics, run model.Run, activeCounts map[string]int, cfg *config.Config) (host, reason string, ok bool) {
-	target := strings.TrimSpace(run.RequestedHost)
-	if strings.TrimSpace(run.WorktreePath) != "" && strings.TrimSpace(run.AssignedHost) != "" {
-		target = strings.TrimSpace(run.AssignedHost)
-	}
-	auto := target == "" || strings.EqualFold(target, "auto")
-
-	excluded := make(map[string]string)
-	for _, h := range resources.Hosts(snap, cfg) {
-		if d.hostStarting(h.Alias) {
-			excluded[h.Alias] = "host " + h.Alias + " is starting another run"
-			continue
-		}
-		if h.IsLocal {
-			if auto && !d.harnessOnLocal(ctx, run.Harness) {
-				excluded[h.Alias] = "host " + h.Alias + " does not have " + run.Harness + " installed"
-			}
-			continue
-		}
-		if why := d.unfitRemote(ctx, h, known, run.Harness, auto); why != "" {
-			excluded[h.Alias] = "host " + h.Alias + " " + why
-		}
-	}
-	if auto && len(run.AvoidHosts) > 0 {
-		avoiding := make(map[string]string, len(excluded)+len(run.AvoidHosts))
-		for _, h := range run.AvoidHosts {
-			avoiding[h] = "host " + h + " failed to start this run"
-		}
-		for h, why := range excluded {
-			avoiding[h] = why
-		}
-		if host, reason, ok = resources.SelectHost(snap, target, run.Priority, activeCounts, cfg, avoiding); ok {
-			return host, reason, true
-		}
-	}
-	return resources.SelectHost(snap, target, run.Priority, activeCounts, cfg, excluded)
-}
-
-func (d *Daemon) unfitRemote(ctx context.Context, h model.HostMetrics, known []model.HostMetrics, harnessName string, auto bool) string {
-	sshTarget, rexHost := d.hosts.ResolveTarget(h.Alias)
-	if d.shouldSkipHostProbe(rexHost, d.now(), false) {
-		return "is not answering Rex"
-	}
-	if !auto {
-		return ""
-	}
-	if !slices.ContainsFunc(known, func(k model.HostMetrics) bool {
-		return k.RexHost != "" && strings.EqualFold(k.RexHost, rexHost)
-	}) {
-		return "is not set up as a Rex host"
-	}
-	if installed, checked := d.harnessOnRemote(ctx, sshTarget, harnessName); checked && !installed {
-		return "does not have " + harnessName + " installed"
-	}
-	return ""
-}
-
 func (d *Daemon) harnessOnLocal(ctx context.Context, name string) bool {
 	for _, info := range d.harnesses.DetectLocal(ctx) {
 		if info.Name == name {
@@ -297,28 +216,6 @@ func (d *Daemon) harnessOnLocal(ctx context.Context, name string) bool {
 		}
 	}
 	return true
-}
-
-func (d *Daemon) harnessOnRemote(ctx context.Context, sshTarget, name string) (installed, checked bool) {
-	now := d.now()
-	probe, cached := d.placement.harnesses[sshTarget]
-	if !cached || !now.Before(probe.expiresAt) {
-		probeCtx, cancel := context.WithTimeout(ctx, harnessProbeTimeout)
-		infos, err := d.harnesses.DetectRemote(probeCtx, sshTarget)
-		cancel()
-		probe = harnessProbe{installed: make(map[string]bool), expiresAt: now.Add(harnessRetryDuration)}
-		for _, info := range infos {
-			if err == nil && info.Installed {
-				probe.installed[info.Name] = true
-				probe.expiresAt = now.Add(harnessCacheDuration)
-			}
-		}
-		if d.placement.harnesses == nil {
-			d.placement.harnesses = make(map[string]harnessProbe)
-		}
-		d.placement.harnesses[sshTarget] = probe
-	}
-	return probe.installed[name], len(probe.installed) > 0
 }
 
 func (d *Daemon) noteQueueWait(run model.Run, reason string) {
@@ -362,7 +259,7 @@ func (d *Daemon) assignRun(run *model.Run, host, reason string) bool {
 	run.AssignedHost = host
 	run.NextRetryAt = nil
 	run.Status = model.RunProvisioning
-	run.StatusMsg = "provisioning on " + host
+	run.StatusMsg = d.onHost("provisioning", host)
 	untrack := d.trackProvisioning(run.ID)
 	if !d.saveIfStatus(run, model.RunQueued) {
 		untrack()

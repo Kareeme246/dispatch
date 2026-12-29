@@ -86,7 +86,7 @@ func newTrustDaemon(t *testing.T, leaseIsWorktree bool) *trustDaemon {
 	_, st, _, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
-		case td.failing(name) != nil && (name == "sh" || strings.HasPrefix(joined, "window new")):
+		case td.failing(name) != nil && (name == "sh" && strings.Contains(joined, "dispatch-trust") || strings.HasPrefix(joined, "window new")):
 			return nil, nil, td.failing(name)
 		case name == "sh":
 			return shell.Run(context.Background(), dir, name, args...)

@@ -1,6 +1,6 @@
 # dispatch
 
-Dispatch is a TUI for orchestrating AI coding agents across local and remote Rex Server machines: dispatching, queueing, monitoring, and recovering them from one place.
+Dispatch is a TUI for running AI coding agents on this machine and on your own servers: dispatching, queueing, monitoring, and recovering them from one place. Servers keep working while your laptop sleeps.
 
 ## Installation
 
@@ -38,9 +38,51 @@ The TUI needs a terminal of at least 60x14. Smaller terminals show a centered `t
 
 ```sh
 dispatch                       # Open the TUI
-dispatch doctor --all          # Check the orchestrator, remote workers and issue sources are ready
-dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor
+dispatch doctor --all          # Check that this machine, its hosts and issue sources are ready
 ```
+
+To run agents on another machine too, see [Master and Servers](#master-and-servers).
+
+## Master and Servers
+
+The machine you work on is the **master**. It holds your projects, issues and queue, and decides what runs where. A **server** is another machine that runs agents for it. A server has its own dispatch daemon: once it has a run, it starts it, follows it, checks its PR, and cleans up by itself, also while the master sleeps or is offline. The master shows its runs next to your own. There is one master for now, with as many servers as you like. [docs/architecture.md](docs/architecture.md) explains how it works.
+
+### Set up a server
+
+The server needs `git`, [Rex](https://www.superlogical.com/rex), `treehouse`, `gh` (signed in) and at least one coding agent, and `ssh <host>` must work from the master without a password prompt. macOS and Linux work, on Intel and ARM.
+
+```sh
+dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor   # only if `dispatch host ls` does not show it yet
+dispatch server setup worker1
+dispatch server ls                    # link, version, slots in use and queue
+```
+
+Setup checks the machine first and changes nothing if something is missing. It then installs the same dispatch version in `~/.local/bin`, starts it as a background service, and hands over runs an older dispatch left on that host. Run it again at any time; it continues where it stopped. No port is opened and no credentials are copied: the master reaches the server through SSH.
+
+- Runs still working on that host under an older dispatch block setup until they end.
+- On macOS the service starts when that user logs in, so turn on automatic login for a server without a screen. On Linux, setup asks systemd to keep it running without a login and says so if that was refused.
+- A host that is known but not set up shows as `not set up` and takes no runs.
+
+### Update, limit, remove
+
+```sh
+dispatch server update --all          # after updating dispatch here; agents keep running
+dispatch config set scheduler.host_limits.worker1 6   # how many runs worker1 takes (default 3, 0 takes no new runs)
+dispatch server remove worker1        # stop using it; refused while it has unfinished runs
+```
+
+A server with another protocol version shows `needs-update`. It finishes what it has and takes nothing new until you update it.
+
+### When a server is offline
+
+- Its runs show as `disconnected` with the state they were last seen in. They carry on there, and are never started a second time elsewhere.
+- Commands on those runs fail with `worker1 is offline; try again when it is back` and change nothing.
+- Logs and artifacts already copied to the master stay readable.
+- New `auto` runs go to other hosts. Runs that name the server wait on the master.
+
+If the machine is gone for good, `dispatch server remove worker1 --force` cancels its runs on the master.
+
+While the master is away, servers finish runs whose PR merged. A run that ends by closing a Linear issue without a PR waits until the master is back, because only the master can read Linear.
 
 ## Issue Sources
 
@@ -90,7 +132,7 @@ Each run's prompts, events and artifacts are kept in `~/.dispatch/runs/<project>
 | --- | --- |
 | `queued`, `provisioning` | Waiting for a host slot, then leasing a worktree and opening a Rex terminal (transient connection errors retry up to 2 times). |
 | `working`, `blocked`, `idle` | The agent is live: working, waiting on you, or done with its turn. |
-| `disconnected` | The run's remote Rex host is unreachable. Dispatch probes with per-host backoff and auto-reconciles when it returns; after `recovery.disconnect_timeout` (default `5m`), it escalates for attention and frees concurrency accounting. |
+| `disconnected` | Dispatch cannot see the agent: its server is offline, or Rex stopped answering. The run carries on and is picked up again when the connection returns. If Rex stays away longer than `recovery.disconnect_timeout` (default `5m`), the run asks for attention and frees its slot. |
 | `parked` | The agent stopped before delivering (you suspended it, its harness crashed/exited, or its terminal closed). Crash output and exit code are captured, the dead terminal is cleared, and the worktree is kept for manual resume or close. |
 | `awaiting-merge` | You closed the agent of a run whose PR is open. Its host slot is free and its worktree is kept while dispatch tracks the PR: it finishes and cleans up when the PR merges, and becomes `cancelled` when the PR is closed unmerged. |
 | `finished` | Delivered: its PR merged, its issue closed, or the agent reported it finished. |
@@ -102,18 +144,18 @@ Dispatch watches each run's pull request. Once it merges (or the issue closes wi
 
 The daemon rechecks the queue every `scheduler.poll_interval` (default `15s`) with a fresh load reading, and at once when a run is added, reprioritized, finishes starting or frees its slot. Higher priority goes first, then the oldest.
 
-- **Named host**: the run waits for that host and never moves.
-- **`auto`**: the run goes to the host with the most headroom, from CPU, memory and the share of its run slots in use. It skips hosts that are busy, are not set up in Rex, have stopped answering Rex, or do not have the agent installed. If the connection fails before the run has a worktree, the retry prefers another host.
+- **Named host**: the run waits for that host and never moves. A server gets it at once and queues it there, so it starts even if the master is asleep by then.
+- **`auto`**: the run goes to the host with the most headroom, from CPU, memory and the share of its run slots in use. It skips hosts that are busy, are not set up as a server, are offline, or do not have the agent installed. If the connection fails before the run has a worktree, the retry prefers another host.
 - **Starting**: each host starts one run at a time, so the next placement sees the new load, and a slow host does not hold up the others.
 - **Load readings**: if `resource-monitor-axi` fails, the last reading is used for up to 2 minutes. After that, only this machine is used.
 - **Limits**: a host takes up to 3 runs by default. Agents waiting for you still hold their slot; suspend one to free it. Changes apply without a daemon restart.
 
 ```sh
-dispatch config set scheduler.max_concurrent_per_host 4   # every host
-dispatch config set scheduler.host_limits.pro16 6         # one host (0 takes no new runs, default removes the limit)
+dispatch config set scheduler.max_concurrent_per_host 4   # this machine
+dispatch config set scheduler.host_limits.worker1 6       # a server (0 takes no new runs, default resets it to 3)
 ```
 
-Slots count only the runs of this machine's daemon. If another machine dispatches to the same host, dispatch sees that work through the host's load, not its slots.
+A server enforces its own limit and keeps it when the master is away. Setting it needs the server to be online.
 
 ## Folder Trust
 
@@ -136,7 +178,7 @@ dispatch skill setup     # install the dispatch skill and a session-start hook i
 dispatch skill status    # see which agents have it
 ```
 
-Setup teaches Claude Code, Codex, Antigravity, OpenCode and Pi to use dispatch, so you can ask any of them to "run issue 42 on pro16" and check on it later. The installer runs it for you (set `DISPATCH_SKIP_AGENT_SETUP=1` to skip).
+Setup teaches Claude Code, Codex, Antigravity, OpenCode and Pi to use dispatch, so you can ask any of them to "run issue 42 on worker1" and check on it later. The installer runs it for you (set `DISPATCH_SKIP_AGENT_SETUP=1` to skip).
 
 - **Skill**: a small `SKILL.md` in `~/.claude/skills/dispatch` and the shared `~/.agents/skills/dispatch` (read by Codex, Antigravity, OpenCode and Pi). It tells the agent to run `dispatch skill show`, which prints the full guide from the installed binary, so updating dispatch updates what agents learn.
 - **Hook**: a session-start hook for Claude Code, Codex and Antigravity that runs `dispatch skill context` and tells the agent which hosts, projects and live runs exist.
@@ -210,13 +252,13 @@ Approve and deny send a key only when the agent reports that it is blocked on a 
 - **Inspect**: `dispatch daemon status`
 - **Stop**: `dispatch daemon stop`
 - **Suspend a run**: `dispatch run suspend <run-id>`, or `s` in the TUI (stops the agent, frees its host slot and keeps the worktree)
-- **Close a run**: `dispatch run close <run-id>`, or `x` in the TUI (stops the agent, returns the worktree and moves the run to History; asks for `--force` or confirmation if work would be lost, provisioning is active, or a remote host is offline - offline `--force` cancels locally and defers remote cleanup until the host reconnects)
+- **Close a run**: `dispatch run close <run-id>`, or `x` in the TUI (stops the agent, returns the worktree and moves the run to History; asks for `--force` or confirmation if work would be lost or provisioning is active; nothing is changed while the run's server is offline or Rex does not answer)
 - **Release an agent while its PR waits for you**: `dispatch run release <run-id>`, or `x` then `Enter` in the TUI on a run with human merge and an open PR (closes the agent, keeps the worktree and tracks the PR; `dispatch run resume <run-id>` brings the agent back to answer review comments, and `dispatch run close <run-id>` stops tracking)
 - **Resume parked runs**: `dispatch run resume <run-id>` (or `--interrupted` / `--all` to bulk-resume after a crash or sleep/reboot; stores a per-run `harness_session_id` so resume targets the exact run session deterministically with recovery context, falling back to `--continue` / original prompt when no saved session exists)
 - **Configure disconnect / wake grace**: `dispatch config set recovery.disconnect_timeout 5m` and `dispatch config set recovery.wake_grace 15s`
 - **Proxy a remote board or server**: `dispatch run proxy <run-id>`, or `p` in the TUI (the daemon keeps the forward open; without a daemon the command holds it until `Ctrl+C`)
 - **Clean up a worktree**: `dispatch run cleanup <run-id>` (discards a parked run's work, or pass `--save-progress` to snapshot uncommitted/unpushed changes onto a `dispatch/saved/...` git branch before returning the worktree; also supported by `dispatch run close <run-id> --save-progress` and `b` in the TUI close modal)
-- **Prune old storage & worktrees**: `dispatch prune` (dry-run by default; pass `--yes` to remove old terminal runs and local/remote run dirs, return safe retained worktrees, prune unused `treehouse` pools locally and on reachable remote hosts, and trim `~/.dispatch/daemon.log`; pass `--save-progress` to snapshot dirty/unpushed worktrees to `dispatch/saved/...` branches instead of skipping or discarding them; also available in the TUI via `Shift+P`)
+- **Prune old storage & worktrees**: `dispatch prune` (dry-run by default; pass `--yes` to remove old terminal runs and their files, return safe retained worktrees, prune unused `treehouse` pools here and on every connected server, and trim `~/.dispatch/daemon.log`; pass `--save-progress` to snapshot dirty/unpushed worktrees to `dispatch/saved/...` branches instead of skipping or discarding them; also available in the TUI via `Shift+P`)
 
 ## Build from Source
 

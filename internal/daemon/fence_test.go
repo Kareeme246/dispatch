@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,7 +15,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/store"
 )
 
-type remoteWorld struct {
+type rexWorld struct {
 	mu       sync.Mutex
 	offline  bool
 	windows  string
@@ -25,13 +24,13 @@ type remoteWorld struct {
 	probes   int
 }
 
-func (w *remoteWorld) set(fn func()) {
+func (w *rexWorld) set(fn func()) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	fn()
 }
 
-func (w *remoteWorld) sawClose(id string) bool {
+func (w *rexWorld) sawClose(id string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, c := range w.closed {
@@ -42,13 +41,13 @@ func (w *remoteWorld) sawClose(id string) bool {
 	return false
 }
 
-func (w *remoteWorld) returnCount() int {
+func (w *rexWorld) returnCount() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return len(w.returned)
 }
 
-func (w *remoteWorld) run(_, name string, args []string) ([]byte, []byte, error) {
+func (w *rexWorld) run(_, name string, args []string) ([]byte, []byte, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch name {
@@ -57,17 +56,11 @@ func (w *remoteWorld) run(_, name string, args []string) ([]byte, []byte, error)
 			return []byte("[]"), nil, nil
 		}
 		return []byte(`{"state":"OPEN"}`), nil, nil
-	case "ssh":
-		if w.offline {
-			return nil, []byte("ssh: connect to host pro16: Operation timed out"), errors.New("exit 255")
-		}
-		if joined := strings.Join(args, " "); strings.Contains(joined, "treehouse return") {
-			w.returned = append(w.returned, joined)
+	case "treehouse":
+		if args[0] == "return" {
+			w.returned = append(w.returned, strings.Join(args, " "))
 		}
 	case "rex":
-		if len(args) >= 2 && args[0] == "-S" {
-			args = args[2:]
-		}
 		w.probes++
 		if w.offline {
 			return nil, []byte("dial tcp 100.64.0.2:443: i/o timeout"), errors.New("exit 1")
@@ -87,18 +80,6 @@ func (w *remoteWorld) run(_, name string, args []string) ([]byte, []byte, error)
 		}
 	}
 	return nil, nil, nil
-}
-
-func remoteRun(t *testing.T, st *store.Store, id string, status model.RunStatus) model.Run {
-	t.Helper()
-	run := newLifecycleRun(t, st, id, status)
-	run.AssignedHost = "pro16"
-	run.RexHost = "pro16"
-	updated, err := st.UpdateRun(run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return updated
 }
 
 func TestStaleProbeDoesNotStopAgentResumedDuringPoll(t *testing.T) {
@@ -161,68 +142,60 @@ func TestStaleProbeDoesNotStopAgentResumedDuringPoll(t *testing.T) {
 	}
 }
 
-func TestResumeBeforeDrainKeepsLiveAgentAndWorktree(t *testing.T) {
-	world := &remoteWorld{offline: true}
-	_, st, _, d := setupTestEnv(t, world.run)
-	run := remoteRun(t, st, "run-undo", model.RunDisconnected)
-	if _, err := d.CloseRun(context.Background(), run.ID, true); err != nil {
-		t.Fatal(err)
+func TestStoppingARunWhileRexIsDownChangesNothing(t *testing.T) {
+	stops := map[string]func(*Daemon, string) error{
+		"cancel": func(d *Daemon, id string) error {
+			_, err := d.CancelRun(context.Background(), id)
+			return err
+		},
+		"close": func(d *Daemon, id string) error {
+			_, err := d.CloseRun(context.Background(), id, true)
+			return err
+		},
+		"release": func(d *Daemon, id string) error {
+			_, err := d.ReleaseRun(context.Background(), ipc.ReleaseRunParams{ID: id, Force: true})
+			return err
+		},
 	}
-	world.set(func() { world.offline = false })
-	if _, err := d.ResumeRun(context.Background(), run.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.PollStatuses(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := st.GetRun(run.ID)
-	if got.Status != model.RunWorking || got.PendingCleanup || got.PendingWorktreeCleanup || world.sawClose("blk-231") || world.returnCount() != 0 {
-		t.Fatalf("drain touched a resumed run: %+v", got)
-	}
-}
-
-func TestOfflineCancelStopsAgentButKeepsWorktree(t *testing.T) {
-	world := &remoteWorld{offline: true}
-	_, st, _, d := setupTestEnv(t, world.run)
-	run := remoteRun(t, st, "run-cancel-keep", model.RunWorking)
-	if _, err := d.CancelRun(context.Background(), run.ID); err != nil {
-		t.Fatal(err)
-	}
-	world.set(func() { world.offline = false })
-	if err := d.PollStatuses(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := st.GetRun(run.ID)
-	if got.PendingCleanup || !world.sawClose("blk-231") || got.WorktreePath != "/tmp/wt-231" || world.returnCount() != 0 {
-		t.Fatalf("expected the agent stopped and the worktree kept, got %+v", got)
-	}
-}
-
-func TestOfflineForceCloseKeepsFinishedOutcome(t *testing.T) {
-	world := &remoteWorld{offline: true}
-	_, st, _, d := setupTestEnv(t, world.run)
-	run := remoteRun(t, st, "run-finished-off", model.RunFinished)
-	finishedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	run.FinishedAt = &finishedAt
-	_, _ = st.UpdateRun(run)
-
-	res, err := d.CloseRun(context.Background(), run.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Run.Status != model.RunFinished || res.Run.FinishedAt == nil || !res.Run.FinishedAt.Equal(finishedAt) || !res.Run.PendingWorktreeCleanup {
-		t.Fatalf("expected the finished outcome kept with cleanup pending, got %+v", res.Run)
+	for name, stop := range stops {
+		for _, status := range []model.RunStatus{model.RunWorking, model.RunProvisioning} {
+			if name == "release" && status == model.RunProvisioning {
+				continue
+			}
+			t.Run(name+" "+string(status), func(t *testing.T) {
+				world := &rexWorld{offline: true}
+				_, st, _, d := setupTestEnv(t, world.run)
+				run := newLifecycleRun(t, st, "run-down", status)
+				if err := stop(d, run.ID); err == nil {
+					t.Fatal("expected an error while Rex is down")
+				}
+				got, _ := st.GetRun(run.ID)
+				if got.Status != status || got.RexBlockID != run.RexBlockID || got.WorktreePath != run.WorktreePath || world.returnCount() != 0 {
+					t.Fatalf("the run changed: %+v", got)
+				}
+				if name == "release" {
+					return
+				}
+				world.set(func() { world.offline = false })
+				if err := stop(d, run.ID); err != nil {
+					t.Fatal(err)
+				}
+				if got, _ = st.GetRun(run.ID); got.Status != model.RunCancelled || !world.sawClose("blk-231") {
+					t.Fatalf("expected the run stopped once Rex answers, got %+v", got)
+				}
+			})
+		}
 	}
 }
 
 func TestBlocklessDisconnectedRunRecovers(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	setup := func(t *testing.T) (*remoteWorld, *store.Store, *Daemon, model.Run) {
-		world := &remoteWorld{offline: true}
+	setup := func(t *testing.T) (*rexWorld, *store.Store, *Daemon, model.Run) {
+		world := &rexWorld{offline: true}
 		_, st, _, d := setupTestEnv(t, world.run)
 		clock := now
 		d.recovery.nowFn = func() time.Time { return clock }
-		run := remoteRun(t, st, "run-blockless", model.RunProvisioning)
+		run := newLifecycleRun(t, st, "run-blockless", model.RunProvisioning)
 		run.RexBlockID, run.RexWindowID = "", ""
 		_, _ = st.UpdateRun(run)
 		if err := d.ReconcileInterruptedRuns(context.Background()); err != nil {
@@ -263,53 +236,24 @@ func TestBlocklessDisconnectedRunRecovers(t *testing.T) {
 	})
 	t.Run("force close stops its live window", func(t *testing.T) {
 		world, st, d, run := setup(t)
+		world.set(func() { world.offline, world.windows = false, ownWindow })
 		if _, err := d.CloseRun(context.Background(), run.ID, true); err != nil {
 			t.Fatal(err)
 		}
-		world.set(func() { world.offline, world.windows = false, ownWindow })
-		_ = d.PollStatuses(context.Background())
 		got, _ := st.GetRun(run.ID)
-		if got.PendingCleanup || !world.sawClose("blk-own") || world.returnCount() != 1 {
+		if !world.sawClose("blk-own") || world.returnCount() != 1 {
 			t.Fatalf("expected the live window closed before the worktree returned, got %+v", got)
 		}
 	})
 }
 
-func TestCleanupFailureOnReachableHostDoesNotBackOff(t *testing.T) {
-	sshCalls := 0
-	_, st, _, d := setupTestEnv(t, func(_, name string, _ []string) ([]byte, []byte, error) {
-		if name == "ssh" {
-			sshCalls++
-			return nil, []byte("treehouse: repo is corrupt"), errors.New("exit 1")
-		}
-		return nil, nil, nil
-	})
-	run := remoteRun(t, st, "run-drain-fail", model.RunCancelled)
-	run.PendingCleanup, run.PendingWorktreeCleanup = true, true
-	_, _ = st.UpdateRun(run)
-	_ = d.PollStatuses(context.Background())
-	got, _ := st.GetRun(run.ID)
-	if got.PendingCleanup || got.PendingWorktreeCleanup || got.WorktreePath == "" || !strings.Contains(got.StatusMsg, "repo is corrupt") {
-		t.Fatalf("expected retries stopped with the error shown and the worktree kept, got %+v", got)
-	}
-	attempts := sshCalls
-	_ = d.PollStatuses(context.Background())
-	if sshCalls != attempts {
-		t.Fatalf("cleanup retried after a permanent failure")
-	}
-	if d.shouldSkipHostProbe("pro16", d.now(), false) {
-		t.Fatal("a non-connectivity failure put the host into backoff")
-	}
-}
-
 func TestEventPollRespectsHostBackoff(t *testing.T) {
-	world := &remoteWorld{offline: true}
+	world := &rexWorld{offline: true}
 	_, st, _, d := setupTestEnv(t, world.run)
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	d.recovery.nowFn = func() time.Time { return now }
-	remoteRun(t, st, "run-events", model.RunWorking)
+	newLifecycleRun(t, st, "run-events", model.RunWorking)
 	newLifecycleRun(t, st, "run-marker", model.RunWorking)
-	d.recordHostUnreachable("pro16", now)
 	d.recordHostUnreachable("", now)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -395,46 +339,6 @@ func TestUserOpWaitsForBackgroundOp(t *testing.T) {
 	release()
 	if err := <-done; err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestRemoteSessionDiscoverySurvivesSSHReparsing(t *testing.T) {
-	home := t.TempDir()
-	const id = "01a2567c-ac5e-7142-be9e-e5c4755c2e08"
-	_, st, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
-		if name != "ssh" {
-			return nil, nil, nil
-		}
-		for i, a := range args {
-			if a == "sh" {
-				cmd := exec.Command("/bin/sh", "-c", strings.Join(args[i:], " "))
-				cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
-				out, err := cmd.Output()
-				return out, nil, err
-			}
-		}
-		return nil, nil, nil
-	})
-	for _, h := range []string{"agy", "codex"} {
-		t.Run(h, func(t *testing.T) {
-			run := remoteRun(t, st, "run-remote-"+h, model.RunWorking)
-			run.Harness = h
-			path := filepath.Join(home, ".dispatch", "runs", "dispatch", run.ID, agyLogFileName)
-			content := "Created conversation " + id + "\n"
-			if h == "codex" {
-				path = filepath.Join(home, ".codex", "sessions", "2026", "12", "23", "rollout-1.jsonl")
-				content = `{"type":"session_meta","timestamp":"` + time.Now().UTC().Format(time.RFC3339Nano) + `","payload":{"id":"` + id + `","cwd":"/tmp/wt-231"}}` + "\n"
-			}
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if got := d.probeSessionID(context.Background(), run, "pro16", d.now(), true); got.id != id {
-				t.Fatalf("expected %s discovered over ssh, got %+v", id, got)
-			}
-		})
 	}
 }
 

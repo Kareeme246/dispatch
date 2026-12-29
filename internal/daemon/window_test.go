@@ -256,11 +256,11 @@ func TestCleanupRefusesLiveRun(t *testing.T) {
 func TestWakeGraceHoldsEscalationAndLastSeenIsLastProbe(t *testing.T) {
 	for _, backoff := range []bool{false, true} {
 		t.Run(fmt.Sprintf("backoff=%t", backoff), func(t *testing.T) {
-			world := &remoteWorld{}
+			world := &rexWorld{}
 			_, st, _, d := setupTestEnv(t, world.run)
 			now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
 			d.recovery.nowFn = func() time.Time { return now }
-			run := remoteRun(t, st, "run-wake-esc", model.RunWorking)
+			run := newLifecycleRun(t, st, "run-wake-esc", model.RunWorking)
 			poll := func(force bool) model.Run {
 				if err := d.pollStatuses(context.Background(), force); err != nil {
 					t.Fatal(err)
@@ -282,7 +282,7 @@ func TestWakeGraceHoldsEscalationAndLastSeenIsLastProbe(t *testing.T) {
 			now = now.Add(time.Hour)
 			d.handleWakeJump(time.Hour)
 			if backoff {
-				d.recordHostUnreachable("pro16", now)
+				d.recordHostUnreachable("", now)
 			}
 			if got = poll(!backoff); got.DisconnectEscalated || !got.HoldsHostSlot() {
 				t.Fatalf("escalated during wake grace: %+v", got)

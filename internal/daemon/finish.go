@@ -21,7 +21,7 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 		ctx = context.Background()
 	}
 	runID := strings.TrimSpace(params.ID)
-	releaseOp, opErr := d.beginRunOp(ctx, runID, "finishing")
+	releaseOp, opErr := d.beginOwnedOp(ctx, runID, "finishing")
 	if opErr != nil {
 		return ipc.FinishRunResult{}, opErr
 	}
@@ -54,7 +54,7 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 			}
 		}
 	} else {
-		project, perr := d.store.GetProject(run.Project)
+		project, perr := d.runProject(run)
 		var stateErr error
 		if perr == nil {
 			state, stateErr = d.checkDelivery(ctx, run)
@@ -133,7 +133,7 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 		run.RexBlockID = ""
 		run.RexWindowID = ""
 		if err := d.closeReviewBlock(ctx, &run); err != nil {
-			d.keepWorktreeForOpenPane(&run, "review", err)
+			keepWorktreeForOpenPane(&run, "review")
 		} else {
 			d.returnFinishedWorktree(ctx, &run, state.PRHeadOID, params.Force)
 		}
@@ -259,8 +259,7 @@ func (d *Daemon) returnFinishedWorktree(ctx context.Context, run *model.Run, del
 	}
 }
 
-func (d *Daemon) keepWorktreeForOpenPane(run *model.Run, pane string, err error) {
-	run.PendingCleanup = d.canDeferOfflineClose(*run, err)
+func keepWorktreeForOpenPane(run *model.Run, pane string) {
 	if strings.TrimSpace(run.WorktreePath) != "" && !strings.Contains(run.StatusMsg, "worktree kept") {
 		run.StatusMsg += "; worktree kept (" + pane + " terminal could not be closed)"
 	}
@@ -285,7 +284,7 @@ func (d *Daemon) finishSelfCloseCleanup(runID, blockID, deliveredHead string, fo
 		return
 	}
 	if err := d.closeRunPanes(ctx, &run); err != nil {
-		d.keepWorktreeForOpenPane(&run, "agent", err)
+		keepWorktreeForOpenPane(&run, "agent")
 	} else {
 		run.RexBlockID = ""
 		run.RexWindowID = ""

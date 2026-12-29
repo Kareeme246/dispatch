@@ -10,7 +10,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/worktree"
 )
 
-func (d *Daemon) acquireRunWorktree(ctx context.Context, run model.Run, project model.Project, sshTarget string, repoPath string, branch string) (worktree.LeaseResult, error) {
+func (d *Daemon) acquireRunWorktree(ctx context.Context, run model.Run, project model.Project, repoPath string, branch string) (worktree.LeaseResult, error) {
 	logEntry := func(action string, start time.Time, err error, details map[string]any) {
 		entry := debuglog.Entry{
 			Level:      "info",
@@ -29,28 +29,26 @@ func (d *Daemon) acquireRunWorktree(ctx context.Context, run model.Run, project 
 	}
 
 	repoStart := time.Now()
-	cloned, err := d.worktree.EnsureRemoteRepo(ctx, run.AssignedHost, sshTarget, repoPath, project.RemoteURL)
+	cloned, err := d.worktree.EnsureRepo(ctx, repoPath, project.RemoteURL)
 	if err != nil || cloned {
 		logEntry("worktree.ensure_repo", repoStart, err, map[string]any{
 			"repo_path":  repoPath,
 			"remote_url": project.RemoteURL,
 			"host":       run.AssignedHost,
-			"ssh_target": sshTarget,
 			"cloned":     cloned,
 		})
 	}
 	if err != nil {
-		return worktree.LeaseResult{}, fmt.Errorf("prepare remote repo: %w", err)
+		return worktree.LeaseResult{}, fmt.Errorf("prepare repo: %w", err)
 	}
 
 	wtStart := time.Now()
-	lease, err := d.worktree.Acquire(ctx, run.AssignedHost, sshTarget, repoPath, branch, "dispatch:"+run.ID)
+	lease, err := d.worktree.Acquire(ctx, repoPath, branch, "dispatch:"+run.ID)
 	if err != nil {
 		logEntry("worktree.acquire", wtStart, err, map[string]any{
-			"repo_path":  repoPath,
-			"host":       run.AssignedHost,
-			"ssh_target": sshTarget,
-			"branch":     branch,
+			"repo_path": repoPath,
+			"host":      run.AssignedHost,
+			"branch":    branch,
 		})
 		return worktree.LeaseResult{}, fmt.Errorf("acquire worktree: %w", err)
 	}
@@ -60,7 +58,6 @@ func (d *Daemon) acquireRunWorktree(ctx context.Context, run model.Run, project 
 	logEntry("worktree.acquire", wtStart, nil, map[string]any{
 		"repo_path":     repoPath,
 		"host":          run.AssignedHost,
-		"ssh_target":    sshTarget,
 		"branch":        lease.Branch,
 		"worktree_path": lease.Path,
 	})

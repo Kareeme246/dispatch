@@ -106,12 +106,9 @@ func (c *closeConfirmModal) view(st styles, maxWidth int, maxHeight int) string 
 		hintAction = "cancel & close"
 		primaryLabel = " enter cancel & close "
 	case c.reason == offlineCloseKeepReason || c.run.Status == model.RunDisconnected:
-		title = "remote host is unreachable"
-		warning = "Cannot verify worktree or close remote terminal while host is offline."
-		consequence = "Closing cancels locally now and cleans up remotely once the host reconnects."
-		action = "Close locally & defer cleanup"
-		hintAction = "close locally & defer cleanup"
-		primaryLabel = " enter close locally & defer cleanup "
+		title = "Rex is not answering"
+		warning = "The worktree cannot be checked while Rex is not answering."
+		consequence = "Closing stops the agent and discards the worktree. If Rex still does not answer, nothing changes."
 	}
 	textBudget := maxInt(10, innerWidth-2)
 	body := make([]string, 0, 12)

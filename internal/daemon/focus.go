@@ -43,11 +43,13 @@ func (d *Daemon) FocusRun(ctx context.Context, id, viewerBlock string) (ipc.Focu
 		if nextWindow != "" || nextSession != "" {
 			run.RexWindowID = nextWindow
 		}
-		if updated, uerr := d.store.UpdateRun(run); uerr == nil {
-			run = updated
-			d.broadcastEvent("run.updated", &run)
+		if mayTouch(run) == nil {
+			if updated, uerr := d.store.UpdateRun(run); uerr == nil {
+				run = updated
+				d.broadcastEvent("run.updated", &run)
+			}
 		}
-		d.logger.LogRun(run.RunDir, debuglog.Entry{
+		d.logRun(run, debuglog.Entry{
 			Level:     "info",
 			Component: "focus",
 			RunID:     run.ID,

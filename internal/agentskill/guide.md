@@ -2,14 +2,15 @@
 
 Dispatch runs coding agents (Claude Code, Codex, Antigravity and others) on
 GitHub and Linear issues (and other trackers with a connector), on this machine
-or on remote Rex hosts such as a build server.
+(the master) or on servers: other machines that run agents for it and keep
+going while it sleeps.
 Each run gets its own git worktree, a Rex terminal, a priority queue slot, and
 a lifecycle that ends when its work is delivered. Use the `dispatch` CLI for
 all of it. Never edit `~/.dispatch` files directly.
 
 ## When to use it
 
-- The user asks to hand an issue to an agent, or to run work "on pro16", "on
+- The user asks to hand an issue to an agent, or to run work "on worker1", "on
   the server" or "in parallel": dispatch a run.
 - The user asks what their agents are doing, or whether something finished:
   read the dashboard or a run.
@@ -27,7 +28,8 @@ machine-readable output and `--fields a,b,c` to choose table columns.
 ```sh
 dispatch status              # projects, live runs, hosts with headroom
 dispatch project ls          # registered repositories (the --project names)
-dispatch host ls             # hosts: alias, verdict (free/busy/saturated), active runs
+dispatch host ls             # hosts: alias, link, verdict (free/busy/saturated), active runs
+dispatch server ls           # servers: link (ready/offline/needs-update), version, slots, queue
 dispatch issue ls --project app
 dispatch issue view 42 --project app
 dispatch issue view ENG-12 --project app   # a Linear issue
@@ -43,15 +45,19 @@ uses Linear once it has a team: `dispatch project set app --source linear=ENG`
 (ask the user first).
 
 Dispatch works on registered projects. If the repository is missing, register
-it with `dispatch project add /path/to/repo` (ask the user first). Remote hosts
-are set up once with `dispatch host register NAME ssh://HOST --setup-rex
---add-monitor` and checked with `dispatch doctor --all`.
+it with `dispatch project add /path/to/repo` (ask the user first).
+
+A host runs agents only after `dispatch server setup NAME`, which installs
+dispatch there and starts it as a service (ask the user first). Hosts that are
+missing from `dispatch host ls` are added with `dispatch host register NAME
+ssh://HOST --setup-rex --add-monitor`. `dispatch doctor --all` checks them all.
+Start and manage runs on the master; a server refuses `run start`.
 
 ## Dispatch a run
 
 ```sh
-dispatch run start --project app --issue 42 --host pro16
-dispatch run start --project app --issue ENG-12 --issue ENG-13 --host pro16
+dispatch run start --project app --issue 42 --host worker1
+dispatch run start --project app --issue ENG-12 --issue ENG-13 --host worker1
 dispatch run start --project app --issue linear:ENG-12,github:42 --host auto
 ```
 
@@ -78,7 +84,7 @@ When there is no issue for the work, describe it instead and dispatch creates
 one for the project (source `dispatch`, IDs `D-1`, `D-2`, ...):
 
 ```sh
-dispatch run start --project app --title "Bump lipgloss" --body "Fix sidebar widths" --host pro16
+dispatch run start --project app --title "Bump lipgloss" --body "Fix sidebar widths" --host worker1
 ```
 
 `--body-file PATH` (or `-` for stdin) reads a longer description. A dispatch
@@ -95,7 +101,7 @@ existing one. Pass `--force` only when the user wants a parallel attempt.
 The command returns at once with the run ID while the run is queued. It starts
 when its host has room: the daemon rechecks every 15 seconds and whenever a slot
 frees up. A run with a named host waits for that host, so prefer `--host auto`
-unless the user named one. `dispatch queue ls` says what each run waits for.
+unless the user named one. A run given to a server never moves to another host. `dispatch queue ls` says what each run waits for.
 
 ## Follow a run
 
@@ -122,7 +128,7 @@ questions for the user.
 | `working` | The agent is working. |
 | `blocked` | The agent waits for an answer, a permission or a review. |
 | `idle` | The agent finished a turn and waits for the user. |
-| `disconnected` | The remote Rex host is unreachable. Dispatch probes with host-coalesced backoff and auto-reconciles on reconnect; after `recovery.disconnect_timeout` (default `5m`), `run wait` unblocks for attention. |
+| `disconnected` | Its server is offline, or Rex stopped answering. The agent carries on and the run is picked up again when the connection returns. Do not start it a second time. |
 | `parked` | The agent stopped before delivering (user suspended it, its harness crashed/exited, or its terminal closed). Its worktree is kept and it can be resumed manually. |
 | `awaiting-merge` | The agent is closed while its open PR waits for a human to merge it. No host slot is used and the worktree is kept. |
 | `finished` | Delivered: its PR merged, its issue closed, or the agent reported it finished. |
@@ -158,14 +164,14 @@ How a run finishes depends on its merge policy:
 ```sh
 dispatch run suspend RUN_ID             # stop the agent terminal, keep its worktree (parked)
 dispatch run release RUN_ID             # close the agent of a run with an open PR, keep its worktree, track the PR until it merges (resume brings the agent back)
-dispatch run close RUN_ID [--force|--save-progress] # stop the agent, return its worktree, move to history (--save-progress snapshots dirty/unpushed work to a dispatch/saved/... git branch first; offline --force defers remote cleanup)
+dispatch run close RUN_ID [--force|--save-progress] # stop the agent, return its worktree, move to history (--save-progress snapshots dirty/unpushed work to a dispatch/saved/... git branch first)
 dispatch run review [RUN_ID] [--intent TEXT] [--yes]  # start no-mistakes in a right split Rex block
 dispatch run finish [RUN_ID] [--wait]   # verify clean worktree + merged PR/CI, then close out
 dispatch run resume RUN_ID              # restart a parked run's exact harness session (by stored harness_session_id) with recovery context
 dispatch run resume --interrupted       # resume all crashed/interrupted parked runs (or --all for every parked run)
 dispatch run cleanup RUN_ID [--save-progress]  # return a kept worktree (--save-progress snapshots dirty/unpushed changes to a dispatch/saved/... git branch first)
-dispatch prune [--yes] [--older-than 7d|--all] [--include-parked] [--save-progress|--force] [--prune-orphans]  # dry-run by default; prune old terminal runs, local/remote run dirs, stale worktrees, treehouse pools, and daemon.log
-dispatch run cancel RUN_ID              # stop a queued or live run (leaves worktree leased; an offline remote agent is stopped on reconnect)
+dispatch prune [--yes] [--older-than 7d|--all] [--include-parked] [--save-progress|--force] [--prune-orphans]  # dry-run by default; prune old terminal runs, their files, stale worktrees, treehouse pools (here and on connected servers), and daemon.log
+dispatch run cancel RUN_ID              # stop a queued or live run (leaves worktree leased)
 dispatch run focus RUN_ID               # show the agent's terminal to the user in Rex
 dispatch run proxy RUN_ID               # open a remote run's Lavish board or dev server locally
 dispatch run actions [RUN_ID]           # what runs are waiting for, with the full permission prompt and its hash
@@ -178,6 +184,13 @@ dispatch update --check                 # check latest release and install-metho
 dispatch update                         # self-update (install.sh / go install) or show Homebrew upgrade command
 dispatch queue ls                       # queued runs; dispatch queue reprioritize RUN_ID --priority high
 ```
+
+Commands on a run whose server is offline fail and change nothing; try again
+when `dispatch server ls` shows it as `ready`. Other server commands, all for
+the user to decide: `dispatch server update [NAME|--all]` (agents keep running),
+`dispatch config set scheduler.host_limits.NAME 6` (how many runs it takes) and
+`dispatch server remove NAME [--force]` (`--force` cancels its runs here, only
+for a machine that is gone for good).
 
 Ask before suspending, releasing, closing, finishing, cancelling, cleaning up or resuming
 a run you didn't start: these act on someone else's work. `--force` on

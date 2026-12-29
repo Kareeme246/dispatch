@@ -18,7 +18,6 @@ const (
 
 type TrustTarget struct {
 	Harness      string
-	SSHTarget    string
 	RepoPath     string
 	WorktreePath string
 }
@@ -100,7 +99,7 @@ func (r *Registry) TrustWorktree(ctx context.Context, target TrustTarget) (Trust
 
 	inspect := inspectScript(target, adapter, binaryName(target.Harness, hc))
 	for delay := trustRetryDelay; ; delay = min(2*delay, trustRetryMax) {
-		report, err := r.runTrustScript(ctx, target.SSHTarget, hc, inspect)
+		report, err := r.runTrustScript(ctx, hc, inspect)
 		if err != nil {
 			return TrustOutcome{}, err
 		}
@@ -118,7 +117,7 @@ func (r *Registry) TrustWorktree(ctx context.Context, target TrustTarget) (Trust
 		if decision.skipped != "" || decision.edit == nil {
 			return outcome, nil
 		}
-		written, err := r.runTrustScript(ctx, target.SSHTarget, hc, recordScript(decision.file, *decision.edit))
+		written, err := r.runTrustScript(ctx, hc, recordScript(decision.file, *decision.edit))
 		if err != nil {
 			return TrustOutcome{}, err
 		}

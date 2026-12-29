@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -59,6 +60,13 @@ type Checker struct {
 	runner   execx.Runner
 	binary   string
 	trackers map[string]IssueTracker
+	reported bool
+}
+
+func NewReportedChecker(runner execx.Runner) *Checker {
+	checker := NewChecker(runner)
+	checker.reported = true
+	return checker
 }
 
 func NewChecker(runner execx.Runner) *Checker {
@@ -109,6 +117,9 @@ func (c *Checker) Check(ctx context.Context, project model.Project, run model.Ru
 			continue
 		}
 		closed, trackable, err := c.checkIssueClosed(ctx, normalizeSource(it.Source), project, repo, issueID)
+		if c.reported && normalizeSource(it.Source) != model.SourceGitHub {
+			closed, trackable = slices.Contains(run.ObservedClosed, it.Key()), true
+		}
 		if err != nil {
 			return st, err
 		}
@@ -127,12 +138,30 @@ func (c *Checker) Check(ctx context.Context, project model.Project, run model.Ru
 	return st, nil
 }
 
+func (c *Checker) ClosedElsewhere(ctx context.Context, project model.Project, run model.Run) ([]string, error) {
+	closed := []string{}
+	for _, it := range run.AllIssues() {
+		source, id := normalizeSource(it.Source), model.NormalizeIssueID(it.ID)
+		if source == model.SourceGitHub || id == "" {
+			continue
+		}
+		done, _, err := c.checkIssueClosed(ctx, source, project, "", id)
+		if err != nil {
+			return nil, err
+		}
+		if done {
+			closed = append(closed, it.Key())
+		}
+	}
+	return closed, nil
+}
+
 func (c *Checker) hasIssueTracker(source string, repo string) bool {
 	if source == model.SourceGitHub {
 		return repo != ""
 	}
 	_, ok := c.trackers[source]
-	return ok
+	return ok || c.reported
 }
 
 func (c *Checker) checkIssueClosed(ctx context.Context, source string, project model.Project, repo string, id string) (bool, bool, error) {

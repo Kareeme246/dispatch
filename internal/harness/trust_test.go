@@ -3,7 +3,6 @@ package harness
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -264,6 +263,19 @@ func TestTrustRefusesUnexpectedDirectories(t *testing.T) {
 	}
 }
 
+func TestTrustAcceptsRepoPathInOtherCase(t *testing.T) {
+	env := newTrustEnv(t)
+	other := filepath.Join(filepath.Dir(env.repo), strings.ToUpper(filepath.Base(env.repo)))
+	if _, err := os.Stat(other); err != nil {
+		t.Skip("this file system tells upper and lower case apart")
+	}
+	env.write(t, filepath.Join(env.home, ".claude.json"), "{}")
+	env.repo = other
+	if outcome := env.trust(t, "claude"); !outcome.Recorded {
+		t.Fatalf("expected the worktree to be trusted, got %+v", outcome)
+	}
+}
+
 func TestTrustResolvesSymlinkedWorktree(t *testing.T) {
 	env := newTrustEnv(t)
 	path := env.write(t, filepath.Join(env.home, ".claude.json"), "{}")
@@ -365,49 +377,6 @@ func TestTrustIgnoresHarnessesWithoutATrustPrompt(t *testing.T) {
 	env := newTrustEnv(t)
 	if outcome := env.trust(t, "opencode"); len(outcome.LaunchArgs) != 0 || outcome.Skipped != "" || outcome.Recorded {
 		t.Fatalf("unexpected outcome %+v", outcome)
-	}
-}
-
-func TestTrustRecordsOnTheRemoteHost(t *testing.T) {
-	env := newTrustEnv(t)
-	remoteHome := filepath.Join(env.root, "remote-home")
-	path := env.write(t, filepath.Join(remoteHome, ".claude-work", ".claude.json"), "{}")
-	local := env.write(t, filepath.Join(env.home, ".claude-work", ".claude.json"), "{}")
-	bin := filepath.Join(env.root, "bin")
-	script := "#!/bin/sh\nwhile [ \"$1\" = -o ]; do shift 2; done\n[ \"$1\" = box ] || exit 255\nshift\necho 'Welcome to box'\nHOME='" + remoteHome + "' exec sh -c \"$*\"\n"
-	if err := os.Chmod(env.write(t, filepath.Join(bin, "ssh"), script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	env.registry.cfg.Harnesses["claude-work"] = config.HarnessConfig{Adapter: "claude", Env: map[string]string{"CLAUDE_CONFIG_DIR": "~/.claude-work"}}
-
-	target := TrustTarget{Harness: "claude-work", SSHTarget: "box", RepoPath: env.repo, WorktreePath: env.worktree}
-	outcome, err := env.registry.TrustWorktree(context.Background(), target)
-	if err != nil || !outcome.Recorded || outcome.RecordPath != path {
-		t.Fatalf("unexpected outcome %+v %v", outcome, err)
-	}
-	if !claudeTrusts(t, path, env.worktree) || readTrustFile(t, local) != "{}" {
-		t.Fatal("expected only the remote record to change")
-	}
-	target.SSHTarget = "unreachable"
-	if _, err := env.registry.TrustWorktree(context.Background(), target); err == nil {
-		t.Fatal("expected an unreachable host to be reported")
-	}
-}
-
-func TestTrustStopsWaitingForASilentHost(t *testing.T) {
-	env := newTrustEnv(t)
-	bin := filepath.Join(env.root, "bin")
-	if err := os.Chmod(env.write(t, filepath.Join(bin, "ssh"), "#!/bin/sh\nsleep 30 &\nwait\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, err := env.registry.TrustWorktree(ctx, TrustTarget{Harness: "claude", SSHTarget: "box", RepoPath: env.repo, WorktreePath: env.worktree})
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 15*time.Second {
-		t.Fatalf("expected the check to give up at the deadline, got %v after %s", err, time.Since(start))
 	}
 }
 

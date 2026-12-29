@@ -66,7 +66,11 @@ func (d *Daemon) SweepDelivery(ctx context.Context) error {
 }
 
 func (d *Daemon) checkDeliveryFor(ctx context.Context, candidate model.Run) {
-	if !awaitsDelivery(candidate.Status) {
+	if candidate.IsMirror() {
+		d.reportClosedIssues(ctx, candidate)
+		return
+	}
+	if !awaitsDelivery(candidate.Status) || !candidate.RunsHere() {
 		return
 	}
 	state, cerr := d.checkDelivery(ctx, candidate)
@@ -95,7 +99,7 @@ func (d *Daemon) checkDeliveryFor(ctx context.Context, candidate model.Run) {
 }
 
 func (d *Daemon) checkDelivery(ctx context.Context, run model.Run) (delivery.State, error) {
-	project, err := d.store.GetProject(run.Project)
+	project, err := d.runProject(run)
 	if err != nil {
 		return delivery.State{}, err
 	}
@@ -146,7 +150,6 @@ func (d *Daemon) recordPR(run model.Run, state delivery.State) {
 func (d *Daemon) wrapUpDelivered(ctx context.Context, run model.Run, state delivery.State, msg, source string) model.Run {
 	closeErr := d.closeRunPanes(ctx, &run)
 	closedBlock := closeErr == nil && strings.TrimSpace(run.RexBlockID) != ""
-	run.PendingCleanup = d.canDeferOfflineClose(run, closeErr)
 
 	run = applyPR(run, state)
 	d.closeDispatchIssues(run, state)
@@ -198,12 +201,8 @@ func (d *Daemon) tryReturnWorktree(ctx context.Context, run *model.Run, delivere
 	if wtPath == "" {
 		return "", nil
 	}
-	host := strings.TrimSpace(run.AssignedHost)
-	if host == "" {
-		host = "local"
-	}
-	sshTarget, _ := d.hosts.ResolveTarget(host)
-	status, err := d.worktree.Inspect(ctx, host, sshTarget, wtPath, deliveredHead)
+	host := d.runHost(*run)
+	status, err := d.worktree.Inspect(ctx, wtPath, deliveredHead)
 	if err != nil {
 		d.logWorktreeKept(*run, host, "inspect failed", err)
 		return "could not inspect it", err
@@ -213,13 +212,13 @@ func (d *Daemon) tryReturnWorktree(ctx context.Context, run *model.Run, delivere
 		return status.KeepReason(), nil
 	}
 	if status.Exists {
-		project, perr := d.store.GetProject(run.Project)
+		project, perr := d.runProject(*run)
 		if perr != nil {
 			d.logWorktreeKept(*run, host, "project lookup failed", perr)
 			return "could not return it", perr
 		}
-		repoPath := worktree.ResolveRepoPath(project, host, d.cfg)
-		if rerr := d.returnLease(ctx, *run, sshTarget, repoPath, wtPath, false); rerr != nil && !isWorktreeAlreadyReturnedErr(rerr) {
+		repoPath := worktree.ExpandHome(project.LocalPath)
+		if rerr := d.returnLease(ctx, *run, repoPath, wtPath, false); rerr != nil && !isWorktreeAlreadyReturnedErr(rerr) {
 			d.logWorktreeKept(*run, host, "return failed", rerr)
 			return "could not return it", rerr
 		}
@@ -261,7 +260,7 @@ func (d *Daemon) logWorktreeKept(run model.Run, host, reason string, err error) 
 }
 
 func (d *Daemon) settleStoppedRun(ctx context.Context, run model.Run, reason string, crashed bool) model.Run {
-	reviewErr := d.closeReviewBlock(ctx, &run)
+	_ = d.closeReviewBlock(ctx, &run)
 	state, err := d.checkDelivery(ctx, run)
 	run = applyPR(run, state)
 	if err == nil && state.Delivered() {
@@ -275,7 +274,6 @@ func (d *Daemon) settleStoppedRun(ctx context.Context, run model.Run, reason str
 		run.FinishedAt = nil
 	} else {
 		evType = "failed"
-		run.PendingCleanup = d.canDeferOfflineClose(run, reviewErr)
 		run.Status = model.RunFailed
 		run.StatusMsg = reason
 		run.FinishedAt = &now
@@ -398,12 +396,12 @@ func (d *Daemon) retireParkedRun(ctx context.Context, run *model.Run) {
 
 func (d *Daemon) migrateLegacyRuns() {
 	_ = os.Remove(filepath.Join(d.cfg.BaseDir, "seen_runs.json"))
-	runs, err := d.store.ListRuns(store.RunFilter{Status: model.RunFailed})
+	runs, err := d.runsHere(store.RunFilter{Status: model.RunFailed})
 	if err != nil {
 		return
 	}
 	for _, run := range runs {
-		if strings.TrimSpace(run.WorktreePath) == "" || run.PendingCleanup {
+		if strings.TrimSpace(run.WorktreePath) == "" {
 			continue
 		}
 		run.Status = model.RunParked

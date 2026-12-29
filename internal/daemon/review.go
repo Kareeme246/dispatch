@@ -52,6 +52,8 @@ func (d *Daemon) promptConfigForRun(run model.Run) *config.Config {
 	}
 	cp := *d.cfg
 	cp.Hooks.SplitReviewBlock = run.SplitReviewBlock
+	cp.Hooks.Design = withHookPrompt(cp.Hooks.Design, run.HookPrompts.Design)
+	cp.Hooks.Review = withHookPrompt(cp.Hooks.Review, run.HookPrompts.Review)
 	return &cp
 }
 
@@ -72,7 +74,7 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 		ctx = context.Background()
 	}
 	runID := strings.TrimSpace(params.ID)
-	releaseOp, opErr := d.beginRunOp(ctx, runID, "starting a review")
+	releaseOp, opErr := d.beginOwnedOp(ctx, runID, "starting a review")
 	if opErr != nil {
 		return ipc.StartReviewResult{}, opErr
 	}
@@ -92,10 +94,7 @@ func (d *Daemon) StartReview(ctx context.Context, params ipc.StartReviewParams) 
 	if cwd == "" {
 		return ipc.StartReviewResult{}, fmt.Errorf("run %s has no worktree path", run.ID)
 	}
-	rexHost := strings.TrimSpace(run.RexHost)
-	if rexHost == "" && strings.TrimSpace(run.AssignedHost) != "" && !strings.EqualFold(run.AssignedHost, "local") {
-		_, rexHost = d.hosts.ResolveTarget(run.AssignedHost)
-	}
+	rexHost := d.resolveRunRexHost(run)
 
 	cmd := BuildReviewCommand(params.Intent, params.Skip, params.Yes)
 	if existing := strings.TrimSpace(run.ReviewBlockID); existing != "" {

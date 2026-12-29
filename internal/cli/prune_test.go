@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,13 +10,47 @@ import (
 	"time"
 
 	"github.com/Kareeme246/dispatch/internal/config"
+	"github.com/Kareeme246/dispatch/internal/daemon"
+	"github.com/Kareeme246/dispatch/internal/execx"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/store"
 )
 
+func startTestDaemon(t *testing.T, cfg *config.Config, st *store.Store, runner execx.Runner) {
+	t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- daemon.New(cfg, st, runner).Start(ctx) }()
+	client := ipc.NewClient(cfg.SocketPath())
+	for !client.Ping(ctx) {
+		select {
+		case err := <-done:
+			stop()
+			t.Fatalf("daemon did not start: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	t.Cleanup(func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Errorf("daemon stopped with %v", err)
+		}
+	})
+}
+
+func shortBaseDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "disp-c-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 func TestPruneCLIDryRunApplyAndFlagValidation(t *testing.T) {
-	baseDir := t.TempDir()
+	baseDir := shortBaseDir(t)
 	cfg, err := config.Load(baseDir)
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +98,11 @@ func TestPruneCLIDryRunApplyAndFlagValidation(t *testing.T) {
 		}
 		return nil, nil, nil
 	}
+
+	if code, out, _ := runCLI(t, baseDir, runner, nil, "prune"); code == 0 || !strings.Contains(out, "daemon is not running") {
+		t.Fatalf("prune must go through the daemon, got code=%d out=%q", code, out)
+	}
+	startTestDaemon(t, cfg, st, runner)
 
 	code, out, errOut := runCLI(t, baseDir, runner, nil, "prune", "--all", "--older-than", "7d")
 	if code != 2 || !strings.Contains(out+errOut, "cannot combine --all with --older-than") {

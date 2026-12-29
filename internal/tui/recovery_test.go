@@ -127,7 +127,7 @@ func TestRunDetailRendersCrashTailAndOfflineCloseModal(t *testing.T) {
 	}
 	modal := newCloseConfirmModal(disc, offlineCloseKeepReason)
 	modalView := modal.view(st, 90, 40)
-	if !strings.Contains(modalView, "remote host is unreachable") || !strings.Contains(modalView, "defer cleanup") {
+	if !strings.Contains(modalView, "Rex is not answering") || !strings.Contains(modalView, "nothing changes") {
 		t.Fatalf("expected offline close confirmation modal copy:\n%s", modalView)
 	}
 }
@@ -191,18 +191,15 @@ func TestOfflineCloseModalWrapsTextAndUsesConsistentWording(t *testing.T) {
 		plain := xansi.Strip(rendered)
 		collapsed := strings.Join(strings.Fields(strings.ReplaceAll(plain, "│", " ")), " ")
 		for _, want := range []string{
-			"Cannot verify worktree or close remote terminal while host is offline.",
-			"Closing cancels locally now and cleans up remotely once the host reconnects.",
-			"Close locally & defer cleanup",
-			"enter/x close locally & defer cleanup",
-			"enter close locally & defer cleanup",
+			"The worktree cannot be checked while Rex is not answering.",
+			"Closing stops the agent and discards the worktree. If Rex still does not answer, nothing changes.",
+			"Close & discard worktree",
+			"enter/x close & discard",
+			"enter close & discard",
 		} {
 			if !strings.Contains(collapsed, want) {
 				t.Fatalf("%dx%d: expected %q in offline close modal:\n%s", sz.w, sz.h, want, plain)
 			}
-		}
-		if strings.Contains(strings.ToLower(plain), "close & discard") {
-			t.Fatalf("%dx%d: offline close modal must not say close & discard:\n%s", sz.w, sz.h, plain)
 		}
 		if strings.Contains(plain, "of…") || strings.Contains(plain, "host…") || strings.Contains(plain, "of...") || strings.Contains(plain, "host...") {
 			t.Fatalf("%dx%d: offline close modal truncated warning/consequence text:\n%s", sz.w, sz.h, plain)

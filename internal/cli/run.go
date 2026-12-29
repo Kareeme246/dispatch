@@ -75,6 +75,11 @@ func (a *app) newRunCmd() *cobra.Command {
 				ctx = context.Background()
 			}
 
+			if a.cfg.IsServer() {
+				return runtimeError(errors.New("this machine is a server; start runs on its master"),
+					"Run 'dispatch run ls' to see the runs it has",
+				)
+			}
 			projectName := strings.TrimSpace(startProject)
 			if projectName == "" {
 				return usageError("missing required flag --project",
@@ -193,8 +198,10 @@ func (a *app) newRunCmd() *cobra.Command {
 
 			var run model.Run
 			if startNoDaemon {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				run, err = d.DispatchRun(ctx, req)
+				var d *daemon.Daemon
+				if d, err = a.inProcess(); err == nil {
+					run, err = d.DispatchRun(ctx, req)
+				}
 				if err != nil {
 					return runtimeError(err,
 						"Run 'dispatch project ls' to check registered projects",
@@ -265,6 +272,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			copyNote := a.refreshRunFiles(ctx, run)
 			events, _ := a.store.ReadEvents(run.RunDir)
 			if len(events) > 25 {
 				events = events[len(events)-25:]
@@ -282,6 +290,9 @@ func (a *app) newRunCmd() *cobra.Command {
 			}
 
 			doc := runDetailDoc(run)
+			if copyNote != "" {
+				doc.KV("note", copyNote)
+			}
 			evRows := make([][]string, 0, len(events))
 			for _, ev := range events {
 				evRows = append(evRows, []string{
@@ -317,13 +328,13 @@ func (a *app) newRunCmd() *cobra.Command {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run proxy %s' to forward and open a remote board or dev server", run.ID))
 			}
 			if run.Status == model.RunDisconnected {
-				hints = append(hints, fmt.Sprintf("Run 'dispatch run close %s --force' to cancel locally and defer remote cleanup if the host is permanently down", run.ID))
+				hints = append(hints, "Run 'dispatch server ls' to check the link to its server; the run carries on there")
 			}
 			if (run.Status == model.RunFailed || run.Status == model.RunParked) && run.WorktreePath != "" {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run resume %s' to resume in the preserved worktree", run.ID))
 			}
 			hints = append(hints, releaseHints(run)...)
-			if !run.Status.IsTerminal() {
+			if !run.Status.IsTerminal() && run.Status != model.RunDisconnected {
 				hints = append(hints, fmt.Sprintf("Run 'dispatch run cancel %s' to cancel this run", run.ID))
 			}
 			if run.WorktreePath != "" && (run.Status.IsTerminal() || run.Status == model.RunParked) {
@@ -358,12 +369,9 @@ func (a *app) newRunCmd() *cobra.Command {
 			}
 			id := strings.TrimSpace(args[0])
 			viewerBlock := os.Getenv("REX_BLOCK")
-			var err error
-			if a.client.Ping(ctx) {
-				_, err = a.client.FocusRun(ctx, id, viewerBlock)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				_, err = d.FocusRun(ctx, id, viewerBlock)
+			ops, err := a.opsForRun(ctx, id)
+			if err == nil {
+				_, err = ops.FocusRun(ctx, id, viewerBlock)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -397,12 +405,9 @@ func (a *app) newRunCmd() *cobra.Command {
 			}
 			id := strings.TrimSpace(args[0])
 			var run model.Run
-			var err error
-			if a.client.Ping(ctx) {
-				run, err = a.client.CancelRun(ctx, id)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				run, err = d.CancelRun(ctx, id)
+			ops, err := a.opsForRun(ctx, id)
+			if err == nil {
+				run, err = ops.CancelRun(ctx, id)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -498,73 +503,7 @@ func (a *app) newRunCmd() *cobra.Command {
 
 	resumeCmd := a.newRunResumeCmd()
 
-	var (
-		logsLines int
-		logsFull  bool
-	)
-	logsCmd := &cobra.Command{
-		Use:     "logs <run-id>",
-		Short:   "Show structured debug telemetry logs for a run",
-		Example: "dispatch run logs 20261211-120000-github42-ab12\ndispatch run logs <run-id> --lines 100 --full\ndispatch run logs <run-id> --json",
-		Args: exactArgs(1, "missing required argument <run-id>",
-			"Run 'dispatch run ls' to list runs and find a run ID",
-			"Run 'dispatch run logs <run-id>'",
-		),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.initRuntime(); err != nil {
-				return err
-			}
-			if logsLines < 0 {
-				return usageError(
-					fmt.Sprintf("invalid --lines %d (must be >= 0)", logsLines),
-					fmt.Sprintf("Run 'dispatch run logs %s --lines 50'", strings.TrimSpace(args[0])),
-				)
-			}
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			run, err := a.loadRun(ctx, args[0])
-			if err != nil {
-				return err
-			}
-			logPath := debuglog.RunLogPath(run.RunDir)
-			entries, err := debuglog.ReadFile(logPath, logsLines)
-			if err != nil {
-				return runtimeError(fmt.Errorf("read run debug log: %w", err),
-					fmt.Sprintf("Run 'dispatch run inspect %s' to check run metadata", run.ID),
-					"Run 'dispatch daemon logs' to inspect global daemon logs",
-				)
-			}
-			if a.jsonOut {
-				return a.writeJSON(map[string]any{
-					"run_id":   run.ID,
-					"log_path": logPath,
-					"entries":  entries,
-				})
-			}
-
-			cols, rows := buildLogTable(entries, false, logsFull)
-			hints := make([]string, 0, 3)
-			if !logsFull {
-				hints = append(hints, fmt.Sprintf("Run 'dispatch run logs %s --full' to include commands, stdout, stderr, and details", run.ID))
-			}
-			hints = append(hints,
-				fmt.Sprintf("Run 'dispatch run inspect %s' to inspect run metadata, events, and artifacts", run.ID),
-				"Run 'dispatch daemon logs' to inspect global daemon telemetry",
-			)
-			doc := axi.NewDoc().
-				KV("run_id", run.ID).
-				KV("log_path", axi.CollapseHome(logPath)).
-				Table("logs", cols, rows).
-				Help(hints...)
-			return a.writeDoc(doc)
-		},
-	}
-	logsCmd.Flags().IntVar(&logsLines, "lines", 50, "Number of most recent log entries to show (0 for all)")
-	logsCmd.Flags().BoolVar(&logsFull, "full", false, "Include full command, stdout, stderr, and details columns")
-
-	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), logsCmd, focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunReleaseCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), cancelCmd, cleanupCmd)
+	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), a.newRunLogsCmd(), focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunReleaseCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), cancelCmd, cleanupCmd)
 	return cmd
 }
 
@@ -676,12 +615,9 @@ func (a *app) newQueueCmd() *cobra.Command {
 			}
 
 			var run model.Run
-			var err error
-			if a.client.Ping(ctx) {
-				run, err = a.client.ReprioritizeRun(ctx, id, prio)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				run, err = d.ReprioritizeRun(ctx, id, prio)
+			ops, err := a.opsForRun(ctx, id)
+			if err == nil {
+				run, err = ops.ReprioritizeRun(ctx, id, prio)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -722,12 +658,13 @@ func (a *app) newArtifactCmd() *cobra.Command {
 		Short:   "List captured design and run artifacts",
 		Example: "dispatch artifact ls\ndispatch artifact ls --project app\ndispatch artifact ls --run <run-id> --fields run_id,kind,title,path",
 		Args:    exactArgs(0, "dispatch artifact ls accepts no positional arguments", "Run 'dispatch artifact ls'"),
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
 			if strings.TrimSpace(lsRun) != "" {
 				if r, err := a.store.GetRun(strings.TrimSpace(lsRun)); err == nil {
+					a.refreshRunFiles(cmd.Context(), r)
 					_, _ = a.store.SyncRunArtifacts(r)
 				}
 			} else if runs, err := a.store.ListRuns(store.RunFilter{Project: strings.TrimSpace(lsProject), Limit: 50}); err == nil {
@@ -805,6 +742,7 @@ func (a *app) newArtifactCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			a.refreshRunFiles(ctx, run)
 			_, _ = a.store.SyncRunArtifacts(run)
 			artifacts, err := a.store.ListArtifacts("", run.ID)
 			if err != nil {
@@ -895,9 +833,7 @@ func (a *app) newHarnessCmd() *cobra.Command {
 			if host == "" || strings.EqualFold(host, "local") {
 				list = a.harnesses.DetectLocal(ctx)
 			} else {
-				sshTarget, _ := a.hosts.ResolveTarget(host)
-				list, err = a.harnesses.DetectRemote(ctx, sshTarget)
-				if err != nil {
+				if list, err = a.serverHarnesses(ctx, host); err != nil {
 					return runtimeError(err,
 						"Run 'dispatch host ls' to verify host configuration",
 						"Run 'dispatch harness ls' to inspect local harnesses",

@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Kareeme246/dispatch/internal/debuglog"
@@ -53,7 +51,7 @@ func (d *Daemon) handlePruneRPC(ctx context.Context, req ipc.Request) ipc.Respon
 			return errResponse(fmt.Errorf("invalid storage.prune params: %w", err))
 		}
 	}
-	res, err := d.Prune(ctx, params)
+	res, err := d.pruneEverywhere(ctx, params)
 	if err != nil {
 		return errResponse(err)
 	}
@@ -103,13 +101,11 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 		Runs:      make([]ipc.PrunedRunItem, 0),
 	}
 
-	runs, err := d.store.ListRuns(store.RunFilter{})
+	runs, err := d.store.ListRuns(store.RunFilter{Owned: true, MasterID: params.MasterID})
 	if err != nil {
 		return res, fmt.Errorf("list runs: %w", err)
 	}
 
-	remoteDirsByHost := make(map[string][]string)
-	remoteTargetByHost := make(map[string]string)
 	failedRunDirs := make(map[string]struct{})
 	prunedCount := 0
 
@@ -130,13 +126,13 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 		if !params.All && now.Sub(runPruneRefTime(run)) < olderThan {
 			continue
 		}
-		if run.PendingCleanup || run.PendingWorktreeCleanup {
+		if err := mayTouch(run); err != nil {
 			res.Skipped = append(res.Skipped, ipc.PruneSkippedItem{
 				ID:      run.ID,
 				Project: run.Project,
 				Status:  run.Status,
 				Host:    host,
-				Reason:  "remote cleanup still pending",
+				Reason:  err.Error(),
 			})
 			continue
 		}
@@ -152,30 +148,6 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 		res.Runs = append(res.Runs, *item)
 		res.ReclaimedBytes += item.LocalBytes
 		prunedCount++
-
-		if !strings.EqualFold(host, "local") {
-			sshTarget, _ := d.hosts.ResolveTarget(host)
-			rel := store.SanitizeSlug(run.Project) + "/" + strings.TrimSpace(run.ID)
-			if sshTarget != "" && worktree.ValidateRemoteRunRelPath(rel) {
-				remoteTargetByHost[host] = sshTarget
-				remoteDirsByHost[host] = append(remoteDirsByHost[host], rel)
-			}
-		}
-	}
-
-	if params.Apply && len(remoteDirsByHost) > 0 {
-		cleanedHosts := d.removeRemoteRunDirBatches(ctx, remoteDirsByHost, remoteTargetByHost, &res.Warnings)
-		for i := range res.Runs {
-			if cleanedHosts[res.Runs[i].Host] {
-				res.Runs[i].RemoteCleaned = true
-			}
-		}
-	} else if !params.Apply && len(remoteDirsByHost) > 0 {
-		for i := range res.Runs {
-			if _, ok := remoteTargetByHost[res.Runs[i].Host]; ok {
-				res.Runs[i].RemoteCleaned = true
-			}
-		}
 	}
 
 	if hostFilter == "" || strings.EqualFold(hostFilter, "local") {
@@ -211,8 +183,8 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 		}
 	}
 
-	if !params.SkipPools && projectFilter == "" {
-		res.Pools = d.pruneTreehousePools(ctx, hostFilter, params.Apply, params.PruneOrphans)
+	if !params.SkipPools && projectFilter == "" && (hostFilter == "" || strings.EqualFold(hostFilter, "local")) {
+		res.Pools = []worktree.PoolPruneResult{d.worktree.PrunePool(ctx, params.Apply, params.PruneOrphans)}
 	}
 
 	if !params.SkipLogs && projectFilter == "" && (hostFilter == "" || strings.EqualFold(hostFilter, "local")) {
@@ -313,8 +285,8 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 		if run.Status == model.RunParked && !params.IncludeParked {
 			return nil, nil
 		}
-		if run.PendingCleanup || run.PendingWorktreeCleanup {
-			return skip("remote cleanup still pending")
+		if err := mayTouch(run); err != nil {
+			return skip(err.Error())
 		}
 	}
 
@@ -349,8 +321,7 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 			needsSnapshot := false
 			forceReturn := params.Force
 			if !params.Force || params.SaveProgress {
-				sshTarget, _ := d.hosts.ResolveTarget(host)
-				status, ierr := d.worktree.Inspect(ctx, host, sshTarget, wtPath, "")
+				status, ierr := d.worktree.Inspect(ctx, wtPath, "")
 				if ierr != nil {
 					return skip("could not inspect worktree: " + ierr.Error())
 				}
@@ -393,8 +364,6 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 					return skip("return worktree: " + rerr.Error())
 				}
 				run.WorktreePath = ""
-				run.PendingCleanup = false
-				run.PendingWorktreeCleanup = false
 				dirtyRun = true
 			}
 			item.WorktreeReturned = true
@@ -437,96 +406,10 @@ func (d *Daemon) forgetPrunedRunState(runID string) {
 	d.pollMu.Unlock()
 	if d.recovery != nil {
 		d.recovery.mu.Lock()
-		delete(d.recovery.cleanupBackoff, runID)
 		delete(d.recovery.sessionProbeAt, runID)
 		delete(d.recovery.lastSeenAt, runID)
 		d.recovery.mu.Unlock()
 	}
-}
-
-func (d *Daemon) removeRemoteRunDirBatches(ctx context.Context, dirsByHost map[string][]string, targetByHost map[string]string, warnings *[]string) map[string]bool {
-	hosts := make([]string, 0, len(dirsByHost))
-	for h := range dirsByHost {
-		hosts = append(hosts, h)
-	}
-	sort.Strings(hosts)
-
-	cleaned := make(map[string]bool, len(hosts))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for _, h := range hosts {
-		host := h
-		target := targetByHost[host]
-		rels := dirsByHost[host]
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := d.worktree.RemoveRemoteRunDirs(ctx, target, rels); err != nil {
-				mu.Lock()
-				*warnings = append(*warnings, fmt.Sprintf("remote run dirs on %s not removed: %v", host, err))
-				mu.Unlock()
-				return
-			}
-			mu.Lock()
-			cleaned[host] = true
-			mu.Unlock()
-		}()
-	}
-	wg.Wait()
-	return cleaned
-}
-
-func (d *Daemon) pruneTreehousePools(ctx context.Context, hostFilter string, apply bool, pruneOrphans bool) []worktree.PoolPruneResult {
-	type hostTarget struct {
-		name      string
-		sshTarget string
-	}
-	targets := make([]hostTarget, 0)
-	seen := make(map[string]bool)
-	addHost := func(name, sshTarget string) {
-		key := strings.ToLower(strings.TrimSpace(name))
-		if key == "" || seen[key] {
-			return
-		}
-		if hostFilter != "" && !strings.EqualFold(name, hostFilter) {
-			return
-		}
-		seen[key] = true
-		targets = append(targets, hostTarget{name: name, sshTarget: sshTarget})
-	}
-
-	addHost("local", "")
-	remoteNames := make([]string, 0, len(d.cfg.Hosts))
-	for _, hc := range d.cfg.Hosts {
-		name := strings.TrimSpace(hc.Alias)
-		if name == "" || strings.EqualFold(name, "local") {
-			continue
-		}
-		remoteNames = append(remoteNames, name)
-	}
-	sort.Strings(remoteNames)
-	for _, name := range remoteNames {
-		sshTarget, _ := d.hosts.ResolveTarget(name)
-		addHost(name, sshTarget)
-	}
-	if hostFilter != "" && len(targets) == 0 {
-		sshTarget, _ := d.hosts.ResolveTarget(hostFilter)
-		addHost(hostFilter, sshTarget)
-	}
-
-	results := make([]worktree.PoolPruneResult, len(targets))
-	var wg sync.WaitGroup
-	for i, t := range targets {
-		idx := i
-		target := t
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			results[idx] = d.worktree.PrunePool(ctx, target.name, target.sshTarget, apply, pruneOrphans)
-		}()
-	}
-	wg.Wait()
-	return results
 }
 
 func (d *Daemon) pruneDaemonLog(apply bool) ipc.PruneLogResult {
@@ -572,11 +455,10 @@ func (d *Daemon) pruneDaemonLog(apply bool) ipc.PruneLogResult {
 
 func (d *Daemon) saveWorktreeProgress(ctx context.Context, run model.Run, wtPath string) (worktree.SnapshotResult, error) {
 	host := d.runHost(run)
-	sshTarget, _ := d.hosts.ResolveTarget(host)
 	branchName := worktree.SavedBranchName(run.Branch, run.ID)
 	msg := fmt.Sprintf("dispatch: saved worktree snapshot for %s (%s)", run.ID, strings.TrimSpace(run.Branch))
 	start := time.Now()
-	snap, err := d.worktree.SnapshotBranch(ctx, host, sshTarget, wtPath, branchName, msg)
+	snap, err := d.worktree.SnapshotBranch(ctx, wtPath, branchName, msg)
 	if err != nil {
 		d.logger.LogRun(run.RunDir, debuglog.Entry{
 			Level:      "error",
@@ -622,7 +504,7 @@ func (d *Daemon) validateSaveProgressClose(run model.Run) error {
 		return fmt.Errorf("cannot save worktree progress while run %s is still provisioning", run.ID)
 	}
 	if run.Status == model.RunDisconnected {
-		return fmt.Errorf("cannot save worktree progress for run %s while host %s is unreachable", run.ID, d.runHost(run))
+		return fmt.Errorf("cannot save worktree progress for run %s while Rex is not answering", run.ID)
 	}
 	return nil
 }
@@ -709,7 +591,7 @@ func (d *Daemon) CloseRunWithOptions(ctx context.Context, params ipc.CloseRunPar
 		ctx = context.Background()
 	}
 	runID := strings.TrimSpace(params.ID)
-	releaseOp, opErr := d.beginRunOp(ctx, runID, "closing")
+	releaseOp, opErr := d.beginOwnedOp(ctx, runID, "closing")
 	if opErr != nil {
 		return ipc.CloseRunResult{}, opErr
 	}
@@ -736,7 +618,7 @@ func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRu
 		ctx = context.Background()
 	}
 	runID := strings.TrimSpace(params.ID)
-	releaseOp, opErr := d.beginRunOp(ctx, runID, "cleaning up")
+	releaseOp, opErr := d.beginOwnedOp(ctx, runID, "cleaning up")
 	if opErr != nil {
 		return model.Run{}, opErr
 	}
@@ -806,13 +688,9 @@ func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRu
 	}
 
 	run.WorktreePath = ""
-	run.PendingCleanup = false
-	run.PendingWorktreeCleanup = false
-	run.PendingCleanupHead = ""
 	if savedBranch != "" {
 		run.SavedBranch = savedBranch
 	}
-	d.clearCleanupRetry(run.ID)
 	if run.Status == model.RunParked {
 		d.retireParkedRun(ctx, &run)
 	} else if run.StatusMsg == "" || !strings.Contains(run.StatusMsg, "cleaned up") {

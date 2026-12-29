@@ -36,15 +36,10 @@ func (a *app) newRunSuspendCmd() *cobra.Command {
 				ctx = context.Background()
 			}
 			id := strings.TrimSpace(args[0])
-			var (
-				run model.Run
-				err error
-			)
-			if a.client.Ping(ctx) {
-				run, err = a.client.SuspendRun(ctx, id)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				run, err = d.SuspendRun(ctx, id)
+			var run model.Run
+			ops, err := a.opsForRun(ctx, id)
+			if err == nil {
+				run, err = ops.SuspendRun(ctx, id)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -91,15 +86,10 @@ func (a *app) newRunCloseCmd() *cobra.Command {
 				)
 			}
 			params := ipc.CloseRunParams{ID: id, Force: force, SaveProgress: saveProgress}
-			var (
-				res ipc.CloseRunResult
-				err error
-			)
-			if a.client.Ping(ctx) {
-				res, err = a.client.CloseRunWithOptions(ctx, params)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				res, err = d.CloseRunWithOptions(ctx, params)
+			var res ipc.CloseRunResult
+			ops, err := a.opsForRun(ctx, id)
+			if err == nil {
+				res, err = ops.CloseRunWithOptions(ctx, params)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -113,10 +103,10 @@ func (a *app) newRunCloseCmd() *cobra.Command {
 					fmt.Sprintf("Run 'dispatch run close %s --force' to cancel provisioning and move it to History", res.Run.ID),
 				)
 			}
-			if res.NeedsForce && res.KeepReason == "remote host is unreachable" {
+			if res.NeedsForce && res.KeepReason == "Rex is not answering" {
 				return runtimeError(
-					fmt.Errorf("refusing to close run %s without --force: remote host is unreachable", res.Run.ID),
-					fmt.Sprintf("Run 'dispatch run close %s --force' to cancel locally and defer remote cleanup until the host reconnects", res.Run.ID),
+					fmt.Errorf("cannot close run %s: Rex is not answering, so its agent and worktree cannot be checked", res.Run.ID),
+					"Check that Rex is running where the agent runs, then try again",
 				)
 			}
 			if res.NeedsForce {
@@ -173,12 +163,9 @@ func (a *app) newRunCleanupCmd() *cobra.Command {
 			id := strings.TrimSpace(args[0])
 			params := ipc.CleanupRunParams{ID: id, SaveProgress: saveProgress}
 			var run model.Run
-			var err error
-			if a.client.Ping(ctx) {
-				run, err = a.client.CleanupRunWithOptions(ctx, params)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				run, err = d.CleanupRunWithOptions(ctx, params)
+			ops, err := a.opsForRun(ctx, id)
+			if err == nil {
+				run, err = ops.CleanupRunWithOptions(ctx, params)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -283,6 +270,7 @@ func (a *app) executeFinish(ctx context.Context, params ipc.FinishRunParams, wai
 	deadline := time.Now().Add(timeout)
 	useDaemon := false
 	useLocalStore := false
+	ownDaemon := false
 	localSelfClose := false
 
 	if a.client.Ping(ctx) {
@@ -291,7 +279,9 @@ func (a *app) executeFinish(ctx context.Context, params ipc.FinishRunParams, wai
 		}
 	}
 	if !useDaemon {
-		if run, err := a.store.GetRun(params.ID); err == nil {
+		if run, err := a.store.GetRun(params.ID); err == nil && (a.needsDaemon(run.ID) || daemon.IsLockHeld(a.cfg)) {
+			useDaemon, ownDaemon = true, true
+		} else if err == nil {
 			useLocalStore = true
 			localSelfClose = params.CallerBlock != "" && params.CallerBlock == strings.TrimSpace(run.RexBlockID)
 		} else if !errors.Is(err, store.ErrNotFound) {
@@ -318,6 +308,9 @@ func (a *app) executeFinish(ctx context.Context, params ipc.FinishRunParams, wai
 			err error
 		)
 		if useDaemon {
+			if ownDaemon {
+				a.ensureDaemonBestEffort(ctx)
+			}
 			res, err = a.client.FinishRun(ctx, params)
 		} else {
 			res, err = localDaemon.FinishRun(ctx, params)

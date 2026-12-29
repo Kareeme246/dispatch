@@ -35,7 +35,7 @@ func (a *app) newPruneCmd() *cobra.Command {
 			"dispatch prune --yes",
 			"dispatch prune --older-than 14d --yes",
 			"dispatch prune --all --include-parked --save-progress --yes",
-			"dispatch prune --project app --host pro16 --yes",
+			"dispatch prune --project app --host worker1 --yes",
 			"dispatch prune --prune-orphans --yes",
 		}, "\n"),
 		Args: exactArgs(0, "dispatch prune accepts flags only, no positional arguments",
@@ -89,15 +89,10 @@ func (a *app) newPruneCmd() *cobra.Command {
 				SkipLogs:      noLogs,
 			}
 
-			var (
-				res ipc.PruneResult
-				err error
-			)
-			if a.client.Ping(ctx) {
-				res, err = a.client.Prune(ctx, params)
-			} else {
-				d := daemon.New(a.cfg, a.store, a.runner)
-				res, err = d.Prune(ctx, params)
+			var res ipc.PruneResult
+			ops, err := a.daemonOps(ctx)
+			if err == nil {
+				res, err = ops.Prune(ctx, params)
 			}
 			if err != nil {
 				return runtimeError(err,
@@ -113,7 +108,7 @@ func (a *app) newPruneCmd() *cobra.Command {
 	cmd.Flags().StringVar(&olderThan, "older-than", "7d", "Only prune terminal runs and orphan dirs older than this duration (e.g. 7d, 24h, 30m)")
 	cmd.Flags().BoolVar(&allRuns, "all", false, "Prune all eligible terminal runs regardless of age")
 	cmd.Flags().StringVar(&project, "project", "", "Limit pruning to a single project")
-	cmd.Flags().StringVar(&host, "host", "", "Limit pruning to a single host alias (e.g. local, pro16)")
+	cmd.Flags().StringVar(&host, "host", "", "Limit pruning to a single host alias (e.g. local, worker1)")
 	cmd.Flags().BoolVar(&includeParked, "include-parked", false, "Also include eligible parked runs (safe-only unless --force)")
 	cmd.Flags().BoolVar(&force, "force", false, "Force-return dirty or unpushed retained worktrees on eligible runs")
 	cmd.Flags().BoolVar(&saveProgress, "save-progress", false, "Snapshot dirty or unpushed worktrees onto dispatch/saved/... git branches before returning them")
@@ -174,14 +169,6 @@ func (a *app) writePruneOutput(res ipc.PruneResult, params ipc.PruneParams) erro
 			case r.WorktreePath != "":
 				wtCol = axi.CollapseHome(r.WorktreePath)
 			}
-			remoteCol := "-"
-			if r.RemoteCleaned {
-				if res.DryRun {
-					remoteCol = "would remove"
-				} else {
-					remoteCol = "removed"
-				}
-			}
 			savedCol := "-"
 			if r.SavedBranch != "" {
 				savedCol = r.SavedBranch
@@ -194,10 +181,9 @@ func (a *app) writePruneOutput(res ipc.PruneResult, params ipc.PruneParams) erro
 				wtCol,
 				savedCol,
 				formatPruneBytes(r.LocalBytes),
-				remoteCol,
 			})
 		}
-		doc.Table("runs", []string{"id", "project", "status", "host", "worktree", "saved_branch", "local_size", "remote_dir"}, rows)
+		doc.Table("runs", []string{"id", "project", "status", "host", "worktree", "saved_branch", "local_size"}, rows)
 	}
 
 	if len(res.OrphanDirs) > 0 {

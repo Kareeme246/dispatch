@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -322,6 +323,42 @@ type HostMetrics struct {
 	Reason      string  `json:"reason"`
 	RexHost     string  `json:"rex_host,omitempty"`
 	ActiveRuns  int     `json:"active_runs"`
+	Link        string  `json:"link,omitempty"`
+	LinkDetail  string  `json:"link_detail,omitempty"`
+	Version     string  `json:"version,omitempty"`
+	MaxRuns     int     `json:"max_runs,omitempty"`
+	QueuedRuns  int     `json:"queued_runs,omitempty"`
+
+	Harnesses []string `json:"harnesses,omitempty"`
+}
+
+const LinkNotSetUp = "not set up"
+
+func (h HostMetrics) State() string {
+	switch {
+	case h.Link != "" && h.Link != "ready":
+		return h.Link
+	case h.Verdict != "" && h.Verdict != "unknown":
+		return h.Verdict
+	case h.Link != "":
+		return h.Link
+	default:
+		return "unknown"
+	}
+}
+
+func (h HostMetrics) RunsLabel() string {
+	if h.Link == "ready" {
+		label := fmt.Sprintf("%d/%d runs", h.ActiveRuns, h.MaxRuns)
+		if h.QueuedRuns > 0 {
+			label += fmt.Sprintf(" +%d queued", h.QueuedRuns)
+		}
+		return label
+	}
+	if h.ActiveRuns == 1 {
+		return "1 run"
+	}
+	return fmt.Sprintf("%d runs", h.ActiveRuns)
 }
 
 type ResourceSnapshot struct {
@@ -387,68 +424,74 @@ type DispatchRequest struct {
 }
 
 type Run struct {
-	ID                     string       `json:"id"`
-	IdempotencyKey         string       `json:"idempotency_key,omitempty"`
-	Project                string       `json:"project"`
-	Source                 string       `json:"source"`
-	IssueID                string       `json:"issue_id"`
-	IssueTitle             string       `json:"issue_title"`
-	Issues                 []RunIssue   `json:"issues,omitempty"`
-	Task                   TaskType     `json:"task"`
-	DesignHook             string       `json:"design_hook,omitempty"`
-	Harness                string       `json:"harness"`
-	HarnessSessionID       string       `json:"harness_session_id,omitempty"`
-	SessionRecheckFrom     *time.Time   `json:"session_recheck_from,omitempty"`
-	Model                  string       `json:"model"`
-	Effort                 string       `json:"effort"`
-	Subagents              SubagentTier `json:"subagents"`
-	SubagentsNote          string       `json:"subagents_note,omitempty"`
-	Context                string       `json:"context,omitempty"`
-	RequestedHost          string       `json:"requested_host"`
-	AssignedHost           string       `json:"assigned_host,omitempty"`
-	AvoidHosts             []string     `json:"avoid_hosts,omitempty"`
-	Priority               Priority     `json:"priority"`
-	DeliveryMethod         string       `json:"delivery_method"`
-	ReviewMethod           string       `json:"review_method,omitempty"`
-	MergePolicy            MergePolicy  `json:"merge_policy,omitempty"`
-	SplitReviewBlock       bool         `json:"split_review_block,omitempty"`
-	Status                 RunStatus    `json:"status"`
-	StatusMsg              string       `json:"status_msg,omitempty"`
-	ErrorMsg               string       `json:"error_msg,omitempty"`
-	StopReason             string       `json:"stop_reason,omitempty"`
-	ExitCode               *int         `json:"exit_code,omitempty"`
-	LastOutputTail         string       `json:"last_output_tail,omitempty"`
-	BlockedOn              string       `json:"blocked_on,omitempty"`
-	Actions                []RunAction  `json:"actions,omitempty"`
-	DisconnectedAt         *time.Time   `json:"disconnected_at,omitempty"`
-	LastSeenAt             *time.Time   `json:"last_seen_at,omitempty"`
-	PreDisconnectStatus    RunStatus    `json:"pre_disconnect_status,omitempty"`
-	DisconnectEscalated    bool         `json:"disconnect_escalated,omitempty"`
-	ProvisionAttempts      int          `json:"provision_attempts,omitempty"`
-	NextRetryAt            *time.Time   `json:"next_retry_at,omitempty"`
-	PendingCleanup         bool         `json:"pending_cleanup,omitempty"`
-	PendingWorktreeCleanup bool         `json:"pending_worktree_cleanup,omitempty"`
-	PendingCleanupHead     string       `json:"pending_cleanup_head,omitempty"`
-	Branch                 string       `json:"branch,omitempty"`
-	SavedBranch            string       `json:"saved_branch,omitempty"`
-	PRNumber               int          `json:"pr_number,omitempty"`
-	PRURL                  string       `json:"pr_url,omitempty"`
-	PRState                string       `json:"pr_state,omitempty"`
-	PRProblem              string       `json:"pr_problem,omitempty"`
-	WorktreePath           string       `json:"worktree_path,omitempty"`
-	WorktreeAcquiredAt     *time.Time   `json:"worktree_acquired_at,omitempty"`
-	RexHost                string       `json:"rex_host,omitempty"`
-	RexSessionID           string       `json:"rex_session_id,omitempty"`
-	RexWindowID            string       `json:"rex_window_id,omitempty"`
-	RexBlockID             string       `json:"rex_block_id,omitempty"`
-	Launches               int          `json:"launches,omitempty"`
-	ReviewBlockID          string       `json:"review_block_id,omitempty"`
-	RunDir                 string       `json:"run_dir,omitempty"`
-	ArtifactDir            string       `json:"artifact_dir,omitempty"`
-	CreatedAt              time.Time    `json:"created_at"`
-	StartedAt              *time.Time   `json:"started_at,omitempty"`
-	FinishedAt             *time.Time   `json:"finished_at,omitempty"`
-	UpdatedAt              time.Time    `json:"updated_at"`
+	ID                  string       `json:"id"`
+	MasterID            string       `json:"master_id,omitempty"`
+	Owner               string       `json:"owner,omitempty"`
+	Handoff             HandoffState `json:"handoff,omitempty"`
+	HandoffEpoch        string       `json:"handoff_epoch,omitempty"`
+	Rev                 int64        `json:"rev,omitempty"`
+	Repo                RunRepo      `json:"repo,omitzero"`
+	HookPrompts         HookPrompts  `json:"hook_prompts,omitzero"`
+	ObservedClosed      []string     `json:"observed_closed,omitempty"`
+	Force               bool         `json:"force,omitempty"`
+	IdempotencyKey      string       `json:"idempotency_key,omitempty"`
+	Project             string       `json:"project"`
+	Source              string       `json:"source"`
+	IssueID             string       `json:"issue_id"`
+	IssueTitle          string       `json:"issue_title"`
+	Issues              []RunIssue   `json:"issues,omitempty"`
+	Task                TaskType     `json:"task"`
+	DesignHook          string       `json:"design_hook,omitempty"`
+	Harness             string       `json:"harness"`
+	HarnessSessionID    string       `json:"harness_session_id,omitempty"`
+	SessionRecheckFrom  *time.Time   `json:"session_recheck_from,omitempty"`
+	Model               string       `json:"model"`
+	Effort              string       `json:"effort"`
+	Subagents           SubagentTier `json:"subagents"`
+	SubagentsNote       string       `json:"subagents_note,omitempty"`
+	Context             string       `json:"context,omitempty"`
+	RequestedHost       string       `json:"requested_host"`
+	AssignedHost        string       `json:"assigned_host,omitempty"`
+	AvoidHosts          []string     `json:"avoid_hosts,omitempty"`
+	Priority            Priority     `json:"priority"`
+	DeliveryMethod      string       `json:"delivery_method"`
+	ReviewMethod        string       `json:"review_method,omitempty"`
+	MergePolicy         MergePolicy  `json:"merge_policy,omitempty"`
+	SplitReviewBlock    bool         `json:"split_review_block,omitempty"`
+	Status              RunStatus    `json:"status"`
+	StatusMsg           string       `json:"status_msg,omitempty"`
+	ErrorMsg            string       `json:"error_msg,omitempty"`
+	StopReason          string       `json:"stop_reason,omitempty"`
+	ExitCode            *int         `json:"exit_code,omitempty"`
+	LastOutputTail      string       `json:"last_output_tail,omitempty"`
+	BlockedOn           string       `json:"blocked_on,omitempty"`
+	Actions             []RunAction  `json:"actions,omitempty"`
+	DisconnectedAt      *time.Time   `json:"disconnected_at,omitempty"`
+	LastSeenAt          *time.Time   `json:"last_seen_at,omitempty"`
+	PreDisconnectStatus RunStatus    `json:"pre_disconnect_status,omitempty"`
+	DisconnectEscalated bool         `json:"disconnect_escalated,omitempty"`
+	ProvisionAttempts   int          `json:"provision_attempts,omitempty"`
+	NextRetryAt         *time.Time   `json:"next_retry_at,omitempty"`
+	Branch              string       `json:"branch,omitempty"`
+	SavedBranch         string       `json:"saved_branch,omitempty"`
+	PRNumber            int          `json:"pr_number,omitempty"`
+	PRURL               string       `json:"pr_url,omitempty"`
+	PRState             string       `json:"pr_state,omitempty"`
+	PRProblem           string       `json:"pr_problem,omitempty"`
+	WorktreePath        string       `json:"worktree_path,omitempty"`
+	WorktreeAcquiredAt  *time.Time   `json:"worktree_acquired_at,omitempty"`
+	RexHost             string       `json:"rex_host,omitempty"`
+	RexSessionID        string       `json:"rex_session_id,omitempty"`
+	RexWindowID         string       `json:"rex_window_id,omitempty"`
+	RexBlockID          string       `json:"rex_block_id,omitempty"`
+	Launches            int          `json:"launches,omitempty"`
+	ReviewBlockID       string       `json:"review_block_id,omitempty"`
+	RunDir              string       `json:"run_dir,omitempty"`
+	ArtifactDir         string       `json:"artifact_dir,omitempty"`
+	CreatedAt           time.Time    `json:"created_at"`
+	StartedAt           *time.Time   `json:"started_at,omitempty"`
+	FinishedAt          *time.Time   `json:"finished_at,omitempty"`
+	UpdatedAt           time.Time    `json:"updated_at"`
 }
 
 func (r Run) WasInterrupted() bool {

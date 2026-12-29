@@ -3,10 +3,12 @@ package hosts
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/execx"
@@ -49,6 +51,31 @@ type Manager struct {
 	rexClient *rex.Client
 	resClient *resources.Client
 	harnesses *harness.Registry
+
+	mu    sync.RWMutex
+	fresh []config.HostConfig
+}
+
+func (m *Manager) SetHosts(hosts []config.HostConfig) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fresh = append([]config.HostConfig{}, hosts...)
+}
+
+func (m *Manager) configured() []config.HostConfig {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.fresh != nil {
+		return m.fresh
+	}
+	return m.cfg.Hosts
+}
+
+func (m *Manager) Find(name string) (config.HostConfig, bool) {
+	if hc := m.findHostConfig(name); hc != nil {
+		return *hc, true
+	}
+	return config.HostConfig{}, false
 }
 
 func NewManager(cfg *config.Config, runner execx.Runner, rexClient *rex.Client, resClient *resources.Client, harnesses *harness.Registry) *Manager {
@@ -396,7 +423,7 @@ func (m *Manager) ListAll(ctx context.Context, snap *model.ResourceSnapshot, act
 		})
 	}
 
-	for _, hc := range m.cfg.Hosts {
+	for _, hc := range m.configured() {
 		addOrUpdate(model.HostMetrics{
 			Host:    firstNonEmpty(hc.ResourceHost, hc.SSH, hc.Alias),
 			Alias:   hc.Alias,
@@ -424,7 +451,11 @@ func (m *Manager) ListAll(ctx context.Context, snap *model.ResourceSnapshot, act
 
 	out := make([]model.HostMetrics, 0, len(order))
 	for _, k := range order {
-		out = append(out, byAlias[k])
+		h := byAlias[k]
+		if hc := m.findHostConfig(h.Alias); !h.IsLocal && (hc == nil || !hc.Server) {
+			h.Link = model.LinkNotSetUp
+		}
+		out = append(out, h)
 	}
 	return out
 }
@@ -459,8 +490,9 @@ func (m *Manager) ResolveSSHTarget(ctx context.Context, alias string) (sshTarget
 
 func (m *Manager) findHostConfig(alias string) *config.HostConfig {
 	needle := strings.ToLower(strings.TrimSpace(alias))
-	for i := range m.cfg.Hosts {
-		h := &m.cfg.Hosts[i]
+	hosts := m.configured()
+	for i := range hosts {
+		h := &hosts[i]
 		if strings.ToLower(h.Alias) == needle || strings.ToLower(h.RexHost) == needle || strings.ToLower(h.ResourceHost) == needle || strings.ToLower(shortAlias(h.ResourceHost)) == needle {
 			return h
 		}
@@ -468,11 +500,36 @@ func (m *Manager) findHostConfig(alias string) *config.HostConfig {
 	return nil
 }
 
+func Names(hc config.HostConfig, name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" || name == "local" {
+		return false
+	}
+	for _, known := range []string{hc.Alias, hc.RexHost, hc.ResourceHost, hc.SSH} {
+		known = strings.ToLower(strings.TrimSpace(known))
+		if known == "" {
+			continue
+		}
+		if known == name || shortName(known) == shortName(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func shortName(host string) string {
+	if net.ParseIP(host) != nil {
+		return host
+	}
+	return shortAlias(host)
+}
+
 func (m *Manager) matchResourceHost(host string) *config.HostConfig {
 	needle := strings.ToLower(strings.TrimSpace(host))
 	short := strings.ToLower(shortAlias(host))
-	for i := range m.cfg.Hosts {
-		h := &m.cfg.Hosts[i]
+	hosts := m.configured()
+	for i := range hosts {
+		h := &hosts[i]
 		if strings.ToLower(h.ResourceHost) == needle || strings.ToLower(h.Alias) == short || strings.ToLower(h.SSH) == needle {
 			return h
 		}
@@ -483,6 +540,7 @@ func (m *Manager) matchResourceHost(host string) *config.HostConfig {
 func upsertHostConfig(cfg *config.Config, hc config.HostConfig) {
 	for i := range cfg.Hosts {
 		if strings.EqualFold(cfg.Hosts[i].Alias, hc.Alias) {
+			hc.Server, hc.Socket = cfg.Hosts[i].Server, cfg.Hosts[i].Socket
 			cfg.Hosts[i] = hc
 			return
 		}

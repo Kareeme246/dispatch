@@ -534,27 +534,11 @@ func TestCancelledProvisionKeepsWorktreeWhenReturnFails(t *testing.T) {
 	run.StatusMsg = "cancelled while provisioning"
 	run, _ = st.UpdateRun(run)
 
-	d.abortCancelledProvision(context.Background(), run, "", "/tmp/repo", "/tmp/wt-leased", "", "")
+	d.abortCancelledProvision(context.Background(), run, "/tmp/repo", "/tmp/wt-leased", "", "")
 
 	got, _ := st.GetRun(run.ID)
 	if got.Status != model.RunCancelled || got.WorktreePath != "/tmp/wt-leased" || !strings.Contains(got.StatusMsg, "worktree kept") {
 		t.Fatalf("expected leased worktree recorded as kept on the cancelled run, got status=%s wt=%q msg=%q", got.Status, got.WorktreePath, got.StatusMsg)
-	}
-}
-
-func TestRemoteFinishScriptOmittedWhenSyncFails(t *testing.T) {
-	_, st, _, d := setupTestEnv(t, func(_, name string, _ []string) ([]byte, []byte, error) {
-		if name == "ssh" {
-			return nil, []byte("ssh: connect to host worker1: Connection refused"), errors.New("exit 255")
-		}
-		return nil, nil, nil
-	})
-	run := newLifecycleRun(t, st, "run-remote-finish", model.RunWorking)
-	if got := d.prepareFinishScript(context.Background(), run, "dev@worker1", "~/.dispatch/runs/dispatch/"+run.ID); got != "" {
-		t.Fatalf("expected no finish script path when the remote sync fails, got %q", got)
-	}
-	if got := d.prepareFinishScript(context.Background(), run, "", ""); got != filepath.Join(run.RunDir, "finish.sh") {
-		t.Fatalf("expected local finish script path for local runs, got %q", got)
 	}
 }
 

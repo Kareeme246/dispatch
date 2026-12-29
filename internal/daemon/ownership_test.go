@@ -85,9 +85,6 @@ func TestStopKeepsRecordOfAgentTheProvisionerCouldNotClose(t *testing.T) {
 			stopped := make(chan error, 1)
 			listed, aborted := make(chan struct{}), make(chan struct{})
 			_, st, _, daemon := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
-				if len(args) > 2 && args[0] == "-S" {
-					args = args[2:]
-				}
 				call := joinedCall(name, args)
 				switch {
 				case strings.HasPrefix(call, "rex block close"):
@@ -112,7 +109,7 @@ func TestStopKeepsRecordOfAgentTheProvisionerCouldNotClose(t *testing.T) {
 				return server.run(dir, name, args)
 			})
 			d = daemon
-			run := remoteRun(t, st, "run-stuck", model.RunProvisioning)
+			run := newLifecycleRun(t, st, "run-stuck", model.RunProvisioning)
 			run.RexBlockID, run.RexWindowID = "", ""
 			run, _ = st.UpdateRun(run)
 			writePrompts(t, run)
@@ -123,7 +120,7 @@ func TestStopKeepsRecordOfAgentTheProvisionerCouldNotClose(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, _ := st.GetRun(run.ID)
-			if len(server.livePanes()) != 1 || got.Status != model.RunCancelled || got.RexBlockID != "blk-1" || !got.PendingCleanup || got.WorktreePath == "" {
+			if len(server.livePanes()) != 1 || got.Status != model.RunCancelled || got.RexBlockID != "blk-1" || got.WorktreePath == "" {
 				t.Fatalf("lost track of a live agent: live=%v run=%+v", server.livePanes(), got)
 			}
 		})
@@ -178,26 +175,8 @@ func TestCleanExitKeepsReportedFinish(t *testing.T) {
 	}
 }
 
-func TestPendingStopSurvivesDaemonRestart(t *testing.T) {
-	world := &remoteWorld{}
-	_, st, _, d := setupTestEnv(t, world.run)
-	run := remoteRun(t, st, "run-restart", model.RunFailed)
-	run.PendingCleanup = true
-	_, _ = st.UpdateRun(run)
-
-	d.migrateLegacyRuns()
-	if err := d.PollStatuses(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := st.GetRun(run.ID)
-	if got.Status != model.RunFailed || got.PendingCleanup || !world.sawClose("blk-231") || got.WorktreePath == "" {
-		t.Fatalf("expected the pending stop completed after a restart, got %+v", got)
-	}
-}
-
 func TestRetriedReturnSparesSlotLeasedToAnotherRun(t *testing.T) {
 	for name, retry := range map[string]func(*Daemon, string) error{
-		"deferred": func(d *Daemon, _ string) error { return d.PollStatuses(context.Background()) },
 		"close": func(d *Daemon, id string) error {
 			_, err := d.CloseRun(context.Background(), id, true)
 			return err
@@ -208,13 +187,12 @@ func TestRetriedReturnSparesSlotLeasedToAnotherRun(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			world := &remoteWorld{}
+			world := &rexWorld{}
 			_, st, _, d := setupTestEnv(t, world.run)
-			old := remoteRun(t, st, "run-old", model.RunCancelled)
+			old := newLifecycleRun(t, st, "run-old", model.RunCancelled)
 			old.RexBlockID = ""
-			old.PendingCleanup, old.PendingWorktreeCleanup = true, true
 			_, _ = st.UpdateRun(old)
-			owner := remoteRun(t, st, "run-new", model.RunWorking)
+			owner := newLifecycleRun(t, st, "run-new", model.RunWorking)
 			owner.RexBlockID = "blk-new"
 			_, _ = st.UpdateRun(owner)
 
@@ -222,7 +200,7 @@ func TestRetriedReturnSparesSlotLeasedToAnotherRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, _ := st.GetRun(old.ID)
-			if world.returnCount() != 0 || got.WorktreePath != "" || got.PendingCleanup {
+			if world.returnCount() != 0 || got.WorktreePath != "" {
 				t.Fatalf("returned=%d run=%+v", world.returnCount(), got)
 			}
 			if _, err := d.CloseRun(context.Background(), owner.ID, true); err != nil {
@@ -236,20 +214,18 @@ func TestRetriedReturnSparesSlotLeasedToAnotherRun(t *testing.T) {
 }
 
 func TestPollAfterSleepHoldsEscalation(t *testing.T) {
-	world := &remoteWorld{offline: true}
+	world := &rexWorld{offline: true}
 	_, st, _, d := setupTestEnv(t, world.run)
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	awake := time.Duration(0)
 	d.recovery.nowFn = func() time.Time { return now }
 	d.recovery.wakeClock = func() (time.Time, time.Duration) { return now, awake }
 
-	run := remoteRun(t, st, "run-slept", model.RunWorking)
+	run := newLifecycleRun(t, st, "run-slept", model.RunWorking)
 	if err := d.PollStatuses(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	connected := newLifecycleRun(t, st, "run-connected", model.RunWorking)
-	connected.AssignedHost, connected.RexHost = "pro16", "pro16"
-	_, _ = st.UpdateRun(connected)
 
 	now = now.Add(time.Hour)
 	awake += time.Second
@@ -269,42 +245,5 @@ func TestPollAfterSleepHoldsEscalation(t *testing.T) {
 	}
 	if got, _ := st.GetRun(run.ID); !got.DisconnectEscalated {
 		t.Fatalf("expected escalation once the wake grace ended, got %+v", got)
-	}
-}
-
-func TestRefusedCloseDoesNotBackOffReachableHost(t *testing.T) {
-	for _, tc := range []struct {
-		name, stderr string
-		liveRun      bool
-	}{
-		{"uncertain error", "internal error", false},
-		{"timeout after a successful probe", "i/o timeout", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			world := &remoteWorld{}
-			_, st, _, d := setupTestEnv(t, func(dir, name string, args []string) ([]byte, []byte, error) {
-				if strings.Contains(joinedCall(name, args), "block close blk-231") {
-					return nil, []byte(tc.stderr), errors.New("exit 1")
-				}
-				return world.run(dir, name, args)
-			})
-			stuck := remoteRun(t, st, "run-refused", model.RunCancelled)
-			stuck.PendingCleanup = true
-			_, _ = st.UpdateRun(stuck)
-			if tc.liveRun {
-				live := remoteRun(t, st, "run-healthy", model.RunWorking)
-				live.RexBlockID, live.WorktreePath = "blk-live", "/tmp/wt-live"
-				_, _ = st.UpdateRun(live)
-			}
-			if err := d.PollStatuses(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			if got, _ := st.GetRun(stuck.ID); !got.PendingCleanup {
-				t.Fatalf("gave up on an uncertain close: %+v", got)
-			}
-			if d.shouldSkipHostProbe("pro16", d.now(), false) {
-				t.Fatal("a refused close put a reachable host into backoff")
-			}
-		})
 	}
 }

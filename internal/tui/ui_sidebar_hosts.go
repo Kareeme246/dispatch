@@ -45,26 +45,22 @@ func (m *Model) renderSidebarHost(h model.HostMetrics, width int) []string {
 		alias = h.Host
 	}
 	stale := m.daemonOffline()
-	verdict := h.Verdict
-	if verdict == "" {
-		verdict = "unknown"
-	}
+	verdict := h.State()
 	if stale {
 		verdict = "stale"
 	}
 	vStyle := verdictStyle(verdict, m.styles)
 	nameBudget := maxInt(4, width-lipgloss.Width(verdict)-3)
 	head := vStyle.Render("●") + " " + m.styles.rowNormal.Render(fmt.Sprintf("%-*s", nameBudget, truncateText(alias, nameBudget))) + " " + vStyle.Render(verdict)
-	runsLabel := fmt.Sprintf("%d runs", h.ActiveRuns)
-	if h.ActiveRuns == 1 {
-		runsLabel = "1 run"
-	}
+	runsLabel := h.RunsLabel()
 	stats := runsLabel
 	if stale {
 		stats = "metrics stale · " + runsLabel
 		if lipgloss.Width(stats) > width-2 {
 			stats = "metrics stale"
 		}
+	} else if h.Link == model.LinkNotSetUp {
+		stats = "takes no runs yet"
 	} else if h.CPUPct != 0 || h.MemPct != 0 {
 		for _, candidate := range []string{
 			fmt.Sprintf("%s · CPU %.0f%% MEM %.0f%%", runsLabel, h.CPUPct, h.MemPct),
@@ -75,7 +71,7 @@ func (m *Model) renderSidebarHost(h model.HostMetrics, width int) []string {
 				break
 			}
 		}
-	} else if reason := hostShortReason(h); reason != "" {
+	} else if reason := hostShortReason(h); reason != "" && h.Link == "" {
 		stats = runsLabel + " · " + reason
 	}
 	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)

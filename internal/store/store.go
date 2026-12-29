@@ -21,12 +21,16 @@ var ErrNotFound = errors.New("not found")
 
 type persistedState struct {
 	Version   int                                       `json:"version"`
+	Epoch     string                                    `json:"epoch,omitempty"`
+	Rev       int64                                     `json:"rev,omitempty"`
 	Projects  map[string]model.Project                  `json:"projects"`
 	Runs      map[string]model.Run                      `json:"runs"`
 	Artifacts map[string]model.Artifact                 `json:"artifacts"`
 	Issues    map[string]map[string]model.InternalIssue `json:"issues,omitempty"`
 	IssueSeq  map[string]int                            `json:"issue_seq,omitempty"`
 	Drafts    map[string]IssueDraftRecord               `json:"issue_drafts,omitempty"`
+	Gone      map[string]GoneRun                        `json:"gone,omitempty"`
+	Servers   map[string]ServerCursor                   `json:"servers,omitempty"`
 }
 
 type Store struct {
@@ -34,6 +38,10 @@ type Store struct {
 	statePath string
 	lockPath  string
 	runsDir   string
+
+	watchMu sync.Mutex
+	watch   chan struct{}
+	seenRev int64
 }
 
 func Open(statePath string, runsDir string) (*Store, error) {
@@ -49,13 +57,12 @@ func Open(statePath string, runsDir string) (*Store, error) {
 		runsDir:   runsDir,
 	}
 	err := s.withLock(func() error {
-		_, statErr := os.Stat(s.statePath)
-		if errors.Is(statErr, os.ErrNotExist) {
-			st := newEmptyState()
-			s.rebuildFromRunsDir(st)
-			return s.writeStateLocked(st)
+		st, err := s.readStateLocked()
+		if err != nil || st.Epoch != "" {
+			return err
 		}
-		return statErr
+		st.Epoch = newEpoch()
+		return s.writeStateLocked(st)
 	})
 	if err != nil {
 		return nil, err
@@ -70,12 +77,15 @@ func (s *Store) Close() error {
 func newEmptyState() *persistedState {
 	return &persistedState{
 		Version:   1,
+		Epoch:     newEpoch(),
 		Projects:  map[string]model.Project{},
 		Runs:      map[string]model.Run{},
 		Artifacts: map[string]model.Artifact{},
 		Issues:    map[string]map[string]model.InternalIssue{},
 		IssueSeq:  map[string]int{},
 		Drafts:    map[string]IssueDraftRecord{},
+		Gone:      map[string]GoneRun{},
+		Servers:   map[string]ServerCursor{},
 	}
 }
 
@@ -102,12 +112,13 @@ func (s *Store) readStateLocked() (*persistedState, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			st := newEmptyState()
 			s.rebuildFromRunsDir(st)
-			return st, nil
+			return st, s.writeStateLocked(st)
 		}
 		return nil, err
 	}
 	if len(strings.TrimSpace(string(data))) == 0 {
-		return newEmptyState(), nil
+		st := newEmptyState()
+		return st, s.writeStateLocked(st)
 	}
 	var st persistedState
 	if err := json.Unmarshal(data, &st); err != nil {
@@ -134,6 +145,12 @@ func (s *Store) readStateLocked() (*persistedState, error) {
 	if st.Drafts == nil {
 		st.Drafts = map[string]IssueDraftRecord{}
 	}
+	if st.Gone == nil {
+		st.Gone = map[string]GoneRun{}
+	}
+	if st.Servers == nil {
+		st.Servers = map[string]ServerCursor{}
+	}
 	if st.Version == 0 {
 		st.Version = 1
 	}
@@ -157,6 +174,7 @@ func (s *Store) writeStateLocked(st *persistedState) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
+	s.announce(st.Rev)
 	return nil
 }
 
@@ -166,6 +184,9 @@ func (s *Store) rebuildFromRunsDir(st *persistedState) {
 			if raw, readErr := os.ReadFile(path); readErr == nil {
 				var r model.Run
 				if json.Unmarshal(raw, &r) == nil && r.ID != "" {
+					if r.Owner == "" {
+						st.stamp(&r)
+					}
 					st.Runs[r.ID] = r
 				}
 			}
@@ -256,22 +277,27 @@ func (s *Store) DeleteProject(name string) error {
 	})
 }
 
-func (s *Store) CreateRun(r model.Run) (model.Run, error) {
-	now := time.Now().UTC()
-	if r.CreatedAt.IsZero() {
-		r.CreatedAt = now
-	}
-	r.UpdatedAt = now
+func (s *Store) PrepareRunDir(r model.Run) (model.Run, error) {
 	if r.RunDir == "" {
 		r.RunDir = filepath.Join(s.runsDir, sanitizeSlug(r.Project), r.ID)
 	}
 	if r.ArtifactDir == "" {
 		r.ArtifactDir = filepath.Join(r.RunDir, "artifacts")
 	}
-	if err := os.MkdirAll(r.ArtifactDir, 0o755); err != nil {
+	return r, os.MkdirAll(r.ArtifactDir, 0o755)
+}
+
+func (s *Store) CreateRun(r model.Run) (model.Run, error) {
+	now := time.Now().UTC()
+	if r.CreatedAt.IsZero() {
+		r.CreatedAt = now
+	}
+	r.UpdatedAt = now
+	r, err := s.PrepareRunDir(r)
+	if err != nil {
 		return r, err
 	}
-	err := s.withLock(func() error {
+	err = s.withLock(func() error {
 		st, err := s.readStateLocked()
 		if err != nil {
 			return err
@@ -279,6 +305,7 @@ func (s *Store) CreateRun(r model.Run) (model.Run, error) {
 		if _, exists := st.Runs[r.ID]; exists {
 			return fmt.Errorf("run %q already exists", r.ID)
 		}
+		st.stamp(&r)
 		st.Runs[r.ID] = r
 		if err := s.writeStateLocked(st); err != nil {
 			return err
@@ -295,9 +322,14 @@ func (s *Store) UpdateRun(r model.Run) (model.Run, error) {
 		if err != nil {
 			return err
 		}
-		if _, ok := st.Runs[r.ID]; !ok {
+		current, ok := st.Runs[r.ID]
+		if !ok {
 			return ErrNotFound
 		}
+		if current.Owner != "" || r.Owner != "" {
+			return ErrNotOwner
+		}
+		st.stamp(&r)
 		st.Runs[r.ID] = r
 		if err := s.writeStateLocked(st); err != nil {
 			return err
@@ -331,6 +363,10 @@ type RunFilter struct {
 	Project string
 	Status  model.RunStatus
 	Limit   int
+
+	Owned    bool
+	Active   bool
+	MasterID string
 }
 
 func (s *Store) ListRuns(filter RunFilter) ([]model.Run, error) {
@@ -346,6 +382,12 @@ func (s *Store) ListRuns(filter RunFilter) ([]model.Run, error) {
 				continue
 			}
 			if filter.Status != "" && r.Status != filter.Status {
+				continue
+			}
+			if filter.Owned && r.Owner != "" || filter.Active && !r.Status.IsActive() {
+				continue
+			}
+			if filter.MasterID != "" && r.MasterID != filter.MasterID {
 				continue
 			}
 			out = append(out, r)
@@ -382,27 +424,7 @@ func (s *Store) ListQueuedRuns() ([]model.Run, error) {
 }
 
 func (s *Store) ListActiveRuns() ([]model.Run, error) {
-	var out []model.Run
-	err := s.withLock(func() error {
-		st, err := s.readStateLocked()
-		if err != nil {
-			return err
-		}
-		out = make([]model.Run, 0)
-		for _, r := range st.Runs {
-			if r.Status.IsActive() {
-				out = append(out, r)
-			}
-		}
-		sort.Slice(out, func(i, j int) bool {
-			if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
-				return out[i].CreatedAt.After(out[j].CreatedAt)
-			}
-			return out[i].ID > out[j].ID
-		})
-		return nil
-	})
-	return out, err
+	return s.ListRuns(RunFilter{Active: true})
 }
 
 func (s *Store) WriteManifest(r model.Run) error {

@@ -12,15 +12,12 @@ import (
 
 func (d *Daemon) trustedHarnesses(ctx context.Context, run model.Run, worktreePath string) *harness.Registry {
 	start := time.Now()
-	host := d.runHost(run)
 	var outcome harness.TrustOutcome
-	project, err := d.store.GetProject(run.Project)
+	project, err := d.runProject(run)
 	if err == nil {
-		sshTarget, _ := d.hosts.ResolveTarget(host)
 		outcome, err = d.harnesses.TrustWorktree(ctx, harness.TrustTarget{
 			Harness:      run.Harness,
-			SSHTarget:    sshTarget,
-			RepoPath:     worktree.ResolveRepoPath(project, host, d.cfg),
+			RepoPath:     worktree.ExpandHome(project.LocalPath),
 			WorktreePath: worktreePath,
 		})
 	}

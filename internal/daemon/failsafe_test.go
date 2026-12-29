@@ -92,12 +92,7 @@ func TestReconcileStartupReattachesSessionWindowAndEscalatesExpiredDisconnects(t
 	now := time.Date(2026, 12, 23, 13, 0, 0, 0, time.UTC)
 	_, st, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
 		if name == "rex" {
-			host := ""
-			if len(args) >= 2 && args[0] == "-S" {
-				host = args[1]
-				args = args[2:]
-			}
-			if host == "offline-box" {
+			if strings.Contains(joinedCall(name, args), "sess-off") {
 				return nil, []byte("dial tcp 100.64.0.9:443: i/o timeout"), errors.New("exit 1")
 			}
 			if len(args) >= 2 && args[0] == "window" && args[1] == "ls" {
@@ -123,16 +118,12 @@ func TestReconcileStartupReattachesSessionWindowAndEscalatesExpiredDisconnects(t
 	_, _ = st.UpdateRun(provLive)
 
 	provOffline := newLifecycleRun(t, st, "run-prov-offline", model.RunProvisioning)
-	provOffline.AssignedHost = "offline-box"
-	provOffline.RexHost = "offline-box"
 	provOffline.RexSessionID = "sess-off"
 	provOffline.RexBlockID = ""
 	_, _ = st.UpdateRun(provOffline)
 
 	discOldTime := now.Add(-10 * time.Minute)
 	discOld := newLifecycleRun(t, st, "run-disc-expired", model.RunDisconnected)
-	discOld.AssignedHost = "offline-box"
-	discOld.RexHost = "offline-box"
 	discOld.DisconnectedAt = &discOldTime
 	discOld.DisconnectEscalated = false
 	_, _ = st.UpdateRun(discOld)
@@ -255,97 +246,5 @@ func TestResumeRejectsProvisioningAndQueuedAndReattachesLiveOrphan(t *testing.T)
 	}
 	if resumed.RexBlockID != "blk-orph" || resumed.Status != model.RunWorking || openCalls != 0 {
 		t.Fatalf("expected reattach to live orphan without spawning duplicate, openCalls=%d run=%+v", openCalls, resumed)
-	}
-}
-
-func TestDeferredCleanupHandlesRebootedVanishedBlockAndIncrementalProgress(t *testing.T) {
-	var (
-		mu             sync.Mutex
-		closeCalls     int
-		returnAttempts int
-		failReturnOnce = true
-	)
-	_, st, _, d := setupTestEnv(t, func(_, name string, args []string) ([]byte, []byte, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		switch name {
-		case "rex":
-			if len(args) >= 4 && args[2] == "block" && args[3] == "close" {
-				closeCalls++
-				return nil, []byte("Error: block blk-gone not found"), errors.New("exit 1")
-			}
-		case "ssh":
-			if strings.Contains(strings.Join(args, " "), "treehouse return --force") {
-				returnAttempts++
-				if failReturnOnce {
-					failReturnOnce = false
-					return nil, []byte("ssh: connect to host pro16: Operation timed out"), errors.New("exit 255")
-				}
-				return nil, nil, nil
-			}
-		}
-		return nil, nil, nil
-	})
-
-	run := newLifecycleRun(t, st, "run-defer-inc", model.RunCancelled)
-	run.AssignedHost = "pro16"
-	run.RexHost = "pro16"
-	run.RexBlockID = "blk-gone"
-	run.PendingCleanup = true
-	run.PendingWorktreeCleanup = true
-	_, _ = st.UpdateRun(run)
-
-	if err := d.PollStatuses(context.Background()); err != nil {
-		t.Fatalf("Poll 1: %v", err)
-	}
-	mid, _ := st.GetRun(run.ID)
-	if !mid.PendingCleanup || mid.RexBlockID != "" || mid.WorktreePath == "" {
-		t.Fatalf("expected vanished block cleared immediately while keeping worktree for retry, got %+v", mid)
-	}
-
-	if err := d.PollStatuses(context.Background()); err != nil {
-		t.Fatalf("Poll 2: %v", err)
-	}
-	final, _ := st.GetRun(run.ID)
-	mu.Lock()
-	cc, ra := closeCalls, returnAttempts
-	mu.Unlock()
-	if final.PendingCleanup || final.WorktreePath != "" || cc != 1 || ra != 2 {
-		t.Fatalf("expected cleanup completed on retry without repeating CloseBlock, closeCalls=%d returnAttempts=%d run=%+v", cc, ra, final)
-	}
-}
-
-func TestCloseProvisioningAndCancelOfflineDeferCleanup(t *testing.T) {
-	_, st, _, d := setupTestEnv(t, func(_, name string, _ []string) ([]byte, []byte, error) {
-		if name == "rex" {
-			return nil, []byte("dial tcp 100.64.0.2:443: i/o timeout"), errors.New("exit 1")
-		}
-		return nil, nil, nil
-	})
-
-	prov := newLifecycleRun(t, st, "run-prov-close-off", model.RunProvisioning)
-	prov.AssignedHost = "pro16"
-	prov.RexHost = "pro16"
-	_, _ = st.UpdateRun(prov)
-
-	res, err := d.CloseRun(context.Background(), prov.ID, true)
-	if err != nil {
-		t.Fatalf("CloseRun provisioning offline force: %v", err)
-	}
-	if res.Run.Status != model.RunCancelled || !res.Run.PendingCleanup || res.Run.RexBlockID == "" {
-		t.Fatalf("expected provisioning offline force close to defer cleanup, got %+v", res.Run)
-	}
-
-	live := newLifecycleRun(t, st, "run-cancel-off", model.RunWorking)
-	live.AssignedHost = "pro16"
-	live.RexHost = "pro16"
-	_, _ = st.UpdateRun(live)
-
-	cancelled, err := d.CancelRun(context.Background(), live.ID)
-	if err != nil {
-		t.Fatalf("CancelRun offline: %v", err)
-	}
-	if cancelled.Status != model.RunCancelled || !cancelled.PendingCleanup || cancelled.RexBlockID == "" {
-		t.Fatalf("expected CancelRun on unreachable remote host to defer remote stop, got %+v", cancelled)
 	}
 }

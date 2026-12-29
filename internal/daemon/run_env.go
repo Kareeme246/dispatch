@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/delivery"
@@ -41,13 +40,8 @@ func (d *Daemon) buildRunDispatchEnv(run model.Run, project model.Project, artif
 	return env
 }
 
-func (d *Daemon) buildResumeDispatchEnv(ctx context.Context, run model.Run, artifactDir string) map[string]string {
-	project, _ := d.store.GetProject(run.Project)
-	sshTarget, _ := d.hosts.ResolveTarget(d.runHost(run))
-	remoteRunDir := ""
-	if sshTarget != "" {
-		remoteRunDir = "~/.dispatch/runs/" + sanitizeSlug(run.Project) + "/" + run.ID
-	}
-	finishScript := d.prepareFinishScript(ctx, run, sshTarget, remoteRunDir)
+func (d *Daemon) buildResumeDispatchEnv(run model.Run, artifactDir string) map[string]string {
+	project, _ := d.runProject(run)
+	finishScript := prepareFinishScript(run)
 	return d.buildRunDispatchEnv(run, project, artifactDir, run.Branch, finishScript)
 }
