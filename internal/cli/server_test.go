@@ -308,3 +308,115 @@ func TestServerSetupIdempotentWithMirroredServerRuns(t *testing.T) {
 		t.Fatal("expected legacy master-owned active run on worker1 to still be refused")
 	}
 }
+
+func TestServerJoinReloadsPairingUnderLock(t *testing.T) {
+	dir, cfg, _ := openTestHome(t)
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", os.Getenv("PATH"))
+	otherMaster := "7f1f2c9e-0000-4000-8000-000000000002"
+
+	runner := newFakeRunner()
+	runner.bins["git"], runner.bins["gh"] = "/usr/bin/git", "/usr/local/bin/gh"
+	runner.handlers = func(_, _ string, _ []string) ([]byte, []byte, error) {
+		return nil, nil, nil
+	}
+	a := &app{opts: Options{Version: "0.1.0-test"}, baseDir: dir, runner: runner}
+	if err := a.initRuntime(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.close)
+
+	release, err := cfg.Lock(serverJoinLock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	type result struct {
+		report joinReport
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		report, err := a.joinMaster(context.Background(), otherMaster, false)
+		done <- result{report: report, err: err}
+	}()
+
+	select {
+	case res := <-done:
+		t.Fatalf("joinMaster finished before lock was released: %+v %v", res.report, res.err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	if err := cfg.Update(func(c *config.Config) { c.Role, c.PairedMaster = config.RoleServer, joinTestMaster }); err != nil {
+		t.Fatal(err)
+	}
+	release()
+
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("joinMaster returned unexpected error: %v", res.err)
+	}
+	if !strings.Contains(strings.Join(res.report.Problems, "\n"), "paired with another master") {
+		t.Fatalf("expected paired-with-another-master problem, got %v", res.report.Problems)
+	}
+	saved, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Role != config.RoleServer || saved.PairedMaster != joinTestMaster {
+		t.Fatalf("paired master was overwritten: role=%q master=%q", saved.Role, saved.PairedMaster)
+	}
+}
+
+func TestServerLeaveSerializesAndReloadsUnderLock(t *testing.T) {
+	dir, cfg, _ := openTestHome(t)
+	otherMaster := "7f1f2c9e-0000-4000-8000-000000000002"
+	if err := cfg.Update(func(c *config.Config) { c.Role, c.PairedMaster = config.RoleServer, joinTestMaster }); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := newFakeRunner()
+	runner.handlers = func(_, _ string, _ []string) ([]byte, []byte, error) {
+		return nil, nil, nil
+	}
+	a := &app{opts: Options{Version: "0.1.0-test"}, baseDir: dir, runner: runner}
+	if err := a.initRuntime(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.close)
+
+	release, err := cfg.Lock(serverJoinLock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- a.leaveMaster(context.Background(), joinTestMaster)
+	}()
+
+	select {
+	case err := <-done:
+		t.Fatalf("leaveMaster finished before lock was released: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	if err := cfg.Update(func(c *config.Config) { c.Role, c.PairedMaster = config.RoleServer, otherMaster }); err != nil {
+		t.Fatal(err)
+	}
+	release()
+
+	err = <-done
+	if err == nil || !strings.Contains(err.Error(), "paired with another master") {
+		t.Fatalf("expected paired-with-another-master refusal, got %v", err)
+	}
+	saved, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Role != config.RoleServer || saved.PairedMaster != otherMaster {
+		t.Fatalf("config was modified despite newer pairing: role=%q master=%q", saved.Role, saved.PairedMaster)
+	}
+}

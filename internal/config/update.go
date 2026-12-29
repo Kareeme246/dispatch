@@ -7,7 +7,10 @@ import (
 	"syscall"
 )
 
-var ErrLocked = errors.New("locked by another process")
+var (
+	ErrLocked = errors.New("locked by another process")
+	flock     = syscall.Flock
+)
 
 func (c *Config) Lock(name string, wait bool) (release func(), err error) {
 	if err := c.EnsureDirs(); err != nil {
@@ -21,7 +24,13 @@ func (c *Config) Lock(name string, wait bool) (release func(), err error) {
 	if !wait {
 		how |= syscall.LOCK_NB
 	}
-	if err := syscall.Flock(int(lock.Fd()), how); err != nil {
+	for {
+		err = flock(int(lock.Fd()), how)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
 		_ = lock.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, ErrLocked
