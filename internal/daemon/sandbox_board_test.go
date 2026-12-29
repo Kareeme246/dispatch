@@ -360,6 +360,9 @@ func TestStopSandboxBoardBridgeAllowsImmediateRestartWhileOldStreamCloses(t *tes
 		}
 	})
 	m.start()
+	var releaseOnce sync.Once
+	releaseOld := func() { releaseOnce.Do(func() { close(releaseOldClose) }) }
+	t.Cleanup(releaseOld)
 
 	m.queue("run-rapid-resume", func(run *model.Run) {
 		run.Task = model.TaskDesign
@@ -387,7 +390,7 @@ func TestStopSandboxBoardBridgeAllowsImmediateRestartWhileOldStreamCloses(t *tes
 		t.Fatal("new bridge did not start while old stream was still closing")
 	}
 
-	close(releaseOldClose)
+	releaseOld()
 	time.Sleep(50 * time.Millisecond)
 
 	m.d.boards.mu.Lock()
@@ -480,4 +483,75 @@ func TestOpenSandboxBoardDoesNotMutateBoardURLOrBlockWorkingRun(t *testing.T) {
 	if got := m.run("run-open-only").Sandbox.BoardURL; got != liveURL {
 		t.Fatalf("openSandboxBoard clobbered live BoardURL: got %q, want %q", got, liveURL)
 	}
+}
+
+func TestResumeActiveSandboxedRunClearsStaleBridgeOnRestart(t *testing.T) {
+	m := newSandboxedMachine(t, nil)
+
+	releaseOldClose := make(chan struct{})
+	oldCloseStarted := make(chan struct{})
+	firstStarted := make(chan struct{}, 1)
+	secondStarted := make(chan struct{}, 1)
+	var mu sync.Mutex
+	calls := 0
+
+	m.boxes.with(func() {
+		m.boxes.onStream = func(ctx context.Context, _ string, _ ...string) (sandbox.Stream, error) {
+			mu.Lock()
+			calls++
+			n := calls
+			mu.Unlock()
+			if n == 1 {
+				c, cancel := context.WithCancel(ctx)
+				select {
+				case firstStarted <- struct{}{}:
+				default:
+				}
+				return &blockingCloseStream{
+					ctx:          c,
+					cancel:       cancel,
+					releaseClose: releaseOldClose,
+					closeStarted: oldCloseStarted,
+				}, nil
+			}
+			select {
+			case secondStarted <- struct{}{}:
+			default:
+			}
+			return newIdleFakeStream(ctx), nil
+		}
+	})
+	m.start()
+	var releaseOnce sync.Once
+	releaseOld := func() { releaseOnce.Do(func() { close(releaseOldClose) }) }
+	t.Cleanup(releaseOld)
+
+	m.queue("run-active-resume", func(run *model.Run) {
+		run.Task = model.TaskDesign
+		run.DesignHook = lavishHook
+	})
+	activeRun := m.waitFor("run-active-resume", model.RunWorking)
+
+	select {
+	case <-firstStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("initial bridge stream never started")
+	}
+
+	m.tools.set(func() { delete(m.tools.blocks, activeRun.RexBlockID) })
+	if _, err := m.d.ResumeRun(context.Background(), "run-active-resume"); err != nil {
+		t.Fatalf("ResumeRun on active run: %v", err)
+	}
+
+	select {
+	case <-oldCloseStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("box.restart did not stop the previous bridge")
+	}
+	select {
+	case <-secondStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("new bridge did not start immediately when resuming an active run")
+	}
+	releaseOld()
 }

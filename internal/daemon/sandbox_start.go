@@ -341,6 +341,7 @@ func (d *Daemon) resetUnusedSandbox(ctx context.Context, run model.Run) {
 		if b.run.Sandbox.Launched || !b.run.Sandbox.Running {
 			return nil
 		}
+		b.d.stopSandboxBoardBridge(b.run.ID)
 		if err := b.tool.Remove(ctx, b.run.Sandbox.Name); err != nil {
 			return err
 		}

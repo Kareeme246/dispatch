@@ -540,13 +540,14 @@ func forwardStateFiles(ctx context.Context, stdout, stateDir, sandboxHome string
 	if !strings.Contains(stdout, cleanState) && !strings.Contains(stdout, realState) {
 		return stdout
 	}
+	prefixes := stateDirPrefixes(cleanState, realState)
 	items := make([]*inboxBatchItem, 0, maxInboxFiles)
 	byRel := map[string]*inboxBatchItem{}
 	seenCandidate := map[string]bool{}
 	var totalBytes int64
 	for _, match := range statePathToken.FindAllString(stdout, -1) {
-		candidate := strings.TrimLeft(strings.TrimRight(match, ",.;:)]}`"), "([{`")
-		if !strings.HasPrefix(candidate, cleanState+string(filepath.Separator)) && !strings.HasPrefix(candidate, realState+string(filepath.Separator)) {
+		candidate := extractStatePath(match, prefixes)
+		if candidate == "" {
 			continue
 		}
 		if seenCandidate[candidate] {
@@ -613,6 +614,33 @@ func forwardStateFiles(ctx context.Context, stdout, stateDir, sandboxHome string
 		applied = append(applied, batchRewrites...)
 	}
 	return replaceLongestFirst(stdout, applied)
+}
+
+func stateDirPrefixes(cleanState, realState string) []string {
+	sep := string(filepath.Separator)
+	cleanPrefix := cleanState + sep
+	if realState == "" || realState == cleanState {
+		return []string{cleanPrefix}
+	}
+	realPrefix := realState + sep
+	if len(realPrefix) >= len(cleanPrefix) {
+		return []string{realPrefix, cleanPrefix}
+	}
+	return []string{cleanPrefix, realPrefix}
+}
+
+func extractStatePath(token string, prefixes []string) string {
+	bestIdx := -1
+	for _, prefix := range prefixes {
+		idx := strings.Index(token, prefix)
+		if idx >= 0 && (bestIdx < 0 || idx < bestIdx) {
+			bestIdx = idx
+		}
+	}
+	if bestIdx < 0 {
+		return ""
+	}
+	return strings.TrimRight(token[bestIdx:], ",.;:)]}`")
 }
 
 func sanitizeInboxName(name string) string {

@@ -26,6 +26,8 @@ def main():
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(sock_path)
     os.chmod(sock_path, 0o600)
+    sock_stat = os.lstat(sock_path)
+    sock_id = (sock_stat.st_dev, sock_stat.st_ino)
     server.listen(16)
     server.setblocking(False)
 
@@ -144,8 +146,10 @@ def main():
         except Exception:
             pass
         try:
-            os.unlink(sock_path)
-        except FileNotFoundError:
+            cur = os.lstat(sock_path)
+            if (cur.st_dev, cur.st_ino) == sock_id:
+                os.unlink(sock_path)
+        except OSError:
             pass
 
 if __name__ == "__main__":

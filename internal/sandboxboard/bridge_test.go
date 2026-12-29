@@ -383,3 +383,141 @@ func TestForwardStateFilesSymlinkWrappersOrderingAndChunking(t *testing.T) {
 		t.Fatalf("prefix-overlapping path corrupted: %q", lines[1])
 	}
 }
+
+func TestForwardStateFilesExtractsMarkdownAndKeyValuePaths(t *testing.T) {
+	tmpRoot, err := os.MkdirTemp("/tmp", "dsp-fwd-md-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpRoot) })
+	stateDir := filepath.Join(tmpRoot, "state")
+	if err := os.MkdirAll(filepath.Join(stateDir, "attachments"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolvedState, err := filepath.EvalSymlinks(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mdImg := filepath.Join(resolvedState, "attachments", "shot.png")
+	mdLink := filepath.Join(resolvedState, "attachments", "spec.png")
+	kvFile := filepath.Join(resolvedState, "attachments", "note.png")
+	for _, p := range []string{mdImg, mdLink, kvFile} {
+		if err := os.WriteFile(p, []byte("imgdata"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stdout := strings.Join([]string{
+		"![shot](" + mdImg + ")",
+		"[spec](" + mdLink + ").",
+		"file=" + kvFile,
+	}, "\n")
+
+	copied := map[string]bool{}
+	out := forwardStateFiles(context.Background(), stdout, stateDir, "/home/agent", func(_ context.Context, files map[string]sandbox.File) error {
+		for name := range files {
+			copied[name] = true
+		}
+		return nil
+	})
+
+	if len(copied) != 3 {
+		t.Fatalf("expected 3 forwarded attachments, got %d: %v", len(copied), copied)
+	}
+	lines := strings.Split(out, "\n")
+	if !strings.HasPrefix(lines[0], "![shot](/home/agent/dispatch/run/lavish-inbox/") || !strings.HasSuffix(lines[0], "-shot.png)") {
+		t.Fatalf("markdown image not rewritten cleanly: %q", lines[0])
+	}
+	if !strings.HasPrefix(lines[1], "[spec](/home/agent/dispatch/run/lavish-inbox/") || !strings.HasSuffix(lines[1], "-spec.png).") {
+		t.Fatalf("markdown link not rewritten cleanly: %q", lines[1])
+	}
+	if !strings.HasPrefix(lines[2], "file=/home/agent/dispatch/run/lavish-inbox/") || !strings.HasSuffix(lines[2], "-note.png") {
+		t.Fatalf("key=value path not rewritten cleanly: %q", lines[2])
+	}
+}
+
+func TestBridgeScriptDoesNotUnlinkReplacementSocket(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	tmpRoot, err := os.MkdirTemp("/tmp", "dsp-sock-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpRoot) })
+
+	scriptPath := filepath.Join(tmpRoot, "lavish-bridge.py")
+	sockPath := filepath.Join(tmpRoot, "lavish.sock")
+	if err := os.WriteFile(scriptPath, []byte(BridgeScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	startBridge := func() (*exec.Cmd, io.WriteCloser) {
+		cmd := exec.Command("python3", "-u", scriptPath, sockPath)
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return cmd, in
+	}
+
+	waitSocket := func(prev os.FileInfo) os.FileInfo {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			info, err := os.Lstat(sockPath)
+			if err == nil && (prev == nil || !os.SameFile(prev, info)) {
+				if conn, derr := net.Dial("unix", sockPath); derr == nil {
+					_ = conn.Close()
+					return info
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for bridge unix socket")
+		return nil
+	}
+
+	cmd1, in1 := startBridge()
+	defer func() {
+		_ = in1.Close()
+		_ = cmd1.Wait()
+	}()
+	info1 := waitSocket(nil)
+
+	cmd2, in2 := startBridge()
+	defer func() {
+		_ = in2.Close()
+		_ = cmd2.Wait()
+	}()
+	info2 := waitSocket(info1)
+
+	_ = in1.Close()
+	if err := cmd1.Wait(); err != nil {
+		t.Fatalf("first bridge exited with error: %v", err)
+	}
+
+	cur, err := os.Lstat(sockPath)
+	if err != nil {
+		t.Fatalf("first bridge unlinked replacement socket: %v", err)
+	}
+	if !os.SameFile(info2, cur) {
+		t.Fatal("socket inode changed unexpectedly after first bridge exited")
+	}
+	conn, err := net.Dial("unix", sockPath)
+	if err != nil {
+		t.Fatalf("replacement socket not connectable after first bridge exited: %v", err)
+	}
+	_ = conn.Close()
+
+	_ = in2.Close()
+	if err := cmd2.Wait(); err != nil {
+		t.Fatalf("second bridge exited with error: %v", err)
+	}
+	if _, err := os.Lstat(sockPath); !os.IsNotExist(err) {
+		t.Fatalf("expected active bridge to unlink its own socket on clean exit, stat err=%v", err)
+	}
+}
