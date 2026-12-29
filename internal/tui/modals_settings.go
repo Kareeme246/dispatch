@@ -98,8 +98,8 @@ func (m *harnessSettingsModal) reloadTools() {
 	}
 	m.tools = m.toolMgr.CheckAll()
 	m.installInfo = m.toolMgr.DetectInstall(m.dispatchVersion())
-	if m.toolCursor > len(m.tools) {
-		m.toolCursor = len(m.tools)
+	if m.toolCursor > len(m.tools)+1 {
+		m.toolCursor = len(m.tools) + 1
 	}
 }
 
@@ -129,6 +129,11 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 		return false, false, false, nil
 	}
 
+	if checkedMsg, ok := msg.(sandboxFormCheckedMsg); ok {
+		changed, cmd := m.handleSandboxFormChecked(checkedMsg)
+		return false, changed, false, cmd
+	}
+
 	if handled, changed, cmd := m.handleProjectAsyncMsg(msg); handled {
 		return false, changed, false, cmd
 	}
@@ -139,6 +144,10 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 
 	if m.project.inSubView() {
 		return m.updateProjectSubView(msg)
+	}
+
+	if m.inWorkflowSubView() {
+		return m.updateWorkflowSubView(msg)
 	}
 
 	if m.connectors != nil && m.connectors.confirmClear {
@@ -251,12 +260,15 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 
 	if m.tab == settingsTabTools {
 		prevCursor := m.toolCursor
-		if handleListNavKey(keyMsg.String(), &m.toolCursor, len(m.tools)+1) {
+		if handleListNavKey(keyMsg.String(), &m.toolCursor, len(m.tools)+2) {
 			if m.toolCursor != prevCursor {
 				m.manualURL = ""
 				m.manualTool = ""
 			}
 			return false, false, false, nil
+		}
+		if m.toolCursor == len(m.tools)+1 && keyMsg.String() == "enter" {
+			return true, false, true, nil
 		}
 		if cmd, handled := m.handleDispatchUpdateKey(keyMsg.String()); handled {
 			return false, false, false, cmd

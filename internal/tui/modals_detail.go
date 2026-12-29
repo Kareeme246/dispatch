@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/harness"
 	"github.com/Kareeme246/dispatch/internal/model"
@@ -113,6 +114,9 @@ func (m *projectInfoView) render(st styles, _ keyMap, innerWidth int, height int
 	if sources := projectSourcesLabel(m.project); sources != "" {
 		appendDetailField(&body, st, innerWidth, "Sources", sources, false)
 	}
+	if m.project.SandboxProvider != "" {
+		appendDetailField(&body, st, innerWidth, "Sandbox", string(m.project.SandboxProvider), false)
+	}
 	appendDetailField(&body, st, innerWidth, "Runs", fmt.Sprintf("%d active · %d queued · %d total", m.activeRuns, m.queuedRuns, m.totalRuns), true)
 
 	body = append(body, "", st.dividerMuted.Render(strings.Repeat("─", innerWidth)), st.sectionLabel.Render("remote host paths"))
@@ -170,11 +174,20 @@ func isExistingDir(p string) bool {
 }
 
 func newOnboardingModal(cfg *config.Config, toolMgr *tools.Manager, harnessReg *harness.Registry) *onboardingModal {
+	return newOnboardingModalWithDeps(cfg, toolMgr, harnessReg, nil, nil, 0)
+}
+
+func newOnboardingModalWithDeps(cfg *config.Config, toolMgr *tools.Manager, harnessReg *harness.Registry, check sandboxChecker, copyText func(string) tea.Cmd, projectCount int) *onboardingModal {
 	m := &onboardingModal{
-		cfg:        cfg,
-		toolMgr:    toolMgr,
-		harnessReg: harnessReg,
-		step:       onboardStepTools,
+		cfg:              cfg,
+		toolMgr:          toolMgr,
+		harnessReg:       harnessReg,
+		copyText:         copyText,
+		step:             onboardStepTools,
+		harnessNameInput: newFormInput("e.g. claude-work", 64, 48),
+		harnessEnvInput:  newFormInput("e.g. CLAUDE_CONFIG_DIR=~/.claude-work", 256, 48),
+		sandboxForm:      newSandboxForm(cfg, check, "onboarding"),
+		projectCount:     projectCount,
 	}
 	m.reloadTools()
 	m.reloadHarnesses("")

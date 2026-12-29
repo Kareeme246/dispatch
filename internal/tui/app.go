@@ -205,6 +205,7 @@ type Model struct {
 	runPending           map[string]string
 	dispatchReq          requestTracker
 	onboardingAddProject bool
+	onboardingAddHost    bool
 
 	subCh     <-chan ipc.Event
 	subCancel context.CancelFunc
@@ -294,9 +295,17 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 		m.setToast(strings.Join(keyWarnings, " · "), true)
 	}
 	if !cfg.OnboardingCompleted && len(m.projects) == 0 {
-		m.onboardingModal = newOnboardingModal(cfg, toolMgr, harnessReg)
+		m.onboardingModal = m.newOnboarding()
 	}
 	return m
+}
+
+func (m *Model) newOnboarding() *onboardingModal {
+	var check sandboxChecker
+	if m.daemon != nil {
+		check = m.daemon.CheckSandbox
+	}
+	return newOnboardingModalWithDeps(m.cfg, m.toolMgr, m.harnessReg, check, m.copyText, len(m.projects))
 }
 
 func (m *Model) close() {
@@ -575,6 +584,13 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 					note += " - " + res.Warnings[0]
 				}
 				m.setToast(note, false)
+				if m.onboardingAddHost {
+					m.onboardingAddHost = false
+					ob := m.newOnboarding()
+					ob.step = onboardStepServers
+					ob.statusMsg = note
+					m.onboardingModal = ob
+				}
 				return m, tea.Batch(cmd, m.fetchSnapshotCmd())
 			}
 			return m, cmd
@@ -592,6 +608,26 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case sandboxCheckedMsg:
 		return m.handleSandboxChecked(msg)
+
+	case sandboxFormCheckedMsg:
+		if msg.source == "onboarding" && m.onboardingModal != nil {
+			_, changed, cmd := m.onboardingModal.update(msg)
+			if changed && m.onboardingModal.statusMsg != "" {
+				m.setToast(m.onboardingModal.statusMsg, false)
+			}
+			return m, cmd
+		}
+		if msg.source == "settings" && m.settingsModal != nil {
+			_, changed, _, cmd := m.settingsModal.update(msg)
+			if changed {
+				if m.settingsModal.statusMsg != "" {
+					m.setToast(m.settingsModal.statusMsg, false)
+				}
+				return m, tea.Batch(cmd, m.reloadAfterSettings(true))
+			}
+			return m, cmd
+		}
+		return m, nil
 
 	case toolActionDoneMsg:
 		m.noteSelfUpdate(msg.selfUpdate)
@@ -638,6 +674,13 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.harnesses = m.harnessReg.DetectLocal(context.Background())
 				}
 				m.addProjModal = newAddProjectModal(m.runner, m.store)
+			case onboardOpenAddHost:
+				m.onboardingModal = nil
+				m.onboardingAddHost = true
+				if m.harnessReg != nil {
+					m.harnesses = m.harnessReg.DetectLocal(context.Background())
+				}
+				return m, tea.Batch(cmd, m.openAddHost())
 			}
 			return m, cmd
 		}

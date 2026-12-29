@@ -41,6 +41,8 @@ dispatch                       # Open the TUI
 dispatch doctor --all          # Check that this machine, its hosts and issue sources are ready
 ```
 
+On first launch (before onboarding is completed and with no projects configured), `dispatch` opens a 5-step guided setup walkthrough covering companion tools & live boards (`lavish-axi`), harnesses & named profiles, sandboxes, remote Rex servers, and projects. Re-run it at any time with existing settings preserved via **replay onboarding** in Settings (`,`) > **workflow** or **tools** (or press `o` on the project, harnesses, tools, or workflow tabs).
+
 To run agents on another machine too, see [Master and Servers](#master-and-servers).
 
 ## Master and Servers
@@ -56,6 +58,8 @@ dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor   #
 dispatch server setup worker1
 dispatch server ls                    # link, version, slots in use and queue
 ```
+
+In the TUI, you can also add remote Rex servers and copy `dispatch server setup <alias>` from onboarding or Settings > **workflow** > **remote servers**.
 
 Setup checks the machine first and changes nothing if something is missing. It then installs the same dispatch version in `~/.local/bin`, starts it as a background service, and hands over runs an older dispatch left on that host. Run it again at any time; it continues where it stopped. No port is opened and no credentials are copied: the master reaches the server through Rex.
 
@@ -179,7 +183,7 @@ By default an agent runs on the machine itself, with your files and logins. One 
 dispatch sandbox setup openshell                 # builds the images, sets the network rules, asks for credentials
 dispatch sandbox test                            # starts one, clones a project, asks the agent for one answer
 dispatch config set sandbox.provider openshell   # or docker, tart, or none; also in Settings > workflow
-dispatch project set my-ios-app --sandbox tart   # optional per-project provider override (cannot disable a global sandbox)
+dispatch project set my-ios-app --sandbox tart   # optional per-project override (also in Settings > project; cannot disable a global sandbox)
 ```
 
 **What it does.** The repository is cloned from GitHub inside the sandbox and nothing from the machine is mounted, so the agent cannot read your files, use your logins or leave something behind that git runs later. Its permission prompts are off, because the sandbox is the boundary. A run that should have a sandbox never starts without one: it waits, or fails with the check that did not pass. Status, questions, approvals, resume and the files an agent writes work as for other runs.
@@ -217,7 +221,7 @@ Each machine has its own sandbox tool, credentials and limits. Set a server up w
 
 ### More settings
 
-In `~/.dispatch/config.yaml` on the machine that runs the agents:
+In `~/.dispatch/config.yaml` on the machine that runs the agents (or via Settings > **workflow** > **sandbox form** / `f` in the TUI):
 
 ```yaml
 sandbox:

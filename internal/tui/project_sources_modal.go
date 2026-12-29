@@ -49,6 +49,8 @@ type projectSettingsState struct {
 	providers      []issues.Provider
 	providerCursor int
 	picking        bool
+	pickingSandbox bool
+	sandboxCursor  int
 	choiceCursor   int
 	choiceOffset   int
 	remoteScopes   map[string][]issues.ScopeOption
@@ -113,7 +115,7 @@ func (p *projectSettingsState) retryScopesCmd() tea.Cmd {
 }
 
 func (p *projectSettingsState) inSubView() bool {
-	return p != nil && (p.picking || p.editing)
+	return p != nil && (p.picking || p.pickingSandbox || p.editing)
 }
 
 func (p *projectSettingsState) initCmd() tea.Cmd {
@@ -143,8 +145,8 @@ func (p *projectSettingsState) refreshProviders(providers []issues.Provider) tea
 		return nil
 	}
 	p.providers = issues.ConfigurableOnly(providers)
-	if p.providerCursor >= len(p.providers) {
-		p.providerCursor = maxInt(0, len(p.providers)-1)
+	if p.providerCursor >= p.totalRows() {
+		p.providerCursor = maxInt(0, p.totalRows()-1)
 	}
 	return p.initCmd()
 }
@@ -356,6 +358,9 @@ func (m *harnessSettingsModal) handleProjectAsyncMsg(msg tea.Msg) (handled bool,
 
 func (m *harnessSettingsModal) updateProjectSubView(msg tea.Msg) (bool, bool, bool, tea.Cmd) {
 	p := m.project
+	if p.pickingSandbox {
+		return m.updateProjectSandboxPicker(msg)
+	}
 	if p.editing {
 		keyMsg, ok := msg.(tea.KeyMsg)
 		if !ok {
@@ -430,17 +435,30 @@ func (m *harnessSettingsModal) updateProjectSubView(msg tea.Msg) (bool, bool, bo
 
 func (m *harnessSettingsModal) updateProjectTab(keyMsg tea.KeyMsg) (bool, bool, bool, tea.Cmd) {
 	p := m.project
-	if p == nil || len(p.providers) == 0 {
+	if p == nil {
 		return false, false, false, nil
 	}
-	if handleListNavKey(keyMsg.String(), &p.providerCursor, len(p.providers)) {
+	if handleListNavKey(keyMsg.String(), &p.providerCursor, p.totalRows()) {
 		return false, false, false, nil
 	}
-	if keyMsg.String() == "enter" {
+	switch keyMsg.String() {
+	case "enter":
+		if p.onSandboxRow() {
+			p.pickingSandbox = true
+			p.syncSandboxChoiceCursor()
+			m.statusMsg = ""
+			m.errText = ""
+			return false, false, false, nil
+		}
+		if len(p.providers) == 0 {
+			return false, false, false, nil
+		}
 		p.picking = true
 		p.syncChoiceCursor()
 		m.statusMsg = ""
 		m.errText = ""
+	case "o":
+		return true, false, true, nil
 	}
 	return false, false, false, nil
 }
@@ -529,16 +547,12 @@ func (m *harnessSettingsModal) takeUpdatedProject() *model.Project {
 func (m *harnessSettingsModal) renderProjectTab(st styles, innerWidth int) ([]string, string, string) {
 	p := m.project
 	if p == nil {
-		return []string{st.overlayMuted.Render("   select a project to configure its issue sources")}, "q/e section", ""
+		return []string{st.overlayMuted.Render("   select a project to configure its issue sources and sandbox")}, "q/e section  o setup", ""
 	}
 	body := []string{
 		st.overlaySection.Render(truncateText(" project · "+p.project.Name, innerWidth)),
-		st.overlaySubtitle.Render(truncateText(" configure issue sources for this repository", innerWidth)),
+		st.overlaySubtitle.Render(truncateText(" configure issue sources and sandbox override for this repository", innerWidth)),
 		"",
-	}
-	if len(p.providers) == 0 {
-		body = append(body, st.overlayMuted.Render("   no issue sources registered"))
-		return body, "q/e section", ""
 	}
 	for i, prov := range p.providers {
 		summary, enabled := p.providerSummary(prov)
@@ -559,11 +573,34 @@ func (m *harnessSettingsModal) renderProjectTab(st styles, innerWidth int) ([]st
 			i == p.providerCursor,
 		))
 	}
-	return body, "j/k select  q/e section", " ↵ configure "
+	sbSummary, sbEnabled := m.projectSandboxSummary()
+	sbState := checkDisabledState
+	if sbEnabled {
+		sbState = checkEnabledState
+	}
+	shortSB := truncateText(sbSummary, maxInt(8, innerWidth-20))
+	body = append(body,
+		"",
+		st.overlaySection.Render(" sandbox override"),
+		renderOverlayCheckRow(
+			st,
+			innerWidth,
+			sbState,
+			"sandbox",
+			10,
+			shortSB,
+			st.overlayMuted.Render(shortSB),
+			p.onSandboxRow(),
+		),
+	)
+	return body, "j/k select  q/e section  o setup", " ↵ configure "
 }
 
 func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidth int, maxHeight int, spinnerFrame string) string {
 	p := m.project
+	if p.pickingSandbox {
+		return m.viewProjectSandboxPicker(st, boxWidth, innerWidth, maxHeight, spinnerFrame)
+	}
 	prov := p.selectedProvider()
 	name := ""
 	if prov != nil {

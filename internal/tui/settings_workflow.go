@@ -15,9 +15,14 @@ import (
 const settingsTabWorkflow settingsTab = settingsTabConnectors + 1
 
 type workflowSettingsState struct {
-	cfg     *config.Config
-	cursor  int
-	sandbox sandboxSettingsState
+	cfg             *config.Config
+	cursor          int
+	sandbox         sandboxSettingsState
+	sandboxForm     *sandboxForm
+	sandboxFormOpen bool
+	serversOpen     bool
+	serverCursor    int
+	openAddHost     bool
 }
 
 type runReviewMsg struct {
@@ -53,7 +58,19 @@ func (m *harnessSettingsModal) updateWorkflowTab(keyMsg tea.KeyMsg) (bool, bool,
 		return false, false, false, nil
 	}
 	switch keyMsg.String() {
+	case "f":
+		return false, false, false, m.openSandboxForm()
 	case "enter", " ", "space":
+		if w.cursor == workflowRowReplayOnboarding {
+			return true, false, true, nil
+		}
+		if w.cursor == workflowRowServers {
+			m.openServersSubView()
+			return false, false, false, nil
+		}
+		if w.cursor == workflowRowSandboxForm {
+			return false, false, false, m.openSandboxForm()
+		}
 		if w.cfg == nil {
 			m.errText = "No dispatch config loaded"
 			return false, false, false, nil
@@ -121,13 +138,26 @@ func (m *harnessSettingsModal) renderWorkflowTab(st styles, innerWidth int) ([]s
 	)
 	body = append(body, m.renderSandboxSection(st, innerWidth, cursor == workflowRowSandbox)...)
 	body = append(body,
+		m.renderSandboxFormRow(st, innerWidth, cursor == workflowRowSandboxForm),
+		m.renderServersRow(st, innerWidth, cursor == workflowRowServers),
 		"",
-		st.overlaySection.Render(" appearance"),
+		st.overlaySection.Render(" appearance & setup"),
 		renderIssueMetaRow(st, innerWidth, m.workflow != nil && m.workflow.cfg != nil && m.workflow.cfg.UI.IssueMetaStyle == config.IssueMetaLabel, cursor == workflowRowIssueMeta),
 		"",
 		st.overlayMuted.Render(truncateText(" ui.issue_meta_style: badge fills chips, label colors glyph and text", innerWidth)),
+		"",
+		renderReplayOnboardingRow(st, innerWidth, cursor == workflowRowReplayOnboarding),
 	)
-	return body, "j/k select  q/e section  o setup", " ↵ toggle "
+	primary := " ↵ toggle "
+	switch cursor {
+	case workflowRowSandboxForm:
+		primary = " ↵ configure "
+	case workflowRowServers:
+		primary = " ↵ manage "
+	case workflowRowReplayOnboarding:
+		primary = " ↵ replay onboarding "
+	}
+	return body, "j/k select  q/e section  f sandbox form  o replay onboarding", primary
 }
 
 func (m *runDetailView) canStartReview() bool {
