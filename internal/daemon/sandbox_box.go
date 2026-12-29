@@ -172,7 +172,7 @@ func (b *box) giveBack(ctx context.Context, force bool) error {
 
 func (b *box) remove(ctx context.Context) error {
 	if b.run.Sandbox.Running && b.run.Sandbox.Launched {
-		b.copyBack(ctx)
+		_ = b.copyBack(ctx)
 	}
 	if err := b.tool.Remove(ctx, b.run.Sandbox.Name); err != nil {
 		return err
@@ -189,7 +189,7 @@ func (b *box) stop(ctx context.Context) error {
 	}
 	var last *model.SandboxCheck
 	if b.run.Sandbox.Launched {
-		b.copyBack(ctx)
+		_ = b.copyBack(ctx)
 		if status, err := b.check(ctx, ""); err == nil && status.Exists {
 			last = &model.SandboxCheck{Head: status.Head, Dirty: status.Dirty, Unpushed: status.Unpushed}
 		}
@@ -209,9 +209,9 @@ func (b *box) voidLaunch(ctx context.Context) {
 	}
 }
 
-func (b *box) copyBack(ctx context.Context) {
+func (b *box) copyBack(ctx context.Context) error {
 	if b.run.Sandbox.Home == "" || b.run.ArtifactDir == "" {
-		return
+		return nil
 	}
 	refused, err := b.tool.CopyOut(ctx, b.run.Sandbox.Name, b.artifacts(), filepath.Clean(b.run.ArtifactDir), sandbox.ArtifactLimits)
 	if err != nil || len(refused) > 0 {
@@ -222,6 +222,7 @@ func (b *box) copyBack(ctx context.Context) {
 	}
 	b.saveBlocked(ctx)
 	b.bindConversation(ctx)
+	return err
 }
 
 func (b *box) saveBlocked(ctx context.Context) {

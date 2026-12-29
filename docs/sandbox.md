@@ -85,7 +85,7 @@ Everything a sandbox prints is untrusted input, also from `git` or `tar`, becaus
 1. Save `run.sandbox = {provider, name}` **before** anything is created. From here the run is tied to its machine: a retry never goes to another one.
 2. Save `run.sandbox.running`, then `Restart` the sandbox. Restarting ends whatever ran in it before (tested, also for detached processes).
 3. Clone into a temporary directory and rename it, then create or switch to the run's branch. A repeated start skips a finished clone.
-4. Copy in the prompts, `finish.sh`, `launch.sh`, `user.name` and `user.email` from the global git settings (read outside any repository), the agent's global instruction file (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` or `~/.gemini/GEMINI.md` of the machine that runs it, if there is one; at most 256 KB; a link is followed only to a regular file), and the agent's first-run state so that it does not stop at a theme, login or trust question. For Claude that is `hasCompletedOnboarding`, `lastOnboardingVersion`, `theme`, `bypassPermissionsModeAccepted` and the checkout's `hasTrustDialogAccepted` in `~/.claude.json`, and never `.credentials.json` beside `CLAUDE_CODE_OAUTH_TOKEN`. Agents do not update themselves in a sandbox.
+4. Copy in the prompts, `finish.sh`, `launch.sh`, `user.name` and `user.email` from the global git settings (read outside any repository), the agent's global instruction file (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` or `~/.gemini/GEMINI.md` of the machine that runs it, if there is one; at most 256 KB; a link is followed only to a regular file), and the agent's first-run state so that it does not stop at a theme, login or trust question. For Claude that is `hasCompletedOnboarding`, `lastOnboardingVersion`, `theme`, `bypassPermissionsModeAccepted` and the checkout's `hasTrustDialogAccepted` in `~/.claude.json`, and never `.credentials.json` beside `CLAUDE_CODE_OAUTH_TOKEN`. For Codex it is the trusted checkout, and in OpenShell a model provider without WebSockets: OpenShell refuses the upgrade, and Codex would try five times, about 16 seconds, before it uses HTTP. For Antigravity it is the trusted checkout, `modelProvider: "gemini"`, without which it ignores `GEMINI_API_KEY`, and a finished first-run page. That page also asks for consent to share data with Google; dispatch never gives it, and the box stays unticked. Agents do not update themselves in a sandbox.
 5. Save `run.sandbox.launched`, then open the Rex tab with `TerminalCommand(sh launch.sh START_ID)`. A sandbox that was never launched holds no work: a failed or cancelled start removes it. After `launched` it is kept, and a run that cannot start is parked.
 
 **An agent is only ever started in a sandbox that dispatch restarted in the same operation.** That one rule covers a crash after the tab opened, a tab that timed out, and resume: the earlier agent is dead before the next one starts. A tab can also open after dispatch gave up on it. `launch.sh` therefore starts only for the ID of the newest start, only once, and it is deleted before the sandbox is stopped.
@@ -126,7 +126,7 @@ Tested in OpenShell 0.1.12 with fake values: the sandbox sees only a placeholder
 
 **docker.** `sbx` shares some host access by default. Dispatch creates its sandboxes without the shared skills store and without MCP servers (local ones run on the host), and without the SSH agent. Some access is a setting for all of the user's sandboxes. The check refuses to start, and shows the command to change it, when `browser.enabled`, `claude.chrome`, `clipboard.imagePaste` or `clipboard.textCopy` is on, `ssh.agentSocketPath` is set, or the network policy is Open or allows the host. Setup offers to run those commands. It turns the browser off only after `/login`, which needs it.
 
-**openshell.** Defaults are lenient. The policy sets `landlock.compatibility: hard_requirement` (tested to start on Docker Desktop) and `enforcement: enforce`.
+**openshell.** Defaults are lenient. The policy sets `landlock.compatibility: hard_requirement` (tested to start on Docker Desktop) and `enforcement: enforce`. Beside the home directory and `/tmp` it opens `/var/tmp`, `/dev/shm` and the terminal devices, which belong to the container: without them Codex does not start and no program in the sandbox can open a terminal.
 
 **Artifacts.** `dispatch artifact open` opens only file types that show and do not run: text, Markdown, JSON, images and PDF. For anything else it prints the path; SVG is one of these, because it can hold scripts. HTML opens for normal runs as today. For a sandboxed run it is not opened, because a page opened from disk runs scripts on this machine without the sandbox's network rules; `--lavish` is refused for the same reason.
 
@@ -142,7 +142,7 @@ The daemon that would start the run does the checks, in its own environment, bec
 
 Each check has a stable ID, a message and the command that fixes it: tool installed and new enough; signed in (`sbx`); service or gateway reachable (from its JSON output, because `openshell status` can exit 0 when it is not); OpenShell compute driver present (releases after 0.1.12 do not include the Docker driver); virtualization available; host access closed as above; image present and current; GitHub credential; agent credential; agent supported; repository on github.com.
 
-- The scheduler places a sandboxed run only where its provider and agent are ready. The host does not need the agent's own program. Otherwise the run waits in the queue with the reason, such as `pro16: docker sandbox not signed in; run 'sbx login' there`.
+- The scheduler places a sandboxed run only where its provider and agent are ready. The host does not need the agent's own program. Otherwise the run waits in the queue with the reason, such as `worker1: docker sandbox not signed in; run 'sbx login' there`.
 - Servers report `sandboxes: [{provider, problem, harnesses: [{name, problem}]}]` and `sandbox_required`, so the master does not offer a run without a sandbox to a server that refuses it. A server reports the providers that were set up or used there and the one in its own setting, so nothing is asked of a tool that nobody chose; a change wakes `server.changes` through its own signal, because it does not write the state file. Readiness for a sandboxed run replaces the check for the agent's program on that machine, in placement and in `server.submit`. A server that reports nothing, such as an older version, gets no sandboxed runs. `server.submit` refuses with `no_sandbox` and the problem; the master stores it in its copy of the server's state, as it does for `no_harness`, so it does not send the run again until the server reports a change. `sandbox_required` returns the run to the queue the same way. A server checks readiness again before it starts a run from its own queue.
 - `dispatch doctor`, `host ls` and the settings screen show the same results.
 - `dispatch sandbox test [--harness claude]` creates a sandbox, clones a repository, asks the agent for one short answer, and removes it.
@@ -174,7 +174,7 @@ Allowed: the agent's API, GitHub (`github.com`, `api.github.com`, `codeload`, `o
 
 ## Commands
 
-`dispatch sandbox setup <docker|openshell> [--host pro16]`, `sandbox check`, `sandbox test`, `dispatch run shell <run-id>`, and `config set sandbox.provider docker`, which refuses if no machine is ready unless `--force`. In the settings screen the setting moves to the next tool only when that tool is ready. With `--host`, setup runs over `ssh -t` on that machine. Both uses of `ssh -t` pass `-o ForwardAgent=no`.
+`dispatch sandbox setup <docker|openshell> [--host worker1]`, `sandbox check`, `sandbox test`, `dispatch run shell <run-id>`, and `config set sandbox.provider docker`, which refuses if no machine is ready unless `--force`. In the settings screen the setting moves to the next tool only when that tool is ready. With `--host`, setup runs over `ssh -t` on that machine. Both uses of `ssh -t` pass `-o ForwardAgent=no`.
 
 `run shell` gives you a shell in the sandbox in the terminal you are in. The command asks the daemon to open the sandbox and keeps that connection open for as long as the shell lasts; while it is open, resume, close and prune are refused, and when it ends, also by a crash, the sandbox is stopped. It is refused while an agent is running. For a run on a server the master runs the same command there over `ssh -t`: the server still does the work on its own run.
 
@@ -197,7 +197,10 @@ An agent dispatch cannot run in a sandbox (`opencode`, `pi`, an unsupported prof
 
 ## What was tested
 
-Run against OpenShell 0.1.12 with fake credentials and a stub agent: setup, checks, `sandbox test`, a start, status, files coming back, suspend, `run shell`, resume, a killed daemon, a merged PR with and without uncommitted work, and removal. The images for all three agents were built.
+Run against OpenShell 0.1.12 with fake credentials:
+
+- With a stub agent: files coming back, a merged PR with and without uncommitted work, and removal.
+- With the real Claude Code, Codex and Antigravity: setup with its images, checks, `sandbox test`, a start without a question on the first screen, status, suspend, `run shell`, resume of the agent's own conversation, a daemon killed while they ran, and close. Each reached its API and got the refusal that a wrong key gets there, so the credential is put in on the way.
 
 ## Not tested yet
 
@@ -210,6 +213,5 @@ Run against OpenShell 0.1.12 with fake credentials and a stub agent: setup, chec
   - `sbx template ls --quiet` prints names with tags, `sbx secret ls --global --quiet` prints service names, and a Claude login is listed as `anthropic`.
   - `sbx policy log --json` has `blocked_hosts` with `host`. If not, no blocked hosts are shown.
   - A saved image works with the kit it came from, also for `sbx/antigravity`, and `--deny-network`, `--static-mcp none` and `--skills=off` do what their help says.
-- A real login in either tool, a push from a sandbox, `no-mistakes` in a sandbox, a real agent's questions and status, and a fine-grained token with every `gh` command dispatch uses.
+- A real login in either tool, and with it an agent that does work: a push from a sandbox, `no-mistakes` in a sandbox, questions and approvals, and a fine-grained token with every `gh` command dispatch uses.
 - A real server. Two daemons on one machine were tested over Unix sockets; `--host` and `run shell` over `ssh -t` were not.
-- Codex over WebSocket: the OpenShell rules refuse the upgrade, and Codex is expected to fall back to HTTP. Antigravity with only `GEMINI_API_KEY`.

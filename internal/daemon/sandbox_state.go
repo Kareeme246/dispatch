@@ -24,13 +24,18 @@ type sandboxState struct {
 
 	mu      sync.Mutex
 	locks   map[string]chan struct{}
-	copied  map[string]string
+	copied  map[string]copyMark
 	busy    map[string]bool
 	ready   map[readyKey]*readyResult
 	shells  map[string]bool
 	sweptAt time.Time
 	news    sandboxNews
 	work    sync.WaitGroup
+}
+
+type copyMark struct {
+	seen    string
+	retryAt time.Time
 }
 
 type readyKey struct {
@@ -53,7 +58,7 @@ func newSandboxState(runner execx.Runner, settings func() (config.SandboxConfig,
 			return sandbox.New(provider, tools, settings)
 		},
 		locks:  map[string]chan struct{}{},
-		copied: map[string]string{},
+		copied: map[string]copyMark{},
 		busy:   map[string]bool{},
 		ready:  map[readyKey]*readyResult{},
 		shells: map[string]bool{},

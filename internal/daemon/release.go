@@ -267,6 +267,6 @@ func (d *Daemon) returnDeliveredWorktree(ctx context.Context, run *model.Run, cl
 }
 
 func buildReviewFollowUpPrompt(run model.Run) string {
-	return fmt.Sprintf("Your previous dispatch session was closed while PR #%d waited for human review, and has been resumed in the same preserved git worktree so you can follow up on it.\n\n"+
-		"Read the pull request's review comments and CI checks with the `gh-axi` skill, and run `git status` and `git log -n 5` to see what is already in this worktree. Address the feedback on the same branch, push, and get every CI check passing. If there is no new feedback, say so and wait for the user. Follow the merge policy in the Dispatch system contract.\n", run.PRNumber)
+	return fmt.Sprintf("Your previous dispatch session was closed while PR #%d waited for human review, and has been resumed in the same preserved %s so you can follow up on it.\n\n"+
+		"Read the pull request's review comments and CI checks with the `gh-axi` skill, and run `git status` and `git log -n 5` to see what is already there. Address the feedback on the same branch, push, and get every CI check passing. If there is no new feedback, say so and wait for the user. Follow the merge policy in the Dispatch system contract.\n", run.PRNumber, run.WorkspaceKind())
 }

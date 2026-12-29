@@ -69,6 +69,7 @@ func TestWithTheRealOpenShell(t *testing.T) {
 	if env := shell("env"); strings.Contains(env, "fake-value") || !strings.Contains(env, "GITHUB_TOKEN=openshell:") {
 		t.Fatalf("environment:\n%s", env)
 	}
+	shell(`touch /var/tmp/x /dev/shm/x && python3 -c 'import pty; pty.openpty()'`)
 	packed, err := Pack(map[string]File{"dispatch/run/artifacts/plan.md": {Data: []byte("plan"), Mode: 0o644}})
 	must(t, err)
 	_, _, err = driver.Exec(ctx, name, packed, "sh", "-c", `tar -xf - -C "$HOME"`)

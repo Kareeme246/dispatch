@@ -180,7 +180,8 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 	})
 	d.broadcastEvent("run.updated", &run)
 	d.TriggerTick()
-	return run, d.stopSandboxInto(ctx, &run)
+	err = d.stopSandboxInto(ctx, &run)
+	return run, err
 }
 
 func (d *Daemon) closeRunBlock(ctx context.Context, run model.Run) error {

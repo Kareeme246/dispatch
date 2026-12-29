@@ -285,6 +285,32 @@ func TestAStopWaitsForTheCopyAndCopiesNeverOverlap(t *testing.T) {
 	}
 }
 
+func TestACopyThatFailedIsTriedAgain(t *testing.T) {
+	m := newSandboxedMachine(t, nil)
+	skipAhead := m.withClock()
+	m.start()
+	m.queue("run-1", nil)
+	run := m.waitFor("run-1", model.RunWorking)
+	m.boxes.with(func() {
+		m.boxes.fail["copy"] = errors.New("gateway busy")
+		m.boxes.artifacts["plan.md"] = "the plan"
+	})
+	m.setBlock(run, "idle")
+	eventually(t, "the copy to fail", func() bool {
+		m.d.sandboxes.mu.Lock()
+		defer m.d.sandboxes.mu.Unlock()
+		last := m.d.sandboxes.copied["run-1"]
+		return strings.HasPrefix(last.seen, "idle|") && !last.retryAt.IsZero()
+	})
+	m.boxes.with(func() { delete(m.boxes.fail, "copy") })
+	eventually(t, "the files to come back", func() bool {
+		skipAhead()
+		m.d.TriggerPoll()
+		data, _ := os.ReadFile(filepath.Join(run.ArtifactDir, "plan.md"))
+		return string(data) == "the plan"
+	})
+}
+
 func endCopy(m *sandboxedMachine) bool {
 	m.d.sandboxes.end("copy run-1")
 	return false
@@ -403,6 +429,27 @@ func TestOnlyTheRunsOwnFilesAndEnvironmentGoIn(t *testing.T) {
 	for _, want := range []string{"--dangerously-skip-permissions", fakeHome + "/dispatch/run/artifacts", run.HarnessSessionID} {
 		if !strings.Contains(launch, want) {
 			t.Fatalf("launch.sh has no %q:\n%s", want, launch)
+		}
+	}
+}
+
+func TestAgentsStartWithoutAQuestion(t *testing.T) {
+	for _, c := range []struct {
+		provider   model.SandboxProvider
+		agent      string
+		file       string
+		want, lack string
+	}{
+		{model.SandboxOpenShell, "claude", ".claude.json", `"hasTrustDialogAccepted": true`, ""},
+		{model.SandboxOpenShell, "agy", ".gemini/antigravity-cli/settings.json", `"modelProvider": "gemini"`, ""},
+		{model.SandboxOpenShell, "agy", ".gemini/antigravity-cli/cache/onboarding.json", `"onboardingComplete": true`, ""},
+		{model.SandboxOpenShell, "codex", ".codex/config.toml", "supports_websockets = false\n\n[projects.\"/box/repo\"]\ntrust_level = \"trusted\"\n", ""},
+		{model.SandboxDocker, "codex", ".codex/config.toml", "[projects.\"/box/repo\"]\ntrust_level = \"trusted\"\n", "model_provider"},
+	} {
+		files, err := firstRunFiles(c.provider, c.agent, "/box/repo")
+		text := string(files[c.file])
+		if err != nil || !strings.Contains(text, c.want) || c.lack != "" && strings.Contains(text, c.lack) {
+			t.Fatalf("%s in %s: %v\n%s", c.agent, c.provider, err, text)
 		}
 	}
 }

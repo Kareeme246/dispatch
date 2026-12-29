@@ -154,14 +154,10 @@ func (d *Daemon) testSandbox(ctx context.Context, params ipc.SandboxParams) (ipc
 		return test, err
 	}
 	test.Repo = project.Owner + "/" + project.Repo
-	tool, err := d.sandboxes.open(provider)
-	if err != nil {
-		return test, err
-	}
 	if err := sandbox.NoteUsed(d.cfg.BaseDir, provider); err != nil {
 		return test, err
 	}
-	test.Answer, err = d.askInSandbox(ctx, tool, test.Harness, project)
+	test.Answer, err = d.askInSandbox(ctx, provider, test.Harness, project)
 	return test, err
 }
 
@@ -184,7 +180,11 @@ func (d *Daemon) sandboxTestProject(name string) (model.Project, error) {
 	return model.Project{}, errors.New("no registered project is on github.com; add one with `dispatch project add`")
 }
 
-func (d *Daemon) askInSandbox(ctx context.Context, tool sandbox.Provider, harness string, project model.Project) (answer string, err error) {
+func (d *Daemon) askInSandbox(ctx context.Context, provider model.SandboxProvider, harness string, project model.Project) (answer string, err error) {
+	tool, err := d.sandboxes.open(provider)
+	if err != nil {
+		return "", err
+	}
 	agent, err := d.harnesses.SandboxAgent(harness)
 	if err != nil {
 		return "", err
@@ -224,7 +224,7 @@ func (d *Daemon) askInSandbox(ctx context.Context, tool sandbox.Provider, harnes
 		return "", fmt.Errorf("the sandbox reported an unusable home directory %.80q", home)
 	}
 	files := map[string]sandbox.File{boxRunDir + "launch.sh": {Data: []byte(boxLaunchScript(id, registry.OneAnswerCommand(harness, "Reply with the single word: ready"))), Mode: 0o755}}
-	if err := addFirstRun(files, agent, home); err != nil {
+	if err := addFirstRun(files, provider, agent, home); err != nil {
 		return "", err
 	}
 	packed, err := sandbox.Pack(files)

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 const (
 	orphanSweepEvery = time.Hour
 	orphanMinAge     = time.Hour
+	copyRetryAfter   = 30 * time.Second
 )
 
 func (d *Daemon) tendSandboxes(ctx context.Context, outcomes []runProbeOutcome) {
@@ -80,20 +82,25 @@ func (d *Daemon) copyWhenChanged(ctx context.Context, runID string, state rex.Bl
 	seen := string(state.Status) + "|" + state.RequestID
 	key := "copy " + runID
 	d.sandboxes.mu.Lock()
-	known := d.sandboxes.copied[runID] == seen
+	last := d.sandboxes.copied[runID]
 	d.sandboxes.mu.Unlock()
-	if known || !d.sandboxes.begin(key) {
+	settled := last.seen == seen && (last.retryAt.IsZero() || d.now().Before(last.retryAt))
+	if settled || !d.sandboxes.begin(key) {
 		return
 	}
 	d.sandboxes.work.Go(func() {
 		defer d.sandboxes.end(key)
-		if d.copyFromSandbox(ctx, run, state) != nil {
-			return
+		mark := copyMark{seen: seen}
+		err := d.copyFromSandbox(ctx, run, state)
+		if err != nil {
+			mark.retryAt = d.now().Add(copyRetryAfter)
 		}
 		d.sandboxes.mu.Lock()
-		d.sandboxes.copied[runID] = seen
+		d.sandboxes.copied[runID] = mark
 		d.sandboxes.mu.Unlock()
-		d.TriggerPoll()
+		if err == nil {
+			d.TriggerPoll()
+		}
 	})
 }
 
@@ -106,11 +113,11 @@ func (d *Daemon) copyFromSandbox(ctx context.Context, run model.Run, state rex.B
 		if !b.run.Sandbox.Running || !b.run.Sandbox.Launched {
 			return nil
 		}
-		b.copyBack(ctx)
+		copyErr := b.copyBack(ctx)
 		if state.Status == model.RunIdle && run.Task == model.TaskDesignImplement {
 			status, err := b.check(ctx, "")
 			if err != nil {
-				return err
+				return errors.Join(copyErr, err)
 			}
 			d.actions.probeMu.Lock()
 			d.actions.probes[probeKey{runID: run.ID, name: "gate"}] = probeResult{
@@ -118,7 +125,7 @@ func (d *Daemon) copyFromSandbox(ctx context.Context, run model.Run, state rex.B
 			}
 			d.actions.probeMu.Unlock()
 		}
-		return nil
+		return copyErr
 	})
 }
 

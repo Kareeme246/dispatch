@@ -366,7 +366,8 @@ func (d *Daemon) resumeInSandbox(ctx context.Context, run model.Run) (model.Run,
 	}
 	err = b.locked(ctx, func() error { return d.startAgentInBox(ctx, b, &run, d.resumeLaunch) })
 	if err != nil {
-		return run, errors.Join(fmt.Errorf("resume run %s: %w", run.ID, err), d.stopSandboxInto(ctx, &run))
+		err = errors.Join(fmt.Errorf("resume run %s: %w", run.ID, err), d.stopSandboxInto(ctx, &run))
+		return run, err
 	}
 	d.pollMu.Lock()
 	delete(d.unreachableCount, run.ID)

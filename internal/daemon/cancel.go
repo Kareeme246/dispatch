@@ -103,7 +103,8 @@ func (d *Daemon) CancelRun(ctx context.Context, id string) (model.Run, error) {
 	if provisioning {
 		return run, nil
 	}
-	return run, d.leaveSandbox(ctx, &run)
+	err = d.leaveSandbox(ctx, &run)
+	return run, err
 }
 
 func (d *Daemon) CleanupRun(ctx context.Context, id string) (model.Run, error) {

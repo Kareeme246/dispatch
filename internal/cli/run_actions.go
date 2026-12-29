@@ -114,16 +114,9 @@ func (a *app) newRunCloseCmd() *cobra.Command {
 				if reason == "" {
 					reason = "unverified changes"
 				}
-				hints := []string{
-					fmt.Sprintf("Run 'dispatch run close %s --save-progress' to snapshot changes onto a dispatch/saved/... git branch and return the worktree", res.Run.ID),
-					fmt.Sprintf("Run 'dispatch run close %s --force' to close and discard the %s", res.Run.ID, res.Run.WorkspaceKind()),
-				}
-				if res.Run.Status.IsActive() && res.Run.Status != model.RunProvisioning && res.Run.Status != model.RunDisconnected {
-					hints = append(hints, fmt.Sprintf("Run 'dispatch run suspend %s' to stop the agent while keeping its %s", res.Run.ID, res.Run.WorkspaceKind()))
-				}
 				return runtimeError(
 					fmt.Errorf("refusing to close run %s without --force: %s", res.Run.ID, worktree.DescribeKeepReason(res.Run.WorkspaceKind(), reason)),
-					hints...,
+					unsavedWorkHints(res.Run)...,
 				)
 			}
 			hints := []string{
@@ -478,4 +471,20 @@ func finishResultDoc(res ipc.FinishRunResult) *axi.Doc {
 		fields = append(fields, [2]any{"checks", res.ChecksInfo})
 	}
 	return axi.NewDoc().Object("finish", fields)
+}
+
+func unsavedWorkHints(run model.Run) []string {
+	hints := []string{}
+	running := run.Status.IsActive() && run.Status != model.RunProvisioning && run.Status != model.RunDisconnected
+	switch {
+	case !run.Sandboxed():
+		hints = append(hints, fmt.Sprintf("Run 'dispatch run close %s --save-progress' to snapshot changes onto a dispatch/saved/... git branch and return the worktree", run.ID))
+	case !running:
+		hints = append(hints, fmt.Sprintf("Run 'dispatch run shell %s' to look at the work and push it", run.ID))
+	}
+	hints = append(hints, fmt.Sprintf("Run 'dispatch run close %s --force' to close and discard the %s", run.ID, run.WorkspaceKind()))
+	if running {
+		hints = append(hints, fmt.Sprintf("Run 'dispatch run suspend %s' to stop the agent while keeping its %s", run.ID, run.WorkspaceKind()))
+	}
+	return hints
 }

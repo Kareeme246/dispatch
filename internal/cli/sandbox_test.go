@@ -96,6 +96,23 @@ func TestCheckRowsNameEachProblemOnce(t *testing.T) {
 	}
 }
 
+func TestUnsavedWorkHintsNameOnlyWhatWorks(t *testing.T) {
+	for _, c := range []struct {
+		provider   model.SandboxProvider
+		status     model.RunStatus
+		want, lack string
+	}{
+		{model.SandboxNone, model.RunParked, "--save-progress", "run shell"},
+		{model.SandboxOpenShell, model.RunParked, "run shell run-1", "--save-progress"},
+		{model.SandboxOpenShell, model.RunWorking, "run suspend run-1", "run shell"},
+	} {
+		hints := strings.Join(unsavedWorkHints(model.Run{ID: "run-1", Status: c.status, Sandbox: model.RunSandbox{Provider: c.provider}}), "\n")
+		if !strings.Contains(hints, c.want) || strings.Contains(hints, c.lack) || !strings.Contains(hints, "--force") {
+			t.Fatalf("%s %s:\n%s", c.provider, c.status, hints)
+		}
+	}
+}
+
 func TestShellRefusesARunWithoutASandbox(t *testing.T) {
 	a := &app{baseDir: t.TempDir()}
 	if err := a.initRuntime(); err != nil {

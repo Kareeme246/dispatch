@@ -2,13 +2,14 @@
 set -eu
 
 provider="$1"
+replaced=""
 
 secret() {
-  printf '%s' "$1" >&2
   if [ -t 0 ]; then
     trap 'stty echo' EXIT INT TERM
     stty -echo
   fi
+  printf '%s' "$1" >&2
   IFS= read -r value || value=""
   if [ -t 0 ]; then
     stty echo
@@ -39,8 +40,8 @@ case "$provider" in
     echo "Claude access for sandboxed agents: an API key, or the token that claude setup-token prints." >&2
     secret "Token or API key (hidden): "
     case "$value" in
-      sk-ant-oat*) key=CLAUDE_CODE_OAUTH_TOKEN ;;
-      *) key=ANTHROPIC_API_KEY ;;
+      sk-ant-oat*) key=CLAUDE_CODE_OAUTH_TOKEN replaced=ANTHROPIC_API_KEY ;;
+      *) key=ANTHROPIC_API_KEY replaced=CLAUDE_CODE_OAUTH_TOKEN ;;
     esac
     ;;
   dispatch-codex)
@@ -56,7 +57,7 @@ esac
 
 export "$key=$value"
 if openshell provider list --names --page-size 1000 | grep -qx "$provider"; then
-  openshell provider update "$provider" --credential "$key"
+  openshell provider update "$provider" --credential "$key" ${replaced:+--credential "$replaced="}
 else
   openshell provider create --name "$provider" --type "$provider" --credential "$key"
 fi

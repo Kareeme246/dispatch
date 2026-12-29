@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -205,21 +203,8 @@ func TestDockerSetupAsksOnlyForWhatIsMissing(t *testing.T) {
 
 func TestTheDockerSetupScriptsRun(t *testing.T) {
 	dir := t.TempDir()
-	log := filepath.Join(dir, "log")
 	must(t, writeAssets(dir, "docker-image.sh", "docker-access.sh", "docker-credential.sh", "install.sh"))
-	must(t, os.WriteFile(filepath.Join(dir, "sbx"), []byte("#!/bin/sh\necho \"$*\" >>"+ShellQuote(log)+"\ncase \"$1 $2\" in 'settings get') echo true;; esac\n"), 0o755))
-	run := func(input, name string, args ...string) string {
-		t.Helper()
-		_ = os.Remove(log)
-		cmd := exec.Command("sh", append([]string{filepath.Join(dir, name)}, args...)...)
-		cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin"}
-		cmd.Stdin = strings.NewReader(input)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v\n%s", name, err, out)
-		}
-		data, _ := os.ReadFile(log)
-		return string(data)
-	}
+	run := scriptsWith(t, dir, "sbx", "case \"$1 $2\" in 'settings get') echo true;; esac")
 	got := run("", "docker-image.sh", "claude", "claude", "img:1", "github.com", filepath.Join(dir, "install.sh"))
 	if !strings.Contains(got, "template save dsp-setup-claude img:1\nrm --force dsp-setup-claude\n") {
 		t.Fatalf("image:\n%s", got)

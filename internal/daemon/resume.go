@@ -634,7 +634,7 @@ func buildRecoveryPrompt(run model.Run) string {
 		return buildReviewFollowUpPrompt(run)
 	}
 	var b strings.Builder
-	b.WriteString("Your previous dispatch session was interrupted and has been resumed in the same preserved git worktree.")
+	b.WriteString("Your previous dispatch session was interrupted and has been resumed in the same preserved " + run.WorkspaceKind() + ".")
 	cause := describeStopCause(run)
 	if cause != "" {
 		b.WriteString("\n\nInterruption cause: ")
@@ -645,7 +645,7 @@ func buildRecoveryPrompt(run model.Run) string {
 		b.WriteString(strings.TrimSpace(run.LastOutputTail))
 		b.WriteString("\n```")
 	}
-	b.WriteString("\n\nBefore making new edits, run `git status`, `git diff`, and `git log -n 5` to see what work is already in this worktree, verify where you left off, and continue completing the task according to the Dispatch system contract.\n")
+	b.WriteString("\n\nBefore making new edits, run `git status`, `git diff`, and `git log -n 5` to see what work is already there, verify where you left off, and continue completing the task according to the Dispatch system contract.\n")
 	return b.String()
 }
 

@@ -108,7 +108,17 @@ fi
 exec ` + strings.Join(quoted, " ") + "\n"
 }
 
-func firstRunFiles(agent, repo string) (map[string][]byte, error) {
+const codexWithoutWebSockets = `model_provider = "openai-https"
+
+[model_providers.openai-https]
+name = "OpenAI"
+base_url = "https://api.openai.com/v1"
+wire_api = "responses"
+requires_openai_auth = true
+supports_websockets = false
+`
+
+func firstRunFiles(provider model.SandboxProvider, agent, repo string) (map[string][]byte, error) {
 	encode := func(value any) ([]byte, error) { return json.MarshalIndent(value, "", "  ") }
 	switch agent {
 	case "claude":
@@ -122,18 +132,25 @@ func firstRunFiles(agent, repo string) (map[string][]byte, error) {
 		})
 		return map[string][]byte{".claude.json": data}, err
 	case "codex":
-		config := fmt.Sprintf("check_for_update_on_startup = false\n\n[projects.%q]\ntrust_level = \"trusted\"\n", repo)
+		config := "check_for_update_on_startup = false\n"
+		if provider == model.SandboxOpenShell {
+			config += codexWithoutWebSockets
+		}
+		config += fmt.Sprintf("\n[projects.%q]\ntrust_level = \"trusted\"\n", repo)
 		return map[string][]byte{".codex/config.toml": []byte(config)}, nil
 	case "agy":
-		data, err := encode(map[string]any{"trustedWorkspaces": []string{repo}})
-		return map[string][]byte{".gemini/antigravity-cli/settings.json": data}, err
+		settings, err := encode(map[string]any{"modelProvider": "gemini", "trustedWorkspaces": []string{repo}})
+		return map[string][]byte{
+			".gemini/antigravity-cli/settings.json":         settings,
+			".gemini/antigravity-cli/cache/onboarding.json": []byte(`{"onboardingComplete": true}`),
+		}, err
 	default:
 		return nil, fmt.Errorf("agent %q cannot run in a sandbox", agent)
 	}
 }
 
-func addFirstRun(files map[string]sandbox.File, agent, home string) error {
-	first, err := firstRunFiles(agent, path.Join(home, "dispatch/repo"))
+func addFirstRun(files map[string]sandbox.File, provider model.SandboxProvider, agent, home string) error {
+	first, err := firstRunFiles(provider, agent, path.Join(home, "dispatch/repo"))
 	if err != nil {
 		return err
 	}
@@ -188,7 +205,7 @@ func (d *Daemon) boxFiles(run model.Run, agent, launch string) (map[string]sandb
 		}
 		files[boxRunDir+name] = sandbox.File{Data: data, Mode: 0o644}
 	}
-	if err := addFirstRun(files, agent, run.Sandbox.Home); err != nil {
+	if err := addFirstRun(files, run.Sandbox.Provider, agent, run.Sandbox.Home); err != nil {
 		return nil, err
 	}
 	instructions, err := d.agentInstructionFile(agent)

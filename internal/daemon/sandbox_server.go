@@ -121,7 +121,7 @@ func (d *Daemon) refreshFromSandbox(ctx context.Context, runID string) {
 	defer cancel()
 	_ = b.locked(ctx, func() error {
 		if b.run.Sandbox.Running && b.run.Sandbox.Launched {
-			b.copyBack(ctx)
+			_ = b.copyBack(ctx)
 		}
 		return nil
 	})

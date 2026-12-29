@@ -67,8 +67,8 @@ func buildPolicy(allowHosts []string) ([]byte, error) {
 		Version: 1,
 		Filesystem: policyFilesystem{
 			IncludeWorkdir: true,
-			ReadOnly:       []string{"/bin", "/usr", "/lib", "/proc", "/dev/urandom", "/etc", "/var/log"},
-			ReadWrite:      []string{"/sandbox", "/tmp", "/dev/null"},
+			ReadOnly:       []string{"/bin", "/usr", "/lib", "/proc", "/dev/random", "/dev/urandom", "/dev/zero", "/etc", "/var/log"},
+			ReadWrite:      []string{"/sandbox", "/tmp", "/var/tmp", "/dev/null", "/dev/ptmx", "/dev/pts", "/dev/shm", "/dev/tty"},
 		},
 		Landlock: map[string]string{"compatibility": "hard_requirement"},
 		Network: map[string]policyRules{
