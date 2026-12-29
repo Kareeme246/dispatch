@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"time"
@@ -159,7 +160,11 @@ func (l *Link) run(ctx context.Context) {
 			}
 			l.enter(state, err)
 		}
-		l.rest(ctx, backoff(failures))
+		delay := backoff(failures)
+		if failures > 0 {
+			delay += time.Duration(rand.Int64N(int64(delay / 4)))
+		}
+		l.rest(ctx, delay)
 		failures++
 	}
 }

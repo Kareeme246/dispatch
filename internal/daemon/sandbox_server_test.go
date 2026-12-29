@@ -170,3 +170,87 @@ func TestAServerThatReportsNoSandboxesGetsNone(t *testing.T) {
 		t.Fatalf("a plain run was refused: %q", why)
 	}
 }
+
+func TestAdoptedSandboxedRunRestoresHomeAndSkipsRefusal(t *testing.T) {
+	r := newSandboxRealm(t, sandboxEverywhere(t))
+	srv := r.servers["server1"]
+	boxes := r.boxes["server1"]
+	r.wires["server1"].rule("server.changes", wireRule{dropReply: true})
+	r.wires["server1"].rule("server.submit", wireRule{dropReply: true})
+	run := r.dispatch("server1")
+	orig := srv.waitFor(run.ID, model.RunWorking)
+
+	boxes.with(func() {
+		boxes.artifacts["plan.md"] = "after reset"
+		boxes.state.boxes[orig.Sandbox.Name].dirty = 1
+		boxes.problem = "openshell is stopped"
+	})
+	srv.d.forgetReadiness(model.SandboxOpenShell)
+	r.loseState("server1", true)
+	r.wires["server1"].clear("server.submit")
+	r.wires["server1"].clear("server.changes")
+
+	got := r.waitStatus(run.ID, model.RunWorking)
+	rec := srv.run(run.ID)
+	if got.RexBlockID != orig.RexBlockID || rec.Owner != "" || got.Owner != "server1" {
+		t.Fatalf("expected live sandboxed agent %q to be re-adopted on server1, got=%+v rec=%+v", orig.RexBlockID, got, rec)
+	}
+	if rec.Sandbox.Home != fakeHome {
+		t.Fatalf("expected re-adopted sandbox Home %q, got %q", fakeHome, rec.Sandbox.Home)
+	}
+	if err := r.client.SyncRunFiles(context.Background(), run.ID); err != nil {
+		t.Fatalf("SyncRunFiles failed: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(got.RunDir, "artifacts/plan.md")); err != nil || string(data) != "after reset" {
+		t.Fatalf("expected re-adopted artifact sync, got %q err=%v", data, err)
+	}
+	res, err := r.client.CloseRun(context.Background(), run.ID, false)
+	if err != nil {
+		t.Fatalf("CloseRun returned error: %v", err)
+	}
+	if !res.NeedsForce {
+		t.Fatalf("expected non-forced close to refuse deleting dirty re-adopted sandbox, got %+v", res)
+	}
+	boxes.with(func() {
+		if len(boxes.state.boxes) != 1 {
+			t.Fatalf("dirty re-adopted sandbox was deleted: %v", boxes.ops)
+		}
+	})
+}
+
+func TestRecoveredStoppedSandboxAcceptedWhenReadinessFails(t *testing.T) {
+	r := newSandboxRealm(t, sandboxEverywhere(t))
+	srv := r.servers["server1"]
+	boxes := r.boxes["server1"]
+	r.wires["server1"].rule("server.changes", wireRule{dropReply: true})
+	r.wires["server1"].rule("server.submit", wireRule{dropReply: true})
+	run := r.dispatch("server1")
+	orig := srv.waitFor(run.ID, model.RunWorking)
+
+	srv.tools.set(func() {
+		delete(srv.tools.blocks, orig.RexBlockID)
+		delete(srv.tools.windows, orig.RexWindowID)
+	})
+	boxes.with(func() {
+		boxes.problem = "openshell is stopped"
+	})
+	srv.d.forgetReadiness(model.SandboxOpenShell)
+	r.loseState("server1", true)
+	r.wires["server1"].clear("server.submit")
+	r.wires["server1"].clear("server.changes")
+
+	mirror := r.waitRun(run.ID, "accepted on server1 despite sandbox problem", func(run model.Run) bool {
+		return run.Owner == "server1" && run.Handoff == "" && run.Status == model.RunQueued
+	})
+	rec := srv.run(run.ID)
+	if rec.Sandbox.Name != orig.Sandbox.Name || !rec.Sandbox.Launched {
+		t.Fatalf("expected server1 to keep recovered sandbox %q, got mirror=%+v rec=%+v", orig.Sandbox.Name, mirror.Sandbox, rec.Sandbox)
+	}
+
+	boxes.with(func() { boxes.problem = "" })
+	srv.d.refreshSandbox(context.Background(), model.SandboxOpenShell, "claude")
+	r.waitStatus(run.ID, model.RunWorking)
+	if boxes.one(t).starts < 2 {
+		t.Fatalf("expected recovered sandbox to resume once ready, ops=%v", boxes.ops)
+	}
+}

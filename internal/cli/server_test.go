@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/model"
@@ -72,24 +74,55 @@ func TestServerSetupStopsBeforeChangingAnythingWhenTheHostIsNotReady(t *testing.
 	dir, cfg, st := openTestHome(t)
 	runner := newFakeRunner()
 	var scripts []string
+	var closedBlocks []string
+	var copied bool
+	outputs := map[string]string{}
 	uname := map[string]string{"darwin/arm64": "Darwin arm64", "darwin/amd64": "Darwin x86_64", "linux/amd64": "Linux x86_64", "linux/arm64": "Linux aarch64"}[runtime.GOOS+"/"+runtime.GOARCH]
 	runner.handlers = func(dir, name string, args []string) ([]byte, []byte, error) {
-		if name != "ssh" && (name != "sh" || !strings.Contains(strings.Join(args, " "), "exec ssh")) {
-			if name == "resource-monitor-axi" {
-				return []byte(`{"hosts":[{"host":"worker2.local","verdict":"free"}]}`), nil, nil
-			}
+		if name == "resource-monitor-axi" {
+			return []byte(`{"hosts":[{"host":"worker2.local","verdict":"free"}]}`), nil, nil
+		}
+		if name != "rex" || len(args) == 0 || args[0] != "-S" {
 			return runner.defaultHandle(dir, name, args)
 		}
-		script := args[len(args)-1]
-		if args[len(args)-2] != "worker2.local" {
-			t.Errorf("unexpected ssh target in %v", args)
+		if len(args) < 3 || args[1] != "worker2" {
+			t.Errorf("unexpected rex server args: %v", args)
+			return nil, nil, nil
 		}
-		scripts = append(scripts, script)
+		sub := args[2:]
 		switch {
-		case strings.Contains(script, "dispatch-probe"):
-			return []byte("Welcome!\ndispatch-probe " + uname + " /home/me\n"), nil, nil
-		case strings.Contains(script, "server join"):
-			return []byte(`{"version":"0.1.0-test","socket":"/home/me/.dispatch/daemon.sock","harnesses":["claude"],"problems":["treehouse is not installed"],"warnings":[]}`), nil, nil
+		case len(sub) >= 2 && sub[0] == "session" && sub[1] == "ls":
+			return []byte(`{"sessions":[{"session_id":"session:1","label":"dispatch"}]}`), nil, nil
+		case len(sub) >= 1 && sub[0] == "run":
+			script := sub[len(sub)-1]
+			scripts = append(scripts, script)
+			var rdir string
+			if after, ok := strings.CutPrefix(script, "d='"); ok {
+				if end := strings.Index(after, "'"); end > 0 {
+					rdir = after[:end]
+				}
+			}
+			switch {
+			case strings.Contains(script, "dispatch-probe"):
+				outputs[rdir] = "Welcome!\ndispatch-probe " + uname + " /home/me\n"
+			case strings.Contains(script, "server join"):
+				outputs[rdir] = `{"version":"0.1.0-test","socket":"/home/me/.dispatch/daemon.sock","harnesses":["claude"],"problems":["treehouse is not installed"],"warnings":[]}`
+			}
+			return []byte("block:test-1\n"), nil, nil
+		case len(sub) >= 1 && sub[0] == "cp":
+			src, dst := sub[len(sub)-2], sub[len(sub)-1]
+			if strings.HasPrefix(src, ":") {
+				rdir := strings.TrimPrefix(src, ":")
+				if err := os.WriteFile(filepath.Join(dst, "out"), []byte(outputs[rdir]), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else if strings.HasSuffix(dst, "/.local/bin/.dispatch.new") {
+				copied = true
+			}
+			return nil, nil, nil
+		case len(sub) >= 2 && sub[0] == "block" && sub[1] == "close":
+			closedBlocks = append(closedBlocks, sub[2])
+			return nil, nil, nil
 		}
 		return nil, nil, nil
 	}
@@ -98,8 +131,14 @@ func TestServerSetupStopsBeforeChangingAnythingWhenTheHostIsNotReady(t *testing.
 	if code == 0 || !strings.Contains(out, "worker2 is not ready: treehouse is not installed") {
 		t.Fatalf("expected the problem to be named, got (%d) %s", code, out)
 	}
-	last := scripts[len(scripts)-1]
-	if !strings.Contains(last, "rm -f") || strings.Contains(strings.Join(scripts, "\n"), "mv -f") {
+	if !copied {
+		t.Fatal("expected binary upload via rex cp")
+	}
+	if len(closedBlocks) == 0 {
+		t.Fatal("expected rex run blocks to be closed")
+	}
+	joined := strings.Join(scripts, "\n")
+	if !strings.Contains(joined, "rm -f") || strings.Contains(joined, "mv -f") {
 		t.Fatalf("the staged binary must be removed and nothing replaced: %v", scripts)
 	}
 	if saved, _ := config.Load(dir); len(saved.Hosts) != 0 {
@@ -152,4 +191,78 @@ func TestServerCommandsNameTheNextStep(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "this machine is a server itself") {
 		t.Fatalf("expected a refusal on a server (%d): %s", code, out)
 	}
+}
+
+type ctxAwareRunner struct {
+	runFn func(ctx context.Context, name string, args ...string) ([]byte, []byte, error)
+}
+
+func (r ctxAwareRunner) Run(ctx context.Context, _ string, name string, args ...string) ([]byte, []byte, error) {
+	return r.runFn(ctx, name, args...)
+}
+
+func (r ctxAwareRunner) LookPath(file string) (string, error) {
+	return "/usr/local/bin/" + file, nil
+}
+
+func TestRemoteMachineExecRespectsCancelledContext(t *testing.T) {
+	t.Run("skips rex cp when ctx cancelled during rex run", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cpCalled := false
+		m := &remoteMachine{
+			app: &app{runner: ctxAwareRunner{runFn: func(_ context.Context, _ string, args ...string) ([]byte, []byte, error) {
+				if len(args) >= 3 && args[2] == "run" {
+					cancel()
+					return nil, nil, context.Canceled
+				}
+				if len(args) >= 3 && args[2] == "cp" {
+					cpCalled = true
+				}
+				return nil, nil, nil
+			}}},
+			alias:   "worker1",
+			rexHost: "worker1",
+			tmpDir:  "/tmp/dsp-cancel-test",
+		}
+		_, err := m.exec(ctx, "echo hi")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if cpCalled {
+			t.Fatal("expected rex cp not to run after ctx cancellation")
+		}
+	})
+
+	t.Run("cancels in-flight rex cp when ctx is cancelled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cpStarted := make(chan struct{})
+		m := &remoteMachine{
+			app: &app{runner: ctxAwareRunner{runFn: func(callCtx context.Context, _ string, args ...string) ([]byte, []byte, error) {
+				if len(args) >= 3 && args[2] == "run" {
+					return []byte("block:test-2\n"), nil, nil
+				}
+				if len(args) >= 3 && args[2] == "cp" {
+					close(cpStarted)
+					select {
+					case <-callCtx.Done():
+						return nil, nil, callCtx.Err()
+					case <-time.After(5 * time.Second):
+						return nil, nil, errors.New("cp ctx was not cancelled")
+					}
+				}
+				return nil, nil, nil
+			}}},
+			alias:   "worker1",
+			rexHost: "worker1",
+			tmpDir:  "/tmp/dsp-cancel-cp-test",
+		}
+		go func() {
+			<-cpStarted
+			cancel()
+		}()
+		_, err := m.exec(ctx, "echo hi")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled from rex cp, got %v", err)
+		}
+	})
 }

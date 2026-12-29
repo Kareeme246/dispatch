@@ -200,6 +200,8 @@ func (f *fakeSandboxes) Exec(ctx context.Context, name string, stdin io.Reader, 
 		return fmt.Appendf(nil, "head=abcdef1\ndirty=%d\nunpushed=%d\ndelivered=0\n", b.dirty, b.unpushed), 0, nil
 	case strings.Contains(script, "conversation") || strings.Contains(script, "rollout"):
 		return []byte(f.conv + "\n"), 0, nil
+	case script == `printf '%s\n' "$HOME"`:
+		return []byte(fakeHome + "\n"), 0, nil
 	}
 	return nil, 0, ctx.Err()
 }

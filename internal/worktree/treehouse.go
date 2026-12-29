@@ -104,6 +104,54 @@ func (m *Manager) ReturnForce(ctx context.Context, repoPath string, worktreePath
 	return m.returnWorktree(ctx, repoPath, worktreePath, true)
 }
 
+func resolvedPath(p string) string {
+	clean := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return clean
+}
+
+func (m *Manager) FindByBranch(ctx context.Context, repoPath, branch string) (string, error) {
+	repoPath = strings.TrimSpace(repoPath)
+	branch = strings.TrimSpace(branch)
+	if repoPath == "" || branch == "" {
+		return "", nil
+	}
+	stdout, stderr, err := m.runner.Run(ctx, "", "git", "-C", repoPath, "worktree", "list", "--porcelain")
+	if err != nil {
+		return "", wrapCmdError("git worktree list", err, stderr)
+	}
+	wantRef := "refs/heads/" + branch
+	cleanRepo := resolvedPath(repoPath)
+	var currentPath string
+	var currentRef string
+	var prunable bool
+	match := func() string {
+		if !prunable && currentPath != "" && currentRef == wantRef && resolvedPath(currentPath) != cleanRepo {
+			return currentPath
+		}
+		return ""
+	}
+	for line := range strings.SplitSeq(string(stdout), "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "":
+			if found := match(); found != "" {
+				return found, nil
+			}
+			currentPath, currentRef, prunable = "", "", false
+		case strings.HasPrefix(line, "worktree "):
+			currentPath = strings.TrimSpace(strings.TrimPrefix(line, "worktree "))
+		case strings.HasPrefix(line, "branch "):
+			currentRef = strings.TrimSpace(strings.TrimPrefix(line, "branch "))
+		case line == "prunable" || strings.HasPrefix(line, "prunable "):
+			prunable = true
+		}
+	}
+	return match(), nil
+}
+
 func (m *Manager) returnWorktree(ctx context.Context, repoPath string, worktreePath string, force bool) error {
 	wt := strings.TrimSpace(worktreePath)
 	if wt == "" {

@@ -432,6 +432,7 @@ type Run struct {
 	Owner               string       `json:"owner,omitempty"`
 	Handoff             HandoffState `json:"handoff,omitempty"`
 	HandoffEpoch        string       `json:"handoff_epoch,omitempty"`
+	HandoffRecover      bool         `json:"handoff_recover,omitempty"`
 	Rev                 int64        `json:"rev,omitempty"`
 	Repo                RunRepo      `json:"repo,omitzero"`
 	HookPrompts         HookPrompts  `json:"hook_prompts,omitzero"`

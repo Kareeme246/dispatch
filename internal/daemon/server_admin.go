@@ -42,7 +42,7 @@ func (d *Daemon) listServers() []model.HostMetrics {
 	d.mu.RUnlock()
 	for _, hc := range cfg.Hosts {
 		if !slices.ContainsFunc(list, func(h model.HostMetrics) bool { return strings.EqualFold(h.Alias, hc.Alias) }) {
-			list = append(list, model.HostMetrics{Alias: hc.Alias, Host: linkTarget(hc).SSH, RexHost: hc.RexHost})
+			list = append(list, model.HostMetrics{Alias: hc.Alias, Host: linkHost(hc), RexHost: hc.RexHost})
 		}
 	}
 	list = slices.DeleteFunc(list, func(h model.HostMetrics) bool { return h.IsLocal })

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -185,31 +186,138 @@ func TestAcceptedReplyAfterWithdrawStillCloses(t *testing.T) {
 }
 
 func TestEpochChangeWhileSending(t *testing.T) {
-	for name, tc := range map[string]struct {
-		rule     wireRule
-		keepRuns bool
-		want     model.RunStatus
-	}{
-		"arrived and lost":     {rule: wireRule{dropReply: true}, want: model.RunFailed},
-		"arrived and restored": {rule: wireRule{dropReply: true}, keepRuns: true, want: model.RunWorking},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newRealm(t, 1)
-			srv := f.servers["server1"]
-			f.wires["server1"].rule("server.changes", wireRule{dropReply: true})
-			f.wires["server1"].rule("server.submit", tc.rule)
-			run := f.dispatch("server1")
-			srv.waitFor(run.ID, model.RunWorking)
-			f.loseState("server1", !tc.keepRuns)
-			f.wires["server1"].clear("server.submit")
-			f.wires["server1"].clear("server.changes")
-			got := f.waitStatus(run.ID, tc.want)
-			if tc.want == model.RunFailed && !strings.Contains(got.ErrorMsg, "was reset during hand-off") {
-				t.Fatalf("unexpected reason %q", got.ErrorMsg)
-			}
-			if _, err := srv.st.GetRun(run.ID); (err == nil) != tc.keepRuns {
-				t.Fatalf("the run was sent again: %v", err)
-			}
+	t.Run("arrived and restored from manifests", func(t *testing.T) {
+		f := newRealm(t, 1)
+		srv := f.servers["server1"]
+		f.wires["server1"].rule("server.changes", wireRule{dropReply: true})
+		f.wires["server1"].rule("server.submit", wireRule{dropReply: true})
+		run := f.dispatch("server1")
+		orig := srv.waitFor(run.ID, model.RunWorking)
+		f.loseState("server1", false)
+		f.wires["server1"].clear("server.submit")
+		f.wires["server1"].clear("server.changes")
+		got := f.waitStatus(run.ID, model.RunWorking)
+		if got.RexBlockID != orig.RexBlockID || got.WorktreePath != orig.WorktreePath {
+			t.Fatalf("expected restored run to keep its block and worktree: orig=%+v got=%+v", orig, got)
+		}
+	})
+
+	t.Run("arrived and lost state re-adopts live agent", func(t *testing.T) {
+		f := newRealm(t, 1)
+		srv := f.servers["server1"]
+		f.wires["server1"].rule("server.changes", wireRule{dropReply: true})
+		f.wires["server1"].rule("server.submit", wireRule{dropReply: true})
+		run := f.dispatch("server1")
+		orig := srv.waitFor(run.ID, model.RunWorking)
+		f.loseState("server1", true)
+		f.wires["server1"].clear("server.submit")
+		f.wires["server1"].clear("server.changes")
+		got := f.waitStatus(run.ID, model.RunWorking)
+		if got.RexBlockID != orig.RexBlockID {
+			t.Fatalf("expected live agent block %q to be re-adopted without starting a second agent, got %q", orig.RexBlockID, got.RexBlockID)
+		}
+		if got.WorktreePath != orig.WorktreePath {
+			t.Fatalf("expected existing worktree %q to be preserved, got %q", orig.WorktreePath, got.WorktreePath)
+		}
+		if opens := srv.tools.count(func(c runnerCall) bool {
+			return c.Name == "rex" && len(c.Args) >= 2 && c.Args[0] == "window" && c.Args[1] == "new"
+		}); opens != 1 {
+			t.Fatalf("expected exactly 1 agent window opened, got %d", opens)
+		}
+	})
+
+	t.Run("arrived and agent died reuses existing worktree with recovery prompt", func(t *testing.T) {
+		f := newRealm(t, 1)
+		srv := f.servers["server1"]
+		f.wires["server1"].rule("server.changes", wireRule{dropReply: true})
+		f.wires["server1"].rule("server.submit", wireRule{dropReply: true})
+		run := f.dispatch("server1")
+		orig := srv.waitFor(run.ID, model.RunWorking)
+		srv.tools.set(func() {
+			delete(srv.tools.blocks, orig.RexBlockID)
+			delete(srv.tools.windows, orig.RexWindowID)
 		})
-	}
+		f.loseState("server1", true)
+		f.wires["server1"].clear("server.submit")
+		f.wires["server1"].clear("server.changes")
+		got := f.waitStatus(run.ID, model.RunWorking)
+		if got.WorktreePath != orig.WorktreePath {
+			t.Fatalf("expected existing worktree %q to be reused, got %q", orig.WorktreePath, got.WorktreePath)
+		}
+		if gets := srv.tools.count(func(c runnerCall) bool { return c.Name == "treehouse" && len(c.Args) >= 1 && c.Args[0] == "get" }); gets != 1 {
+			t.Fatalf("expected existing worktree to be reused instead of leasing a second one, treehouse get count=%d", gets)
+		}
+		rec := srv.run(run.ID)
+		if _, err := os.Stat(filepath.Join(rec.RunDir, resumePromptFileName)); err != nil {
+			t.Fatalf("expected recovery prompt to be written when reusing existing worktree: %v", err)
+		}
+	})
+
+	t.Run("arrived and lost state re-adopts even when harness check fails", func(t *testing.T) {
+		f := newRealm(t, 1)
+		srv := f.servers["server1"]
+		f.wires["server1"].rule("server.changes", wireRule{dropReply: true})
+		f.wires["server1"].rule("server.submit", wireRule{dropReply: true})
+		run := f.dispatch("server1")
+		orig := srv.waitFor(run.ID, model.RunWorking)
+		srv.tools.set(func() { srv.tools.missing["claude"] = true })
+		f.loseState("server1", true)
+		f.wires["server1"].clear("server.submit")
+		f.wires["server1"].clear("server.changes")
+		got := f.waitStatus(run.ID, model.RunWorking)
+		if got.Owner != "server1" || got.RexBlockID != orig.RexBlockID {
+			t.Fatalf("expected live agent %q to be re-adopted despite missing harness check, got %+v", orig.RexBlockID, got)
+		}
+	})
+
+	t.Run("recovered worktree is preserved when provision fails permanently", func(t *testing.T) {
+		f := newRealm(t, 1)
+		srv := f.servers["server1"]
+		f.wires["server1"].rule("server.changes", wireRule{dropReply: true})
+		f.wires["server1"].rule("server.submit", wireRule{dropReply: true})
+		run := f.dispatch("server1")
+		orig := srv.waitFor(run.ID, model.RunWorking)
+		srv.tools.set(func() {
+			delete(srv.tools.blocks, orig.RexBlockID)
+			delete(srv.tools.windows, orig.RexWindowID)
+			srv.tools.opened = func([]string) error { return errors.New("rex window refused") }
+		})
+		f.loseState("server1", true)
+		f.wires["server1"].clear("server.submit")
+		f.wires["server1"].clear("server.changes")
+		got := f.waitStatus(run.ID, model.RunParked)
+		rec := srv.run(run.ID)
+		if rec.WorktreePath != orig.WorktreePath || got.WorktreePath != orig.WorktreePath {
+			t.Fatalf("expected recovered worktree %q preserved on provision failure, got=%q rec=%q", orig.WorktreePath, got.WorktreePath, rec.WorktreePath)
+		}
+		if returned := srv.tools.returns(); len(returned) != 0 {
+			t.Fatalf("expected recovered worktree not to be returned, got returns=%v", returned)
+		}
+	})
+
+	t.Run("arrived and agent died keeps recovered worktree when harness check fails", func(t *testing.T) {
+		f := newRealm(t, 1)
+		srv := f.servers["server1"]
+		f.wires["server1"].rule("server.changes", wireRule{dropReply: true})
+		f.wires["server1"].rule("server.submit", wireRule{dropReply: true})
+		run := f.dispatch("server1")
+		orig := srv.waitFor(run.ID, model.RunWorking)
+		srv.tools.set(func() {
+			delete(srv.tools.blocks, orig.RexBlockID)
+			delete(srv.tools.windows, orig.RexWindowID)
+			srv.tools.missing["claude"] = true
+		})
+		f.loseState("server1", true)
+		f.wires["server1"].clear("server.submit")
+		f.wires["server1"].clear("server.changes")
+		got := f.waitRun(run.ID, "accepted on server1 with recovered worktree", func(r model.Run) bool {
+			return r.Owner == "server1" && r.Handoff == "" && r.WorktreePath == orig.WorktreePath
+		})
+		if got.Owner != "server1" || srv.run(run.ID).WorktreePath != orig.WorktreePath {
+			t.Fatalf("expected server1 to keep recovered worktree %q despite missing harness, got=%+v", orig.WorktreePath, got)
+		}
+		if returned := srv.tools.returns(); len(returned) != 0 {
+			t.Fatalf("expected recovered worktree not returned, got %v", returned)
+		}
+	})
 }

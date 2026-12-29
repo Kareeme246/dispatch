@@ -51,7 +51,7 @@ type linkSet struct {
 
 func newLinkSet(cfg *config.Config, runner execx.Runner) *linkSet {
 	return &linkSet{
-		transport: link.SSH{Runner: runner, BaseDir: cfg.BaseDir},
+		transport: link.Rex{Runner: runner, BaseDir: cfg.BaseDir},
 		pause:     pauseFor,
 		active:    make(map[string]*serverLink),
 		files:     make(map[string]*sync.Mutex),
@@ -118,6 +118,14 @@ func linkTarget(hc config.HostConfig) link.Target {
 		target.RexHost = hc.Alias
 	}
 	return target
+}
+
+func linkHost(hc config.HostConfig) string {
+	target := linkTarget(hc)
+	if target.SSH != "" {
+		return target.SSH
+	}
+	return target.RexHost
 }
 
 func (d *Daemon) reconcileLinks(cfg *config.Config) {

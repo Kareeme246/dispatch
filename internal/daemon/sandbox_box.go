@@ -104,9 +104,42 @@ func (b *box) LookPath(string) (string, error) {
 	return "", errors.New("programs cannot be looked up in a sandbox")
 }
 
+func probeSandboxHome(ctx context.Context, tool sandbox.Provider, name string) (string, error) {
+	if tool == nil || name == "" {
+		return "", errors.New("sandbox is not available")
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, boxCommandLimit)
+	defer cancel()
+	out, _, err := tool.Exec(probeCtx, name, nil, "sh", "-c", `printf '%s\n' "$HOME"`)
+	if err != nil {
+		return "", err
+	}
+	home := strings.TrimSpace(string(out))
+	if !boxHome.MatchString(home) {
+		return "", fmt.Errorf("the sandbox reported an unusable home directory %.80q", home)
+	}
+	return home, nil
+}
+
+func (b *box) ensureHome(ctx context.Context) error {
+	if b.run.Sandbox.Home != "" {
+		return nil
+	}
+	home, err := probeSandboxHome(ctx, b.tool, b.run.Sandbox.Name)
+	if err != nil {
+		return err
+	}
+	return b.update(func(s *model.RunSandbox) { s.Home = home })
+}
+
 func (b *box) check(ctx context.Context, deliveredHead string) (worktree.Status, error) {
 	if b.run.Sandbox.Home == "" {
-		return worktree.Status{}, nil
+		if !b.run.Sandbox.Launched {
+			return worktree.Status{}, nil
+		}
+		if err := b.ensureHome(ctx); err != nil {
+			return worktree.Status{}, err
+		}
 	}
 	return worktree.NewManager(b).Inspect(ctx, b.repo(), deliveredHead)
 }
@@ -204,12 +237,18 @@ func (b *box) stop(ctx context.Context) error {
 }
 
 func (b *box) voidLaunch(ctx context.Context) {
+	if b.run.Sandbox.Home == "" && b.run.Sandbox.Launched && b.run.Sandbox.Running {
+		_ = b.ensureHome(ctx)
+	}
 	if b.run.Sandbox.Home != "" {
 		_, _, _ = b.Run(ctx, "", "rm", "-f", b.runFile("launch.sh"))
 	}
 }
 
 func (b *box) copyBack(ctx context.Context) error {
+	if b.run.Sandbox.Home == "" && b.run.Sandbox.Launched && b.run.Sandbox.Running {
+		_ = b.ensureHome(ctx)
+	}
 	if b.run.Sandbox.Home == "" || b.run.ArtifactDir == "" {
 		return nil
 	}

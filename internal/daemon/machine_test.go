@@ -22,23 +22,41 @@ const (
 	waitLimit  = 20 * time.Second
 )
 
+type testWindow struct {
+	id      string
+	name    string
+	blockID string
+}
+
 type toolbox struct {
-	mu       sync.Mutex
-	name     string
-	seq      int
-	rexDown  bool
-	verdict  string
-	monitor  []model.HostMetrics
-	blocks   map[string]string
-	prs      map[string]string
-	missing  map[string]bool
-	returned []string
-	calls    []runnerCall
-	opened   func(args []string) error
+	mu        sync.Mutex
+	name      string
+	seq       int
+	rexDown   bool
+	verdict   string
+	monitor   []model.HostMetrics
+	blocks    map[string]string
+	sessions  map[string]string
+	windows   map[string]testWindow
+	worktrees map[string]string
+	prs       map[string]string
+	missing   map[string]bool
+	returned  []string
+	calls     []runnerCall
+	opened    func(args []string) error
 }
 
 func newToolbox(name string) *toolbox {
-	return &toolbox{name: name, verdict: "free", blocks: map[string]string{}, prs: map[string]string{}, missing: map[string]bool{}}
+	return &toolbox{
+		name:      name,
+		verdict:   "free",
+		blocks:    map[string]string{},
+		sessions:  map[string]string{},
+		windows:   map[string]testWindow{},
+		worktrees: map[string]string{},
+		prs:       map[string]string{},
+		missing:   map[string]bool{},
+	}
 }
 
 func (b *toolbox) set(fn func()) {
@@ -93,9 +111,34 @@ func (b *toolbox) Run(_ context.Context, dir, name string, args ...string) ([]by
 			if i := slices.Index(args, "-b"); i >= 0 {
 				branch = args[i+1]
 			}
-			return fmt.Appendf(nil, `{"path":"/wt/%s/%d","branch":%q}`, b.name, b.seq, branch), nil, nil
+			wt := fmt.Sprintf("/wt/%s/%d", b.name, b.seq)
+			if branch != "" {
+				b.worktrees[branch] = wt
+			}
+			return fmt.Appendf(nil, `{"path":%q,"branch":%q}`, wt, branch), nil, nil
 		case "return":
-			b.returned = append(b.returned, args[len(args)-1])
+			wt := args[len(args)-1]
+			b.returned = append(b.returned, wt)
+			for br, p := range b.worktrees {
+				if p == wt {
+					delete(b.worktrees, br)
+				}
+			}
+		}
+	case "git":
+		if slices.Contains(args, "worktree") && slices.Contains(args, "list") {
+			repo := ""
+			if i := slices.Index(args, "-C"); i >= 0 && i+1 < len(args) {
+				repo = args[i+1]
+			}
+			var out strings.Builder
+			if repo != "" {
+				fmt.Fprintf(&out, "worktree %s\nHEAD abcdef1\nbranch refs/heads/main\n\n", repo)
+			}
+			for br, wt := range b.worktrees {
+				fmt.Fprintf(&out, "worktree %s\nHEAD abcdef1\nbranch refs/heads/%s\n\n", wt, br)
+			}
+			return []byte(out.String()), nil, nil
 		}
 	case "gh":
 		if args[0] == "pr" && args[1] == "list" {
@@ -123,25 +166,57 @@ func (b *toolbox) rex(args []string) ([]byte, []byte, error) {
 	case "hosts":
 		return []byte(`{"hosts":[]}`), nil, nil
 	case "ls":
-		return []byte(`{"sessions":[]}`), nil, nil
+		entries := make([]map[string]string, 0, len(b.sessions))
+		for label, id := range b.sessions {
+			entries = append(entries, map[string]string{"session_id": id, "label": label})
+		}
+		out, _ := json.Marshal(map[string]any{"sessions": entries})
+		return out, nil, nil
 	case "new":
+		if len(args) > 1 {
+			b.sessions[args[1]] = "sess-1"
+		}
 		return []byte(`{"session_id":"sess-1"}`), nil, nil
 	case "window":
 		if args[1] == "new" {
 			b.seq++
+			winID := fmt.Sprintf("win-%d", b.seq)
 			block := fmt.Sprintf("blk-%s-%d", b.name, b.seq)
-			b.blocks[block] = "working"
+			name := ""
+			if len(args) > 2 && !strings.HasPrefix(args[2], "-") {
+				name = args[2]
+			}
 			if b.opened != nil {
 				if err := b.opened(args); err != nil {
 					return nil, []byte(err.Error()), err
 				}
 			}
-			return fmt.Appendf(nil, `{"window_id":"win-%d","block_id":%q}`, b.seq, block), nil, nil
+			b.blocks[block] = "working"
+			b.windows[winID] = testWindow{id: winID, name: name, blockID: block}
+			return fmt.Appendf(nil, `{"window_id":%q,"block_id":%q}`, winID, block), nil, nil
 		}
-		return []byte(`{"windows":[]}`), nil, nil
+		wins := make([]map[string]any, 0, len(b.windows))
+		for _, w := range b.windows {
+			if _, alive := b.blocks[w.blockID]; !alive {
+				continue
+			}
+			wins = append(wins, map[string]any{
+				"window_id":        w.id,
+				"label":            w.name,
+				"focused_block_id": w.blockID,
+				"layers":           []map[string]any{{"blocks": []map[string]string{{"block_id": w.blockID, "label": "agent"}}}},
+			})
+		}
+		out, _ := json.Marshal(map[string]any{"windows": wins})
+		return out, nil, nil
 	case "block":
 		if args[1] == "close" {
 			delete(b.blocks, args[2])
+			for wid, w := range b.windows {
+				if w.blockID == args[2] {
+					delete(b.windows, wid)
+				}
+			}
 			return nil, nil, nil
 		}
 		if args[1] != "call" {

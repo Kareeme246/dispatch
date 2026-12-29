@@ -28,7 +28,7 @@ func TestWrapUpsKeepTheWorktreeWhileTheAgentIsOpen(t *testing.T) {
 			d.finishSelfCloseCleanup(run.ID, run.RexBlockID, "", true)
 		}},
 		{"cancelled provision", model.RunCancelled, func(d *Daemon, run model.Run) {
-			d.abortCancelledProvision(context.Background(), run, "/repo", run.WorktreePath, "", run.RexBlockID)
+			d.abortCancelledProvision(context.Background(), run, "/repo", run.WorktreePath, "", run.RexBlockID, false)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

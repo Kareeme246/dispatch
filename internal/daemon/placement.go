@@ -124,7 +124,7 @@ func withServers(snap *model.ResourceSnapshot, cfg *config.Config, servers map[s
 	}
 	for _, hc := range cfg.Hosts {
 		if _, server := servers[hc.Alias]; server && !measured[hc.Alias] {
-			extended.Hosts = append(extended.Hosts, model.HostMetrics{Host: linkTarget(hc).SSH, Alias: hc.Alias})
+			extended.Hosts = append(extended.Hosts, model.HostMetrics{Host: linkHost(hc), Alias: hc.Alias})
 		}
 	}
 	return &extended

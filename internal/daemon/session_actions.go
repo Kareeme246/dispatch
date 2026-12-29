@@ -342,12 +342,14 @@ func (d *Daemon) saveResumed(ctx context.Context, run model.Run, loaded time.Tim
 	return updated, nil
 }
 
-func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, repoPath, wtPath, rexHost, blockID string) bool {
+func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, repoPath, wtPath, rexHost, blockID string, keepWorktree bool) bool {
 	run.RexHost, run.RexBlockID = rexHost, strings.TrimSpace(blockID)
 	closeErr := d.closeRunPanes(ctx, &run)
 	blockOpen := closeErr != nil
-	returned := true
-	if wtPath = strings.TrimSpace(wtPath); wtPath != "" && !blockOpen {
+	wtPath = strings.TrimSpace(wtPath)
+	returned := false
+	if wtPath != "" && !blockOpen && !keepWorktree {
+		returned = true
 		if err := d.returnLease(ctx, run, repoPath, wtPath, true); err != nil && !isWorktreeAlreadyReturnedErr(err) {
 			returned = false
 		}
@@ -360,13 +362,22 @@ func (d *Daemon) abortCancelledProvision(ctx context.Context, run model.Run, rep
 			fresh.RexHost, fresh.RexSessionID, fresh.RexBlockID = rexHost, run.RexSessionID, run.RexBlockID
 		}
 		switch {
+		case keepWorktree && wtPath != "":
+			if fresh.WorktreePath == "" {
+				fresh.WorktreePath = wtPath
+				changed = true
+			}
+			if !strings.Contains(fresh.StatusMsg, fresh.WorkspaceKept()) {
+				fresh.StatusMsg += "; " + fresh.WorkspaceKept()
+				changed = true
+			}
 		case wtPath != "" && (blockOpen || !returned):
 			fresh.WorktreePath = wtPath
 			if !strings.Contains(fresh.StatusMsg, fresh.WorkspaceKept()) {
 				fresh.StatusMsg += "; " + fresh.WorkspaceKept() + " (could not return it)"
 			}
 			changed = true
-		case !blockOpen && fresh.WorktreePath != "":
+		case !blockOpen && fresh.WorktreePath != "" && !keepWorktree:
 			fresh.WorktreePath = ""
 			changed = true
 		}

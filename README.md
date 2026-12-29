@@ -49,7 +49,7 @@ The machine you work on is the **master**. It holds your projects, issues and qu
 
 ### Set up a server
 
-The server needs `git`, [Rex](https://www.superlogical.com/rex), `treehouse`, `gh` (signed in) and at least one coding agent, and `ssh <host>` must work from the master without a password prompt. macOS and Linux work, on Intel and ARM.
+The server needs `git`, [Rex](https://www.superlogical.com/rex), `treehouse`, `gh` (signed in) and at least one coding agent, and Rex must be able to reach it from the master (`rex -S <host> whoami`). macOS and Linux work, on Intel and ARM.
 
 ```sh
 dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor   # only if `dispatch host ls` does not show it yet
@@ -57,7 +57,7 @@ dispatch server setup worker1
 dispatch server ls                    # link, version, slots in use and queue
 ```
 
-Setup checks the machine first and changes nothing if something is missing. It then installs the same dispatch version in `~/.local/bin`, starts it as a background service, and hands over runs an older dispatch left on that host. Run it again at any time; it continues where it stopped. No port is opened and no credentials are copied: the master reaches the server through SSH.
+Setup checks the machine first and changes nothing if something is missing. It then installs the same dispatch version in `~/.local/bin`, starts it as a background service, and hands over runs an older dispatch left on that host. Run it again at any time; it continues where it stopped. No port is opened and no credentials are copied: the master reaches the server through Rex.
 
 - Runs still working on that host under an older dispatch block setup until they end.
 - On macOS the service starts when that user logs in, so turn on automatic login for a server without a screen. On Linux, setup asks systemd to keep it running without a login and says so if that was refused.
