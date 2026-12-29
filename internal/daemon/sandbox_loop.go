@@ -205,7 +205,7 @@ type orphanSandbox struct {
 
 func (d *Daemon) orphanSandboxes(ctx context.Context) (orphans []orphanSandbox, problems []string) {
 	prefix := sandbox.HomePrefix(d.cfg.BaseDir)
-	for _, provider := range d.usedProviders() {
+	for _, provider := range sandbox.Used(d.cfg.BaseDir) {
 		tool, err := d.sandboxes.open(provider)
 		if err != nil {
 			problems = append(problems, err.Error())

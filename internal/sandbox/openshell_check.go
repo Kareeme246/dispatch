@@ -26,8 +26,12 @@ func (o *OpenShell) Check(ctx context.Context, agent string) []CheckResult {
 		}
 	}
 	image, own := imageFor(settings, agent)
-	results = append(results, o.checkImage(ctx, image, own))
+	results = append(results, o.checkImage(ctx, agent, image, own))
 	return append(results, o.checkCredentials(ctx, agent)...)
+}
+
+func setupFix(agent string) string {
+	return "run 'dispatch sandbox setup openshell --agent " + agent + "'"
 }
 
 func (o *OpenShell) checkTool(ctx context.Context) CheckResult {
@@ -91,7 +95,7 @@ func (o *OpenShell) checkDriver(ctx context.Context) CheckResult {
 	return passed("driver", "runs sandboxes with "+strings.Join(names, ", "))
 }
 
-func (o *OpenShell) checkImage(ctx context.Context, image string, own bool) CheckResult {
+func (o *OpenShell) checkImage(ctx context.Context, agent, image string, own bool) CheckResult {
 	if own {
 		return passed("image", "your image "+image)
 	}
@@ -99,7 +103,7 @@ func (o *OpenShell) checkImage(ctx context.Context, image string, own bool) Chec
 	_, err := docker.output(ctx, commandLimit, nil, "image", "inspect", "--format", "{{.Id}}", image)
 	var exit *ExitError
 	if errors.As(err, &exit) && strings.Contains(strings.ToLower(exit.Stderr), "no such") {
-		return failed("image", "the sandbox image is missing or out of date", setupOpenShell)
+		return failed("image", "the sandbox image is missing or out of date", setupFix(agent))
 	}
 	if err != nil {
 		return failed("image", "docker does not answer: "+err.Error(), "start Docker")
@@ -114,14 +118,12 @@ func (o *OpenShell) checkCredentials(ctx context.Context, agent string) []CheckR
 		{"github", githubProvider, "GitHub credential"},
 		{"agent-credential", agentProviders[agent], agent + " credential"},
 	} {
-		found := slices.ContainsFunc(have, func(c openShellCredential) bool {
-			return c.Name == want.provider && c.Type == want.provider && len(c.Keys) > 0
-		})
+		found := slices.ContainsFunc(have, func(c openShellCredential) bool { return c.usable(want.provider) })
 		switch {
 		case err != nil:
 			results = append(results, failed(want.id, "the "+want.label+" could not be checked: "+err.Error(), ""))
 		case !found:
-			results = append(results, failed(want.id, "there is no "+want.label+" for openshell sandboxes", setupOpenShell))
+			results = append(results, failed(want.id, "there is no "+want.label+" for openshell sandboxes", setupFix(agent)))
 		default:
 			results = append(results, passed(want.id, want.label+" "+want.provider))
 		}

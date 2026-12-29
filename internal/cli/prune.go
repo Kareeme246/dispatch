@@ -150,6 +150,7 @@ func (a *app) writePruneOutput(res ipc.PruneResult, params ipc.PruneParams) erro
 		{"runs", len(res.Runs)},
 		{"worktrees_returned", worktreesReturned},
 		{"orphan_dirs", len(res.OrphanDirs)},
+		{"sandboxes", len(res.Sandboxes)},
 		{"pool_worktrees", poolStale},
 		{"daemon_log_reclaim", formatPruneBytes(res.DaemonLog.ReclaimedBytes)},
 		{"local_reclaim", formatPruneBytes(res.ReclaimedBytes)},
@@ -186,6 +187,9 @@ func (a *app) writePruneOutput(res ipc.PruneResult, params ipc.PruneParams) erro
 		doc.Table("runs", []string{"id", "project", "status", "host", "worktree", "saved_branch", "local_size"}, rows)
 	}
 
+	if len(res.Sandboxes) > 0 {
+		doc.List("orphan_sandboxes", res.Sandboxes)
+	}
 	if len(res.OrphanDirs) > 0 {
 		rows := make([][]string, 0, len(res.OrphanDirs))
 		for _, d := range res.OrphanDirs {
@@ -251,7 +255,7 @@ func (a *app) writePruneOutput(res ipc.PruneResult, params ipc.PruneParams) erro
 
 func buildPruneHints(res ipc.PruneResult, params ipc.PruneParams, poolStale int) []string {
 	hints := make([]string, 0, 4)
-	hasWork := len(res.Runs) > 0 || len(res.OrphanDirs) > 0 || poolStale > 0 || res.DaemonLog.ReclaimedBytes > 0
+	hasWork := len(res.Runs) > 0 || len(res.OrphanDirs) > 0 || len(res.Sandboxes) > 0 || poolStale > 0 || res.DaemonLog.ReclaimedBytes > 0
 	if res.DryRun {
 		if hasWork {
 			hints = append(hints, "Run '"+formatPruneApplyCmd(params)+"' to execute this cleanup")

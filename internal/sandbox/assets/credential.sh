@@ -28,7 +28,8 @@ case "$provider" in
     echo "Create a fine-grained token for only the repositories you dispatch to:" >&2
     echo "  https://github.com/settings/personal-access-tokens/new" >&2
     echo "It needs read and write access to contents, pull requests and issues, and read access to checks and actions." >&2
-    echo "An agent can use everything the token reaches. Type gh to use your gh login instead; it reaches all your repositories." >&2
+    echo "An agent can use everything the token reaches." >&2
+    echo "Type gh to use your gh login instead; it reaches all your repositories." >&2
     secret "Token (hidden), or gh: "
     if [ "$value" = gh ]; then
       value="$(gh auth token)"

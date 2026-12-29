@@ -245,7 +245,7 @@ func (p printing) Run(_ context.Context, call Call) error {
 func TestSetupStepsNeverHoldASecretAndBuildOnlyOurImages(t *testing.T) {
 	o := openShellWith(newFakeTool())
 	dir := t.TempDir()
-	steps, err := o.Setup(context.Background(), []string{"claude", "codex"}, dir)
+	steps, err := o.Setup(context.Background(), []string{"claude", "codex"}, dir, true)
 	must(t, err)
 	ids := []string{}
 	for _, step := range steps {

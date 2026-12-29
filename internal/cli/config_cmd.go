@@ -43,6 +43,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 				maxConcurrentKey:              a.cfg.Scheduler.MaxConcurrentPerHost,
 				"scheduler.host_limits":       a.cfg.Scheduler.HostLimits,
 				"updates.check":               a.cfg.Updates.CheckEnabled(),
+				sandboxProviderKey:            string(a.cfg.Sandbox.Provider),
 			}
 			doc := axi.NewDoc().Object("config", [][2]any{
 				{"config_path", axi.CollapseHome(a.cfg.ConfigPath())},
@@ -55,6 +56,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 				{maxConcurrentKey, a.cfg.Scheduler.MaxConcurrentPerHost},
 				{"scheduler.host_limits", hostLimitsText(a.cfg.Scheduler.HostLimits)},
 				{"updates.check", a.cfg.Updates.CheckEnabled()},
+				{sandboxProviderKey, string(a.cfg.Sandbox.Provider)},
 			}).Help(
 				"Run 'dispatch config set hooks.split_review_block true' to start review pipelines in a split Rex block",
 				"Run 'dispatch config set recovery.disconnect_timeout 5m' to change how long Rex may be away before a run asks for attention",
@@ -64,6 +66,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 		},
 	}
 
+	var force bool
 	setCmd := &cobra.Command{
 		Use:     "set <key> <value>",
 		Short:   "Update a dispatch setting in ~/.dispatch/config.yaml",
@@ -140,6 +143,12 @@ func (a *app) newConfigCmd() *cobra.Command {
 				}
 				apply = func(c *config.Config) { c.Recovery.WakeGrace = dur.String() }
 				normalized = dur.String()
+			case sandboxProviderKey:
+				var err error
+				if apply, err = a.sandboxSetting(cmd.Context(), val, force); err != nil {
+					return err
+				}
+				normalized = strings.ToLower(val)
 			case "updates.check":
 				parsed, err := strconv.ParseBool(strings.ToLower(val))
 				if err != nil {
@@ -160,7 +169,7 @@ func (a *app) newConfigCmd() *cobra.Command {
 					break
 				}
 				return usageError(
-					fmt.Sprintf("unknown config key %q (valid: hooks.split_review_block, hooks.default_review, hooks.default_merge, hooks.default_design, recovery.disconnect_timeout, recovery.wake_grace, scheduler.max_concurrent_per_host, scheduler.host_limits.<host>, updates.check)", key),
+					fmt.Sprintf("unknown config key %q (valid: hooks.split_review_block, hooks.default_review, hooks.default_merge, hooks.default_design, recovery.disconnect_timeout, recovery.wake_grace, scheduler.max_concurrent_per_host, scheduler.host_limits.<host>, updates.check, sandbox.provider)", key),
 					"Run 'dispatch config show' to inspect configurable keys",
 				)
 			}
@@ -183,6 +192,8 @@ func (a *app) newConfigCmd() *cobra.Command {
 			return a.writeOutput(payload, doc)
 		},
 	}
+
+	setCmd.Flags().BoolVar(&force, "force", false, "Set sandbox.provider although no machine is ready for it")
 
 	cmd.AddCommand(showCmd, setCmd)
 	return cmd

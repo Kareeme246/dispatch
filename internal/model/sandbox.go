@@ -31,6 +31,63 @@ type SandboxCheck struct {
 	Unpushed int    `json:"unpushed"`
 }
 
+type SandboxStatus struct {
+	Provider  SandboxProvider  `json:"provider"`
+	Problem   string           `json:"problem,omitempty"`
+	Harnesses []SandboxHarness `json:"harnesses"`
+}
+
+type SandboxHarness struct {
+	Name    string `json:"name"`
+	Problem string `json:"problem,omitempty"`
+}
+
+func NewSandboxStatus(provider SandboxProvider, harnesses []SandboxHarness) SandboxStatus {
+	status := SandboxStatus{Provider: provider, Harnesses: harnesses}
+	if len(harnesses) == 0 {
+		status.Problem = "no enabled harness can run in a sandbox"
+	}
+	for i, h := range harnesses {
+		if h.Problem == "" || i > 0 && h.Problem != status.Problem {
+			status.Problem = ""
+			break
+		}
+		status.Problem = h.Problem
+	}
+	return status
+}
+
+func (s SandboxStatus) Summary() string {
+	if s.Problem != "" {
+		return fmt.Sprintf("%s: %s", s.Provider, s.Problem)
+	}
+	ready := []string{}
+	for _, h := range s.Harnesses {
+		if h.Problem == "" {
+			ready = append(ready, h.Name)
+		}
+	}
+	switch len(ready) {
+	case len(s.Harnesses):
+		return fmt.Sprintf("%s ready", s.Provider)
+	case 0:
+		return fmt.Sprintf("%s not ready", s.Provider)
+	default:
+		return fmt.Sprintf("%s ready for %s", s.Provider, strings.Join(ready, ", "))
+	}
+}
+
+func (h HostMetrics) SandboxLabel() string {
+	labels := []string{}
+	for _, status := range h.Sandboxes {
+		labels = append(labels, status.Summary())
+	}
+	if h.SandboxRequired {
+		labels = append(labels, "required")
+	}
+	return strings.Join(labels, " · ")
+}
+
 func ParseSandboxProvider(raw string) (SandboxProvider, error) {
 	switch p := SandboxProvider(raw); p {
 	case SandboxNone, SandboxDocker, SandboxOpenShell:

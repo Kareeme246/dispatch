@@ -285,6 +285,7 @@ type doctorReport struct {
 	Tools      []doctorToolStatus    `json:"tools"`
 	Harnesses  []harness.HarnessInfo `json:"harnesses"`
 	Connectors []connectorStatus     `json:"connectors,omitempty"`
+	Sandboxes  []model.SandboxStatus `json:"sandboxes,omitempty"`
 	Daemon     *model.DaemonStatus   `json:"daemon,omitempty"`
 	Hints      []string              `json:"hints"`
 }
@@ -437,6 +438,8 @@ func (a *app) inspectLocalOrchestrator(ctx context.Context) doctorReport {
 		)
 	}
 
+	sandboxes, sandboxHints := a.localSandboxes(ctx)
+	hints = append(hints, sandboxHints...)
 	connectors := a.connectorReadiness()
 	for _, c := range connectors {
 		if c.Kind == "external" && c.Status != "ready" {
@@ -456,6 +459,7 @@ func (a *app) inspectLocalOrchestrator(ctx context.Context) doctorReport {
 		Tools:      tools,
 		Harnesses:  detectedHarnesses,
 		Connectors: connectors,
+		Sandboxes:  sandboxes,
 		Daemon:     &daemonStatus,
 		Hints:      hints,
 	}
@@ -717,7 +721,7 @@ func (a *app) withLink(ctx context.Context, report doctorReport) doctorReport {
 		if server.Alias != hc.Alias {
 			continue
 		}
-		report.Link = server.Link
+		report.Link, report.Sandboxes = server.Link, server.Sandboxes
 		if server.Link != string(link.Ready) {
 			report.OK = false
 			report.Hints = append(report.Hints, strings.TrimSpace(fmt.Sprintf("The link to %s is %s. %s", hc.Alias, server.Link, server.LinkDetail)))
@@ -914,6 +918,7 @@ func (a *app) writeDoctorReport(report doctorReport) error {
 		}
 		doc.Table("connectors", []string{"name", "kind", "status", "note"}, connectorRows)
 	}
+	addSandboxTable(doc, report.Sandboxes)
 	doc.Help(report.Hints...)
 
 	return a.writeDoc(doc)

@@ -885,8 +885,12 @@ func (d *Daemon) handleConn(ctx context.Context, conn net.Conn) {
 		return
 	}
 
-	if req.Method == "subscribe" {
+	switch req.Method {
+	case "subscribe":
 		d.handleSubscribe(ctx, conn)
+		return
+	case "run.shell":
+		d.handleShell(ctx, conn, reader, req)
 		return
 	}
 

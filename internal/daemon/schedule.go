@@ -93,7 +93,7 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 		activeCounts[host]++
 	}
 
-	hostList := d.describeLinks(d.hosts.ListAll(ctx, snap, activeCounts))
+	hostList := d.describeSandboxes(ctx, d.describeLinks(d.hosts.ListAll(ctx, snap, activeCounts)))
 	d.mu.Lock()
 	d.lastSnapshot = snap
 	d.lastHosts = hostList
@@ -135,7 +135,7 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 		}
 	}
 
-	updatedHosts := d.describeLinks(d.hosts.ListAll(ctx, snap, activeCounts))
+	updatedHosts := d.describeSandboxes(ctx, d.describeLinks(d.hosts.ListAll(ctx, snap, activeCounts)))
 	d.mu.Lock()
 	d.lastHosts = updatedHosts
 	d.mu.Unlock()

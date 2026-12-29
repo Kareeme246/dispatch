@@ -60,7 +60,7 @@ func (p *pruneModal) canExecute() bool {
 		return false
 	}
 	res := p.preview
-	if len(res.Runs) > 0 || len(res.OrphanDirs) > 0 || res.DaemonLog.ReclaimedBytes > 0 {
+	if len(res.Runs) > 0 || len(res.OrphanDirs) > 0 || len(res.Sandboxes) > 0 || res.DaemonLog.ReclaimedBytes > 0 {
 		return true
 	}
 	for _, pool := range res.Pools {
@@ -305,7 +305,7 @@ func (p *pruneModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame s
 		}
 		body = append(body,
 			st.overlayLine.Render(" "+truncateText(runSummary, innerWidth-1)),
-			st.overlayLine.Render(" "+truncateText(fmt.Sprintf("Orphan run dirs: %d  ·  daemon.log reclaim: %s", len(res.OrphanDirs), formatHumanBytes(res.DaemonLog.ReclaimedBytes)), innerWidth-1)),
+			st.overlayLine.Render(" "+truncateText(fmt.Sprintf("Orphan run dirs: %d  ·  sandboxes: %d  ·  daemon.log reclaim: %s", len(res.OrphanDirs), len(res.Sandboxes), formatHumanBytes(res.DaemonLog.ReclaimedBytes)), innerWidth-1)),
 			st.overlayDone.Render(" "+truncateText("Estimated local reclaim: "+formatHumanBytes(res.ReclaimedBytes), innerWidth-1)),
 		)
 		if len(res.Pools) > 0 {

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -81,6 +82,7 @@ func (m *harnessSettingsModal) renderSettingsOverlay(
 		minBodyLines: settingsMinBodyLines,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
+		focusLine:    slices.IndexFunc(body, func(line string) bool { return strings.Contains(line, "▸ ") }),
 	})
 }
 

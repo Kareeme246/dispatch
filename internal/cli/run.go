@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/daemon"
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/harness"
+	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/store"
 	"github.com/spf13/cobra"
@@ -281,17 +281,20 @@ func (a *app) newRunCmd() *cobra.Command {
 			artifacts, _ := a.store.ListArtifacts("", run.ID)
 
 			if a.jsonOut {
-				return a.writeJSON(map[string]any{
+				return a.writeJSON(withBlockedHosts(run, map[string]any{
 					"run":       run,
 					"events":    events,
 					"artifacts": artifacts,
 					"debug_log": debuglog.RunLogPath(run.RunDir),
-				})
+				}))
 			}
 
 			doc := runDetailDoc(run)
 			if copyNote != "" {
 				doc.KV("note", copyNote)
+			}
+			if blocked := ipc.BlockedHosts(run); len(blocked) > 0 {
+				doc.List("sandbox_blocked", blocked)
 			}
 			evRows := make([][]string, 0, len(events))
 			for _, ev := range events {
@@ -503,7 +506,7 @@ func (a *app) newRunCmd() *cobra.Command {
 
 	resumeCmd := a.newRunResumeCmd()
 
-	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), a.newRunLogsCmd(), focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunReleaseCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), cancelCmd, cleanupCmd)
+	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), a.newRunLogsCmd(), focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunReleaseCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), a.newRunShellCmd(), cancelCmd, cleanupCmd)
 	return cmd
 }
 
@@ -757,38 +760,7 @@ func (a *app) newArtifactCmd() *cobra.Command {
 				)
 			}
 
-			ext := strings.ToLower(filepath.Ext(targetPath))
-			opener := "xdg-open"
-			if runtime.GOOS == "darwin" {
-				opener = "open"
-			}
-			if openLavish && (ext == ".html" || ext == ".htm") {
-				opener = "lavish-axi"
-			}
-
-			if _, stderr, rerr := a.runner.Run(ctx, "", opener, targetPath); rerr != nil {
-				msg := strings.TrimSpace(string(stderr))
-				if msg != "" {
-					rerr = fmt.Errorf("%s %s failed: %s", opener, targetPath, msg)
-				}
-				return runtimeError(rerr,
-					fmt.Sprintf("Run 'dispatch artifact ls --run %s' to view artifact paths", run.ID),
-				)
-			}
-
-			payload := map[string]any{
-				"run_id": run.ID,
-				"path":   targetPath,
-				"opener": opener,
-			}
-			doc := axi.NewDoc().
-				Object("opened", [][2]any{
-					{"run_id", run.ID},
-					{"path", axi.CollapseHome(targetPath)},
-					{"opener", opener},
-				}).
-				Help(fmt.Sprintf("Run 'dispatch run inspect %s' to view run metadata", run.ID))
-			return a.writeOutput(payload, doc)
+			return a.openArtifact(ctx, run, targetPath, openLavish)
 		},
 	}
 	openCmd.Flags().StringVar(&openFile, "file", "", "Specific artifact filename or path to open")

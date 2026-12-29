@@ -670,6 +670,7 @@ func (m *Model) openSettings() tea.Cmd {
 	}
 	m.settingsModal.updateNotice = m.updateNotice
 	m.settingsModal.copyText = m.copyText
+	m.settingsModal.workflow.sandbox = m.sandboxSettings()
 	m.settingsModal.reloadTools()
 	return m.settingsModal.initCmd()
 }

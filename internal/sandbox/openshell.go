@@ -46,6 +46,10 @@ type openShellCredential struct {
 	Keys []string `json:"credential_keys"`
 }
 
+func (c openShellCredential) usable(provider string) bool {
+	return c.Name == provider && c.Type == provider && len(c.Keys) > 0
+}
+
 func openShellPages[T any](ctx context.Context, t tool, noun, field string) ([]T, error) {
 	all := []T{}
 	token := ""

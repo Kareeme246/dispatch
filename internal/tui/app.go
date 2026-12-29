@@ -37,11 +37,8 @@ type daemonAPI interface {
 	CancelRun(ctx context.Context, id string) (model.Run, error)
 	CleanupRun(ctx context.Context, id string) (model.Run, error)
 	runCloser
-	ResumeRun(ctx context.Context, id string) (model.Run, error)
-	StartReview(ctx context.Context, params ipc.StartReviewParams) (ipc.StartReviewResult, error)
-	Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneResult, error)
-	RunAction(ctx context.Context, params ipc.RunActionParams) (ipc.RunActionResult, error)
-	ForwardRun(ctx context.Context, params ipc.ForwardRunParams) (ipc.ForwardRunResult, error)
+	runActor
+	machineAPI
 	Subscribe(ctx context.Context) (<-chan ipc.Event, error)
 	Tick(ctx context.Context) error
 }
@@ -593,6 +590,9 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case updateCheckDoneMsg:
 		return m.handleUpdateCheckDone(msg)
+
+	case sandboxCheckedMsg:
+		return m.handleSandboxChecked(msg)
 
 	case toolActionDoneMsg:
 		m.noteSelfUpdate(msg.selfUpdate)

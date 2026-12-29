@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -27,6 +28,7 @@ type overlaySpec struct {
 	boxWidth     int
 	maxHeight    int
 	scroll       *int
+	focusLine    int
 }
 
 func resolveOverlayWidths(preferred int, maxWidth int) (int, int) {
@@ -112,6 +114,9 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 
 	preLines := len(lines)
 	postLines := 0
+	if st.overlayToast != "" && slices.ContainsFunc(spec.statusLines, func(line string) bool { return strings.Contains(line, st.overlayToast) }) {
+		st.overlayToast = ""
+	}
 	if spec.hint != "" {
 		postLines++
 	}
@@ -147,7 +152,7 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 		visibleBody = bodyAvailable - 1
 		showIndicator = true
 	}
-	scroll := 0
+	scroll := maxInt(0, minInt(spec.focusLine+2-visibleBody, len(bodyLines)-visibleBody))
 	if spec.scroll != nil {
 		maxScroll := maxInt(0, len(bodyLines)-visibleBody)
 		scroll = maxInt(0, minInt(*spec.scroll, maxScroll))

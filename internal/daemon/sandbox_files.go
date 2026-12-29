@@ -128,6 +128,17 @@ func firstRunFiles(agent, repo string) (map[string][]byte, error) {
 	}
 }
 
+func addFirstRun(files map[string]sandbox.File, agent, home string) error {
+	first, err := firstRunFiles(agent, path.Join(home, "dispatch/repo"))
+	if err != nil {
+		return err
+	}
+	for name, data := range first {
+		files[boxFirstRunDir+name] = sandbox.File{Data: data, Mode: 0o600}
+	}
+	return nil
+}
+
 func (d *Daemon) agentInstructionFile(agent string) ([]byte, error) {
 	home, err := d.userHome()
 	if err != nil {
@@ -173,12 +184,8 @@ func (d *Daemon) boxFiles(run model.Run, agent, launch string) (map[string]sandb
 		}
 		files[boxRunDir+name] = sandbox.File{Data: data, Mode: 0o644}
 	}
-	first, err := firstRunFiles(agent, path.Join(run.Sandbox.Home, "dispatch/repo"))
-	if err != nil {
+	if err := addFirstRun(files, agent, run.Sandbox.Home); err != nil {
 		return nil, err
-	}
-	for name, data := range first {
-		files[boxFirstRunDir+name] = sandbox.File{Data: data, Mode: 0o600}
 	}
 	instructions, err := d.agentInstructionFile(agent)
 	if err != nil {

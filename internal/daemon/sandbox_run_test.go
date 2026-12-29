@@ -35,8 +35,7 @@ func TestASandboxedRunStartsStopsAndIsRemoved(t *testing.T) {
 	}
 
 	m.tools.set(func() { m.tools.prs[run.Branch] = "MERGED" })
-	m.d.TriggerDeliveryCheck(run.ID)
-	run = m.waitFor("run-1", model.RunFinished)
+	run = m.delivered("run-1")
 	if run.HasWorkspace() || run.Sandbox.Provider != model.SandboxOpenShell || len(m.boxes.state.boxes) != 0 {
 		t.Fatalf("a merged run keeps %+v", run.Sandbox)
 	}
@@ -247,8 +246,7 @@ func TestAMergedRunThatWasStoppedIsInspectedBeforeRemoval(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.tools.set(func() { m.tools.prs[run.Branch] = "MERGED" })
-		m.d.TriggerDeliveryCheck(run.ID)
-		run = m.waitFor("run-1", model.RunFinished)
+		run = m.delivered("run-1")
 		if run.HasWorkspace() != (dirty > 0) {
 			t.Fatalf("dirty=%d left %+v (%s)", dirty, run.Sandbox, run.StatusMsg)
 		}
@@ -352,7 +350,7 @@ func TestTheOrphanSweepSparesWhatItDoesNotOwn(t *testing.T) {
 	if m.boxes.count("list") != 0 {
 		t.Fatal("a provider that was never used was asked")
 	}
-	if err := m.d.noteProviderUsed(model.SandboxOpenShell); err != nil {
+	if err := sandbox.NoteUsed(m.home, model.SandboxOpenShell); err != nil {
 		t.Fatal(err)
 	}
 	dry, err := m.d.Prune(context.Background(), ipc.PruneParams{SkipPools: true, SkipLogs: true})

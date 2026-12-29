@@ -33,7 +33,7 @@ func TestWithTheRealOpenShell(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	steps, err := o.Setup(ctx, []string{"claude"}, t.TempDir())
+	steps, err := o.Setup(ctx, []string{"claude"}, t.TempDir(), true)
 	must(t, err)
 	for _, step := range steps {
 		err := runner.Run(ctx, Call{Name: step.Argv[0], Args: step.Argv[1:], Stdin: strings.NewReader("fake-value-for-a-test\n")})

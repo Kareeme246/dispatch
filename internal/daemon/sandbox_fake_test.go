@@ -53,6 +53,7 @@ type fakeSandboxes struct {
 	artifacts map[string]string
 	blocked   []string
 	conv      string
+	answer    string
 	hold      chan struct{}
 	onExec    func(script string)
 }
@@ -154,6 +155,9 @@ func (f *fakeSandboxes) Exec(ctx context.Context, name string, stdin io.Reader, 
 	b := f.state.boxes[name]
 	if b == nil || !b.running {
 		return nil, 1, errors.New("the sandbox does not run")
+	}
+	if strings.HasSuffix(argv[1], "/launch.sh") {
+		return []byte(f.answer), 0, nil
 	}
 	script := argv[2]
 	if f.onExec != nil {
@@ -354,6 +358,17 @@ func (m *sandboxedMachine) hostLaunches() int {
 		opened := c.Name == "rex" && len(c.Args) > 1 && c.Args[0] == "window" && c.Args[1] == "new"
 		return c.Name == "treehouse" && c.Args[0] == "get" || opened && !slices.Contains(c.Args, fakeTerminal)
 	})
+}
+
+func (m *sandboxedMachine) delivered(id string) model.Run {
+	m.t.Helper()
+	var run model.Run
+	eventually(m.t, "run "+id+" to be delivered", func() bool {
+		m.d.TriggerDeliveryCheck(id)
+		run = m.run(id)
+		return run.Status == model.RunFinished
+	}, func() string { return string(run.Status) + " " + run.StatusMsg })
+	return run
 }
 
 func (m *sandboxedMachine) idleSandbox(id string) model.Run {

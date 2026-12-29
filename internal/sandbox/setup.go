@@ -2,8 +2,12 @@ package sandbox
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
+
+	"github.com/Kareeme246/dispatch/internal/config"
+	"github.com/Kareeme246/dispatch/internal/model"
 )
 
 type Step struct {
@@ -12,7 +16,23 @@ type Step struct {
 	Argv  []string
 }
 
-func (o *OpenShell) Setup(ctx context.Context, agents []string, dir string) ([]Step, error) {
+type installer interface {
+	Setup(ctx context.Context, agents []string, dir string, replace bool) ([]Step, error)
+}
+
+func SetupSteps(ctx context.Context, provider model.SandboxProvider, settings func() (config.SandboxConfig, error), agents []string, dir string, replace bool) ([]Step, error) {
+	tool, err := New(provider, OSRunner{}, settings)
+	if err != nil {
+		return nil, err
+	}
+	setup, ok := tool.(installer)
+	if !ok {
+		return nil, fmt.Errorf("%s sandboxes cannot be set up", provider)
+	}
+	return setup.Setup(ctx, agents, dir, replace)
+}
+
+func (o *OpenShell) Setup(ctx context.Context, agents []string, dir string, replace bool) ([]Step, error) {
 	for _, check := range []CheckResult{o.checkTool(ctx), o.checkGateway(ctx), o.checkDriver(ctx)} {
 		if !check.OK {
 			return nil, setupError{check.Problem()}
@@ -53,7 +73,14 @@ func (o *OpenShell) Setup(ctx context.Context, agents []string, dir string) ([]S
 			"sh", filepath.Join(dir, "profile.sh"), provider, filepath.Join(dir, provider+".yaml"),
 		}})
 	}
+	have, err := openShellPages[openShellCredential](ctx, o.tool, "provider", "providers")
+	if err != nil {
+		return nil, err
+	}
 	for _, provider := range providers {
+		if !replace && slices.ContainsFunc(have, func(c openShellCredential) bool { return c.usable(provider) }) {
+			continue
+		}
 		steps = append(steps, Step{ID: provider, Title: "Set the credential " + provider, Argv: []string{
 			"sh", filepath.Join(dir, "credential.sh"), provider,
 		}})

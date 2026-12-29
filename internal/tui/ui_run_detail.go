@@ -249,6 +249,12 @@ func (m *runDetailView) renderExecutionSection(st styles, innerWidth int, now ti
 	if parts := m.hostParts(st, valBudget); len(parts) > 0 {
 		appendStyledPartsField(&rows, st, innerWidth, "Host", parts)
 	}
+	if m.run.Sandboxed() {
+		appendIndentedField(&rows, st.detailLabel, st.detailValue, innerWidth, "Sandbox", sandboxText(m.run))
+		if blocked := blockedText(m.run); blocked != "" {
+			appendIndentedField(&rows, st.detailLabel, st.detailMutedVal, innerWidth, "Blocked", blocked)
+		}
+	}
 	if parts := m.priorityParts(st); len(parts) > 0 {
 		appendStyledPartsField(&rows, st, innerWidth, "Priority", parts)
 	}

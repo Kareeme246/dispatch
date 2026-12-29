@@ -18,6 +18,12 @@ const provisioningKeepReason = "still provisioning"
 
 func (d *Daemon) dispatchSessionRPC(ctx context.Context, req ipc.Request) (ipc.Response, bool) {
 	switch req.Method {
+	case "sandbox.check":
+		return serve(req, func(p ipc.SandboxParams) (ipc.SandboxReport, error) { return d.sandboxReport(ctx, p) }), false
+
+	case "sandbox.test":
+		return serve(req, func(p ipc.SandboxParams) (ipc.SandboxTest, error) { return d.testSandbox(ctx, p) }), false
+
 	case "run.suspend":
 		var params ipc.RunIDParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {

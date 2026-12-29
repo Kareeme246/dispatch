@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -17,15 +15,9 @@ import (
 	"github.com/Kareeme246/dispatch/internal/sandbox"
 )
 
-const (
-	usedSandboxesDir    = "sandboxes"
-	saveProgressRefusal = "a saved branch would be removed with it; use `dispatch run shell` to push the work, or --force to discard it"
-)
+const saveProgressRefusal = "a saved branch would be removed with it; use `dispatch run shell` to push the work, or --force to discard it"
 
-var (
-	installedProviders = []model.SandboxProvider{model.SandboxDocker, model.SandboxOpenShell}
-	errNoSandboxTools  = errors.New("sandbox tools are not available")
-)
+var errNoSandboxTools = errors.New("sandbox tools are not available")
 
 type sandboxState struct {
 	open func(model.SandboxProvider) (sandbox.Provider, error)
@@ -112,6 +104,16 @@ func (s *sandboxState) forgetCopy(runID string) {
 	delete(s.copied, runID)
 }
 
+func (s *sandboxState) setShell(runID string, open bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if open {
+		s.shells[runID] = true
+	} else {
+		delete(s.shells, runID)
+	}
+}
+
 func (s *sandboxState) shellOpen(runID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -131,24 +133,6 @@ func (d *Daemon) runSandboxTool(run model.Run) (sandbox.Provider, error) {
 	default:
 		return nil, fmt.Errorf("run %s: unknown sandbox provider %q", run.ID, provider)
 	}
-}
-
-func (d *Daemon) noteProviderUsed(provider model.SandboxProvider) error {
-	dir := filepath.Join(d.cfg.BaseDir, usedSandboxesDir)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, string(provider)), nil, 0o644)
-}
-
-func (d *Daemon) usedProviders() []model.SandboxProvider {
-	used := []model.SandboxProvider{}
-	for _, provider := range installedProviders {
-		if _, err := os.Stat(filepath.Join(d.cfg.BaseDir, usedSandboxesDir, string(provider))); err == nil {
-			used = append(used, provider)
-		}
-	}
-	return used
 }
 
 func (d *Daemon) sandboxName(run model.Run) (string, error) {

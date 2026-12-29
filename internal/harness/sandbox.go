@@ -91,6 +91,16 @@ func (r *Registry) ForSandbox(name string) (*Registry, error) {
 	return view, nil
 }
 
+func (r *Registry) OneAnswerCommand(name, prompt string) []string {
+	hc, _ := r.Get(name)
+	switch hc.Binary {
+	case "codex":
+		return append(append([]string{hc.Binary, "exec"}, hc.ExtraArgs...), prompt)
+	default:
+		return append(append([]string{hc.Binary}, hc.ExtraArgs...), "-p", prompt)
+	}
+}
+
 func withoutFlag(args []string, names ...string) []string {
 	kept := []string{}
 	for i := 0; i < len(args); i++ {

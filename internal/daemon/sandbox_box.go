@@ -80,7 +80,7 @@ func (b *box) restart(ctx context.Context, mustExist bool) error {
 	if err != nil {
 		return err
 	}
-	if err := b.d.noteProviderUsed(b.run.Sandbox.Provider); err != nil {
+	if err := sandbox.NoteUsed(b.d.cfg.BaseDir, b.run.Sandbox.Provider); err != nil {
 		return fmt.Errorf("record the sandbox: %w", err)
 	}
 	if err := b.update(func(s *model.RunSandbox) { s.Running, s.LastCheck = true, nil }); err != nil {

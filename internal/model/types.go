@@ -330,6 +330,9 @@ type HostMetrics struct {
 	QueuedRuns  int     `json:"queued_runs,omitempty"`
 
 	Harnesses []string `json:"harnesses,omitempty"`
+
+	Sandboxes       []SandboxStatus `json:"sandboxes,omitempty"`
+	SandboxRequired bool            `json:"sandbox_required,omitempty"`
 }
 
 const LinkNotSetUp = "not set up"
