@@ -352,7 +352,7 @@ func (d *Daemon) Snapshot() ipc.StateSnapshot {
 	runs = d.shownRuns(runs)
 	return ipc.StateSnapshot{
 		Daemon:      st,
-		Hosts:       hostsCopy,
+		Hosts:       d.describeLinks(hostsCopy),
 		Runs:        runs,
 		ResourceErr: resErr,
 	}

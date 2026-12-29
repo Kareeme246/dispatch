@@ -30,6 +30,21 @@ func (f *realm) oldRun(id, host string, status model.RunStatus, worktree string)
 	return run
 }
 
+func TestSnapshotShowsTheLinkAsItIsNow(t *testing.T) {
+	f := newRealm(t, 1)
+	stale := []model.HostMetrics{{Alias: "server1", Host: "server1.local", Link: model.LinkNotSetUp}}
+	f.master.d.mu.Lock()
+	f.master.d.lastHosts = stale
+	f.master.d.mu.Unlock()
+	hosts := f.master.d.Snapshot().Hosts
+	if len(hosts) != 1 || hosts[0].Link != string(link.Ready) || hosts[0].MaxRuns != 1 {
+		t.Fatalf("expected the live link state, got %+v", hosts)
+	}
+	if stale[0].Link != model.LinkNotSetUp {
+		t.Fatal("the snapshot must not change the daemon's own list")
+	}
+}
+
 func TestImportContinuesWhereItStopped(t *testing.T) {
 	f := newRealm(t, 1)
 	ctx := context.Background()
