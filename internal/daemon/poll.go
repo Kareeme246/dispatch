@@ -63,6 +63,7 @@ func (d *Daemon) pollStatuses(ctx context.Context, forceAll bool) error {
 		d.recordHostReachable("")
 	}
 	d.applyProbeOutcomes(ctx, outcomes, now)
+	d.tendSandboxes(ctx, outcomes)
 	d.pruneRunActions()
 	return nil
 }

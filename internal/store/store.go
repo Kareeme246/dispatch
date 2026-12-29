@@ -340,6 +340,7 @@ func (s *Store) UpdateRun(r model.Run) (model.Run, error) {
 		if current.Sandbox.Provider != r.Sandbox.Provider {
 			return ErrSandboxChanged
 		}
+		r.Sandbox = current.Sandbox
 		st.stamp(&r)
 		st.Runs[r.ID] = r
 		if err := s.writeStateLocked(st); err != nil {
@@ -351,6 +352,40 @@ func (s *Store) UpdateRun(r model.Run) (model.Run, error) {
 		return nil
 	})
 	return r, err
+}
+
+func (s *Store) UpdateSandbox(id string, change func(*model.RunSandbox)) (model.Run, error) {
+	var changed model.Run
+	err := s.withLock(func() error {
+		st, err := s.readStateLocked()
+		if err != nil {
+			return err
+		}
+		run, ok := st.Runs[id]
+		if !ok {
+			return ErrNotFound
+		}
+		if run.Owner != "" {
+			return ErrNotOwner
+		}
+		provider := run.Sandbox.Provider
+		change(&run.Sandbox)
+		if run.Sandbox.Provider != provider {
+			return ErrSandboxChanged
+		}
+		run.UpdatedAt = time.Now().UTC()
+		st.stamp(&run)
+		st.Runs[id] = run
+		if err := s.writeStateLocked(st); err != nil {
+			return err
+		}
+		if run.RunDir != "" {
+			_ = s.WriteManifest(run)
+		}
+		changed = run
+		return nil
+	})
+	return changed, err
 }
 
 func (s *Store) GetRun(id string) (model.Run, error) {

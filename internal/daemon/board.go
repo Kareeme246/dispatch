@@ -48,7 +48,7 @@ func (d *Daemon) runBoardURL(ctx context.Context, run model.Run) string {
 }
 
 func isLavishDesignRun(run model.Run) bool {
-	if run.Task != model.TaskDesign && run.Task != model.TaskDesignImplement {
+	if run.Sandboxed() || run.Task != model.TaskDesign && run.Task != model.TaskDesignImplement {
 		return false
 	}
 	hook := strings.TrimSpace(run.DesignHook)

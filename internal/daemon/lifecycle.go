@@ -213,8 +213,8 @@ func (d *Daemon) tryReturnWorktree(ctx context.Context, run *model.Run, delivere
 		d.logWorktreeKept(*run, host, status.KeepReason(), nil)
 		return status.KeepReason(), nil
 	}
-	if status.Exists {
-		if err := ws.giveBack(ctx, false); err != nil {
+	if status.Exists || run.Sandboxed() {
+		if err := ws.giveBack(ctx, run.Sandboxed()); err != nil {
 			d.logWorktreeKept(*run, host, "return failed", err)
 			return "could not return it", err
 		}
@@ -324,6 +324,9 @@ func (d *Daemon) handleStoppedStatus(ctx context.Context, run model.Run, status 
 		return d.settleStoppedRun(ctx, run, stopReason(status, msg), status == model.RunFailed)
 	}
 	state, _ := d.checkDelivery(ctx, run)
+	if run.Sandboxed() && !state.Delivered() {
+		return d.settleStoppedRun(ctx, run, stopReason(status, msg), false)
+	}
 	summary := strings.TrimSpace(msg)
 	switch {
 	case state.Delivered():
@@ -401,7 +404,7 @@ func (d *Daemon) migrateLegacyRuns() {
 		return
 	}
 	for _, run := range runs {
-		if !run.HasWorkspace() {
+		if !run.HasWorkspace() || run.Sandboxed() {
 			continue
 		}
 		run.Status = model.RunParked

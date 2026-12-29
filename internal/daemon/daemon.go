@@ -72,6 +72,8 @@ type Daemon struct {
 	eventCh          chan struct{}
 	deliveryCh       chan string
 	sandboxSettings  func() (config.SandboxConfig, error)
+	sandboxes        *sandboxState
+	userHome         func() (string, error)
 }
 
 func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
@@ -89,7 +91,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 	hostsMgr := hosts.NewManager(cfg, runner, rexClient, resClient, harnessReg)
 	logger := debuglog.New(debuglog.DaemonLogPath(cfg.BaseDir))
 
-	return &Daemon{
+	d := &Daemon{
 		cfg:              cfg,
 		store:            st,
 		runner:           runner,
@@ -113,7 +115,10 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		eventCh:          make(chan struct{}, 1),
 		deliveryCh:       make(chan string, 64),
 		sandboxSettings:  func() (config.SandboxConfig, error) { return config.ReadSandbox(cfg.BaseDir) },
+		userHome:         os.UserHomeDir,
 	}
+	d.sandboxes = newSandboxState(runner, func() (config.SandboxConfig, error) { return d.sandboxSettings() })
+	return d
 }
 
 func (d *Daemon) Start(ctx context.Context) error {
@@ -183,6 +188,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		_ = ln.Close()
 		d.closeAllSubscribers()
 		wg.Wait()
+		d.sandboxes.work.Wait()
 		d.mu.Lock()
 		d.running = false
 		d.mu.Unlock()
@@ -597,8 +603,16 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		return false
 	}
 
-	if err := hostRunOnly(run); err != nil {
+	provider, err := run.SandboxProvider()
+	if err != nil {
 		return failRun(err, false, "", "")
+	}
+	switch provider {
+	case model.SandboxNone:
+	case model.SandboxDocker, model.SandboxOpenShell:
+		return d.provisionInSandbox(ctx, run)
+	default:
+		return failRun(fmt.Errorf("unknown sandbox provider %q", provider), false, "", "")
 	}
 	project, err := d.runProject(run)
 	if err != nil {

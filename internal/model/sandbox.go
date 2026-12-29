@@ -16,8 +16,19 @@ const (
 var SandboxProviders = []SandboxProvider{SandboxNone, SandboxDocker, SandboxOpenShell}
 
 type RunSandbox struct {
-	Provider SandboxProvider `json:"provider,omitempty"`
-	Name     string          `json:"name,omitempty"`
+	Provider  SandboxProvider `json:"provider,omitempty"`
+	Name      string          `json:"name,omitempty"`
+	Home      string          `json:"home,omitempty"`
+	Running   bool            `json:"running,omitempty"`
+	Launched  bool            `json:"launched,omitempty"`
+	Discard   bool            `json:"discard,omitempty"`
+	LastCheck *SandboxCheck   `json:"last_check,omitempty"`
+}
+
+type SandboxCheck struct {
+	Head     string `json:"head"`
+	Dirty    bool   `json:"dirty"`
+	Unpushed int    `json:"unpushed"`
 }
 
 func ParseSandboxProvider(raw string) (SandboxProvider, error) {
@@ -69,5 +80,5 @@ func (r Run) WorkspaceKept() string {
 
 func (r *Run) DropWorkspace() {
 	r.WorktreePath = ""
-	r.Sandbox.Name = ""
+	r.Sandbox = RunSandbox{Provider: r.Sandbox.Provider}
 }

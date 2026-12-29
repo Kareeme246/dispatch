@@ -56,6 +56,10 @@ func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, run
 		switch status, server := servers[h.Alias]; {
 		case d.hostStarting(h.Alias):
 			excluded[h.Alias] = "host " + h.Alias + " is starting another run"
+		case h.IsLocal && run.Sandboxed():
+			if why := d.sandboxProblem(ctx, run.Sandbox.Provider, run.Harness); why != "" {
+				excluded[h.Alias] = h.Alias + ": " + why
+			}
 		case h.IsLocal:
 			if auto && !d.harnessOnLocal(ctx, run.Harness) {
 				excluded[h.Alias] = "host " + h.Alias + " does not have " + run.Harness + " installed"

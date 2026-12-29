@@ -1,0 +1,191 @@
+package daemon
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/sandbox"
+)
+
+const (
+	boxRunDir           = "dispatch/run/"
+	boxFirstRunDir      = boxRunDir + "first/"
+	maxInstructionBytes = 256 << 10
+
+	prepareBoxScript = `set -eu
+root="$HOME/dispatch"
+mkdir -p "$root/run/artifacts"
+if [ -d /usr/local/share/dispatch/home ]; then
+  cp -Rn /usr/local/share/dispatch/home/. "$HOME/" || true
+fi
+git config --global init.defaultBranch main
+[ -z "$3" ] || git config --global user.name "$3"
+[ -z "$4" ] || git config --global user.email "$4"
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+  git config --global credential.https://github.com.helper '!f() { [ "$1" = get ] && echo username=x-access-token && echo "password=$GITHUB_TOKEN"; }; f'
+fi
+if [ ! -d "$root/repo" ]; then
+  rm -rf "$root/clone"
+  git clone --quiet --filter=blob:none "$1" "$root/clone"
+  cd "$root/clone"
+  if git show-ref --verify --quiet "refs/remotes/origin/$2"; then
+    git checkout --quiet -B "$2" --track "origin/$2"
+  elif [ "$5" = pushed ]; then
+    echo "the branch $2 was never pushed to GitHub" >&2
+    exit 3
+  else
+    git checkout --quiet --no-track -b "$2"
+  fi
+  mv "$root/clone" "$root/repo"
+fi
+printf '%s\n' "$HOME"`
+
+	unpackBoxScript = `set -eu
+rm -rf "$HOME/dispatch/run/first"
+tar -xf - -C "$HOME"
+if [ -d "$HOME/dispatch/run/first" ]; then
+  if [ -f "$HOME/dispatch/run/first/.claude.json" ]; then
+    known="$(printf %s "${ANTHROPIC_API_KEY:-}" | tail -c 20 | tr -cd 'A-Za-z0-9:._-')"
+    sed "s/@API_KEY@/$known/" "$HOME/dispatch/run/first/.claude.json" >"$HOME/dispatch/run/first/.claude.new"
+    mv "$HOME/dispatch/run/first/.claude.new" "$HOME/dispatch/run/first/.claude.json"
+  fi
+  cp -Rn "$HOME/dispatch/run/first/." "$HOME/" || true
+  rm -rf "$HOME/dispatch/run/first"
+fi`
+)
+
+var agentInstructions = map[string]string{
+	"claude": ".claude/CLAUDE.md",
+	"codex":  ".codex/AGENTS.md",
+	"agy":    ".gemini/GEMINI.md",
+}
+
+func cloneURL(project model.Project) (string, error) {
+	if err := sandboxRepo(project); err != nil {
+		return "", err
+	}
+	return "https://github.com/" + project.Owner + "/" + project.Repo + ".git", nil
+}
+
+func newStartID() string {
+	raw := make([]byte, 16)
+	_, _ = rand.Read(raw)
+	return hex.EncodeToString(raw)
+}
+
+func boxLaunchScript(startID string, cmd []string) string {
+	quoted := make([]string, 0, len(cmd))
+	for _, word := range cmd {
+		quoted = append(quoted, sandbox.ShellQuote(word))
+	}
+	return `#!/bin/sh
+set -eu
+if [ "${1:-}" != ` + startID + ` ] || ! mkdir "$HOME/dispatch/run/start-` + startID + `" 2>/dev/null; then
+  echo "dispatch: this start was replaced by a newer one" >&2
+  exit 1
+fi
+cd "$HOME/dispatch/repo"
+export DISABLE_AUTOUPDATER=1
+if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+  unset ANTHROPIC_API_KEY
+fi
+if [ -n "${OPENAI_API_KEY:-}" ] && command -v codex >/dev/null 2>&1 && [ ! -e "$HOME/.codex/auth.json" ]; then
+  printf '%s' "$OPENAI_API_KEY" | codex login --with-api-key >/dev/null
+fi
+exec ` + strings.Join(quoted, " ") + "\n"
+}
+
+func firstRunFiles(agent, repo string) (map[string][]byte, error) {
+	encode := func(value any) ([]byte, error) { return json.MarshalIndent(value, "", "  ") }
+	switch agent {
+	case "claude":
+		data, err := encode(map[string]any{
+			"hasCompletedOnboarding":        true,
+			"lastOnboardingVersion":         "2.0.0",
+			"theme":                         "dark",
+			"bypassPermissionsModeAccepted": true,
+			"customApiKeyResponses":         map[string]any{"approved": []string{"@API_KEY@"}},
+			"projects":                      map[string]any{repo: map[string]any{"hasTrustDialogAccepted": true}},
+		})
+		return map[string][]byte{".claude.json": data}, err
+	case "codex":
+		config := fmt.Sprintf("check_for_update_on_startup = false\n\n[projects.%q]\ntrust_level = \"trusted\"\n", repo)
+		return map[string][]byte{".codex/config.toml": []byte(config)}, nil
+	case "agy":
+		data, err := encode(map[string]any{"trustedWorkspaces": []string{repo}})
+		return map[string][]byte{".gemini/antigravity-cli/settings.json": data}, err
+	default:
+		return nil, fmt.Errorf("agent %q cannot run in a sandbox", agent)
+	}
+}
+
+func (d *Daemon) agentInstructionFile(agent string) ([]byte, error) {
+	home, err := d.userHome()
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(filepath.Join(home, agentInstructions[agent]))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a file", f.Name())
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxInstructionBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxInstructionBytes {
+		return nil, fmt.Errorf("%s is larger than %d KB", f.Name(), maxInstructionBytes>>10)
+	}
+	return data, nil
+}
+
+func (d *Daemon) boxFiles(run model.Run, agent, launch string) (map[string]sandbox.File, error) {
+	files := map[string]sandbox.File{
+		boxRunDir + "launch.sh": {Data: []byte(launch), Mode: 0o755},
+		boxRunDir + "finish.sh": {Data: []byte(finishScriptContent()), Mode: 0o755},
+	}
+	for _, name := range []string{"system_prompt.md", "task_prompt.md", "prompt.md", resumePromptFileName} {
+		data, err := os.ReadFile(filepath.Join(run.RunDir, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		files[boxRunDir+name] = sandbox.File{Data: data, Mode: 0o644}
+	}
+	first, err := firstRunFiles(agent, path.Join(run.Sandbox.Home, "dispatch/repo"))
+	if err != nil {
+		return nil, err
+	}
+	for name, data := range first {
+		files[boxFirstRunDir+name] = sandbox.File{Data: data, Mode: 0o600}
+	}
+	instructions, err := d.agentInstructionFile(agent)
+	if err != nil {
+		return nil, fmt.Errorf("read the agent's instruction file: %w", err)
+	}
+	if len(instructions) > 0 {
+		files[agentInstructions[agent]] = sandbox.File{Data: instructions, Mode: 0o644}
+	}
+	return files, nil
+}

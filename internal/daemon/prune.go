@@ -183,6 +183,10 @@ func (d *Daemon) Prune(ctx context.Context, params ipc.PruneParams) (ipc.PruneRe
 		}
 	}
 
+	if projectFilter == "" && (hostFilter == "" || strings.EqualFold(hostFilter, "local")) {
+		d.pruneOrphanSandboxes(ctx, params.Apply, &res)
+	}
+
 	if !params.SkipPools && projectFilter == "" && (hostFilter == "" || strings.EqualFold(hostFilter, "local")) {
 		res.Pools = []worktree.PoolPruneResult{d.worktree.PrunePool(ctx, params.Apply, params.PruneOrphans)}
 	}
@@ -324,11 +328,18 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 			needsSnapshot := false
 			forceReturn := params.Force
 			if !params.Force || params.SaveProgress {
-				status, ierr := ws.inspect(ctx, "")
+				look := ws.inspect
+				if !params.Apply {
+					look = func(ctx context.Context, _ string) (worktree.Status, error) { return ws.lastKnown(ctx) }
+				}
+				status, ierr := look(ctx, "")
 				if ierr != nil {
 					return skip("could not inspect " + run.WorkspaceKind() + ": " + ierr.Error())
 				}
 				if !status.SafeToReturn() {
+					if run.Sandboxed() {
+						return skip(worktree.DescribeKeepReason(run.WorkspaceKind(), status.KeepReason()) + " (look with dispatch run shell, or use --force)")
+					}
 					if !params.SaveProgress {
 						return skip(worktree.DescribeKeepReason(run.WorkspaceKind(), status.KeepReason()) + " (use --save-progress or --force)")
 					}
@@ -363,7 +374,7 @@ func (d *Daemon) pruneSingleRun(ctx context.Context, run model.Run, params ipc.P
 				}
 			}
 			if params.Apply {
-				if rerr := d.returnWorktreeDirect(ctx, run, forceReturn); rerr != nil {
+				if rerr := d.returnWorktreeDirect(ctx, run, forceReturn || run.Sandboxed()); rerr != nil {
 					return skip("return " + run.WorkspaceKind() + ": " + rerr.Error())
 				}
 				run.DropWorkspace()
@@ -407,6 +418,7 @@ func (d *Daemon) forgetPrunedRunState(runID string) {
 	d.pollMu.Lock()
 	delete(d.unreachableCount, runID)
 	d.pollMu.Unlock()
+	d.sandboxes.forget(runID)
 	if d.recovery != nil {
 		d.recovery.mu.Lock()
 		delete(d.recovery.sessionProbeAt, runID)
@@ -506,6 +518,9 @@ func (d *Daemon) saveWorktreeProgress(ctx context.Context, run model.Run) (workt
 func (d *Daemon) validateSaveProgressClose(run model.Run) error {
 	if run.Status == model.RunProvisioning {
 		return fmt.Errorf("cannot save worktree progress while run %s is still provisioning", run.ID)
+	}
+	if err := refuseInSandbox(run, saveProgressRefusal); err != nil {
+		return err
 	}
 	if run.Status == model.RunDisconnected {
 		return fmt.Errorf("cannot save worktree progress for run %s while Rex is not answering", run.ID)
@@ -665,6 +680,9 @@ func (d *Daemon) CleanupRunWithOptions(ctx context.Context, params ipc.CleanupRu
 
 	savedBranch := ""
 	if params.SaveProgress {
+		if err := refuseInSandbox(run, saveProgressRefusal); err != nil {
+			return run, err
+		}
 		ownerID, oerr := d.newerWorktreeOwner(run, d.runHost(run), run.WorktreePath)
 		if oerr != nil {
 			persistPartial()

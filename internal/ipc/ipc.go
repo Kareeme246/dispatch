@@ -196,6 +196,7 @@ type PruneResult struct {
 	DryRun         bool                       `json:"dry_run"`
 	OlderThan      string                     `json:"older_than"`
 	Runs           []PrunedRunItem            `json:"runs"`
+	Sandboxes      []string                   `json:"sandboxes,omitempty"`
 	OrphanDirs     []PrunedDirItem            `json:"orphan_dirs,omitempty"`
 	Skipped        []PruneSkippedItem         `json:"skipped,omitempty"`
 	Pools          []worktree.PoolPruneResult `json:"pools,omitempty"`

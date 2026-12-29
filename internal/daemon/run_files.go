@@ -20,7 +20,7 @@ func isRunLog(name string) bool {
 }
 
 func isRunFileName(name string) bool {
-	if isRunLog(name) || name == ipc.LastOutput {
+	if isRunLog(name) || name == ipc.LastOutput || name == ipc.SandboxBlocked {
 		return true
 	}
 	dir, base := path.Split(name)
@@ -66,7 +66,7 @@ func (d *Daemon) runFiles(runID string) ([]ipc.RunFile, error) {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	names := []string{ipc.EventsLog, ipc.DebugLog, ipc.LastOutput}
+	names := []string{ipc.EventsLog, ipc.DebugLog, ipc.LastOutput, ipc.SandboxBlocked}
 	if info, err := root.Lstat(ipc.ArtifactDir); err == nil && info.IsDir() {
 		dir, err := root.Open(ipc.ArtifactDir)
 		if err != nil {

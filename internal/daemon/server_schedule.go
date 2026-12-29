@@ -35,6 +35,12 @@ func (d *Daemon) scheduleSlots(ctx context.Context) (placed int, wait func(), er
 			d.noteQueueWait(run, slotsTakenReason(limit))
 			continue
 		}
+		if run.Sandboxed() {
+			if why := d.sandboxProblem(ctx, run.Sandbox.Provider, run.Harness); why != "" {
+				d.noteQueueWait(run, why)
+				continue
+			}
+		}
 		if d.startOn(ctx, &batch, run, "local", "a slot is free") {
 			taken++
 			placed++

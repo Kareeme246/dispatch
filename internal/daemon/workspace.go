@@ -11,6 +11,7 @@ import (
 
 type workspace interface {
 	inspect(ctx context.Context, deliveredHead string) (worktree.Status, error)
+	lastKnown(ctx context.Context) (worktree.Status, error)
 	giveBack(ctx context.Context, force bool) error
 	reassignedTo() (string, error)
 }
@@ -24,7 +25,7 @@ func (d *Daemon) workspaceOf(run model.Run) (workspace, error) {
 	case model.SandboxNone:
 		return hostWorktree{d: d, run: run, path: strings.TrimSpace(run.WorktreePath)}, nil
 	case model.SandboxDocker, model.SandboxOpenShell:
-		return nil, hostRunOnly(run)
+		return d.boxOf(run)
 	default:
 		return nil, fmt.Errorf("run %s: unknown sandbox provider %q", run.ID, provider)
 	}
@@ -38,6 +39,10 @@ type hostWorktree struct {
 
 func (w hostWorktree) inspect(ctx context.Context, deliveredHead string) (worktree.Status, error) {
 	return w.d.worktree.Inspect(ctx, w.path, deliveredHead)
+}
+
+func (w hostWorktree) lastKnown(ctx context.Context) (worktree.Status, error) {
+	return w.inspect(ctx, "")
 }
 
 func (w hostWorktree) giveBack(ctx context.Context, force bool) error {

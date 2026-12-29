@@ -208,7 +208,7 @@ func TestTheTerminalCommandLeavesTheSSHAgentAndThePaneBehind(t *testing.T) {
 	cmd, err := openShellWith(newFakeTool()).TerminalCommand(boxName, "sh", "launch.sh")
 	must(t, err)
 	line := strings.Join(cmd, " ")
-	if !strings.HasPrefix(line, "/usr/bin/env -u SSH_AUTH_SOCK ") || !strings.HasSuffix(line, " --tty --no-login-shell -- sh launch.sh") {
+	if !strings.HasPrefix(line, "/usr/bin/env -u SSH_AUTH_SOCK ") || !strings.Contains(line, `'--no-login-shell' '--' env LANG=C.UTF-8 TERM=`) || !strings.HasSuffix(line, ` 'sh' 'launch.sh'`) {
 		t.Fatalf("command: %s", line)
 	}
 	for _, leak := range []string{"OSC7577", "REX_", "/tmp/agent"} {

@@ -34,6 +34,7 @@ type toolbox struct {
 	missing  map[string]bool
 	returned []string
 	calls    []runnerCall
+	opened   func(args []string) error
 }
 
 func newToolbox(name string) *toolbox {
@@ -130,6 +131,11 @@ func (b *toolbox) rex(args []string) ([]byte, []byte, error) {
 			b.seq++
 			block := fmt.Sprintf("blk-%s-%d", b.name, b.seq)
 			b.blocks[block] = "working"
+			if b.opened != nil {
+				if err := b.opened(args); err != nil {
+					return nil, []byte(err.Error()), err
+				}
+			}
 			return fmt.Appendf(nil, `{"window_id":"win-%d","block_id":%q}`, b.seq, block), nil, nil
 		}
 		return []byte(`{"windows":[]}`), nil, nil

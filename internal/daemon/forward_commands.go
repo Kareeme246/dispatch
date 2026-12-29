@@ -218,6 +218,9 @@ func (d *Daemon) pruneOn(ctx context.Context, sl *serverLink, params ipc.PrunePa
 	for i := range res.Skipped {
 		res.Skipped[i].Host = alias
 	}
+	for i := range res.Sandboxes {
+		res.Sandboxes[i] = alias + ":" + res.Sandboxes[i]
+	}
 	for i := range res.OrphanDirs {
 		res.OrphanDirs[i].Path = alias + ":" + res.OrphanDirs[i].Path
 	}
@@ -256,6 +259,7 @@ func mergePruned(into *ipc.PruneResult, from ipc.PruneResult) {
 		into.Runs[at] = item
 	}
 	into.Skipped = append(into.Skipped, from.Skipped...)
+	into.Sandboxes = append(into.Sandboxes, from.Sandboxes...)
 	into.OrphanDirs = append(into.OrphanDirs, from.OrphanDirs...)
 	into.Pools = append(into.Pools, from.Pools...)
 	into.Warnings = append(into.Warnings, from.Warnings...)

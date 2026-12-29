@@ -60,18 +60,3 @@ func sandboxRepo(project model.Project) error {
 	}
 	return nil
 }
-
-func hostRunOnly(run model.Run) error {
-	provider, err := run.SandboxProvider()
-	if err != nil {
-		return err
-	}
-	switch provider {
-	case model.SandboxNone:
-		return nil
-	case model.SandboxDocker, model.SandboxOpenShell:
-		return fmt.Errorf("run %s needs a %s sandbox, which this version of dispatch cannot start", run.ID, provider)
-	default:
-		return fmt.Errorf("run %s: unknown sandbox provider %q", run.ID, provider)
-	}
-}

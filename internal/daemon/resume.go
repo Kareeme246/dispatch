@@ -13,12 +13,11 @@ import (
 	"github.com/Kareeme246/dispatch/internal/harness"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
-	"github.com/Kareeme246/dispatch/internal/rex"
 	"github.com/Kareeme246/dispatch/internal/store"
 )
 
 func (d *Daemon) maybeRetryProvisionError(ctx context.Context, run *model.Run, err error) bool {
-	if run == nil || !rex.IsConnectivityError(err) || run.ProvisionAttempts >= maxProvisionRetries {
+	if run == nil || !retryableStart(err) || run.ProvisionAttempts >= maxProvisionRetries {
 		return false
 	}
 	now := d.now()
@@ -30,7 +29,7 @@ func (d *Daemon) maybeRetryProvisionError(ctx context.Context, run *model.Run, e
 	run.Status = model.RunQueued
 	run.ErrorMsg = ""
 	run.FinishedAt = nil
-	run.StatusMsg = fmt.Sprintf("retrying provision (%d/%d) after connection error", run.ProvisionAttempts, maxProvisionRetries)
+	run.StatusMsg = fmt.Sprintf("retrying provision (%d/%d) after an error", run.ProvisionAttempts, maxProvisionRetries)
 	if !d.saveProvisioning(run) {
 		return false
 	}
@@ -329,7 +328,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 	if run.Status == model.RunQueued {
 		return run, fmt.Errorf("cannot resume queued run %s (not started yet)", run.ID)
 	}
-	if err := hostRunOnly(run); err != nil {
+	if _, err := run.SandboxProvider(); err != nil {
 		return run, err
 	}
 	rexHost := d.resolveRunRexHost(run)
@@ -339,6 +338,7 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 		if unreachable {
 			return run, fmt.Errorf("cannot resume run %s: host %s is unreachable (%w)", run.ID, d.runHost(run), berr)
 		}
+		alive = alive && (!run.Sandboxed() || run.Sandbox.Running)
 		if exists && alive {
 			now := d.now()
 			clearRecoveryFields(&run)
@@ -380,11 +380,13 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 			d.broadcastEvent("run.updated", &run)
 			return run, nil
 		}
-		if exists && !alive {
-			_ = d.rex.CloseBlock(ctx, rexHost, run.RexBlockID)
+		if !run.Sandboxed() {
+			if exists && !alive {
+				_ = d.rex.CloseBlock(ctx, rexHost, run.RexBlockID)
+			}
+			run.RexBlockID = ""
+			run.RexWindowID = ""
 		}
-		run.RexBlockID = ""
-		run.RexWindowID = ""
 	}
 
 	if !run.HasWorkspace() {
@@ -398,6 +400,9 @@ func (d *Daemon) ResumeRun(ctx context.Context, id string) (model.Run, error) {
 			Error:     err.Error(),
 		})
 		return run, err
+	}
+	if run.Sandboxed() {
+		return d.resumeInSandbox(ctx, run)
 	}
 	if ownerID, oerr := d.newerWorktreeOwner(run, d.runHost(run), run.WorktreePath); oerr != nil {
 		return run, oerr

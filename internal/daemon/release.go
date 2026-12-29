@@ -109,7 +109,8 @@ func (d *Daemon) ReleaseRun(ctx context.Context, params ipc.ReleaseRunParams) (i
 	}
 	d.captureSessionID(ctx, &released)
 	d.announceReleased(released)
-	return ipc.CloseRunResult{Run: released}, nil
+	err = d.stopSandboxInto(ctx, &released)
+	return ipc.CloseRunResult{Run: released}, err
 }
 
 func (d *Daemon) releaseBlocker(ctx context.Context, run model.Run, state delivery.State) string {

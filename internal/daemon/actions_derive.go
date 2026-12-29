@@ -112,6 +112,9 @@ func (d *Daemon) cachedProbe(run model.Run, name string, state rex.BlockState, p
 	d.actions.probeMu.Lock()
 	last, seen := d.actions.probes[key]
 	d.actions.probeMu.Unlock()
+	if run.Sandboxed() {
+		return seen && last.requestID == state.RequestID && last.value
+	}
 	if state.Status == model.RunWorking || (seen && last.requestID == state.RequestID) {
 		return last.value
 	}

@@ -166,7 +166,7 @@ func (t tool) copyOut(ctx context.Context, to string, limits Limits, args ...str
 	return refused, err
 }
 
-func (t tool) terminal(args ...string) ([]string, error) {
+func (t tool) terminal(args, argv []string) ([]string, error) {
 	path, err := t.runner.LookPath(t.name)
 	if err != nil {
 		return nil, fmt.Errorf("%s is not installed: %w", t.name, err)
@@ -177,7 +177,19 @@ func (t tool) terminal(args ...string) ([]string, error) {
 			cmd = append(cmd, key+"="+value)
 		}
 	}
-	return append(append(cmd, path), args...), nil
+	words := []string{"exec", ShellQuote(path)}
+	for _, arg := range args {
+		words = append(words, ShellQuote(arg))
+	}
+	words = append(words, "env", "LANG=C.UTF-8", `TERM="${TERM:-xterm-256color}"`, `COLORTERM="${COLORTERM:-}"`, `TERM_PROGRAM="${TERM_PROGRAM:-}"`)
+	for _, arg := range argv {
+		words = append(words, ShellQuote(arg))
+	}
+	return append(cmd, "/bin/sh", "-c", strings.Join(words, " ")), nil
+}
+
+func ShellQuote(text string) string {
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }
 
 func plainError(raw string) string {

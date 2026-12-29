@@ -18,7 +18,7 @@ import (
 const (
 	openShellMinimum = "0.1.12"
 	maxPages         = 100
-	setupOpenShell   = "run 'dispatch sandbox setup openshell' there"
+	setupOpenShell   = "run 'dispatch sandbox setup openshell'"
 )
 
 var (
@@ -216,7 +216,7 @@ func (o *OpenShell) TerminalCommand(name string, argv ...string) ([]string, erro
 	if err := ValidName(name); err != nil {
 		return nil, err
 	}
-	return o.tool.terminal(o.execArgs(name, "--tty", argv)...)
+	return o.tool.terminal(o.execArgs(name, "--tty", nil), argv)
 }
 
 func (o *OpenShell) Stop(ctx context.Context, name string) error {

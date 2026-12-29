@@ -13,11 +13,12 @@ const (
 	MaxFileChunk = 256 << 10
 	MaxFileSize  = 20 << 20
 
-	EventsLog   = "events.jsonl"
-	DebugLog    = "debug.jsonl"
-	LastOutput  = "last_output.txt"
-	TaskPrompt  = "task_prompt.md"
-	ArtifactDir = "artifacts"
+	EventsLog      = "events.jsonl"
+	DebugLog       = "debug.jsonl"
+	LastOutput     = "last_output.txt"
+	SandboxBlocked = "sandbox-blocked.txt"
+	TaskPrompt     = "task_prompt.md"
+	ArtifactDir    = "artifacts"
 )
 
 type ServerHello struct {

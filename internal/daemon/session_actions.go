@@ -174,7 +174,7 @@ func (d *Daemon) SuspendRun(ctx context.Context, id string) (model.Run, error) {
 	})
 	d.broadcastEvent("run.updated", &run)
 	d.TriggerTick()
-	return run, nil
+	return run, d.stopSandboxInto(ctx, &run)
 }
 
 func (d *Daemon) closeRunBlock(ctx context.Context, run model.Run) error {
@@ -408,8 +408,8 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		}, nil
 	}
 
+	deliveredHead := ""
 	if !force && !saveProgress && run.HasWorkspace() {
-		deliveredHead := ""
 		if hasState && stateErr == nil && state.Delivered() {
 			deliveredHead = state.PRHeadOID
 		}
@@ -444,6 +444,13 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		return ipc.CloseRunResult{Run: run}, err
 	}
 
+	if !force && run.Sandboxed() && run.HasWorkspace() {
+		if reason := d.verifyWorktreeClean(ctx, run, deliveredHead); reason != "" {
+			run = d.recoverCloseAfterPanesClosed(run, preClaim, claimed, claimedAt, "")
+			return ipc.CloseRunResult{Run: run, NeedsForce: true, KeepReason: reason}, nil
+		}
+	}
+
 	returned := run.HasWorkspace()
 	returnedWhat := returnedMsg(run)
 	savedBranch := ""
@@ -456,7 +463,7 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		}
 	}
 	if returned {
-		if rerr := d.returnWorktreeDirect(ctx, run, force || saveProgress); rerr != nil {
+		if rerr := d.returnWorktreeDirect(ctx, run, force || saveProgress || run.Sandboxed()); rerr != nil {
 			run = d.recoverCloseAfterPanesClosed(run, preClaim, claimed, claimedAt, savedBranch)
 			return ipc.CloseRunResult{Run: run, SavedBranch: savedBranch}, rerr
 		}

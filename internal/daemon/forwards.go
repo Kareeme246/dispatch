@@ -98,6 +98,9 @@ func (d *Daemon) ForwardRun(ctx context.Context, params ipc.ForwardRunParams) (i
 	if err != nil {
 		return ipc.ForwardRunResult{}, err
 	}
+	if err := refuseInSandbox(run, "nothing in it can be opened from here"); err != nil {
+		return ipc.ForwardRunResult{}, err
+	}
 	target := strings.TrimSpace(params.Target)
 	if target == "" {
 		target = d.runBoardURL(ctx, run)

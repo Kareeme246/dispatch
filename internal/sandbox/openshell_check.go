@@ -102,7 +102,7 @@ func (o *OpenShell) checkImage(ctx context.Context, image string, own bool) Chec
 		return failed("image", "the sandbox image is missing or out of date", setupOpenShell)
 	}
 	if err != nil {
-		return failed("image", "docker does not answer: "+err.Error(), "start Docker on that machine")
+		return failed("image", "docker does not answer: "+err.Error(), "start Docker")
 	}
 	return passed("image", "image "+image)
 }
