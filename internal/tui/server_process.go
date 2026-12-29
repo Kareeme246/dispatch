@@ -7,7 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -40,14 +40,23 @@ type execLauncher struct {
 	grace      time.Duration
 }
 
+type serverExit struct {
+	err    error
+	killed bool
+}
+
 type execJob struct {
 	cmd    *exec.Cmd
 	stdout *os.File
 	stderr *os.File
 	read   int64
 	grace  time.Duration
-	exited chan error
-	killed atomic.Bool
+	exited chan serverExit
+
+	mu     sync.Mutex
+	done   bool
+	killed bool
+	timer  *time.Timer
 }
 
 func (l execLauncher) Launch(args []string) (serverJob, error) {
@@ -72,8 +81,19 @@ func (l execLauncher) Launch(args []string) (serverJob, error) {
 		_ = stderr.Close()
 		return nil, err
 	}
-	job := &execJob{cmd: cmd, stdout: stdout, stderr: stderr, grace: l.grace, exited: make(chan error, 1)}
-	go func() { job.exited <- cmd.Wait() }()
+	job := &execJob{cmd: cmd, stdout: stdout, stderr: stderr, grace: l.grace, exited: make(chan serverExit, 1)}
+	go func() {
+		err := cmd.Wait()
+		job.mu.Lock()
+		job.done = true
+		killed := job.killed
+		if job.timer != nil {
+			job.timer.Stop()
+			job.timer = nil
+		}
+		job.mu.Unlock()
+		job.exited <- serverExit{err: err, killed: killed}
+	}()
 	return job, nil
 }
 
@@ -97,8 +117,8 @@ func (j *execJob) Next() serverEvent {
 			return serverEvent{step: step}
 		}
 		select {
-		case err := <-j.exited:
-			event := serverEvent{done: true, stdout: readFrom(j.stdout, 0), stderr: readFrom(j.stderr, 0), err: err, killed: j.killed.Load()}
+		case exit := <-j.exited:
+			event := serverEvent{done: true, stdout: readFrom(j.stdout, 0), stderr: readFrom(j.stderr, 0), err: exit.err, killed: exit.killed}
 			_ = j.stdout.Close()
 			_ = j.stderr.Close()
 			return event
@@ -128,12 +148,26 @@ func lastLine(data []byte) string {
 }
 
 func (j *execJob) Interrupt() {
-	if err := j.cmd.Process.Signal(os.Interrupt); err != nil {
+	j.mu.Lock()
+	if j.done || j.timer != nil {
+		j.mu.Unlock()
 		return
 	}
-	time.AfterFunc(j.grace, func() {
-		if j.cmd.Process.Kill() == nil {
-			j.killed.Store(true)
-		}
-	})
+	if err := j.cmd.Process.Signal(os.Interrupt); err != nil {
+		j.mu.Unlock()
+		return
+	}
+	j.timer = time.AfterFunc(j.grace, j.kill)
+	j.mu.Unlock()
+}
+
+func (j *execJob) kill() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.done {
+		return
+	}
+	if j.cmd.Process.Kill() == nil {
+		j.killed = true
+	}
 }

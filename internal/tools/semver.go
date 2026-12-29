@@ -185,7 +185,20 @@ func CompareReleases(a, b string) (int, bool) {
 
 func parseReleaseBase(raw string) (Semver, bool) {
 	version, _, _ := strings.Cut(strings.TrimSpace(raw), "+")
-	return ParseSemver(releaseBase(version))
+	base := releaseBase(version)
+	if pseudoVersion.MatchString(strings.ToLower(base)) {
+		return Semver{}, false
+	}
+	sv, ok := ParseSemver(base)
+	if !ok || isDevPrerelease(sv.Prerelease) {
+		return Semver{}, false
+	}
+	return sv, true
+}
+
+func isDevPrerelease(pre string) bool {
+	lower := strings.ToLower(pre)
+	return lower == "dev" || strings.HasPrefix(lower, "dev.") || strings.HasSuffix(lower, "-dev")
 }
 
 func IsNewerVersion(current, latest string) bool {

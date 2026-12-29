@@ -134,6 +134,11 @@ func TestServerRowsShowVersionAndState(t *testing.T) {
 		{"needs update", local, linkedHost("worker1", "needs-update", "v0.5.0"), "v0.5.0 → v0.6.0 · needs update", func(s styles) lipgloss.Style { return s.overlayWarn }},
 		{"needs update without a version", local, linkedHost("worker1", "needs-update", ""), "needs update", func(s styles) lipgloss.Style { return s.overlayWarn }},
 		{"development build", "v0.6.0-1-ge3fcfd8", readyHost("worker1", local), "v0.6.0 → v0.6.0-1-ge3fcfd8 · ready (0/3)", func(s styles) lipgloss.Style { return s.overlayMuted }},
+		{"local dev suffix", "0.1.0-dev", readyHost("worker1", local), "v0.6.0 → 0.1.0-dev · ready (0/3)", func(s styles) lipgloss.Style { return s.overlayMuted }},
+		{"remote dev suffix", local, readyHost("worker1", "0.1.0-dev"), "0.1.0-dev → v0.6.0 · ready (0/3)", func(s styles) lipgloss.Style { return s.overlayMuted }},
+		{"remote release dev suffix", local, readyHost("worker1", "v0.6.0-dev"), "v0.6.0-dev → v0.6.0 · ready (0/3)", func(s styles) lipgloss.Style { return s.overlayMuted }},
+		{"local pseudo version", "v0.6.1-0.20261229120000-a683850deeba", readyHost("worker1", local), "v0.6.0 → dev a683850 · ready (0/3)", func(s styles) lipgloss.Style { return s.overlayMuted }},
+		{"remote pseudo version", local, readyHost("worker1", "v0.6.1-0.20261229120000-a683850deeba"), "dev a683850 → v0.6.0 · ready (0/3)", func(s styles) lipgloss.Style { return s.overlayMuted }},
 		{"newer", local, readyHost("worker1", "v0.7.0"), "v0.7.0 · ready (0/3) · newer than this machine", func(s styles) lipgloss.Style { return s.overlayMuted }},
 		{"older than a build on the next release", "v0.7.0-2-gabc1234", readyHost("worker1", local), "v0.6.0 → v0.7.0-2-gabc1234 · ready (0/3)", func(s styles) lipgloss.Style { return s.overlayWarn }},
 		{"connecting", local, linkedHost("worker1", "connecting", local), "v0.6.0 · connecting", func(s styles) lipgloss.Style { return s.overlayWarn }},
@@ -201,6 +206,74 @@ func TestWorkflowTabWarnsAboutServersBehind(t *testing.T) {
 	f.m.hosts = []model.HostMetrics{readyHost("worker1", "v0.6.0"), readyHost("worker2", "v0.6.0")}
 	if view := serverView(f.m); strings.Contains(view, "behind") || badge() {
 		t.Fatalf("nothing is behind:\n%s", view)
+	}
+}
+
+func TestToolsTabWarnsAboutServersBehindWithoutFlaggingDevBuilds(t *testing.T) {
+	f := newServerFixture(t, "v0.6.0",
+		readyHost("worker1", "v0.5.0"),
+		linkedHost("worker2", "needs-update", "v0.4.0"),
+		readyHost("worker3", "v0.7.0"),
+		readyHost("worker4", "0.1.0-dev"),
+		readyHost("worker5", "v0.6.0-dev"),
+		readyHost("worker6", "v0.6.1-0.20261229120000-a683850deeba"),
+	)
+	sendKey(f.m, ",")
+	f.m.settingsModal.tools = nil
+	f.m.settingsModal.tab = settingsTabTools
+	toolsBadge := func() bool {
+		items := f.m.settingsModal.settingsTabItems()
+		return items[slices.IndexFunc(items, func(i tabItem) bool { return i.label == "tools" })].badge
+	}
+	if view := serverView(f.m); !strings.Contains(view, "remote servers · 6 servers · 2 behind v0.6.0") || !strings.Contains(view, "● tools") {
+		t.Fatalf("view:\n%s", viewText(f.m))
+	}
+	if !f.m.settingsModal.toolsNeedAttention() || !toolsBadge() {
+		t.Fatal("tools tab has no attention dot when remote servers are behind")
+	}
+	if !strings.Contains(viewRaw(f.m), f.m.styles.overlayWarn.Render(" remote servers · 6 servers · 2 behind v0.6.0 · manage in workflow")) {
+		t.Fatalf("behind summary is not in the warning tone:\n%s", viewText(f.m))
+	}
+
+	f.m.hosts = []model.HostMetrics{
+		readyHost("worker1", "v0.6.0"),
+		readyHost("worker2", "v0.6.0-1-ge3fcfd8"),
+		readyHost("worker3", "v0.7.0"),
+		readyHost("worker4", "0.1.0-dev"),
+		readyHost("worker5", "v0.6.0-dev"),
+		readyHost("worker6", "v0.6.1-0.20261229120000-a683850deeba"),
+	}
+	if view := serverView(f.m); strings.Contains(view, "behind") || f.m.settingsModal.toolsNeedAttention() || toolsBadge() {
+		t.Fatalf("dev builds should not be flagged as behind:\n%s", viewText(f.m))
+	}
+
+	f.m.version = "0.1.0-dev"
+	f.m.hosts = []model.HostMetrics{readyHost("worker1", "v0.6.0")}
+	if view := serverView(f.m); strings.Contains(view, "behind") || f.m.settingsModal.toolsNeedAttention() || toolsBadge() {
+		t.Fatalf("local dev build should not flag release server as behind:\n%s", viewText(f.m))
+	}
+}
+
+func TestDevBuildDoesNotRefuseUpdateAsDowngrade(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		local  string
+		remote string
+	}{
+		{"local dev suffix", "0.1.0-dev", "v0.6.0"},
+		{"remote dev suffix", "v0.6.0", "0.1.0-dev"},
+		{"local pseudo version", "v0.6.1-0.20261229120000-a683850deeba", "v0.6.0"},
+		{"remote pseudo version", "v0.6.0", "v0.6.1-0.20261229120000-a683850deeba"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newServerFixture(t, tc.local, readyHost("worker1", tc.remote))
+			f.openSettingsServers(t)
+			sendKey(f.m, "u")
+			want := [][]string{f.args("update", "worker1")}
+			if !slices.EqualFunc(f.launcher.calls, want, slices.Equal) {
+				t.Fatalf("started %v, want %v:\n%s", f.launcher.calls, want, viewText(f.m))
+			}
+		})
 	}
 }
 

@@ -64,9 +64,23 @@ while :; do sleep 0.02; done`)
 		t.Fatalf("event %+v", event)
 	}
 	job.Interrupt()
+	job.Interrupt()
 	event := job.Next()
 	if !event.done || event.killed || strings.TrimSpace(string(event.stdout)) != "finished" {
 		t.Fatalf("event %+v %q", event, event.stdout)
+	}
+	job.mu.Lock()
+	timer, done, killed := job.timer, job.done, job.killed
+	job.mu.Unlock()
+	if timer != nil || !done || killed {
+		t.Fatalf("expected stopped timer after normal exit: timer=%v done=%v killed=%v", timer, done, killed)
+	}
+	job.Interrupt()
+	job.mu.Lock()
+	afterTimer := job.timer
+	job.mu.Unlock()
+	if afterTimer != nil {
+		t.Fatal("expected Interrupt after exit not to schedule a grace timer")
 	}
 }
 
