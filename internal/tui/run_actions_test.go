@@ -119,7 +119,7 @@ func TestSuspendAndCloseHintsAndFlows(t *testing.T) {
 	selectAgentByID(t, m, "run-1")
 
 	view := viewText(m)
-	if !strings.Contains(view, "b jump · s suspend · x close") {
+	if !strings.Contains(view, "enter jump · s suspend · x close") {
 		t.Fatalf("expected active agent footer hints, got:\n%s", view)
 	}
 
@@ -145,7 +145,7 @@ func TestCloseConfirmModalDiscardSuspendAndCancel(t *testing.T) {
 		t.Fatalf("expected dirty close to open closeConfirmModal")
 	}
 	modalView := viewText(m)
-	for _, want := range []string{"worktree has unsaved work", "uncommitted changes", "Close & discard worktree", "Suspend & keep worktree"} {
+	for _, want := range []string{"worktree has unsaved work", "uncommitted changes", "↵ close & discard", " s  Suspend and keep the worktree"} {
 		if !strings.Contains(modalView, want) {
 			t.Fatalf("expected %q in close confirm modal:\n%s", want, modalView)
 		}
@@ -251,12 +251,12 @@ func TestProvisioningRunForceClosesThroughConfirmModal(t *testing.T) {
 		t.Fatalf("expected x on provisioning run to open the confirm modal")
 	}
 	modalView := viewText(m)
-	for _, want := range []string{"run is still provisioning", "Cancel provisioning & close"} {
+	for _, want := range []string{"run is still provisioning", "↵ cancel & close"} {
 		if !strings.Contains(modalView, want) {
 			t.Fatalf("expected %q in provisioning confirm modal:\n%s", want, modalView)
 		}
 	}
-	if strings.Contains(modalView, "Suspend & keep worktree") {
+	if strings.Contains(modalView, "Suspend and keep") {
 		t.Fatalf("expected no suspend option for provisioning run:\n%s", modalView)
 	}
 	pumpCmd(m, sendKey(m, "s"))
@@ -291,7 +291,7 @@ func TestDelayedCloseConfirmationDoesNotHijackOpenModal(t *testing.T) {
 	if m.closeConfirm != nil {
 		t.Fatalf("expected delayed confirmation not to open behind the settings modal")
 	}
-	if !strings.Contains(m.toastText, "press x again") {
+	if !strings.Contains(m.toastText, "close it again") {
 		t.Fatalf("expected toast asking to retry close, got %q", m.toastText)
 	}
 	sendKey(m, "enter")

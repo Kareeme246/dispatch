@@ -20,36 +20,36 @@ func TestDispatchWizardDesignNativePlan(t *testing.T) {
 		t.Fatalf("expected wizard open on d")
 	}
 
-	sendKey(m, "1")
+	pickNth(m, 1)
 	if m.wizard.currentStep() != stepDesignHook {
 		t.Fatalf("expected stepDesignHook for design task, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "2")
+	pickNth(m, 2)
 	sendKey(m, "enter")
 	if m.wizard.currentStep() != stepHarness {
 		t.Fatalf("expected stepHarness, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "1")
+	pickNth(m, 1)
 	if m.wizard.currentStep() != stepModel {
 		t.Fatalf("expected stepModel, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "1")
+	pickNth(m, 1)
 	if m.wizard.currentStep() != stepEffort {
 		t.Fatalf("expected stepEffort, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "3")
+	pickNth(m, 3)
 	if m.wizard.currentStep() != stepSubagents {
 		t.Fatalf("expected stepSubagents, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "1")
+	pickNth(m, 1)
 	if m.wizard.currentStep() != stepTargetHost {
 		t.Fatalf("expected 0 sub-agents to advance straight to stepTargetHost, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "1")
+	pickNth(m, 1)
 	if m.wizard.currentStep() != stepPriority {
 		t.Fatalf("expected stepPriority, got %v", m.wizard.currentStep())
 	}
-	finalCmd := approveDispatch(t, m, "2")
+	finalCmd := approveDispatch(t, m, 2)
 	pumpCmd(m, finalCmd)
 
 	if len(daemon.startedReqs) != 1 {
@@ -89,14 +89,14 @@ func TestDispatchWizardImplementAdversarial(t *testing.T) {
 	m.issueCursor = 1
 
 	sendKey(m, "d")
-	sendKey(m, "2")
+	pickNth(m, 2)
 	if m.wizard.currentStep() != stepContext {
 		t.Fatalf("expected implement task to skip design hook and go to stepContext, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "enter")
-	discCmd := sendKey(m, "3")
+	discCmd := pickNth(m, 3)
 	pumpCmd(m, discCmd)
-	sendKey(m, "2")
+	pickNth(m, 2)
 	if !m.wizard.editingCustomModel {
 		t.Fatalf("expected option 2 (Custom model...) to open inline custom model input")
 	}
@@ -104,18 +104,18 @@ func TestDispatchWizardImplementAdversarial(t *testing.T) {
 		sendKey(m, string(ch))
 	}
 	sendKey(m, "enter")
-	sendKey(m, "4")
-	sendKey(m, "2")
+	pickNth(m, 4)
+	pickNth(m, 2)
 	if m.wizard.currentStep() != stepTargetHost {
 		t.Fatalf("expected selecting 2-5 sub-agents to advance to stepTargetHost, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "2")
-	sendKey(m, "1")
+	pickNth(m, 2)
+	pickNth(m, 1)
 	if m.wizard.currentStep() != stepReview {
 		t.Fatalf("expected stepReview for implement task, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "1")
-	finalCmd := approveDispatch(t, m, "1")
+	pickNth(m, 1)
+	finalCmd := approveDispatch(t, m, 1)
 	pumpCmd(m, finalCmd)
 
 	if len(daemon.startedReqs) != 1 {
@@ -155,28 +155,28 @@ func TestDispatchWizardDesignImplementLavishHumanReviewAndContext(t *testing.T) 
 	m.issueCursor = 2
 
 	sendKey(m, "d")
-	sendKey(m, "3")
+	pickNth(m, 3)
 	if m.wizard.currentStep() != stepDesignHook {
 		t.Fatalf("expected stepDesignHook for design+implement, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "1")
+	pickNth(m, 1)
 	for _, key := range []string{"q", "u", "i", "ctrl+j", "1", "enter"} {
 		sendKey(m, key)
 	}
-	discCmd := sendKey(m, "2")
+	discCmd := pickNth(m, 2)
 	pumpCmd(m, discCmd)
-	sendKey(m, "2")
-	sendKey(m, "3")
+	pickNth(m, 2)
+	pickNth(m, 3)
 	if m.wizard.currentStep() != stepTargetHost {
 		t.Fatalf("expected stepTargetHost after sub-agents, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "3")
-	sendKey(m, "3")
-	sendKey(m, "1")
+	pickNth(m, 3)
+	pickNth(m, 3)
+	pickNth(m, 1)
 	if m.wizard.currentStep() != stepMerge {
 		t.Fatalf("expected stepMerge, got %v", m.wizard.currentStep())
 	}
-	finalCmd := approveDispatch(t, m, "2")
+	finalCmd := approveDispatch(t, m, 2)
 	pumpCmd(m, finalCmd)
 
 	if len(daemon.startedReqs) != 1 {
@@ -221,7 +221,7 @@ func TestWizardBackNavigationAndDynamicModels(t *testing.T) {
 	m.activePane = paneMain
 	m.mainTab = tabIssues
 	sendKey(m, "d")
-	sendKey(m, "2")
+	pickNth(m, 2)
 	sendKey(m, "enter")
 	if m.wizard.currentStep() != stepHarness {
 		t.Fatalf("expected stepHarness, got %v", m.wizard.currentStep())
@@ -231,7 +231,7 @@ func TestWizardBackNavigationAndDynamicModels(t *testing.T) {
 		t.Fatalf("expected backspace to go back to stepContext, got %v", m.wizard.currentStep())
 	}
 	sendKey(m, "enter")
-	discCmd := sendKey(m, "2")
+	discCmd := pickNth(m, 2)
 	pumpCmd(m, discCmd)
 
 	foundDiscovered := false
@@ -269,9 +269,9 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 		t.Fatalf("expected horizontal chain launcher open on d")
 	}
 
-	sendKey(m, "2")
+	pickNth(m, 2)
 	sendKey(m, "enter")
-	discCmd := sendKey(m, "1")
+	discCmd := pickNth(m, 1)
 	pumpCmd(m, discCmd)
 
 	if m.wizard.currentStep() != stepModel {
@@ -302,7 +302,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 		t.Fatalf("expected live CLI preview to omit --model while default is highlighted, got %q", cliPreview)
 	}
 
-	sendKey(m, "2")
+	pickNth(m, 2)
 	if !m.wizard.editingCustomModel {
 		t.Fatalf("expected selecting Custom model... to open inline text input")
 	}
@@ -324,7 +324,7 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 	if m.wizard.currentStep() != stepHarness {
 		t.Fatalf("expected left to step back to stepHarness, got %v", m.wizard.currentStep())
 	}
-	agyCmd := sendKey(m, "2")
+	agyCmd := pickNth(m, 2)
 	if !m.wizard.loadingModel {
 		t.Fatalf("expected async model discovery spinner active while loading agy models")
 	}
@@ -351,19 +351,19 @@ func TestHorizontalChainWizardFullFlowAndCustomModel(t *testing.T) {
 		t.Fatalf("expected discovered live-model-beta in agy model options, got %+v", agyOpts)
 	}
 
-	sendKey(m, "1")
+	pickNth(m, 1)
 	sendKey(m, "l")
 	if m.wizard.currentStep() != stepSubagents {
 		t.Fatalf("expected l to confirm effort and advance to stepSubagents, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "1")
+	pickNth(m, 1)
 	if m.wizard.currentStep() != stepTargetHost {
 		t.Fatalf("expected picking 0 sub-agents to go to stepTargetHost, got %v", m.wizard.currentStep())
 	}
-	sendKey(m, "1")
-	sendKey(m, "3")
-	sendKey(m, "1")
-	finalCmd := approveDispatch(t, m, "1")
+	pickNth(m, 1)
+	pickNth(m, 3)
+	pickNth(m, 1)
+	finalCmd := approveDispatch(t, m, 1)
 	pumpCmd(m, finalCmd)
 
 	if len(daemon.startedReqs) != 1 {

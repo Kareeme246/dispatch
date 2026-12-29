@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"charm.land/lipgloss/v2"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
@@ -173,40 +175,50 @@ func (m *Model) openDispatchWizardForIssues(selected []model.Issue) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func (m *Model) issuesSelectionHeaderBadge() string {
-	n := m.selectedIssueCount()
-	if n == 0 {
-		return ""
+func (m *Model) dispatchTogether() string {
+	switch n := m.selectedIssueCount(); {
+	case n == 2:
+		return "dispatch both"
+	case n > 2:
+		return "dispatch all"
+	default:
+		return "dispatch"
 	}
-	return m.styles.selectionPill.Render(fmt.Sprintf("%d selected", n))
 }
 
-func (m *Model) issuesFooterHints() string {
-	if n := m.selectedIssueCount(); n > 0 {
-		return joinHints(
-			fmt.Sprintf("%d selected", n),
-			m.keys.hint(ctxMain, actSelectIssue, "toggle"),
-			m.keys.hint(ctxMain, actDispatch, "dispatch"),
-			m.keys.hint(ctxMain, actBack, "clear"),
-			m.keys.pairHint(ctxMain, actPrevTab, actNextTab, "tabs"),
-			m.keys.hint(ctxMain, actHelp, "keys"),
-			m.keys.hint(ctxMain, actQuit, "quit"),
-		)
+func (m *Model) issuesHeader(leftBudget int) (header string, capsShown bool) {
+	st := m.styles
+	tabs := m.renderTabs(m.activePane == paneMain)
+	badge := ""
+	switch {
+	case m.issuesLoading() && len(m.issues) > 0:
+		badge = " " + st.syncTag.Render("· syncing")
+	case m.issueSourceWarning() != "":
+		badge = " " + st.errorLine.Render("· "+m.issueSourceWarning())
 	}
-	return joinHints(
-		m.keys.hint(ctxMain, actOpen, "dispatch"),
-		m.keys.hint(ctxMain, actSelectIssue, "select"),
-		m.keys.hint(ctxMain, actCreateIssue, "new issue"),
-		m.keys.hint(ctxMain, actNewAgent, "new agent"),
-		m.selectedDispatchIssueHint(),
-		m.keys.hint(ctxMain, actExploreIssue, "explore"),
-		m.selectedIssueLinkHint(),
-		m.keys.pairHint(ctxMain, actPrevTab, actNextTab, "tabs"),
-		m.keys.hint(ctxMain, actBack, "projects"),
-		m.keys.hint(ctxMain, actHelp, "keys"),
-		m.keys.hint(ctxMain, actSettings, "settings"),
-		m.keys.hint(ctxMain, actQuit, "quit"),
-	)
+	pill := ""
+	if n := m.selectedIssueCount(); n > 0 {
+		pill = st.selectionPill.Render(fmt.Sprintf("%d selected", n))
+	}
+	header = joinCaps(tabs+badge, pill)
+	if withCap := joinCaps(m.withTabsCap(tabs)+badge, pill); lipgloss.Width(withCap) <= leftBudget {
+		header = withCap
+	}
+	if pill == "" || m.activePane != paneMain {
+		return header, false
+	}
+	withActions := joinCaps(header,
+		st.capFor(capText(m.liveKey(actDispatch)), m.dispatchTogether(), st.detailValue),
+		st.capFor(capText(m.liveKey(actBack)), "clear", st.detailValue))
+	if lipgloss.Width(withActions) > leftBudget {
+		return header, false
+	}
+	return withActions, true
+}
+
+func (m *Model) selectionCapsShown() bool {
+	_, shown := m.issuesHeader(m.headerBudget())
+	return shown
 }
 
 func formatRunIssueBadge(run model.Run) string {

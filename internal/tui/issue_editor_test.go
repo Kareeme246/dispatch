@@ -162,8 +162,8 @@ func TestIssueEditorOpenSwitchSourcesAndCreate(t *testing.T) {
 	m := newEditorTestModel(t, gh, lin)
 
 	footer := viewText(m)
-	if !strings.Contains(footer, "Shift+N new issue") {
-		t.Fatalf("expected Issues tab footer to advertise Shift+N new issue:\n%s", footer)
+	if !strings.Contains(footer, " ⇧N  + new issue") {
+		t.Fatalf("expected Issues tab to offer new issue:\n%s", footer)
 	}
 
 	cmd := sendKey(m, "N")

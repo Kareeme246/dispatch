@@ -46,9 +46,9 @@ func TestIssuesTabMultiSelectToggleOrderEscClearAndProjectScope(t *testing.T) {
 	plain := viewText(m)
 	for _, want := range []string{
 		"2 selected",
-		"Space toggle",
-		"d dispatch",
-		"Esc clear",
+		"space unselect",
+		" d  dispatch both",
+		" esc  clear",
 		"✓",
 		"·",
 	} {
@@ -127,16 +127,16 @@ func TestMultiIssueWizardDispatchClearsSelectionAndPreservesSingleIssue(t *testi
 		t.Fatalf("unexpected multi-issue CLI preview: %s", cliPreview)
 	}
 
-	sendKey(m, "2")
+	pickNth(m, 2)
 	sendKey(m, "enter")
-	sendKey(m, "1")
-	sendKey(m, "1")
-	sendKey(m, "1")
-	sendKey(m, "1")
-	sendKey(m, "1")
-	sendKey(m, "1")
-	sendKey(m, "1")
-	cmd := approveDispatch(t, m, "1")
+	pickNth(m, 1)
+	pickNth(m, 1)
+	pickNth(m, 1)
+	pickNth(m, 1)
+	pickNth(m, 1)
+	pickNth(m, 1)
+	pickNth(m, 1)
+	cmd := approveDispatch(t, m, 1)
 	pumpCmd(m, cmd)
 
 	if len(daemon.startedReqs) != 1 {

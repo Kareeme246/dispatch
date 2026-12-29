@@ -57,18 +57,22 @@ func pushRuns(m *Model, runs ...model.Run) {
 func TestInboxShowsTheFullPromptBesideTheList(t *testing.T) {
 	m, _ := inboxModel(t, 160, 45, permissionRun("run-a", "OFF-21", testPrompt, "h1", 3*time.Minute), boardRun("run-b", 12*time.Minute))
 	view := viewText(m)
-	for _, want := range []string{"NEEDS YOU 2", "● 2 need you", "1 ◆ OFF-17 · Lavish review", "2 ◆ OFF-21 · permission", "go test ./internal/tui/...", "Tab to answer", "12m", "3m"} {
+	for _, want := range []string{"NEEDS YOU 2", "◆ OFF-17 · Lavish review", "◆ OFF-21 · permission", "go test ./internal/tui/...", "NEEDS YOU 2   tab  answer", "12m", "3m"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("missing %q:\n%s", want, view)
 		}
 	}
 	sendKey(m, "tab")
-	if view := viewText(m); !m.inboxFocused() || !strings.Contains(view, "Enter open board") {
+	if view := viewText(m); !m.inboxFocused() || !strings.Contains(view, " ↵  open board") {
 		t.Fatalf("tab did not focus the inbox:\n%s", view)
 	}
 	sendKey(m, "2")
-	if view := viewText(m); !strings.Contains(view, "a approve   n deny   b jump") {
-		t.Fatalf("2 did not select the permission card:\n%s", view)
+	if m.inbox.index != 0 {
+		t.Fatal("a digit still selects a card")
+	}
+	sendKey(m, "j")
+	if view := viewText(m); !strings.Contains(view, " a  approve   n  deny   b  jump") {
+		t.Fatalf("j did not select the permission card:\n%s", view)
 	}
 	sendKey(m, "tab")
 	if m.inboxFocused() {
@@ -77,13 +81,13 @@ func TestInboxShowsTheFullPromptBesideTheList(t *testing.T) {
 }
 
 func TestInboxCollapsesToABadgeOnNarrowTerminals(t *testing.T) {
-	m, _ := inboxModel(t, 80, 24, permissionRun("run-a", "OFF-21", testPrompt, "h1", 3*time.Minute))
+	m, _ := inboxModel(t, 100, 24, permissionRun("run-a", "OFF-21", testPrompt, "h1", 3*time.Minute))
 	view := viewText(m)
 	if !strings.Contains(view, "● 1 needs you") || strings.Contains(view, "┌") {
 		t.Fatalf("expected only a badge:\n%s", view)
 	}
 	sendKey(m, "!")
-	if view := viewText(m); !strings.Contains(view, "go test ./internal/tui/...") || !strings.Contains(view, "a approve") {
+	if view := viewText(m); !strings.Contains(view, "go test ./internal/tui/...") || !strings.Contains(view, " a  approve") {
 		t.Fatalf("! did not open the inbox:\n%s", view)
 	}
 }

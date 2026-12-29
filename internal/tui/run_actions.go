@@ -95,16 +95,12 @@ func (c *closeConfirmModal) view(st styles, maxWidth int, maxHeight int) string 
 	title := kind + " has unsaved work"
 	warning := strings.ToUpper(description[:1]) + description[1:] + "."
 	consequence := "Closing will discard this " + kind + " and move the run to History."
-	action := "Close & discard " + kind
-	hintAction := "close & discard"
 	primaryLabel := " enter close & discard "
 	switch {
 	case c.run.Status == model.RunProvisioning:
 		title = "run is still provisioning"
 		warning = "Run is still provisioning."
 		consequence = "Closing will cancel provisioning and move the run to History."
-		action = "Cancel provisioning & close"
-		hintAction = "cancel & close"
 		primaryLabel = " enter cancel & close "
 	case c.reason == offlineCloseKeepReason || c.run.Status == model.RunDisconnected:
 		title = "Rex is not answering"
@@ -123,33 +119,15 @@ func (c *closeConfirmModal) view(st styles, maxWidth int, maxHeight int) string 
 	if c.run.HasWorkspace() {
 		body = append(body, st.overlayMuted.Render(" "+truncateText(workspaceTitle(c.run)+": "+shortenHome(c.run.WorkspaceLabel()), innerWidth-1)))
 	}
-	body = append(body, "")
-	body = append(body,
-		st.overlayLine.Render(" ")+st.overlayAuto.Render("Enter / x  ")+st.overlayLine.Render(action),
-	)
+	var options []overlayOption
 	if c.canSave {
-		body = append(body,
-			st.overlayLine.Render(" ")+st.overlayAuto.Render("b          ")+st.overlayLine.Render("Save progress to git branch & close"),
-		)
+		options = append(options, overlayOption{"b", "Save progress to a git branch and close", "save to a branch"})
 	}
 	if c.canSuspend {
-		body = append(body,
-			st.overlayLine.Render(" ")+st.overlayAuto.Render("s          ")+st.overlayLine.Render("Suspend & keep "+kind),
-		)
+		options = append(options, overlayOption{"s", "Suspend and keep the " + kind, "suspend"})
 	}
-	body = append(body,
-		st.overlayLine.Render(" ")+st.overlayAuto.Render("Esc        ")+st.overlayLine.Render("Cancel"),
-	)
-
-	hintParts := []string{"enter/x " + hintAction}
-	if c.canSave {
-		hintParts = append(hintParts, "b save to branch")
-	}
-	if c.canSuspend {
-		hintParts = append(hintParts, "s suspend")
-	}
-	hintParts = append(hintParts, "esc cancel")
-	hint := strings.Join(hintParts, " · ")
+	rows, hint := overlayOptions(st, options, maxHeight)
+	body = append(body, rows...)
 
 	return renderOverlayFrame(st, overlaySpec{
 		title:        title,
@@ -166,10 +144,6 @@ func (c *closeConfirmModal) view(st styles, maxWidth int, maxHeight int) string 
 
 func runCanSuspend(run model.Run) bool {
 	return run.Status.IsActive() && run.Status != model.RunProvisioning && run.Status != model.RunDisconnected
-}
-
-func (m *runDetailView) canSuspend() bool {
-	return runCanSuspend(m.run)
 }
 
 func (m *Model) selectedRunForAction() (model.Run, bool) {
@@ -288,7 +262,7 @@ func (m *Model) handleRunCloseMsg(msg runCloseMsg) (tea.Model, tea.Cmd) {
 		return m.handleReleased(msg)
 	}
 	if msg.needsForce && m.hasOpenModal() {
-		m.setToast(fmt.Sprintf("Run %s needs confirmation to close; press x again once this dialog is closed", msg.run.ID), true)
+		m.setToast(fmt.Sprintf("Run %s needs confirmation to close; close it again once this dialog is closed", msg.run.ID), true)
 		return m, nil
 	}
 	if msg.needsForce {

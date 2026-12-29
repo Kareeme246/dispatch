@@ -88,9 +88,9 @@ func TestOnboardingWalkthroughConfiguresSandboxProfileAndServers(t *testing.T) {
 		}
 	}
 
-	sendKey(m, "3")
+	pickChoice(t, m, &m.onboardingModal.sandboxForm.providerIdx, 2)
 	if m.onboardingModal.sandboxForm.selectedProvider() != model.SandboxOpenShell {
-		t.Fatalf("expected openshell selected via 3, got %v", m.onboardingModal.sandboxForm.selectedProvider())
+		t.Fatalf("expected openshell selected, got %v", m.onboardingModal.sandboxForm.selectedProvider())
 	}
 	sendKey(m, "tab")
 	for _, ch := range "12g" {
@@ -101,7 +101,7 @@ func TestOnboardingWalkthroughConfiguresSandboxProfileAndServers(t *testing.T) {
 		sendKey(m, string(ch))
 	}
 	sendKey(m, "tab")
-	sendKey(m, "3")
+	pickChoice(t, m, &m.onboardingModal.sandboxForm.maxVMsIdx, 2)
 	sendKey(m, "tab")
 	for _, ch := range "ghcr.io/example/macos:v1" {
 		sendKey(m, string(ch))
@@ -127,9 +127,9 @@ func TestOnboardingWalkthroughConfiguresSandboxProfileAndServers(t *testing.T) {
 
 	m.onboardingModal.sandboxForm.field = sandboxFieldProvider
 	m.onboardingModal.sandboxForm.focusField()
-	sendKey(m, "4")
+	pickChoice(t, m, &m.onboardingModal.sandboxForm.providerIdx, 3)
 	if m.onboardingModal.sandboxForm.selectedProvider() != model.SandboxTart {
-		t.Fatalf("expected tart selected via 4, got %v", m.onboardingModal.sandboxForm.selectedProvider())
+		t.Fatalf("expected tart selected, got %v", m.onboardingModal.sandboxForm.selectedProvider())
 	}
 	tartCmd := sendKey(m, "ctrl+s")
 	pumpCmd(m, tartCmd)
@@ -290,7 +290,7 @@ func TestSettingsSandboxFormServersSubViewAndProjectSandboxOverride(t *testing.T
 	if !m.settingsModal.workflow.sandboxFormOpen {
 		t.Fatal("expected Enter on sandbox form row to open sandbox form sub-view")
 	}
-	sendKey(m, "3")
+	pickChoice(t, m, &m.settingsModal.workflow.sandboxForm.providerIdx, 2)
 	sendKey(m, "tab")
 	for _, ch := range "bogus" {
 		sendKey(m, string(ch))
@@ -349,7 +349,7 @@ func TestSandboxFormStatusAndSetupVisibleOnStandardTerminal(t *testing.T) {
 
 	m.onboardingModal = m.newOnboarding()
 	m.onboardingModal.step = onboardStepSandboxes
-	sendKey(m, "4")
+	pickChoice(t, m, &m.onboardingModal.sandboxForm.providerIdx, 3)
 	pumpCmd(m, sendKey(m, "ctrl+r"))
 	obFailView := viewText(m)
 	if !strings.Contains(obFailView, "sbx is not installed") || !strings.Contains(obFailView, "dispatch sandbox setup tart") {
@@ -369,7 +369,7 @@ func TestSandboxFormStatusAndSetupVisibleOnStandardTerminal(t *testing.T) {
 	}
 
 	sendKey(m, "tab")
-	sendKey(m, "3")
+	pickChoice(t, m, &m.onboardingModal.sandboxForm.providerIdx, 2)
 	for range sandboxFieldAllowHosts {
 		sendKey(m, "tab")
 	}
@@ -386,7 +386,7 @@ func TestSandboxFormStatusAndSetupVisibleOnStandardTerminal(t *testing.T) {
 	if !m.settingsModal.workflow.sandboxFormOpen {
 		t.Fatal("expected f from workflow cursor 0 to open sandbox form")
 	}
-	sendKey(m, "4")
+	pickChoice(t, m, &m.settingsModal.workflow.sandboxForm.providerIdx, 3)
 	for range sandboxFieldAllowHosts {
 		sendKey(m, "tab")
 	}
@@ -413,7 +413,7 @@ func TestOnboardingSandboxAndServersClearStaleErrText(t *testing.T) {
 		t.Fatal("expected validation error for bogus memory")
 	}
 	m.onboardingModal.sandboxForm.memoryInput.SetValue("8g")
-	sendKey(m, "1")
+	pickChoice(t, m, &m.onboardingModal.sandboxForm.providerIdx, 0)
 	sendKey(m, "ctrl+s")
 	if m.onboardingModal.errText != "" {
 		t.Fatalf("expected stale errText cleared on keypress in sandbox step, got %q", m.onboardingModal.errText)
@@ -457,7 +457,7 @@ func TestWorkflowFShortcutServerRowAndBusyPasteGuard(t *testing.T) {
 		t.Fatal("expected f on workflow row 0 to open sandbox form")
 	}
 
-	sendKey(m, "4")
+	pickChoice(t, m, &m.settingsModal.workflow.sandboxForm.providerIdx, 3)
 	sendKey(m, "tab")
 	checkCmd := sendKey(m, "ctrl+r")
 	if checkCmd == nil || !m.settingsModal.busy {
@@ -471,4 +471,16 @@ func TestWorkflowFShortcutServerRowAndBusyPasteGuard(t *testing.T) {
 	if m.settingsModal.busy {
 		t.Fatal("expected sandbox check finished")
 	}
+}
+
+func pickChoice(t *testing.T, m *Model, current *int, want int) {
+	t.Helper()
+	sendKey(m, "l")
+	for range 6 {
+		if *current == want {
+			return
+		}
+		sendKey(m, "l")
+	}
+	t.Fatalf("h/l never reached choice %d", want)
 }

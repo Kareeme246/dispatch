@@ -62,9 +62,5 @@ func (w *dispatchWizard) renderConfirmStep(st styles, width int) []string {
 	if n := len(w.issues); n > 1 {
 		subject = fmt.Sprintf("these %d issues", n)
 	}
-	room := maxInt(10, width-3)
-	return []string{
-		"   " + st.rowNormal.Render(truncateText("Start an agent on "+subject+"?", room)),
-		"   " + st.stepCurrent.Render("Enter/y") + st.rowMuted.Render(truncateText(" dispatch · Esc go back", room-7)),
-	}
+	return []string{"   " + st.rowNormal.Render(truncateText("Start an agent on "+subject+"?", maxInt(10, width-3)))}
 }

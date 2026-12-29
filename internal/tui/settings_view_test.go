@@ -21,7 +21,7 @@ func TestHerdrStyleSettingsNavigationAndActionButtons(t *testing.T) {
 	sendKey(m, "e")
 
 	harnessesView := viewText(m)
-	for _, want := range []string{"settings", "project", "harnesses", "tools", "connectors", "workflow", "about", "↵ toggle", "esc close", "j/k select  q/e section"} {
+	for _, want := range []string{"settings", "project", "harnesses", "tools", "connectors", "workflow", "about", "↵ toggle", "esc close", "j/k move · q/e tab"} {
 		if !strings.Contains(harnessesView, want) {
 			t.Fatalf("expected %q in harnesses settings view:\n%s", want, harnessesView)
 		}

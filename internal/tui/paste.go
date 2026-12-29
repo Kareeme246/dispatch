@@ -20,6 +20,9 @@ func (m *registerHostModal) updateInputMsg(msg tea.Msg) tea.Cmd {
 }
 
 func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.palette != nil {
+		return m, m.updatePalette(msg)
+	}
 	if m.messagesOverlay != nil {
 		return m.updateMessagesOverlay(msg)
 	}
@@ -93,7 +96,7 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.onboardingAddProject = false
 				ob := m.newOnboarding()
 				ob.step = onboardStepProject
-				ob.statusMsg = "Add a project or press s to skip"
+				ob.statusMsg = "Add a project, or skip this step"
 				m.onboardingModal = ob
 				return m, nil
 			}

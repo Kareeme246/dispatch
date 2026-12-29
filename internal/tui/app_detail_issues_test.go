@@ -253,7 +253,7 @@ func TestRunDetailInspectorModal(t *testing.T) {
 	}
 
 	view := viewText(m)
-	for _, want := range []string{"gh#509", "alpha", "feature/gh-509", "ERROR", "worktree setup failed", "checked out cleanly", "u resume", "v debug"} {
+	for _, want := range []string{"gh#509", "alpha", "feature/gh-509", "ERROR", "worktree setup failed", "checked out cleanly", " u  resume", " v  show"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q in runDetailView view:\n%s", want, view)
 		}

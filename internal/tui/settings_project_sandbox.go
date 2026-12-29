@@ -109,5 +109,5 @@ func (m *harnessSettingsModal) viewProjectSandboxPicker(st styles, boxWidth, inn
 		))
 	}
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "j/k select  enter apply", " ↵ apply ", " esc back ")
+	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "j/k move", " ↵ apply ", " esc back ")
 }

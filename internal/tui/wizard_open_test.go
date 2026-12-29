@@ -78,16 +78,16 @@ func TestNewAgentWizardCollectsIssueContextAndDispatches(t *testing.T) {
 		t.Fatalf("expected Enter to continue again, got %v", m.wizard.currentStep())
 	}
 
-	sendKey(m, "2")
+	pickNth(m, 2)
 	if m.wizard.currentStep() != stepContext || m.wizard.contextInput.Value() != "" {
 		t.Fatalf("expected an empty context step separate from the description, got %v", m.wizard.currentStep())
 	}
 	typeText(m, "Ask before renaming")
 	sendKey(m, "enter")
-	for _, k := range []string{"1", "1", "3", "1", "1", "2", "1"} {
-		sendKey(m, k)
+	for _, k := range []int{1, 1, 3, 1, 1, 2, 1} {
+		pickNth(m, k)
 	}
-	finalCmd := approveDispatch(t, m, "1")
+	finalCmd := approveDispatch(t, m, 1)
 	if m.wizard == nil || !m.wizard.submitting {
 		t.Fatalf("expected the wizard to stay open while dispatch is pending")
 	}
@@ -165,8 +165,8 @@ func TestDispatchIssuesListAndCloseFromIssuesTab(t *testing.T) {
 	}
 
 	m.issueCursor = idx
-	if hints := m.footerHints(); !strings.Contains(hints, "x close") || strings.Contains(hints, "open link") {
-		t.Fatalf("expected a close hint for a dispatch issue, got %q", m.footerHints())
+	if hints := joinHints(m.issueHints()...); !strings.Contains(hints, "x close") {
+		t.Fatalf("expected a close hint for a dispatch issue, got %q", m.issueHints())
 	}
 	pumpCmd(m, sendKey(m, "x"))
 	got, _ := st.GetIssue("alpha", issue.ID)
@@ -191,8 +191,8 @@ func TestDispatchIssueBadgeAndEmptyState(t *testing.T) {
 	m.issueProviders = issues.NewRegistry(issues.NewDispatchProvider(st)).All()
 	m.issuesCache = map[string][]model.Issue{}
 	m.rebuildIssueList()
-	if got := m.emptyIssuesText(); !strings.Contains(got, "Press c to start an agent") || !strings.Contains(got, "connect GitHub or Linear") {
-		t.Fatalf("expected an empty state that offers c and source setup, got %q", got)
+	if got := m.emptyIssuesText(); !strings.Contains(got, "No issues yet.") || !strings.Contains(got, "connect GitHub or Linear") {
+		t.Fatalf("expected an empty state that names source setup, got %q", got)
 	}
 }
 

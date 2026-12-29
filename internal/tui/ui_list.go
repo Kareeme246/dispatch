@@ -14,6 +14,13 @@ const (
 	checkWarnState
 )
 
+func (c checkState) box() string {
+	if c == checkEnabledState {
+		return "[x]"
+	}
+	return "[ ]"
+}
+
 func renderOverlayChoiceRow(st styles, innerWidth int, plain string, selected bool) string {
 	if selected {
 		text := truncateText(" ▸ "+plain, innerWidth)

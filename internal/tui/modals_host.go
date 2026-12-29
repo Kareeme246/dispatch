@@ -267,13 +267,17 @@ func (m *registerHostModal) viewPick(st styles, innerWidth int, spinnerFrame str
 			for _, line := range wrapText("discovery failed: "+m.discoverErr, maxInt(10, innerWidth-4)) {
 				body = append(body, st.overlayErr.Render("   "+line))
 			}
-			body = append(body, st.overlayMuted.Render("   press r to retry discovery"))
+			body = append(body, st.overlayLine.Render("  ")+overlayCapRow(st, "r", "retry"))
 		} else if len(m.candidates) == 0 {
 			body = append(body, st.overlayMuted.Render("   no new machines found on rex or tailscale"))
 		}
 	}
 	body = append(body, renderOverlayChoiceRow(st, innerWidth, "+ enter an address manually", m.pickCursor == len(m.candidates)))
-	return body, "j/k move  enter choose  r retry"
+	hint := "j/k move · r look again"
+	if m.discoverErr != "" {
+		hint = "j/k move"
+	}
+	return body, hint
 }
 
 func (m *registerHostModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame string) string {
@@ -308,7 +312,7 @@ func (m *registerHostModal) view(st styles, maxWidth int, maxHeight int, spinner
 			st.overlaySection.Render(" ▸ alias"),
 			renderOverlayFormField(st, &m.aliasInput, innerWidth, true),
 		)
-		hint = "type alias  enter continue"
+		hint = "type a name"
 
 	case hostStepEndpoint:
 		body = append(body,
@@ -318,7 +322,7 @@ func (m *registerHostModal) view(st styles, maxWidth int, maxHeight int, spinner
 			st.overlaySection.Render(" ▸ address"),
 			renderOverlayFormField(st, &m.endpointInput, innerWidth, true),
 		)
-		hint = "paste or type address  enter continue"
+		hint = "paste or type an address"
 
 	case hostStepProjectsRoot:
 		toggleState := checkDisabledState
@@ -330,21 +334,21 @@ func (m *registerHostModal) view(st styles, maxWidth int, maxHeight int, spinner
 				strings.TrimSpace(m.aliasInput.Value()),
 				strings.TrimSpace(m.endpointInput.Value()),
 			), innerWidth-4)),
-			st.overlaySubtitle.Render(truncateText(" optional projects root on remote host (enter to skip & register)", innerWidth)),
+			st.overlaySubtitle.Render(truncateText(" projects root on the remote host, or leave it empty", innerWidth)),
 			"",
 			st.overlaySection.Render(" ▸ projects root (optional)"),
 			renderOverlayFormField(st, &m.rootInput, innerWidth, true),
 			"",
-			renderOverlayCheckRow(st, innerWidth, toggleState, "run rex server install", 0, "(tab to toggle)", st.overlayMuted.Render("(tab to toggle)"), false),
+			overlayPadLine(st, st.overlayLine.Render("  ")+overlayCapRow(st, "tab", toggleState.box()+" run rex server install"), innerWidth),
 		)
-		hint = "tab toggle rex install  enter add host"
+		hint = ""
 		primary = " ↵ add host "
 	}
 
 	if m.busy {
 		primary = ""
 		cancel = " esc cancel "
-		hint = "adding host...  esc cancel"
+		hint = ""
 	}
 	var statusLines []string
 	if m.busy {

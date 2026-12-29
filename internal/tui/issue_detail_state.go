@@ -40,17 +40,6 @@ func (m *Model) clearIssueDetailState(key string) {
 	delete(m.issueDetailStates, key)
 }
 
-func issueDetailRetryHint(km keyMap) string {
-	if hint := strings.TrimSpace(km.hint(ctxMain, actRefresh, "retry")); hint != "" {
-		return hint
-	}
-	return "r retry"
-}
-
-func (m *Model) issueDetailRetryHint() string {
-	return issueDetailRetryHint(m.keys)
-}
-
 func (m *Model) issueUnavailableReason(source string) string {
 	prov := m.providerFor(source)
 	if prov == nil {

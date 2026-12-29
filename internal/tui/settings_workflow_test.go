@@ -126,6 +126,7 @@ func TestRunDetailShowsReviewBlockAndTriggersSplitReview(t *testing.T) {
 		RexWindowID:   "win-42",
 		RexBlockID:    "blk-42",
 		ReviewBlockID: "blk-review-initial",
+		Sandbox:       model.RunSandbox{Provider: model.SandboxNone},
 	}
 	m.runs = []model.Run{run}
 	m.openRunDetail(run, "")

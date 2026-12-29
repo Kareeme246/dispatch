@@ -275,14 +275,6 @@ func (f *sandboxForm) updateFieldKey(keyMsg tea.KeyMsg) (handled bool, cmd tea.C
 			f.problem = ""
 			f.readyNote = ""
 			return true, nil
-		case "1", "2", "3", "4":
-			idx := int(keyMsg.String()[0] - '1')
-			if idx >= 0 && idx < len(model.SandboxProviders) {
-				f.providerIdx = idx
-				f.problem = ""
-				f.readyNote = ""
-			}
-			return true, nil
 		}
 		return false, nil
 
@@ -293,12 +285,6 @@ func (f *sandboxForm) updateFieldKey(keyMsg tea.KeyMsg) (handled bool, cmd tea.C
 			return true, nil
 		case "right", "l":
 			f.maxVMsIdx = (f.maxVMsIdx + 1) % len(tartMaxVMChoices)
-			return true, nil
-		case "1", "2", "3":
-			idx := int(keyMsg.String()[0] - '1')
-			if idx >= 0 && idx < len(tartMaxVMChoices) {
-				f.maxVMsIdx = idx
-			}
 			return true, nil
 		}
 		return false, nil
@@ -369,7 +355,7 @@ func (f *sandboxForm) renderLines(st styles, innerWidth int, subtitle string) []
 		st.overlaySection.Render(" sandbox setup"),
 		st.overlaySubtitle.Render(truncateText(" "+subtitle, innerWidth)),
 		"",
-		labelFor(sandboxFieldProvider, "provider (h/l or 1-4)"),
+		labelFor(sandboxFieldProvider, "provider"),
 		st.overlayLine.Render("   ") + renderOverlayTabBar(st, providerTabs, maxInt(8, innerWidth-3)),
 		"",
 		labelFor(sandboxFieldMemory, "memory limit (e.g. 8g or 4096m)"),
@@ -378,7 +364,7 @@ func (f *sandboxForm) renderLines(st styles, innerWidth int, subtitle string) []
 		labelFor(sandboxFieldCPUs, "cpu cores (e.g. 4)"),
 		renderOverlayFormField(st, &f.cpusInput, innerWidth, f.field == sandboxFieldCPUs),
 		"",
-		labelFor(sandboxFieldMaxVMs, "tart max macos vms per host (h/l or 1-3)"),
+		labelFor(sandboxFieldMaxVMs, "tart max macos vms per host"),
 		st.overlayLine.Render("   ") + renderOverlayTabBar(st, maxVMTabs, maxInt(8, innerWidth-3)),
 		"",
 		labelFor(sandboxFieldTartBase, "tart base macos image"),
@@ -388,6 +374,17 @@ func (f *sandboxForm) renderLines(st styles, innerWidth int, subtitle string) []
 		renderOverlayFormField(st, &f.allowInput, innerWidth, f.field == sandboxFieldAllowHosts),
 	}
 	return body
+}
+
+func (f *sandboxForm) hint() string {
+	hints := []string{"tab next field"}
+	if !f.inTextInput() {
+		hints = append(hints, "h/l choose")
+	}
+	if f.setupCommand() != "" {
+		hints = append(hints, "^R check", "^Y copy setup")
+	}
+	return joinHints(hints...)
 }
 
 func (f *sandboxForm) statusLines(st styles, innerWidth int) []string {
@@ -409,7 +406,7 @@ func (f *sandboxForm) statusLines(st styles, innerWidth int) []string {
 		}
 	}
 	if cmdStr := f.setupCommand(); cmdStr != "" {
-		out = append(out, st.overlayMuted.Render(truncateText(" interactive setup: "+cmdStr+"  (ctrl+y copy)", innerWidth)))
+		out = append(out, st.overlayMuted.Render(truncateText(" interactive setup: "+cmdStr, innerWidth)))
 	}
 	return out
 }

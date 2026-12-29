@@ -9,6 +9,8 @@ import (
 type emptyStateLine struct {
 	text  string
 	style lipgloss.Style
+	key   lipgloss.Style
+	cap   string
 }
 
 func emptyStateEntriesFromText(text string, style lipgloss.Style) []emptyStateLine {
@@ -30,18 +32,41 @@ func wrapEmptyStateLines(entries []emptyStateLine, width, rows int) []string {
 	}
 	out := make([]string, 0, minInt(rows, 8))
 	for _, entry := range entries {
-		for _, line := range wrapText(entry.text, width) {
+		lead := ""
+		if entry.cap != "" {
+			lead = entry.key.Render(entry.cap) + " "
+		}
+		indent := lipgloss.Width(lead)
+		for i, line := range wrapText(entry.text, maxInt(1, width-indent)) {
 			if len(out) >= rows {
 				return out
 			}
-			out = append(out, entry.style.Render(line))
+			if i > 0 {
+				lead = strings.Repeat(" ", indent)
+			}
+			out = append(out, lead+entry.style.Render(line))
 		}
 	}
 	return out
 }
 
+func (m *Model) commandEntry(id commandID, text string) []emptyStateLine {
+	c := commandByID(id)
+	key := capText(m.liveKey(c.action))
+	if key == "" || c.refusal(m.app()) != "" {
+		return nil
+	}
+	return []emptyStateLine{{text: text, style: m.styles.rowMuted, key: m.styles.keyCap, cap: key}}
+}
+
 func (m *Model) renderEmptyRunsState(width, rows int) []string {
 	entries := emptyStateEntriesFromText(m.emptyRunsText(), m.styles.rowMuted)
+	if m.isAgentsTab() {
+		entries = append(entries, m.commandEntry(cmdNewAgent, "+ new agent")...)
+	}
+	if _, shown := m.runsHeader(m.headerBudget()); !shown && m.filterAgentsByProject && !m.inOverview() {
+		entries = append(entries, m.commandEntry(cmdFilter, "show all projects")...)
+	}
 	return wrapEmptyStateLines(entries, width, rows)
 }
 
@@ -58,11 +83,10 @@ func (m *Model) issueStateEntries() []emptyStateLine {
 		return []emptyStateLine{{text: m.spinner.View() + " Loading issues...", style: st.rowMuted}}
 	case m.issuesErrText() != "":
 		entries := []emptyStateLine{{text: m.issuesErrText(), style: st.errorLine}}
-		if hint := strings.TrimSpace(m.keys.hint(ctxMain, actRefresh, "to retry")); hint != "" {
-			entries = append(entries, emptyStateLine{text: "Press " + hint + ".", style: st.rowMuted})
-		}
-		return entries
+		return append(entries, m.commandEntry(cmdRefresh, "retry")...)
 	default:
-		return emptyStateEntriesFromText(m.emptyIssuesText(), st.rowMuted)
+		entries := emptyStateEntriesFromText(m.emptyIssuesText(), st.rowMuted)
+		entries = append(entries, m.commandEntry(cmdNewAgent, "start an agent without an issue")...)
+		return append(entries, m.commandEntry(cmdNewIssue, "+ new issue")...)
 	}
 }

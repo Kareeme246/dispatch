@@ -58,7 +58,7 @@ func TestLinearOAuthShowsAuthorizeURLWithCopyAndOpenActions(t *testing.T) {
 		t.Fatalf("expected OAuth client ID in generated URL, got %q", url)
 	}
 	view := viewText(m)
-	for _, want := range []string{"authorize url", "https://linear.app/oauth/authorize?", "code_challenge_method=", "S256", "y copy url", "O open url", "Generated Linear OAuth authorize URL"} {
+	for _, want := range []string{"authorize url", "https://linear.app/oauth/authorize?", "code_challenge_method=", "S256", " y  copy url", " ⇧O  open url", "Generated Linear OAuth authorize URL"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q in connector view:\n%s", want, view)
 		}
@@ -167,7 +167,7 @@ func TestToolsManualURLAndRowZeroLabelMatchEnterAction(t *testing.T) {
 		t.Fatalf("expected Enter to reveal manual URL %q, got %q", manualURL, m.settingsModal.manualURL)
 	}
 	revealed := viewText(m)
-	if !strings.Contains(revealed, manualURL) || !strings.Contains(revealed, "y copy url  O open url") {
+	if !strings.Contains(revealed, manualURL) || !strings.Contains(revealed, " y  copy url   ⇧O  open url") {
 		t.Fatalf("expected full manual URL with copy/open actions:\n%s", revealed)
 	}
 	sendKey(m, "y")
@@ -232,7 +232,7 @@ func TestHostDiscoveryReportsFailureAndRetries(t *testing.T) {
 	}
 	m.Update(cmd())
 	view := viewText(m)
-	if !strings.Contains(view, "discovery failed") || !strings.Contains(view, "r retry") {
+	if !strings.Contains(view, "discovery failed") || !strings.Contains(view, " r  retry") {
 		t.Fatalf("expected discovery failure and retry hint:\n%s", view)
 	}
 	runner.runFn = func(_ context.Context, _ string, name string, _ ...string) ([]byte, []byte, error) {
@@ -277,7 +277,7 @@ func TestAwaitingMergeReleaseHasOneEscLabel(t *testing.T) {
 	if strings.Contains(strings.ToLower(view), "esc cancel") {
 		t.Fatalf("awaiting merge release must not show conflicting esc cancel:\n%s", view)
 	}
-	if !strings.Contains(view, "enter/esc keep tracking") {
+	if !strings.Contains(view, "↵/esc keep tracking") {
 		t.Fatalf("expected one enter/esc keep tracking label:\n%s", view)
 	}
 }
@@ -319,7 +319,7 @@ func TestWizardModelRefreshHintsAndNoHarnessSettingsHint(t *testing.T) {
 	pickOption(t, empty, string(model.TaskImplement))
 	empty.update(keyPress("enter"))
 	emptyView := strings.Join(empty.renderVerticalAccordion(defaultStyles(), 80, 24, "⠋"), "\n")
-	if !strings.Contains(emptyView, "no installed harness") || !strings.Contains(emptyView, "settings (,) > harnesses") {
+	if !strings.Contains(emptyView, "no installed harness") || !strings.Contains(emptyView, "turn one on in Settings") {
 		t.Fatalf("expected no-harness settings hint:\n%s", emptyView)
 	}
 }
@@ -339,13 +339,13 @@ func TestWizardCancelXAndTextSafety(t *testing.T) {
 	if dirty.currentStep() != stepTask {
 		t.Fatalf("expected esc back to task, got %q", dirty.stepTitle(dirty.currentStep()))
 	}
-	if hint := dirty.footerHintFor(120); !strings.Contains(hint, "x cancel") {
+	if hint := dirty.stepHint(120); !strings.Contains(hint, "x/esc cancel") {
 		t.Fatalf("expected x cancel hint, got %q", hint)
 	}
 	if _, cancelled, _, _ := dirty.update(keyPress("x")); cancelled || !dirty.cancelArmed {
 		t.Fatal("expected dirty x to arm confirmation instead of discarding")
 	}
-	if hint := dirty.footerHintFor(120); !strings.Contains(hint, "Press x again") {
+	if hint := dirty.stepHint(120); !strings.Contains(hint, "press x again") {
 		t.Fatalf("expected confirmation hint, got %q", hint)
 	}
 	if _, cancelled, _, _ := dirty.update(keyPress("x")); !cancelled {
@@ -388,7 +388,7 @@ func TestIssueEditorSchemaRetryAndBlockBeforeCreate(t *testing.T) {
 	}
 	m := newEditorTestModel(t, provider)
 	pumpCmd(m, sendKey(m, "N"))
-	if view := viewText(m); !strings.Contains(view, "schema offline") || !strings.Contains(view, "r retry") {
+	if view := viewText(m); !strings.Contains(view, "schema offline") || !strings.Contains(view, "^R retry fields") {
 		t.Fatalf("expected schema error with retry key:\n%s", view)
 	}
 	m.issueEditor.titleInput.SetValue("Retry issue")
@@ -400,7 +400,7 @@ func TestIssueEditorSchemaRetryAndBlockBeforeCreate(t *testing.T) {
 		t.Fatalf("expected no create request while schema failed: %+v", provider.createdReqs)
 	}
 	provider.schemaErr = nil
-	pumpCmd(m, sendKey(m, "r"))
+	pumpCmd(m, sendKey(m, "ctrl+r"))
 	if m.issueEditor.schemaErr["tracker"] != "" || len(m.issueEditor.fields) != 1 {
 		t.Fatalf("expected r to retry schema and load fields, err=%q fields=%d", m.issueEditor.schemaErr["tracker"], len(m.issueEditor.fields))
 	}

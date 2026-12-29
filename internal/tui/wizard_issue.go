@@ -166,13 +166,13 @@ func (w *dispatchWizard) draftPreview() (model.Issue, *model.IssueDetail) {
 	return issue, &model.IssueDetail{Issue: issue, Body: draft.Body}
 }
 
-func (w *dispatchWizard) contextLines(st styles, width int, spinnerFrame, retryHint string) []string {
+func (w *dispatchWizard) contextLines(st styles, width int, spinnerFrame string) []string {
 	switch {
 	case w.newIssue:
 		issue, detail := w.draftPreview()
 		return buildIssueContextLines(st, issue, detail, width)
 	case len(w.issues) > 1:
-		return buildMultiIssueContextLinesWithState(st, w.issues, w.issueDetails, w.issueDetailStates, w.req.Project, spinnerFrame, retryHint, width)
+		return buildMultiIssueContextLinesWithState(st, w.issues, w.issueDetails, w.issueDetailStates, w.req.Project, spinnerFrame, "", width)
 	default:
 		key := issueDetailKey(w.req.Project, w.issue.Source, w.issue.ID)
 		state := w.issueDetailStateFor(key)
@@ -180,7 +180,7 @@ func (w *dispatchWizard) contextLines(st styles, width int, spinnerFrame, retryH
 		if cached := w.issueDetails[key]; cached != nil {
 			detail = cached
 		}
-		return buildIssueContextLinesWithState(st, w.issue, detail, state, "", spinnerFrame, retryHint, width)
+		return buildIssueContextLinesWithState(st, w.issue, detail, state, "", spinnerFrame, "", width)
 	}
 }
 

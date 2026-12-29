@@ -255,13 +255,13 @@ func (m *harnessSettingsModal) viewWorkflowSubView(st styles, boxWidth, innerWid
 	if m.workflow.sandboxFormOpen {
 		body := m.workflow.sandboxForm.renderLines(st, innerWidth, "edit sandbox provider, memory, cpus, Tart macOS VM limits, and allowed hosts")
 		statusLines = append(statusLines, m.workflow.sandboxForm.statusLines(st, innerWidth)...)
-		hint := "tab field  ctrl+s save  ctrl+r check  ctrl+y copy setup"
+		hint := m.workflow.sandboxForm.hint()
 		primary := " ctrl+s save "
 		cancel := " esc back "
 		if m.busy {
 			primary = ""
 			cancel = " esc cancel "
-			hint = "working...  esc cancel"
+			hint = ""
 		}
 		return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, hint, primary, cancel)
 	}
@@ -276,7 +276,7 @@ func (m *harnessSettingsModal) viewWorkflowSubView(st styles, boxWidth, innerWid
 		body = append(body, st.overlayMuted.Render("   no remote servers configured yet"))
 	} else {
 		for i, h := range remotes {
-			meta := truncateText(remoteHostSummary(h)+" · enter/y copy server setup", maxInt(10, innerWidth-24))
+			meta := truncateText(remoteHostSummary(h), maxInt(10, innerWidth-24))
 			body = append(body, renderOverlayCheckRow(
 				st,
 				innerWidth,
@@ -299,7 +299,7 @@ func (m *harnessSettingsModal) viewWorkflowSubView(st styles, boxWidth, innerWid
 	if m.workflow.serverCursor >= 0 && m.workflow.serverCursor < len(remotes) {
 		primary = " ↵ copy setup "
 	}
-	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "j/k select  enter action  y copy setup", primary, " esc back ")
+	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "j/k move", primary, " esc back ")
 }
 
 func (m *harnessSettingsModal) takeOpenAddHost() bool {

@@ -1,5 +1,12 @@
 package tui
 
+import (
+	"fmt"
+	"strings"
+
+	"github.com/Kareeme246/dispatch/internal/model"
+)
+
 const (
 	cliPreviewMinLines = 3
 	cliPreviewOptions  = 5
@@ -25,4 +32,60 @@ func (w *dispatchWizard) cliPreview(width, room int) []string {
 		lines[limit-1] = truncateText(lines[limit-1]+" …", width)
 	}
 	return lines
+}
+
+func formatDispatchCLI(req model.DispatchRequest) string {
+	parts := []string{"dispatch", "run", "start"}
+	if req.Project != "" {
+		parts = append(parts, "--project", cliQuote(req.Project))
+	}
+	parts = append(parts, formatDispatchCLIIssues(req)...)
+	if req.Task != "" {
+		parts = append(parts, "--task", cliQuote(string(req.Task)))
+	}
+	if req.DesignHook != "" {
+		parts = append(parts, "--design-hook", cliQuote(req.DesignHook))
+	}
+	if req.Context != "" {
+		parts = append(parts, "--context", cliQuote(req.Context))
+	}
+	if req.Harness != "" {
+		parts = append(parts, "--harness", cliQuote(req.Harness))
+	}
+	if req.Model != "" {
+		parts = append(parts, "--model", cliQuote(req.Model))
+	}
+	if req.Effort != "" {
+		parts = append(parts, "--effort", cliQuote(req.Effort))
+	}
+	if req.Subagents != "" {
+		parts = append(parts, "--subagents", cliQuote(string(req.Subagents)))
+	}
+	if req.TargetHost != "" {
+		parts = append(parts, "--host", cliQuote(req.TargetHost))
+	}
+	if req.Priority != "" {
+		parts = append(parts, "--priority", cliQuote(string(req.Priority)))
+	}
+	if req.ReviewMethod != "" {
+		parts = append(parts, "--review", cliQuote(req.ReviewMethod))
+	}
+	if req.MergePolicy != "" {
+		parts = append(parts, "--merge", cliQuote(string(req.MergePolicy)))
+	}
+	return strings.Join(parts, " ")
+}
+
+func cliQuote(s string) string {
+	if s == "" {
+		return `""`
+	}
+	if strings.ContainsAny(s, "\n\t") {
+		r := strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\n", `\n`, "\t", `\t`)
+		return "$'" + r.Replace(s) + "'"
+	}
+	if !strings.ContainsAny(s, " \t\n\"'\\") {
+		return s
+	}
+	return fmt.Sprintf("%q", s)
 }

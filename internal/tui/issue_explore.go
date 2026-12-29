@@ -35,18 +35,16 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 		field("opened by", st.detailValue.Render(truncateText(byline, valueWidth)))
 	}
 	if url := strings.TrimSpace(issue.URL); url != "" {
-		field("link", issueLink(st, url, valueWidth))
+		field("link", issueLink(st, url, km.first(ctxDetail, actOpenBrowser), valueWidth))
 	}
 
 	if m.errText != "" {
-		retry := issueDetailRetryHint(km)
-		warn := "▲ Detail fetch failed: " + m.errText
-		if retry != "" {
-			warn += " · " + retry
-		}
 		body = append(body, "")
-		for _, line := range wrapText(warn, innerWidth) {
+		for _, line := range wrapText("▲ Detail fetch failed: "+m.errText, innerWidth) {
 			body = append(body, st.errorLine.Render(line))
+		}
+		if retry := km.firstOutside(ctxMain, actRefresh, ctxDetail); retry != "" {
+			body = append(body, st.capFor(capText(retry), "retry", st.detailValue))
 		}
 	}
 

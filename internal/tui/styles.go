@@ -330,6 +330,10 @@ type styles struct {
 	inputStyles       textinput.Styles
 	paneInputStyles   textinput.Styles
 	textareaStyles    textarea.Styles
+	keyCap            lipgloss.Style
+	keyCapRaised      lipgloss.Style
+	screenDim         lipgloss.Style
+	overlayPeach      lipgloss.Style
 }
 
 func defaultStyles() styles {
@@ -367,6 +371,7 @@ func stylesFromTheme(t Theme) styles {
 	onAccent := readOn(t.PanelBg, t.Accent)
 	surface1Text := readOn(t.Text, t.Surface1)
 	surface1Accent := readOn(t.Accent, t.Surface1)
+	surface2 := mixHexColor(t.Surface1, t.Text, 0.22)
 
 	overlayInput := textinput.Styles{
 		Focused: textinput.StyleState{
@@ -662,7 +667,30 @@ func stylesFromTheme(t Theme) styles {
 		inputStyles:     overlayInput,
 		paneInputStyles: overlayInput,
 		textareaStyles:  overlayTextarea,
+		keyCap: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(surface1Text).
+			Background(surface1).
+			Padding(0, 1),
+		keyCapRaised: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(readOn(t.Text, surface2)).
+			Background(lipgloss.Color(surface2)).
+			Padding(0, 1),
+		overlayPeach: lipgloss.NewStyle().
+			Bold(true).
+			Background(panelBg).
+			Foreground(peach),
+		screenDim: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(mixHexColor(t.PanelBg, t.Overlay0, 0.7))),
 	}
+}
+
+func (s styles) bareInputStyles() textinput.Styles {
+	bare := s.inputStyles
+	bare.Focused = textinput.StyleState{Text: s.overlayLine, Placeholder: s.overlayDim, Suggestion: s.overlayDim, Prompt: s.overlayLine}
+	bare.Blurred = bare.Focused
+	return bare
 }
 
 func (s styles) paneInputBar(focused bool) lipgloss.Style {

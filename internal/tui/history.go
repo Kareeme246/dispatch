@@ -98,6 +98,17 @@ func (m *Model) renderTabs(focused bool) string {
 	return renderPaneTabBar(m.styles, items, focused)
 }
 
+func (m *Model) withTabsCap(tabs string) string {
+	if m.activePane != paneMain {
+		return tabs
+	}
+	keys := m.livePair(actPrevTab, actNextTab)
+	if keys == "" {
+		return tabs
+	}
+	return m.styles.keyCap.Render(keys) + " " + tabs
+}
+
 func (m *Model) activeAgentCount() int {
 	count := 0
 	for _, r := range m.liveRuns() {
@@ -163,16 +174,10 @@ func runEndedAt(r model.Run) time.Time {
 }
 
 func (m *Model) emptyRunsText() string {
-	filterHint := ""
-	if !m.inOverview() && m.filterAgentsByProject {
-		if hint := strings.TrimSpace(m.keys.hint(ctxMain, actToggleFilter, "to show all projects")); hint != "" {
-			filterHint = " Press " + hint + "."
-		}
-	}
 	switch {
 	case m.isHistoryTab():
 		if proj, ok := m.selectedProject(); ok && m.filterAgentsByProject {
-			return "No past runs for " + proj.Name + "." + filterHint + " Delivered, failed and cancelled runs land here."
+			return "No past runs for " + proj.Name + ". Delivered, failed and cancelled runs land here."
 		}
 		return "No past runs yet. Delivered, failed and cancelled runs land here."
 	case m.inOverview():
@@ -182,12 +187,7 @@ func (m *Model) emptyRunsText() string {
 		if proj, ok := m.selectedProject(); ok && m.filterAgentsByProject {
 			base = "No agents running for " + proj.Name + "."
 		}
-		if hint := strings.TrimSpace(m.keys.hint(ctxMain, actNewAgent, "")); hint != "" {
-			base += " Dispatch an issue from the Issues tab, or press " + hint + " to start one without an issue."
-		} else {
-			base += " Switch to the issues tab and press Enter to dispatch."
-		}
-		return base + filterHint
+		return base + " Dispatch an issue from the issues tab, or start an agent without one."
 	}
 }
 
@@ -254,52 +254,6 @@ func (m *Model) selectedRun() (model.Run, bool) {
 		return model.Run{}, false
 	}
 	return runs[m.agentCursor], true
-}
-
-func closeActionHint(km keyMap, run model.Run) string {
-	switch {
-	case run.Status.IsTerminal() && run.HasWorkspace():
-		return km.hint(ctxDetail, actClose, "clean up "+run.WorkspaceKind())
-	case !run.Status.IsTerminal():
-		return km.hint(ctxDetail, actClose, "close")
-	default:
-		return ""
-	}
-}
-
-func (m *Model) runsTabActionHint() string {
-	run, ok := m.selectedRun()
-	if m.isHistoryTab() || (ok && run.Status.IsTerminal()) {
-		if ok && run.HasWorkspace() {
-			return joinHints(m.keys.hint(ctxMain, actResume, "resume"), m.keys.hint(ctxMain, actClose, "clean up"))
-		}
-		return ""
-	}
-	if !ok {
-		return ""
-	}
-	jumpHint := ""
-	if canFocusRun(run) {
-		jumpHint = m.keys.hint(ctxMain, actJumpToBlock, "jump")
-	}
-	switch {
-	case run.Status == model.RunParked || run.Status == model.RunAwaitingMerge:
-		return joinHints(m.keys.hint(ctxMain, actResume, "resume"), m.keys.hint(ctxMain, actClose, "close"))
-	case run.Status == model.RunDisconnected:
-		return m.keys.hint(ctxMain, actClose, "close")
-	case run.Status == model.RunQueued:
-		return m.keys.hint(ctxMain, actClose, "close")
-	case run.Status == model.RunProvisioning:
-		return joinHints(jumpHint, m.keys.hint(ctxMain, actClose, "close"))
-	case run.Status.IsActive():
-		return joinHints(
-			jumpHint,
-			m.keys.hint(ctxMain, actSuspend, "suspend"),
-			m.keys.hint(ctxMain, actClose, "close"),
-		)
-	default:
-		return m.keys.hint(ctxMain, actClose, "close")
-	}
 }
 
 func (m *Model) projectAttentionCounts(now time.Time) map[string]int {

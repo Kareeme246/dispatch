@@ -187,7 +187,7 @@ func TestDesignApprovalShowsContentAndRequiresSecondExplicitApprove(t *testing.T
 	m2, acts2 := inboxModel(t, 160, 45, run)
 	m2.openRunDetail(run, "")
 	detail := viewText(m2)
-	for _, want := range []string{"◆ DESIGN", "Add a dark mode toggle", "Keep contrast readable", "http://127.0.0.1:4387/design/1", "open in needs-you"} {
+	for _, want := range []string{"◆ DESIGN", "Add a dark mode toggle", "Keep contrast readable", "http://127.0.0.1:4387/design/1", " ↵  answer"} {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("expected %q in run detail design view:\n%s", want, detail)
 		}

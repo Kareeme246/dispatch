@@ -9,18 +9,14 @@ import (
 )
 
 func (m *Model) handleFocusViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	key := msg.String()
-	if action := m.keys.action(ctxDetail, key); action != "" && m.detailHandles(action) {
+	ctx, action := m.resolveKey(msg.String())
+	if ctx == ctxDetail {
 		return m.runDetailAction(action)
 	}
-	switch action := m.keys.action(ctxMain, key); action {
-	case actHelp, actQuit, actRefresh, actSettings, actAddHost, actMessages, actInbox:
-		return m.runMainAction(action)
-	case actPrevTab, actNextTab:
+	if action == actPrevTab || action == actNextTab {
 		m.closeFocusView()
-		return m.runMainAction(action)
 	}
-	return m, nil
+	return m.runMainAction(action)
 }
 
 func (m *Model) scrollFocusView(apply func(scroll int) int) {
@@ -54,6 +50,8 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 	case actScrollBottom:
 		m.scrollFocusView(func(int) int { return 1 << 20 })
 		return m, nil
+	case actPalette:
+		return m, m.openPalette()
 	}
 
 	switch {
@@ -87,8 +85,12 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) hasOpenModal() bool {
+func (m *Model) hasDialog() bool {
 	return m.onboardingModal != nil || m.wizard != nil || m.issueEditor != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.releaseConfirm != nil || m.pruneModal != nil || m.messagesOverlay != nil || m.showHelp
+}
+
+func (m *Model) hasOpenModal() bool {
+	return m.palette != nil || m.hasDialog()
 }
 
 func (m *Model) hasFocusView() bool {
@@ -122,12 +124,11 @@ func (m *Model) openProjectInfo(proj model.Project) {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	if m.inboxFocused() {
-		if handled, cmd := m.handleInboxKey(msg.String()); handled {
-			return m, cmd
-		}
+	ctx, action := m.resolveKey(msg.String())
+	if ctx == ctxInbox {
+		return m, m.handleInboxAction(action)
 	}
-	return m.runMainAction(m.keys.action(ctxMain, msg.String()))
+	return m.runMainAction(action)
 }
 
 func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
@@ -202,6 +203,13 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 
 	case actAddHost:
 		return m, m.openAddHost()
+
+	case actAddProject:
+		m.addProjModal = newAddProjectModal(m.runner, m.store)
+		return m, nil
+
+	case actPalette:
+		return m, m.openPalette()
 
 	case actPrune:
 		return m, m.openPruneModal()
@@ -470,23 +478,13 @@ func (m *Model) triggerEnter() tea.Cmd {
 			return m.openAddHost()
 		}
 		if m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
-			proj := m.projects[m.projectCursor-1]
-			m.snapshotCurrentIssuesSelection()
-			m.selectedProjectName = proj.Name
-			m.activePane = paneMain
-			m.clampAgentCursor()
-			return m.refreshIssuesForCurrentProjectCmd()
+			return m.openProject(m.projects[m.projectCursor-1].Name)
 		}
 	case paneMain:
 		if m.isRunsTab() {
 			runs := m.visibleRuns()
 			if m.agentCursor >= 0 && m.agentCursor < len(runs) {
-				run := runs[m.agentCursor]
-				if !canFocusRun(run) {
-					m.openRunDetail(run, "")
-					return nil
-				}
-				return m.focusRunCmd(run.ID)
+				return m.enterRun(runs[m.agentCursor])
 			}
 			if m.isHistoryTab() {
 				m.setToast("No past run selected", true)
@@ -501,6 +499,18 @@ func (m *Model) triggerEnter() tea.Cmd {
 		return m.openSelectedIssueDetail()
 	}
 	return nil
+}
+
+func (m *Model) enterRun(run model.Run) tea.Cmd {
+	return commandByID(m.enterCommand(run)).run(m.forRun(run))
+}
+
+func (m *Model) openProject(name string) tea.Cmd {
+	m.snapshotCurrentIssuesSelection()
+	m.selectedProjectName = name
+	m.activePane = paneMain
+	m.clampAgentCursor()
+	return m.refreshIssuesForCurrentProjectCmd()
 }
 
 func (m *Model) resumeSelectedRun() tea.Cmd {

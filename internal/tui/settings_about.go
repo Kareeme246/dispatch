@@ -105,7 +105,7 @@ func (m *harnessSettingsModal) renderAboutTab(st styles, innerWidth int) ([]stri
 		body = append(body, renderWrappedCommand(st, innerWidth, info.UpdateCommand)...)
 	}
 
-	return body, "q/e section", ""
+	return body, "q/e tab", ""
 }
 
 func renderAboutRow(st styles, innerWidth int, label string, styledValue string) string {

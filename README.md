@@ -103,7 +103,7 @@ dispatch run start --project my-repo --issue ENG-42 --issue ENG-43
 dispatch run start --project my-repo --issue linear:ENG-42,github:12
 ```
 
-In the TUI, press `Space` on the **Issues** tab to toggle multiple issues into a selection (`Esc` clears the selection), then press `d` or `Enter` to dispatch all selected issues together to a single agent run. Press `Shift+N` on the **Issues** tab to open the internal issue editor with source tabs, markdown description editing, dynamic source-specific fields (GitHub labels/assignees/milestone/type, Linear priority/labels/assignee, or custom connector schema fields), `Ctrl+S` to create, and `Ctrl+D` to create and dispatch immediately. The editor auto-saves the last draft per project and source: pressing `Esc` closes it without losing typed content, and reopening restores the draft with a visible `draft restored` state. Press `r` to retry a failed source schema load before creating.
+In the TUI, press `Space` on the **Issues** tab to select several issues (`Esc` clears the selection), then press `d` or `Enter` to dispatch them together to one agent run. Press `Shift+N` on the **Issues** tab to open the internal issue editor with source tabs, markdown description editing, dynamic source-specific fields (GitHub labels/assignees/milestone/type, Linear priority/labels/assignee, or custom connector schema fields), `Ctrl+S` to create, and `Ctrl+D` to create and dispatch immediately. The editor auto-saves the last draft per project and source: pressing `Esc` closes it without losing typed content, and reopening restores the draft with a visible `draft restored` state. Press `Ctrl+R` to retry the source fields if they failed to load.
 
 Issue rows show the state, source, ID, title, first label and assignee, and `Shift+I` opens the full issue. State, priority and labels render as filled badges by default. Switch to colored text under Settings > workflow, or set `ui.issue_meta_style: label` in `config.yaml`. GitHub assignees and label colors are read with `gh`.
 
@@ -297,11 +297,23 @@ You can also toggle it in the TUI Settings modal (`,` -> `workflow`), override p
 
 Run `dispatch --headless` or `dispatch status` for a text dashboard instead of the TUI.
 
-Press `?` anywhere in the workspace or from a modal to open the key binding help. Modal keys are fixed; workspace, detail and inbox bindings can be overridden in `keys.toml` under your dispatch home (`~/.dispatch` or `DISPATCH_HOME`).
+## Keys and Commands
+
+Each key is shown as a small box right before the thing it does, such as `tab` before **answer** or `⇧A` before **+ add project**. The bottom line lists the main keys for the selected row, then settings, all keys and commands. A key is shown only when it works at that moment.
+
+Press `Ctrl+P` or `:` to open the command list. It starts with the actions for what you have selected, then the agents that need you, then everything else. Type to find a command, an agent (by issue, title, agent, model or host), an issue or a project, and press `Enter` to run it. An action you cannot use now stays in the list with the reason, and the last line shows the same command for the CLI.
+
+Press `?` for all keys. Keys in dialogs are fixed. You can change the others in `keys.toml` under your dispatch home (`~/.dispatch` or `DISPATCH_HOME`), and every hint follows your change. For example, this opens the command list with `Ctrl+K` too and turns off `Shift+A`:
+
+```toml
+[keys.main]
+"ctrl+k" = "palette"
+A = "no_op"
+```
 
 ## Answering Agents
 
-The **Agents** tab groups runs by what needs you. Runs whose agent is closed while their PR waits for you sit in their own **Awaiting merge** group, and move to **Needs you** only when the PR has failing checks or conflicts. Everything that waits for you in the selected project (a permission prompt, a design to approve, a Lavish board, a review gate, a crashed or unreachable agent) also shows as a card in the **Needs you** inbox with its full prompt, plus the design summary or board link when one is available. The inbox is scoped to the selected project; waiting runs in other projects are marked with a `●` dot next to that project in the sidebar, so you can select the project and open its inbox. Press `!` from any tab to go there, `a` to approve, `n` to deny, `Enter` to open the board, review, or run detail, and `b` to jump to the agent. Design approval asks for a second `a` after the summary is shown. On terminals under 140 columns the inbox is a count in the header, and `!` opens it full width. Press `m` for the message log of this session, and `y` there or on a failed run to copy the text.
+The **Agents** tab groups runs by what needs you. Runs whose agent is closed while their PR waits for you sit in their own **Awaiting merge** group, and move to **Needs you** only when the PR has failing checks or conflicts. Everything that waits for you in the selected project (a permission prompt, a design to approve, a Lavish board, a review gate, a crashed or unreachable agent) also shows as a card in the **Needs you** pane with its full prompt, plus the design summary or board link when one is available. The pane shows the selected project; other projects with waiting runs have a `●` in the sidebar. Press `Enter` on a waiting run to go to its card, or `!` from any tab to go to the pane. There, `j` and `k` move between the cards, `a` approves, `n` denies, `Enter` opens the board, review or run detail, `b` jumps to the agent, and `Esc` goes back. `Enter` never approves anything. Design approval asks for a second `a` after the summary is shown. On terminals under 140 columns the pane is a count in the header and opens over the full width. Press `m` for the message log of this session, and `y` there or on a failed run to copy the text.
 
 ```sh
 dispatch run actions                              # agents waiting for you and what each accepts

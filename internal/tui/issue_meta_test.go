@@ -81,10 +81,17 @@ func TestMetaColoursStayReadableOnEveryBackground(t *testing.T) {
 }
 
 func TestFitHintsKeepsHelpKey(t *testing.T) {
-	hints := "Enter dispatch · Space select · Shift+N new issue · c new agent · Shift+I explore · o open link · [/] tabs · Esc projects · ? keys · s settings · q quit"
-	for _, width := range []int{120, 78, 40, 24} {
-		got := fitHints(hints, width)
-		if lipgloss.Width(got) > width || !strings.Contains(got, "? keys") {
+	line := footerLine{selection: []string{"enter jump", "s suspend", "x close", "i details"}, settings: ", settings", fixed: []string{"? keys", "^P commands"}}
+	for width, want := range map[int]string{
+		80: "enter jump · s suspend · x close · i details , settings · ? keys · ^P commands",
+		68: "enter jump · s suspend · x close · i details ? keys · ^P commands",
+		60: "enter jump · s suspend · x close ? keys · ^P commands",
+		34: "enter jump ? keys · ^P commands",
+		20: "? keys · ^P commands",
+		12: "? keys",
+	} {
+		got := line.spread(width)
+		if lipgloss.Width(got) != width || strings.Join(strings.Fields(got), " ") != want {
 			t.Fatalf("width %d: %q", width, got)
 		}
 	}
@@ -99,7 +106,7 @@ func TestHelpOverlayScrollsToEveryBinding(t *testing.T) {
 		seen += viewText(m)
 		sendKey(m, "j")
 	}
-	for _, want := range []string{"Move down / up", "Run: toggle debug details", "override keys"} {
+	for _, want := range []string{"Move down / up", "Run: show or hide debug details", "override keys"} {
 		if !strings.Contains(seen, want) {
 			t.Fatalf("expected %q to be reachable by scrolling", want)
 		}

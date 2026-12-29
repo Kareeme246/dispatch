@@ -177,7 +177,7 @@ func (m *harnessSettingsModal) updateConnectorsForm(msg tea.Msg) (bool, bool, bo
 	case "enter":
 		val := strings.TrimSpace(c.input.Value())
 		if val == "" {
-			m.errText = "Value cannot be empty (press Esc to cancel)"
+			m.errText = "Value cannot be empty"
 			return false, false, false, nil
 		}
 		if c.cfg == nil {
@@ -262,7 +262,7 @@ func (m *harnessSettingsModal) updateConnectorsTab(keyMsg tea.KeyMsg) (bool, boo
 	case "o":
 		oauth := issues.NewLinearOAuthClient(c.cfg)
 		if !oauth.Configured() {
-			m.errText = fmt.Sprintf("OAuth client ID not set - press c to save one (callback: %s) or a for an API key", oauth.RedirectURI)
+			m.errText = fmt.Sprintf("OAuth client ID not set. Save one (callback: %s) or an API key first", oauth.RedirectURI)
 			return false, false, false, nil
 		}
 		pair, err := issues.NewPKCEPair()
@@ -281,7 +281,7 @@ func (m *harnessSettingsModal) updateConnectorsTab(keyMsg tea.KeyMsg) (bool, boo
 			return false, false, false, nil
 		}
 		c.lastAuthorizeURL = authURL
-		m.statusMsg = "Generated Linear OAuth authorize URL - copy with y or open with O"
+		m.statusMsg = "Generated Linear OAuth authorize URL"
 		m.errText = ""
 		return false, false, false, nil
 	case "x":
@@ -312,7 +312,7 @@ func (m *harnessSettingsModal) updateConnectorsTab(keyMsg tea.KeyMsg) (bool, boo
 			if hasToken {
 				parts = append(parts, "OAuth token")
 			}
-			m.statusMsg = fmt.Sprintf("Press x again to clear stored Linear %s · Esc cancel", strings.Join(parts, " and "))
+			m.statusMsg = fmt.Sprintf("Press x again to clear stored Linear %s", strings.Join(parts, " and "))
 			m.errText = ""
 			return false, false, false, nil
 		}

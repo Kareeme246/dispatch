@@ -192,7 +192,7 @@ func renderRunDiagnosticSection(m *runDetailView, st styles, innerWidth int, now
 		}
 		addWarn(formatDisconnectedRunMessage(run, now))
 		if run.DisconnectEscalated {
-			addWarn("Still not answering. The run is kept as it is; press x to close it once the host is back.")
+			addWarn("Still not answering. The run is kept as it is. Close it once the host is back.")
 		} else {
 			addWarn("Waiting for host to reconnect automatically (no duplicate agent will be launched).")
 		}

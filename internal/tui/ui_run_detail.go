@@ -75,20 +75,20 @@ func (m *Model) syncRunDetailRun(run model.Run) {
 	m.runDetail.hosts = m.hosts
 }
 
-func (m *runDetailView) canResume() bool {
-	return m.run.HasWorkspace() && !m.run.Status.IsActive() && m.run.Status != model.RunQueued
-}
-
 func (m *runDetailView) canFocus() bool {
 	return canFocusRun(m.run)
 }
 
-func (m *runDetailView) canOpenPR() bool {
-	return strings.TrimSpace(m.run.PRURL) != ""
-}
-
 func (m *Model) handleRunDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 	run := m.runDetail.run
+	command := func(id commandID, refused string) (tea.Model, tea.Cmd) {
+		c, t := commandByID(id), m.forRun(run)
+		if c.refusal(t) != "" {
+			m.setToast(refused, true)
+			return m, nil
+		}
+		return m, c.run(t)
+	}
 	switch action {
 	case actBack:
 		m.runDetail = nil
@@ -96,33 +96,17 @@ func (m *Model) handleRunDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 	case actToggleDebug:
 		m.runDetail.showDebug = !m.runDetail.showDebug
 	case actSuspend:
-		if m.runDetail.canSuspend() {
-			m.runDetail = nil
-			return m, m.suspendRun(run)
-		}
-		m.setToast(fmt.Sprintf("Run %s (%s) cannot be suspended", run.ID, run.Status), true)
+		return command(cmdRunSuspend, fmt.Sprintf("Run %s (%s) cannot be suspended", run.ID, run.Status))
 	case actResume:
-		if m.runDetail.canResume() {
-			m.runDetail = nil
-			return m, m.resumeRun(run)
-		}
-		m.setToast(resumeUnavailableMessage(run), true)
+		return command(cmdRunResume, resumeUnavailableMessage(run))
 	case actClose:
-		m.runDetail = nil
-		return m, m.requestClose(run)
+		return command(cmdRunClose, fmt.Sprintf("Run %s has no %s left to clean up", run.ID, run.WorkspaceKind()))
 	case actJumpToBlock:
-		if m.runDetail.canFocus() {
-			m.runDetail = nil
-			return m, m.focusRunCmd(run.ID)
-		}
-		m.setToast(fmt.Sprintf("Run %s has no live Rex block (%s)", run.ID, run.Status), true)
+		return command(cmdRunJump, fmt.Sprintf("Run %s has no live Rex block (%s)", run.ID, run.Status))
 	case actStartReview:
 		return m, m.startReviewRun(run)
 	case actOpenBrowser:
-		if m.runDetail.canOpenPR() {
-			return m, openExternalURLCmd(run.PRURL)
-		}
-		m.setToast(fmt.Sprintf("Run %s has no PR link to open", run.ID), true)
+		return command(cmdRunPR, fmt.Sprintf("Run %s has no PR link to open", run.ID))
 	case actOpen:
 		return m, m.primaryDetailAction(run)
 	case actCopyError:
@@ -142,7 +126,7 @@ func (m *runDetailView) hasErrorSection() bool {
 	return m.run.Status == model.RunFailed && strings.TrimSpace(m.run.StatusMsg) != ""
 }
 
-func (m *runDetailView) renderHeader(st styles, innerWidth int, spinnerFrame string, hasErr bool) []string {
+func (m *runDetailView) renderHeader(st styles, km keyMap, innerWidth int, spinnerFrame string, hasErr bool) []string {
 	badgeText := formatRunIssueBadge(m.run)
 	statusText := statusGlyph(m.run.Status, spinnerFrame) + " " + m.run.Status.Label()
 	if m.run.Status == model.RunQueued && m.run.Priority != "" {
@@ -178,6 +162,7 @@ func (m *runDetailView) renderHeader(st styles, innerWidth int, spinnerFrame str
 	}
 
 	headerLines = append(headerLines, m.renderStatusLines(st, innerWidth, hasErr)...)
+	headerLines = append(headerLines, m.renderActionLines(st, km, innerWidth)...)
 	headerLines = append(headerLines, st.dividerMuted.Render(strings.Repeat("─", innerWidth)))
 	return headerLines
 }
@@ -270,7 +255,7 @@ func (m *runDetailView) renderExecutionSection(st styles, innerWidth int, now ti
 	return out
 }
 
-func (m *runDetailView) renderDeliverySection(st styles, innerWidth int) []string {
+func (m *runDetailView) renderDeliverySection(st styles, km keyMap, innerWidth int) []string {
 	rows := make([]string, 0, 6)
 	if chosen := m.run.Delivery(); chosen.Review != "" {
 		appendIndentedField(&rows, st.detailLabel, st.detailValue, innerWidth, "Review", chosen.Review)
@@ -280,7 +265,7 @@ func (m *runDetailView) renderDeliverySection(st styles, innerWidth int) []strin
 		appendIndentedField(&rows, st.detailLabel, st.detailAccentVal, innerWidth, "Branch", branch)
 	}
 	if m.run.PRNumber > 0 || strings.TrimSpace(m.run.PRURL) != "" {
-		m.appendPRField(&rows, st, innerWidth)
+		m.appendPRField(&rows, st, km, innerWidth)
 	}
 	if len(rows) == 0 {
 		return nil
@@ -291,7 +276,7 @@ func (m *runDetailView) renderDeliverySection(st styles, innerWidth int) []strin
 	return out
 }
 
-func (m *runDetailView) appendPRField(body *[]string, st styles, width int) {
+func (m *runDetailView) appendPRField(body *[]string, st styles, km keyMap, width int) {
 	prefix := st.detailLabel.Render(formatIndentedLabel("PR"))
 	indent := strings.Repeat(" ", detailLabelWidth+1)
 	valBudget := detailValueBudget(width)
@@ -317,23 +302,28 @@ func (m *runDetailView) appendPRField(body *[]string, st styles, width int) {
 		return
 	}
 
+	open := st.capFor(capText(km.first(ctxDetail, actOpenBrowser)), "open", st.detailValue)
+	if open != "" {
+		open = capGap + open
+	}
+	valBudget -= lipgloss.Width(open)
 	linkBudget := maxInt(10, valBudget-2)
 	if lead != "" {
 		inlineBudget := valBudget - leadW - 3
 		shortURL := shortDisplayURL(prURL)
 		if inlineBudget >= lipgloss.Width(shortURL)+2 {
 			link := renderHyperlink(st, prURL, "↗ "+shortURL)
-			*body = append(*body, prefix+" "+lead+st.rowMuted.Render(" · ")+link)
+			*body = append(*body, prefix+" "+lead+st.rowMuted.Render(" · ")+link+open)
 			return
 		}
 		*body = append(*body, prefix+" "+lead)
 		link := renderHyperlink(st, prURL, "↗ "+truncateText(shortURL, linkBudget))
-		*body = append(*body, indent+link)
+		*body = append(*body, indent+link+open)
 		return
 	}
 
 	link := renderHyperlink(st, prURL, "↗ "+truncateText(shortDisplayURL(prURL), linkBudget))
-	*body = append(*body, prefix+" "+link)
+	*body = append(*body, prefix+" "+link+open)
 }
 
 func prStateLabel(state string) string {
@@ -353,19 +343,12 @@ func prStateLabel(state string) string {
 }
 
 func (m *runDetailView) renderDebugSection(st styles, km keyMap, innerWidth int) []string {
-	toggleKey := "v"
-	if keys := km.keysFor(ctxDetail, actToggleDebug); len(keys) > 0 {
-		toggleKey = displayKey(keys[0])
-	}
+	toggle := capText(km.first(ctxDetail, actToggleDebug))
 	if !m.showDebug {
-		return []string{
-			st.rowMuted.Render("▸ Debug details") + st.syncTag.Render(" (press "+toggleKey+" to show)"),
-		}
+		return []string{joinCaps(st.rowMuted.Render("▸ Debug details"), st.capFor(toggle, "show", st.detailValue))}
 	}
 
-	lines := []string{
-		st.detailLabel.Render("▾ Debug details") + st.syncTag.Render(" (press "+toggleKey+" to hide)"),
-	}
+	lines := []string{joinCaps(st.detailLabel.Render("▾ Debug details"), st.capFor(toggle, "hide", st.detailValue))}
 	appendDebug := func(label string, val string) {
 		val = strings.TrimSpace(val)
 		if val == "" {
@@ -671,7 +654,7 @@ func appendStyledPartsField(body *[]string, st styles, width int, label string, 
 
 func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int, spinnerFrame string) []string {
 	hasErr := m.hasErrorSection()
-	headerLines := m.renderHeader(st, innerWidth, spinnerFrame, hasErr)
+	headerLines := m.renderHeader(st, km, innerWidth, spinnerFrame, hasErr)
 
 	body := make([]string, 0, 28)
 	appendSection := func(section []string) {
@@ -684,12 +667,11 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 		body = append(body, section...)
 	}
 
-	appendSection(m.renderActionsSection(st, km, innerWidth))
 	appendSection(m.renderDesignSection(st, innerWidth))
 	appendSection(m.renderIssuesSection(st, innerWidth))
 	appendSection(m.renderExecutionSection(st, innerWidth, time.Now()))
 	appendSection(renderContextSection(st, m.run, innerWidth))
-	appendSection(m.renderDeliverySection(st, innerWidth))
+	appendSection(m.renderDeliverySection(st, km, innerWidth))
 	appendSection(m.renderDebugSection(st, km, innerWidth))
 	if hasErr {
 		appendSection(m.renderErrorWithCopy(st, km, innerWidth))

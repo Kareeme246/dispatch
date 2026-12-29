@@ -502,7 +502,7 @@ func (m *harnessSettingsModal) submitProjectCustomScope() (bool, bool, bool, tea
 	}
 	raw := strings.TrimSpace(p.input.Value())
 	if raw == "" {
-		m.errText = "Scope cannot be empty (press Esc to cancel)"
+		m.errText = "Scope cannot be empty"
 		return false, false, false, nil
 	}
 	if !issues.ValidScope(raw) {
@@ -547,7 +547,7 @@ func (m *harnessSettingsModal) takeUpdatedProject() *model.Project {
 func (m *harnessSettingsModal) renderProjectTab(st styles, innerWidth int) ([]string, string, string) {
 	p := m.project
 	if p == nil {
-		return []string{st.overlayMuted.Render("   select a project to configure its issue sources and sandbox")}, "q/e section  o setup", ""
+		return []string{st.overlayMuted.Render("   select a project to configure its issue sources and sandbox")}, "q/e tab · o setup", ""
 	}
 	body := []string{
 		st.overlaySection.Render(truncateText(" project · "+p.project.Name, innerWidth)),
@@ -593,7 +593,7 @@ func (m *harnessSettingsModal) renderProjectTab(st styles, innerWidth int) ([]st
 			p.onSandboxRow(),
 		),
 	)
-	return body, "j/k select  q/e section  o setup", " ↵ configure "
+	return body, "j/k move · q/e tab · o setup", " ↵ configure "
 }
 
 func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidth int, maxHeight int, spinnerFrame string) string {
@@ -626,10 +626,10 @@ func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidt
 			renderOverlayFormField(st, &p.input, innerWidth, true),
 		}
 		statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-		hint, primaryLabel, cancelLabel := "paste or type  enter save", " ↵ save ", " esc back "
+		hint, primaryLabel, cancelLabel := "paste or type", " ↵ save ", " esc back "
 		if p.validating {
 			statusLines = append([]string{st.overlayLine.Render(" ") + renderStatusIconWith(st, model.RunWorking, spinnerFrame) + st.overlayLine.Render(" ") + st.overlaySubtitle.Render("validating scope...")}, statusLines...)
-			hint, primaryLabel, cancelLabel = "validating scope...  esc cancel", "", " esc cancel "
+			hint, primaryLabel, cancelLabel = "", "", " esc cancel "
 		}
 		return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, hint, primaryLabel, cancelLabel)
 	}
@@ -676,9 +676,9 @@ func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidt
 		))
 	}
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	hint := "j/k select  / custom"
+	hint := "j/k move · / custom"
 	if p.loadErr[name] != "" {
-		hint += "  r retry"
+		hint += " · r retry"
 	}
 	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, hint, " ↵ apply ", " esc back ")
 }

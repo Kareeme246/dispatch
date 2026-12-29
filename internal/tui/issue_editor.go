@@ -78,13 +78,7 @@ type issueEditorModal struct {
 }
 
 func (m *Model) openIssueEditor() tea.Cmd {
-	proj, ok := m.selectedProject()
-	if !ok {
-		if m.activePane == paneProjects && m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
-			proj = m.projects[m.projectCursor-1]
-			ok = true
-		}
-	}
+	proj, ok := m.newIssueProject()
 	if !ok {
 		m.setToast("Select a project first to create an issue", true)
 		return nil
@@ -106,6 +100,16 @@ func (m *Model) openIssueEditor() tea.Cmd {
 	m.issueEditor.draftStore = m.store
 	m.issueEditor.restoreDraftFromStore()
 	return m.issueEditor.initCmd()
+}
+
+func (m *Model) newIssueProject() (model.Project, bool) {
+	if proj, ok := m.selectedProject(); ok {
+		return proj, true
+	}
+	if m.activePane == paneProjects && m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
+		return m.projects[m.projectCursor-1], true
+	}
+	return model.Project{}, false
 }
 
 func (m *Model) creatableIssueSources(proj model.Project) []issues.Provider {
@@ -561,11 +565,11 @@ func (e *issueEditorModal) submit(dispatchAfter bool) tea.Cmd {
 	}
 	src := prov.Name()
 	if e.schemaErr[src] != "" {
-		e.errText = "Source fields failed to load - press r to retry before creating"
+		e.errText = "Source fields failed to load - retry them before creating"
 		return nil
 	}
 	if !e.schemaReady[src] && len(e.fields) == 0 {
-		e.errText = "Source fields are still loading - press r to retry before creating"
+		e.errText = "Source fields are still loading - retry them before creating"
 		return nil
 	}
 	req, badFocus, err := e.buildRequest()
@@ -611,7 +615,7 @@ func (e *issueEditorModal) update(msg tea.Msg) (closed bool, cmd tea.Cmd) {
 			}
 			return false, nil
 		}
-		if key == "ctrl+r" || (key == "r" && e.schemaErr[e.activeSourceName()] != "") {
+		if key == "ctrl+r" || (key == "r" && e.schemaErr[e.activeSourceName()] != "" && e.currentTarget().kind == editorFocusSource) {
 			return false, e.retrySchemaCmd()
 		}
 		switch key {
@@ -817,11 +821,11 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 	body := make([]string, 0, 18)
 
 	if len(e.sources) > 1 {
-		srcHint := "source: switch with ctrl+←/→ or shift+tab then q/e"
+		source := truncateText("Source "+e.activeSource().DisplayName(), innerWidth-4)
 		if target.kind == editorFocusSource {
-			body = append(body, st.overlayAuto.Render(" ▸ "+truncateText("source selected · q/e or h/l to switch · enter/tab to edit", innerWidth-4)))
+			body = append(body, st.overlayAuto.Render(" ▸ "+source))
 		} else {
-			body = append(body, st.overlayMuted.Render(" "+truncateText(srcHint, innerWidth-2)))
+			body = append(body, st.overlayMuted.Render(" "+source))
 		}
 	}
 
@@ -883,7 +887,7 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 	case e.errText != "":
 		statusLines = append(statusLines, st.overlayErr.Render(" ✗ "+truncateText(e.errText, innerWidth-4)))
 	case e.schemaErr[src] != "":
-		statusLines = append(statusLines, st.overlayWarn.Render(" ! "+truncateText(e.schemaErr[src]+" · r retry", innerWidth-4)))
+		statusLines = append(statusLines, st.overlayWarn.Render(" ! "+truncateText(e.schemaErr[src], innerWidth-4)))
 	case e.schemaLoading[src] && len(e.fields) == 0:
 		statusLines = append(statusLines, st.overlayMuted.Render(" "+spinnerView+" Loading source fields..."))
 	case len(e.fields) == 0 && !e.schemaLoading[src]:
@@ -893,18 +897,9 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 		statusLines = append(statusLines, st.overlayAuto.Render(" ↺ draft restored"))
 	}
 
-	hint := "tab next · ctrl+s create · ctrl+d create & dispatch · esc cancel"
 	primaryLabel := " ctrl+s create "
-	cancelLabel := " esc cancel "
 	if e.submitting {
-		hint = "creating issue... · esc cancel"
 		primaryLabel = ""
-		cancelLabel = " esc cancel "
-	} else if e.schemaErr[src] != "" {
-		hint = "r retry schema · esc cancel"
-	}
-	if target.kind == editorFocusField && target.fieldIndex >= 0 && target.fieldIndex < len(e.fields) && e.fields[target.fieldIndex].spec.Type == issues.FieldTypeSelect {
-		hint = "←/→ or h/l choose · tab next · ctrl+s create · esc cancel"
 	}
 
 	return renderOverlayFrame(st, overlaySpec{
@@ -913,13 +908,35 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 		tabs:         tabs,
 		body:         body,
 		statusLines:  statusLines,
-		hint:         hint,
+		hint:         e.hint(),
 		primaryLabel: primaryLabel,
-		cancelLabel:  cancelLabel,
+		cancelLabel:  " esc cancel ",
 		minBodyLines: 12,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
 	})
+}
+
+func (e *issueEditorModal) hint() string {
+	if e.submitting {
+		return ""
+	}
+	target := e.currentTarget()
+	var hints []string
+	switch {
+	case target.kind == editorFocusSource:
+		hints = append(hints, "q/e switch source")
+	case target.kind == editorFocusField && target.fieldIndex < len(e.fields) && e.fields[target.fieldIndex].spec.Type == issues.FieldTypeSelect:
+		hints = append(hints, "h/l choose")
+	}
+	if len(e.sources) > 1 && target.kind != editorFocusSource {
+		hints = append(hints, "^←/→ source")
+	}
+	hints = append(hints, "tab next")
+	if e.schemaErr[e.activeSourceName()] != "" {
+		hints = append(hints, "^R retry fields")
+	}
+	return joinHints(append(hints, "^D create and dispatch")...)
 }
 
 func renderSelectFieldRow(st styles, f *editorDynamicField, innerWidth int, focused bool) string {

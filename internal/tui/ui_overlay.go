@@ -12,6 +12,7 @@ import (
 const (
 	overlayWidthCompact  = 68
 	overlayWidthStandard = 76
+	overlayRoomyHeight   = 18
 	overlayWidthWide     = 96
 )
 
@@ -67,7 +68,61 @@ func renderOverlayRule(st styles, innerWidth int) string {
 	return st.overlayRule.Render(strings.Repeat("─", innerWidth))
 }
 
+func overlayCapRow(st styles, key, label string) string {
+	return st.overlayLine.Render(" ") + st.capFor(capText(key), label, st.overlayLine)
+}
+
+type overlayOption struct {
+	key, label, short string
+}
+
+func overlayOptions(st styles, options []overlayOption, maxHeight int) (rows []string, hint string) {
+	if len(options) == 0 {
+		return nil, ""
+	}
+	if maxHeight < overlayRoomyHeight {
+		hints := make([]string, 0, len(options))
+		for _, option := range options {
+			hints = append(hints, keyHint(option.key, option.short))
+		}
+		return nil, joinHints(hints...)
+	}
+	rows = append(rows, "")
+	for _, option := range options {
+		rows = append(rows, overlayCapRow(st, option.key, option.label))
+	}
+	return rows, ""
+}
+
+func overlayButton(label string) string {
+	key, name, ok := strings.Cut(strings.TrimSpace(label), " ")
+	if !ok {
+		return label
+	}
+	return " " + capText(key) + " " + name + " "
+}
+
+func overlayHintLine(hint string, width int, buttons ...string) string {
+	taken := make(map[string]bool, len(buttons))
+	for _, button := range buttons {
+		key, _, _ := strings.Cut(strings.TrimSpace(button), " ")
+		taken[capText(key)] = key != ""
+	}
+	var parts []string
+	for _, part := range strings.Split(strings.ReplaceAll(hint, "  ", hintSeparator), hintSeparator) {
+		keys, _, _ := strings.Cut(strings.TrimSpace(part), " ")
+		if !slices.ContainsFunc(strings.Split(keys, "/"), func(key string) bool { return taken[capText(key)] }) {
+			parts = append(parts, strings.TrimSpace(part))
+		}
+	}
+	for len(parts) > 1 && lipgloss.Width(joinHints(parts...)) > width {
+		parts = parts[:len(parts)-1]
+	}
+	return joinHints(parts...)
+}
+
 func renderActionBar(st styles, innerWidth int, primaryLabel string, cancelLabel string) string {
+	primaryLabel, cancelLabel = overlayButton(primaryLabel), overlayButton(cancelLabel)
 	var row string
 	switch {
 	case primaryLabel != "" && cancelLabel != "":
@@ -94,6 +149,7 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 		boxWidth = overlayWidthStandard
 	}
 	innerWidth := maxInt(1, boxWidth-2)
+	spec.hint = overlayHintLine(spec.hint, innerWidth-1, spec.primaryLabel, spec.cancelLabel)
 	minBody := spec.minBodyLines
 	if minBody <= 0 {
 		minBody = 8
