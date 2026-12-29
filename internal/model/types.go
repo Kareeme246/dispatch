@@ -351,7 +351,7 @@ func (h HostMetrics) RunsLabel() string {
 	if h.Link == "ready" {
 		label := fmt.Sprintf("%d/%d runs", h.ActiveRuns, h.MaxRuns)
 		if h.QueuedRuns > 0 {
-			label += fmt.Sprintf(" · %d queued", h.QueuedRuns)
+			label += fmt.Sprintf(" +%d queued", h.QueuedRuns)
 		}
 		return label
 	}
