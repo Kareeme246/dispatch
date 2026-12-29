@@ -341,3 +341,112 @@ func TestSettingsSandboxFormServersSubViewAndProjectSandboxOverride(t *testing.T
 		t.Fatalf("expected project info pane to show Sandbox tart:\n%s", infoView)
 	}
 }
+
+func TestSandboxFormStatusAndSetupVisibleOnStandardTerminal(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	m.width = 80
+	m.height = 24
+
+	m.onboardingModal = m.newOnboarding()
+	m.onboardingModal.step = onboardStepSandboxes
+	sendKey(m, "4")
+	pumpCmd(m, sendKey(m, "ctrl+r"))
+	obFailView := viewText(m)
+	if !strings.Contains(obFailView, "sbx is not installed") || !strings.Contains(obFailView, "dispatch sandbox setup tart") {
+		t.Fatalf("expected readiness problem and setup command visible at 80x24 in onboarding:\n%s", obFailView)
+	}
+
+	sendKey(m, "3")
+	pumpCmd(m, sendKey(m, "ctrl+r"))
+	obReadyView := viewText(m)
+	if !strings.Contains(obReadyView, "openshell is ready") || !strings.Contains(obReadyView, "dispatch sandbox setup openshell") {
+		t.Fatalf("expected ready note and setup command visible at 80x24 in onboarding:\n%s", obReadyView)
+	}
+
+	sendKey(m, "esc")
+	sendKey(m, ",")
+	m.settingsModal.tab = settingsTabWorkflow
+	sendKey(m, "f")
+	if !m.settingsModal.workflow.sandboxFormOpen {
+		t.Fatal("expected f from workflow cursor 0 to open sandbox form")
+	}
+	sendKey(m, "4")
+	pumpCmd(m, sendKey(m, "ctrl+r"))
+	settingsFailView := viewText(m)
+	if !strings.Contains(settingsFailView, "sbx is not installed") || !strings.Contains(settingsFailView, "dispatch sandbox setup tart") {
+		t.Fatalf("expected readiness problem and setup command visible at 80x24 in settings sandbox form:\n%s", settingsFailView)
+	}
+}
+
+func TestOnboardingSandboxAndServersClearStaleErrText(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	m.width = 100
+	m.height = 36
+
+	m.onboardingModal = m.newOnboarding()
+	m.onboardingModal.step = onboardStepSandboxes
+	m.onboardingModal.sandboxForm.memoryInput.SetValue("bogus")
+	sendKey(m, "ctrl+s")
+	if m.onboardingModal.errText == "" {
+		t.Fatal("expected validation error for bogus memory")
+	}
+	m.onboardingModal.sandboxForm.memoryInput.SetValue("8g")
+	sendKey(m, "1")
+	sendKey(m, "ctrl+s")
+	if m.onboardingModal.errText != "" {
+		t.Fatalf("expected stale errText cleared on keypress in sandbox step, got %q", m.onboardingModal.errText)
+	}
+	if !strings.Contains(m.onboardingModal.statusMsg, "Saved sandbox settings") {
+		t.Fatalf("expected saved statusMsg after fixing memory, got %q", m.onboardingModal.statusMsg)
+	}
+
+	sendKey(m, "ctrl+n")
+	if m.onboardingModal.step != onboardStepServers {
+		t.Fatalf("expected servers step, got %v", m.onboardingModal.step)
+	}
+	m.onboardingModal.errText = "stale server error"
+	sendKey(m, "j")
+	if m.onboardingModal.errText != "" {
+		t.Fatalf("expected stale errText cleared on keypress in servers step, got %q", m.onboardingModal.errText)
+	}
+}
+
+func TestWorkflowFShortcutServerRowAndBusyPasteGuard(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
+	m.width = 120
+	m.height = 40
+	if err := m.cfg.Update(func(c *config.Config) {
+		c.Role = config.RoleServer
+		c.Sandbox.MaxVMs = 0
+	}); err != nil {
+		t.Fatalf("cfg.Update: %v", err)
+	}
+
+	sendKey(m, ",")
+	m.settingsModal.tab = settingsTabWorkflow
+	m.settingsModal.workflow.cursor = 0
+	wfView := viewText(m)
+	if !strings.Contains(wfView, "tart max 2 vm") {
+		t.Fatalf("expected server role auto max_vms to display tart max 2 vm:\n%s", wfView)
+	}
+
+	sendKey(m, "f")
+	if !m.settingsModal.workflow.sandboxFormOpen {
+		t.Fatal("expected f on workflow row 0 to open sandbox form")
+	}
+
+	sendKey(m, "4")
+	sendKey(m, "tab")
+	checkCmd := sendKey(m, "ctrl+r")
+	if checkCmd == nil || !m.settingsModal.busy {
+		t.Fatalf("expected async sandbox check busy, cmd=%v busy=%v", checkCmd, m.settingsModal.busy)
+	}
+	m.Update(tea.PasteMsg{Content: "99g"})
+	if got := m.settingsModal.workflow.sandboxForm.memoryInput.Value(); got != "" {
+		t.Fatalf("expected paste ignored while sandbox check is busy, got %q", got)
+	}
+	pumpCmd(m, checkCmd)
+	if m.settingsModal.busy {
+		t.Fatal("expected sandbox check finished")
+	}
+}

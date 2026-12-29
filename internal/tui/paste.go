@@ -156,13 +156,6 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if res != nil {
 			m.hosts = appendHostConfigIfMissing(m.hosts, res.Host)
-			if m.onboardingAddHost {
-				m.onboardingAddHost = false
-				ob := m.newOnboarding()
-				ob.step = onboardStepServers
-				ob.statusMsg = "Added remote server " + res.Host.Alias
-				m.onboardingModal = ob
-			}
 			return m, tea.Batch(cmd, m.fetchSnapshotCmd())
 		}
 		return m, cmd

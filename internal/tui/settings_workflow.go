@@ -59,10 +59,7 @@ func (m *harnessSettingsModal) updateWorkflowTab(keyMsg tea.KeyMsg) (bool, bool,
 	}
 	switch keyMsg.String() {
 	case "f":
-		if w.cursor == workflowRowSandbox || w.cursor == workflowRowSandboxForm {
-			return false, false, false, m.openSandboxForm()
-		}
-		return false, false, false, nil
+		return false, false, false, m.openSandboxForm()
 	case "enter", " ", "space":
 		if w.cursor == workflowRowReplayOnboarding {
 			return true, false, true, nil

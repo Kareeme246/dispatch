@@ -110,16 +110,8 @@ func (m *harnessSettingsModal) updateSettingsSandboxForm(msg tea.Msg) (bool, boo
 		m.workflow.sandboxFormOpen = false
 		return false, false, false, nil
 	}
-	if checked, ok := msg.(sandboxFormCheckedMsg); ok {
-		changed, cmd := m.handleSandboxFormChecked(checked)
-		return false, changed, false, cmd
-	}
-	keyMsg, ok := msg.(tea.KeyMsg)
-	if !ok {
-		return false, false, false, f.updateNonKey(msg)
-	}
 	if m.busy {
-		if keyMsg.String() == "esc" {
+		if keyMsg, ok := msg.(tea.KeyMsg); ok && keyMsg.String() == "esc" {
 			m.req.cancelNow()
 			m.busy = false
 			m.busyText = ""
@@ -127,6 +119,10 @@ func (m *harnessSettingsModal) updateSettingsSandboxForm(msg tea.Msg) (bool, boo
 			m.errText = ""
 		}
 		return false, false, false, nil
+	}
+	keyMsg, ok := msg.(tea.KeyMsg)
+	if !ok {
+		return false, false, false, f.updateNonKey(msg)
 	}
 	m.errText = ""
 	switch keyMsg.String() {
@@ -223,10 +219,10 @@ func (m *harnessSettingsModal) updateSettingsServersSubView(msg tea.Msg) (bool, 
 	if m.workflow.serverCursor >= rows {
 		m.workflow.serverCursor = maxInt(0, rows-1)
 	}
+	m.errText = ""
 	if handleListNavKey(keyMsg.String(), &m.workflow.serverCursor, rows) {
 		return false, false, false, nil
 	}
-	m.errText = ""
 	switch keyMsg.String() {
 	case "esc":
 		m.workflow.serversOpen = false
@@ -315,10 +311,12 @@ func (m *harnessSettingsModal) takeOpenAddHost() bool {
 
 func (m *harnessSettingsModal) renderSandboxFormRow(st styles, innerWidth int, selected bool) string {
 	cfg := config.SandboxConfig{}
+	isServer := false
 	if m.workflow != nil && m.workflow.cfg != nil {
 		cfg = m.workflow.cfg.Sandbox
+		isServer = m.workflow.cfg.IsServer()
 	}
-	summary := fmt.Sprintf("· %s, %d cpu, tart max %d vm", cfg.MemoryLimit(), cfg.CPULimit(), cfg.TartMaxVMs(false))
+	summary := fmt.Sprintf("· %s, %d cpu, tart max %d vm", cfg.MemoryLimit(), cfg.CPULimit(), cfg.TartMaxVMs(isServer))
 	if len(cfg.AllowHosts) > 0 {
 		summary += fmt.Sprintf(", %d allow host(s)", len(cfg.AllowHosts))
 	}

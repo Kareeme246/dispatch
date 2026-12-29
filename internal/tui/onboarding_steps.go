@@ -196,6 +196,7 @@ func (m *onboardingModal) updateSandboxStep(msg tea.Msg) (onboardingOutcome, boo
 	if !ok {
 		return onboardNone, false, f.updateNonKey(msg)
 	}
+	m.errText = ""
 
 	switch keyMsg.String() {
 	case "esc":
@@ -323,6 +324,7 @@ func (m *onboardingModal) updateServersStep(msg tea.Msg) (onboardingOutcome, boo
 	if !ok {
 		return onboardNone, false, nil
 	}
+	m.errText = ""
 	remotes := m.configuredRemoteHosts()
 	rows := len(remotes) + 2
 	if m.serverCursor >= rows {
