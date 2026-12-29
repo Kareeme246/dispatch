@@ -17,6 +17,15 @@ const (
 	matchNote      = 10
 )
 
+type matchTier int
+
+const (
+	tierNone matchTier = iota
+	tierHidden
+	tierWordStarts
+	tierPrefix
+)
+
 func fuzzyMatch(query, text string) (int, []int, bool) {
 	q, t := []rune(strings.ToLower(query)), []rune(strings.ToLower(text))
 	if len(q) == 0 || len(t) < len(q) || len([]rune(text)) != len(t) {
@@ -36,18 +45,20 @@ func fuzzyMatch(query, text string) (int, []int, bool) {
 			if q[i] != t[j] {
 				continue
 			}
-			letter := matchLetter
-			if startsWord(t, j) {
+			letter, starts := matchLetter, startsWord(t, j)
+			if starts {
 				letter += matchWordStart
 			}
 			if i == 0 {
-				scores[i][j] = letter
+				if starts {
+					scores[i][j] = letter
+				}
 				continue
 			}
 			if j > 0 && scores[i-1][j-1] != none {
 				scores[i][j], from[i][j] = scores[i-1][j-1]+letter+matchInRow, j-1
 			}
-			if best != none && best+letter-matchGap > scores[i][j] {
+			if starts && best != none && best+letter-matchGap > scores[i][j] {
 				scores[i][j], from[i][j] = best+letter-matchGap, bestAt
 			}
 		}
@@ -67,47 +78,86 @@ func fuzzyMatch(query, text string) (int, []int, bool) {
 		hits[i] = j
 		j = from[i][j]
 	}
-	if scattered(hits, t) > len(q)/2 {
-		return 0, nil, false
-	}
 	return scores[last][end], hits, true
 }
 
 func startsWord(text []rune, at int) bool {
-	if at == 0 {
-		return true
-	}
-	return !unicode.IsLetter(text[at-1]) && !unicode.IsDigit(text[at-1])
+	return at == 0 || !inWord(text[at-1]) || !inWord(text[at])
 }
 
-func scattered(hits []int, text []rune) int {
-	jumps := 0
-	for i := 1; i < len(hits); i++ {
-		if hits[i] != hits[i-1]+1 && !startsWord(text, hits[i]) {
-			jumps++
-		}
+func inWord(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+func matchTierOf(term, text string) (matchTier, int, []int) {
+	score, hits, ok := fuzzyMatch(term, text)
+	if !ok {
+		return tierNone, 0, nil
 	}
-	return jumps
+	if last := len(hits) - 1; hits[last]-hits[0] == last {
+		if end := hits[last] + 1; end == len([]rune(text)) || !inWord([]rune(text)[end]) {
+			score += matchWordStart
+		}
+		return tierPrefix, score, hits
+	}
+	return tierWordStarts, score, hits
 }
 
 func (e paletteEntry) match(query string) (paletteEntry, bool) {
+	e.tier = tierPrefix
 	for _, term := range strings.Fields(query) {
-		titleScore, titleHits, inTitle := fuzzyMatch(term, e.title)
-		noteScore, noteHits, inNote := fuzzyMatch(term, e.note)
+		titleTier, titleScore, titleHits := matchTierOf(term, e.title)
+		noteTier, noteScore, noteHits := matchTierOf(term, e.note)
+		hiddenTier, _, _ := matchTierOf(term, e.hidden)
+		tier := max(titleTier, noteTier)
 		switch {
-		case inTitle && (!inNote || titleScore+matchTitle >= noteScore+matchNote):
+		case tier == tierNone && hiddenTier == tierPrefix:
+			tier = tierHidden
+			e.score += matchLetter * len([]rune(term))
+		case tier == tierNone:
+			return e, false
+		case titleTier == tier && (noteTier < tier || titleScore+matchTitle >= noteScore+matchNote):
 			e.score += titleScore + matchTitle
 			e.titleHits = append(slices.Clone(e.titleHits), titleHits...)
-		case inNote:
+		default:
 			e.score += noteScore + matchNote
 			e.noteHits = append(slices.Clone(e.noteHits), noteHits...)
-		case strings.Contains(strings.ToLower(e.hidden), strings.ToLower(term)):
-			e.score += matchLetter * len([]rune(term))
-		default:
-			return e, false
 		}
+		e.tier = min(e.tier, tier)
 	}
 	return e, true
+}
+
+func (e paletteEntry) fitNote(room int) (string, []int) {
+	need := room - lipgloss.Width(e.title) - paletteNoteGap
+	note, hits := e.note, e.noteHits
+	for _, shorter := range e.shortNotes {
+		if lipgloss.Width(note) <= need {
+			break
+		}
+		note, hits = shorter, moveHits(e.note, shorter, e.noteHits)
+	}
+	return note, hits
+}
+
+func moveHits(full, shorter string, hits []int) []int {
+	kept := strings.Split(shorter, hintSeparator)
+	var out []int
+	from, to := 0, 0
+	for _, part := range strings.Split(full, hintSeparator) {
+		if len(kept) > 0 && strings.HasPrefix(part, kept[0]) {
+			size := len([]rune(kept[0]))
+			for _, hit := range hits {
+				if hit >= from && hit < from+size {
+					out = append(out, hit-from+to)
+				}
+			}
+			to += size + len([]rune(hintSeparator))
+			kept = kept[1:]
+		}
+		from += len([]rune(part)) + len([]rune(hintSeparator))
+	}
+	return out
 }
 
 func rankEntries(entries []paletteEntry, query string) []paletteEntry {
@@ -119,6 +169,9 @@ func rankEntries(entries []paletteEntry, query string) []paletteEntry {
 		}
 	}
 	slices.SortStableFunc(out, func(a, b paletteEntry) int {
+		if a.tier != b.tier {
+			return int(b.tier - a.tier)
+		}
 		if a.score != b.score {
 			return b.score - a.score
 		}

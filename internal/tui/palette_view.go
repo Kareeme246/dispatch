@@ -15,6 +15,7 @@ const (
 	paletteTitlePad  = 3
 	paletteRightMin  = 12
 	paletteScreenGap = 4
+	paletteNoteGap   = 3
 )
 
 type paletteLine struct {
@@ -129,6 +130,14 @@ func (m *Model) paletteWindow(entries []paletteEntry, inner, rows int) ([]string
 			below++
 		}
 	}
+	last := len(out)
+	for last > 0 && lines[p.offset+last-1].entry < 0 {
+		last--
+	}
+	clear(out[last:])
+	for len(out) < minInt(rows, len(lines)) {
+		out = append(out, "")
+	}
 	switch {
 	case below > 0:
 		return out, fmt.Sprintf("%d more ↓", below)
@@ -170,16 +179,17 @@ func (m *Model) renderPaletteEntry(entry paletteEntry, inner int, selected bool)
 		row, hit, muted, keyCap = st.rowSelected, st.overlayRowSel, st.highlighted(st.rowMuted), st.keyCapRaised
 	}
 	right := ""
-	room := inner - paletteTitlePad - 2
+	room := inner - paletteTitlePad - 1
 	switch {
 	case entry.key != "":
 		right = keyCap.Render(capText(entry.key))
 	case entry.refused != "":
 		right = muted.Render(truncateText(entry.refused, maxInt(paletteRightMin, room/2)))
 	case entry.note != "":
-		right = renderHits(truncateText(entry.note, maxInt(paletteRightMin, room/2)), entry.noteHits, muted, hit)
+		note, hits := entry.fitNote(room)
+		right = renderHits(truncateText(note, maxInt(paletteRightMin, room/2)), hits, muted, hit)
 	}
-	title := truncateText(entry.title, maxInt(1, room-lipgloss.Width(right)))
+	title := truncateText(entry.title, maxInt(1, room-lipgloss.Width(right)-paletteNoteGap))
 	line := row.Render(strings.Repeat(" ", paletteTitlePad)) + renderHits(title, entry.titleHits, row, hit)
 	gap := maxInt(1, inner-lipgloss.Width(line)-lipgloss.Width(right)-1)
 	return line + row.Render(strings.Repeat(" ", gap)) + right + row.Render(" ")

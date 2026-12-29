@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/Kareeme246/dispatch/internal/model"
 )
@@ -257,5 +258,96 @@ func TestPaletteTakesPastedText(t *testing.T) {
 	m.Update(tea.PasteMsg{Content: "settings"})
 	if titles := paletteTitles(m); len(titles) == 0 || titles[0] != "Settings" {
 		t.Fatalf("pasted text did not filter: %v", titles)
+	}
+}
+
+func TestPaletteNeverShowsAHeadingWithoutAnEntry(t *testing.T) {
+	m, _ := paletteModel(t, 80, 24)
+	openPaletteOn(t, m, "run-work")
+	entries := m.paletteEntries()
+	headings := map[string]bool{}
+	for _, entry := range entries {
+		headings[" "+entry.group] = true
+	}
+	for rows := 3; rows <= 24; rows++ {
+		m.palette.offset = 0
+		m.palette.selectFirst(entries)
+		for range 2 {
+			for range entries {
+				lines, _ := m.paletteWindow(entries, 74, rows)
+				if len(lines) != minInt(rows, len(m.paletteLines(entries, 74))) {
+					t.Fatalf("%d rows: the list changed height to %d", rows, len(lines))
+				}
+				if strings.TrimSpace(xansi.Strip(lines[0])) == "" {
+					t.Fatalf("%d rows: the list starts with an empty row", rows)
+				}
+				for i, line := range lines {
+					if headings[xansi.Strip(line)] && (i == len(lines)-1 || strings.TrimSpace(xansi.Strip(lines[i+1])) == "") {
+						t.Fatalf("%d rows: heading %q has no entry under it", rows, xansi.Strip(line))
+					}
+				}
+				m.palette.move(entries, 1)
+			}
+			for range entries {
+				m.palette.move(entries, -1)
+			}
+		}
+	}
+}
+
+func TestPaletteMatchesOnlyFromWordStarts(t *testing.T) {
+	for _, tc := range []struct {
+		query, text string
+		want        matchTier
+	}{
+		{"pro", "Dispatch gh#44, Support mouse scroll", tierNone},
+		{"pro", "Dispatch gh#43, Add host headroom panel", tierNone},
+		{"pro", "Review in a split Rex block", tierNone},
+		{"une", "Prune old runs and worktrees", tierNone},
+		{"nai", "New agent without an issue", tierWordStarts},
+		{"prune", "Prune old runs and worktrees", tierPrefix},
+		{"sus", "Suspend, keep the worktree", tierPrefix},
+		{"pro16", "working · codex gpt-5 · pro16", tierPrefix},
+		{"#44", "Dispatch gh#44, Support mouse scroll", tierPrefix},
+	} {
+		if got, _, _ := matchTierOf(tc.query, tc.text); got != tc.want {
+			t.Errorf("%q in %q: tier %d, want %d", tc.query, tc.text, got, tc.want)
+		}
+	}
+	ranked := rankEntries([]paletteEntry{
+		{id: "hidden", title: "Something", hidden: "alpha pro"},
+		{id: "starts", title: "Prune old runs"},
+		{id: "prefix", title: "Add a project"},
+		{id: "exact", title: "Go pro"},
+	}, "pro")
+	var ids []string
+	for _, entry := range ranked {
+		ids = append(ids, entry.id)
+	}
+	if got := strings.Join(ids, " "); got != "exact prefix starts hidden" {
+		t.Fatalf("order %q", got)
+	}
+}
+
+func TestPaletteKeepsTitleAndNoteApart(t *testing.T) {
+	m, _ := paletteModel(t, 80, 24)
+	openPaletteOn(t, m, "run-work")
+	run := model.Run{ID: "run-x", IssueID: "OFF-28", Source: "linear", Status: model.RunWorking, Harness: "codex", Model: "gpt-5", AssignedHost: "pro16"}
+	for title, want := range map[string]string{
+		"Prune worktrees":                                            "   working · codex gpt-5 · pro16",
+		"Prune stale worktrees on servers":                           "   working · codex · pro16",
+		"Prune the stale worktrees on every server":                  "   working · pro16",
+		"Prune the stale worktrees on every server that we ever had": "…   working · pro16",
+	} {
+		run.IssueTitle = title
+		entry, ok := m.runEntry(run).match("pro16")
+		row := xansi.Strip(m.renderPaletteEntry(entry, 74, false))
+		if !ok || !strings.HasSuffix(row, want+" ") || lipgloss.Width(row) != 74 {
+			t.Errorf("%q: row %q, want it to end with %q", title, row, want)
+		}
+		note, hits := entry.fitNote(70)
+		if runes := []rune(note); len(hits) != 5 || string(runes[hits[0]:hits[4]+1]) != "pro16" {
+			t.Errorf("%q: marks %v in %q", title, hits, note)
+		}
 	}
 }

@@ -30,18 +30,20 @@ type paletteState struct {
 }
 
 type paletteEntry struct {
-	id        string
-	group     string
-	title     string
-	note      string
-	hidden    string
-	key       string
-	refused   string
-	cli       string
-	run       func() tea.Cmd
-	score     int
-	titleHits []int
-	noteHits  []int
+	id         string
+	group      string
+	title      string
+	note       string
+	shortNotes []string
+	hidden     string
+	key        string
+	refused    string
+	cli        string
+	run        func() tea.Cmd
+	tier       matchTier
+	score      int
+	titleHits  []int
+	noteHits   []int
 }
 
 func (m *Model) openPalette() tea.Cmd {
@@ -322,7 +324,7 @@ func (m *Model) waitingEntries() []paletteEntry {
 		entry := m.runEntry(run)
 		entry.id, entry.group = "waiting/"+run.ID, agentGroupTitles[groupNeedsYou]
 		entry.title = "Answer " + formatRunIssueBadge(run) + ", " + reason
-		entry.note = sinceText(run.WaitingSince(), now)
+		entry.note, entry.shortNotes = sinceText(run.WaitingSince(), now), nil
 		entries = append(entries, entry)
 	}
 	return entries
@@ -360,13 +362,15 @@ func (m *Model) anywhereEntries() []paletteEntry {
 }
 
 func (m *Model) runEntry(run model.Run) paletteEntry {
+	status, host := run.Status.Label(), model.HostDisplayName(run.AssignedHost, m.hosts)
 	return paletteEntry{
-		id:     "run/" + run.ID,
-		title:  formatRunIssueBadge(run) + ", " + runTitle(run),
-		note:   joinHints(run.Status.Label(), strings.TrimSpace(run.Harness+" "+run.Model), model.HostDisplayName(run.AssignedHost, m.hosts)),
-		hidden: strings.Join([]string{run.ID, run.AssignedHost, run.Project}, " "),
-		cli:    "dispatch run inspect " + run.ID,
-		run:    func() tea.Cmd { return m.goToRun(run) },
+		id:         "run/" + run.ID,
+		title:      formatRunIssueBadge(run) + ", " + runTitle(run),
+		note:       joinHints(status, strings.TrimSpace(run.Harness+" "+run.Model), host),
+		shortNotes: []string{joinHints(status, run.Harness, host), joinHints(status, host)},
+		hidden:     strings.Join([]string{run.ID, run.AssignedHost, run.Project}, " "),
+		cli:        "dispatch run inspect " + run.ID,
+		run:        func() tea.Cmd { return m.goToRun(run) },
 	}
 }
 
