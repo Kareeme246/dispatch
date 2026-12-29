@@ -5,6 +5,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -113,6 +116,7 @@ func TestProxyEnforcesStrictCSPAndBlocksDangerousRoutes(t *testing.T) {
 		{http.MethodPost, "/api/abc123/share"},
 	} {
 		req, _ := http.NewRequest(blocked.method, origin+blocked.path, nil)
+		req.Header.Set("Origin", origin)
 		r, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -134,6 +138,17 @@ func TestProxyEnforcesStrictCSPAndBlocksDangerousRoutes(t *testing.T) {
 		t.Fatalf("foreign Host returned %d, want 403", evilHostResp.StatusCode)
 	}
 
+	injectedHostReq, _ := http.NewRequest(http.MethodGet, origin+"/artifact/abc123/index.html", nil)
+	injectedHostReq.Host = "127.0.0.1:4387;script-src"
+	injectedHostResp, err := client.Do(injectedHostReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = injectedHostResp.Body.Close()
+	if injectedHostResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("injected Host port returned %d, want 403", injectedHostResp.StatusCode)
+	}
+
 	evilOriginReq, _ := http.NewRequest(http.MethodPost, origin+"/api/abc123/prompts", strings.NewReader(`{}`))
 	evilOriginReq.Header.Set("Origin", "https://evil.example")
 	evilOriginResp, err := client.Do(evilOriginReq)
@@ -145,6 +160,49 @@ func TestProxyEnforcesStrictCSPAndBlocksDangerousRoutes(t *testing.T) {
 		t.Fatalf("foreign Origin returned %d, want 403", evilOriginResp.StatusCode)
 	}
 
+	noOriginPost, _ := http.NewRequest(http.MethodPost, origin+"/api/abc123/prompts", strings.NewReader(`{}`))
+	noOriginResp, err := client.Do(noOriginPost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = noOriginResp.Body.Close()
+	if noOriginResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("mutating POST without Origin or Referer returned %d, want 403", noOriginResp.StatusCode)
+	}
+
+	userInfoOriginReq, _ := http.NewRequest(http.MethodPost, origin+"/api/abc123/prompts", strings.NewReader(`{}`))
+	userInfoOriginReq.Header.Set("Origin", strings.Replace(origin, "http://", "http://evil@", 1))
+	userInfoOriginResp, err := client.Do(userInfoOriginReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = userInfoOriginResp.Body.Close()
+	if userInfoOriginResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("userinfo Origin returned %d, want 403", userInfoOriginResp.StatusCode)
+	}
+
+	userInfoRefReq, _ := http.NewRequest(http.MethodPost, origin+"/api/abc123/prompts", strings.NewReader(`{}`))
+	userInfoRefReq.Header.Set("Referer", strings.Replace(origin, "http://", "http://evil@", 1)+"/session/abc123")
+	userInfoRefResp, err := client.Do(userInfoRefReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = userInfoRefResp.Body.Close()
+	if userInfoRefResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("userinfo Referer returned %d, want 403", userInfoRefResp.StatusCode)
+	}
+
+	goodRefReq, _ := http.NewRequest(http.MethodPost, origin+"/api/abc123/prompts", strings.NewReader(`{}`))
+	goodRefReq.Header.Set("Referer", origin+"/session/abc123")
+	goodRefResp, err := client.Do(goodRefReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = goodRefResp.Body.Close()
+	if goodRefResp.StatusCode != http.StatusOK {
+		t.Fatalf("same-origin Referer POST returned %d, want 200", goodRefResp.StatusCode)
+	}
+
 	goodPromptReq, _ := http.NewRequest(http.MethodPost, origin+"/api/abc123/prompts", strings.NewReader(`{}`))
 	goodPromptReq.Header.Set("Origin", origin)
 	goodPromptResp, err := client.Do(goodPromptReq)
@@ -154,6 +212,136 @@ func TestProxyEnforcesStrictCSPAndBlocksDangerousRoutes(t *testing.T) {
 	_ = goodPromptResp.Body.Close()
 	if goodPromptResp.StatusCode != http.StatusOK {
 		t.Fatalf("same-origin prompt POST returned %d, want 200", goodPromptResp.StatusCode)
+	}
+}
+
+func TestAllowedHostValidatesPortsAndIPv6Brackets(t *testing.T) {
+	extra := []string{"100.88.12.34", "pro16.tailnet.ts.net"}
+	for _, ok := range []string{
+		"127.0.0.1",
+		"127.0.0.1:4387",
+		"localhost",
+		"localhost:8080",
+		"[::1]",
+		"[::1]:4387",
+		"100.88.12.34:4387",
+		"pro16.tailnet.ts.net:4387",
+	} {
+		if !AllowedHost(ok, extra) {
+			t.Fatalf("expected AllowedHost(%q) = true", ok)
+		}
+	}
+	for _, bad := range []string{
+		"",
+		"127.0.0.1:4387;script-src",
+		"127.0.0.1:0",
+		"127.0.0.1:65536",
+		"127.0.0.1:04387",
+		"127.0.0.1:",
+		"127.0.0.1:abc",
+		"[localhost]",
+		"[localhost]:4387",
+		"[127.0.0.1]",
+		"[127.0.0.1]:4387",
+		"::1",
+		"evil@127.0.0.1:4387",
+	} {
+		if AllowedHost(bad, extra) {
+			t.Fatalf("expected AllowedHost(%q) = false", bad)
+		}
+	}
+}
+
+func TestEnsureStartedStopsStaleUpstreamServer(t *testing.T) {
+	stateDir := t.TempDir()
+	var stopCalls int
+	var stopStateDir string
+	var stopHadPort bool
+	fake := &fakeLavishRunner{
+		handler: func(_ context.Context, env []string, _ io.Reader, args ...string) (string, string, int, error) {
+			if slices.Equal(args, []string{"stop"}) {
+				stopCalls++
+				for _, kv := range env {
+					if v, ok := strings.CutPrefix(kv, "LAVISH_AXI_STATE_DIR="); ok {
+						stopStateDir = v
+					}
+					if strings.HasPrefix(kv, "LAVISH_AXI_PORT=") {
+						stopHadPort = true
+					}
+				}
+			}
+			return "", "", 0, nil
+		},
+	}
+	mgr := NewManager(Options{
+		StateDir: stateDir,
+		Runner:   fake,
+		DetectTailscale: func(context.Context) (TailscaleNet, bool) {
+			return TailscaleNet{}, false
+		},
+	})
+	if err := mgr.EnsureStarted(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if stopCalls != 1 || stopStateDir != stateDir || stopHadPort {
+		t.Fatalf("EnsureStarted stop call: count=%d stateDir=%q hadPort=%v", stopCalls, stopStateDir, stopHadPort)
+	}
+	if err := mgr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if stopCalls != 2 {
+		t.Fatalf("expected Close to issue second stop, got %d", stopCalls)
+	}
+}
+
+func TestRedactHostPathsReplacesResolvedBeforeShorterAlias(t *testing.T) {
+	root := t.TempDir()
+	realArt := filepath.Join(root, "artifacts-real")
+	linkArt := filepath.Join(root, "artifacts")
+	realState := filepath.Join(root, "state-real")
+	linkState := filepath.Join(root, "state")
+	if err := os.MkdirAll(realArt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(realState, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realArt, linkArt); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realState, linkState); err != nil {
+		t.Fatal(err)
+	}
+	resolvedArt, err := filepath.EvalSymlinks(linkArt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedState, err := filepath.EvalSymlinks(linkState)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	in := "board: " + filepath.Join(resolvedArt, "board.html") + "\nimg: " + filepath.Join(resolvedState, "a.png")
+	got := redactHostPaths(in, linkArt, "/home/agent/dispatch/run/artifacts", linkState, "/home/agent/dispatch/run/lavish-inbox")
+	want := "board: /home/agent/dispatch/run/artifacts/board.html\nimg: /home/agent/dispatch/run/lavish-inbox/a.png"
+	if got != want {
+		t.Fatalf("redactHostPaths:\ngot:  %q\nwant: %q", got, want)
+	}
+
+	tmpDir, err := os.MkdirTemp("/tmp", "dsp-redact-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
+	tmpArt := filepath.Join(tmpDir, "artifacts")
+	if err := os.MkdirAll(tmpArt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if resolvedTmp, err := filepath.EvalSymlinks(tmpArt); err == nil && resolvedTmp != tmpArt {
+		gotTmp := redactHostPaths(filepath.Join(resolvedTmp, "board.html"), tmpArt, "/home/agent/dispatch/run/artifacts", "", "")
+		if gotTmp != "/home/agent/dispatch/run/artifacts/board.html" {
+			t.Fatalf("symlink suffix leak: got %q", gotTmp)
+		}
 	}
 }
 

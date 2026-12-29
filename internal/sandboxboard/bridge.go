@@ -27,8 +27,9 @@ const (
 	maxBridgeConcurrent = 8
 	shortCommandTimeout = 30 * time.Second
 	maxInboxFiles       = 8
-	maxInboxFileBytes   = 10 << 20
-	maxInboxTotalBytes  = 25 << 20
+	maxInboxBatchBytes  = sandbox.MaxFilesIn - 64<<10
+	maxInboxFileBytes   = maxInboxBatchBytes - 4096
+	maxInboxTotalBytes  = 8 << 20
 	sandboxInboxRelDir  = "dispatch/run/lavish-inbox"
 	sandboxArtifactRel  = "dispatch/run/artifacts"
 )
@@ -520,8 +521,15 @@ func mapArtifactFile(fileArg, cwd, sandboxArtDir, hostArtifactDir string) (strin
 	return filepath.Join(hostArtifactDir, rel), nil
 }
 
+type inboxBatchItem struct {
+	rel      string
+	file     sandbox.File
+	tarSize  int64
+	rewrites []pathRewrite
+}
+
 func forwardStateFiles(ctx context.Context, stdout, stateDir, sandboxHome string, copyIn func(context.Context, map[string]sandbox.File) error) string {
-	if stateDir == "" || sandboxHome == "" || !strings.Contains(stdout, stateDir) {
+	if stateDir == "" || sandboxHome == "" {
 		return stdout
 	}
 	cleanState := filepath.Clean(stateDir)
@@ -529,22 +537,36 @@ func forwardStateFiles(ctx context.Context, stdout, stateDir, sandboxHome string
 	if resolved, err := filepath.EvalSymlinks(cleanState); err == nil {
 		realState = resolved
 	}
-	files := map[string]sandbox.File{}
-	replacements := map[string]string{}
+	if !strings.Contains(stdout, cleanState) && !strings.Contains(stdout, realState) {
+		return stdout
+	}
+	items := make([]*inboxBatchItem, 0, maxInboxFiles)
+	byRel := map[string]*inboxBatchItem{}
+	seenCandidate := map[string]bool{}
 	var totalBytes int64
 	for _, match := range statePathToken.FindAllString(stdout, -1) {
-		candidate := strings.TrimRight(match, ",.;:)]}")
+		candidate := strings.TrimLeft(strings.TrimRight(match, ",.;:)]}`"), "([{`")
 		if !strings.HasPrefix(candidate, cleanState+string(filepath.Separator)) && !strings.HasPrefix(candidate, realState+string(filepath.Separator)) {
 			continue
 		}
-		if _, seen := replacements[candidate]; seen {
-			continue
-		}
-		if len(files) >= maxInboxFiles {
+		if seenCandidate[candidate] {
 			continue
 		}
 		realPath, err := filepath.EvalSymlinks(candidate)
 		if err != nil || !strings.HasPrefix(realPath, realState+string(filepath.Separator)) {
+			continue
+		}
+		sum := sha256.Sum256([]byte(realPath))
+		safeBase := sanitizeInboxName(filepath.Base(realPath))
+		relName := hex.EncodeToString(sum[:6]) + "-" + safeBase
+		relPath := path.Join(sandboxInboxRelDir, relName)
+		sandboxTarget := path.Join(sandboxHome, sandboxInboxRelDir, relName)
+		if existing, ok := byRel[relPath]; ok {
+			seenCandidate[candidate] = true
+			existing.rewrites = append(existing.rewrites, pathRewrite{from: candidate, to: sandboxTarget})
+			continue
+		}
+		if len(items) >= maxInboxFiles {
 			continue
 		}
 		info, err := os.Stat(realPath)
@@ -552,27 +574,45 @@ func forwardStateFiles(ctx context.Context, stdout, stateDir, sandboxHome string
 			continue
 		}
 		data, err := os.ReadFile(realPath)
-		if err != nil {
+		if err != nil || int64(len(data)) > maxInboxFileBytes || totalBytes+int64(len(data)) > maxInboxTotalBytes {
 			continue
 		}
 		totalBytes += int64(len(data))
-		sum := sha256.Sum256([]byte(realPath))
-		safeBase := sanitizeInboxName(filepath.Base(realPath))
-		relName := hex.EncodeToString(sum[:6]) + "-" + safeBase
-		files[path.Join(sandboxInboxRelDir, relName)] = sandbox.File{Data: data, Mode: 0o644}
-		replacements[candidate] = path.Join(sandboxHome, sandboxInboxRelDir, relName)
+		tarSize := int64(2048) + ((int64(len(data)) + 511) &^ 511)
+		item := &inboxBatchItem{
+			rel:      relPath,
+			file:     sandbox.File{Data: data, Mode: 0o644},
+			tarSize:  tarSize,
+			rewrites: []pathRewrite{{from: candidate, to: sandboxTarget}},
+		}
+		seenCandidate[candidate] = true
+		byRel[relPath] = item
+		items = append(items, item)
 	}
-	if len(files) == 0 {
+	if len(items) == 0 {
 		return stdout
 	}
-	if err := copyIn(ctx, files); err != nil {
-		return stdout
+	var applied []pathRewrite
+	for i := 0; i < len(items); {
+		batch := map[string]sandbox.File{}
+		var batchRewrites []pathRewrite
+		var batchBytes int64 = 1024
+		for i < len(items) {
+			item := items[i]
+			if len(batch) > 0 && batchBytes+item.tarSize > maxInboxBatchBytes {
+				break
+			}
+			batch[item.rel] = item.file
+			batchBytes += item.tarSize
+			batchRewrites = append(batchRewrites, item.rewrites...)
+			i++
+		}
+		if err := copyIn(ctx, batch); err != nil {
+			break
+		}
+		applied = append(applied, batchRewrites...)
 	}
-	out := stdout
-	for from, to := range replacements {
-		out = strings.ReplaceAll(out, from, to)
-	}
-	return out
+	return replaceLongestFirst(stdout, applied)
 }
 
 func sanitizeInboxName(name string) string {

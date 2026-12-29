@@ -156,25 +156,41 @@ func syncDir(fresh, target string) error {
 	if err != nil {
 		return err
 	}
-	keep := make(map[string]bool, len(incoming))
+	existing, err := os.ReadDir(target)
+	if err != nil {
+		return err
+	}
+	existingByLower := make(map[string][]os.DirEntry, len(existing))
+	for _, entry := range existing {
+		lower := strings.ToLower(entry.Name())
+		existingByLower[lower] = append(existingByLower[lower], entry)
+	}
+	keepLower := make(map[string]bool, len(incoming))
 	for _, entry := range incoming {
 		name := entry.Name()
-		keep[name] = true
+		lower := strings.ToLower(name)
+		keepLower[lower] = true
+		exactRegular := false
+		for _, prev := range existingByLower[lower] {
+			if prev.Name() == name && prev.Type().IsRegular() {
+				exactRegular = true
+				continue
+			}
+			if err := os.RemoveAll(filepath.Join(target, prev.Name())); err != nil {
+				return err
+			}
+		}
 		src := filepath.Join(fresh, name)
 		dst := filepath.Join(target, name)
-		if sameFileContents(src, dst) {
+		if exactRegular && sameFileContents(src, dst) {
 			continue
 		}
 		if err := os.Rename(src, dst); err != nil {
 			return err
 		}
 	}
-	existing, err := os.ReadDir(target)
-	if err != nil {
-		return err
-	}
 	for _, entry := range existing {
-		if !keep[entry.Name()] {
+		if !keepLower[strings.ToLower(entry.Name())] {
 			if err := os.RemoveAll(filepath.Join(target, entry.Name())); err != nil {
 				return err
 			}

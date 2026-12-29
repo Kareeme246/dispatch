@@ -59,7 +59,7 @@ func (d *Daemon) sandboxBoardURL(run model.Run) string {
 }
 
 func (d *Daemon) ensureSandboxBoardBridge(run model.Run) {
-	if !run.Sandboxed() || !run.Sandbox.Running || run.Sandbox.Name == "" || run.Sandbox.Home == "" || run.ArtifactDir == "" {
+	if !run.Sandboxed() || !run.Sandbox.Running || !run.Status.IsActive() || run.Sandbox.Name == "" || run.Sandbox.Home == "" || run.ArtifactDir == "" {
 		return
 	}
 	d.boards.mu.Lock()
@@ -203,6 +203,10 @@ func (d *Daemon) syncSandboxArtifactsForBoard(ctx context.Context, runID string)
 }
 
 func (d *Daemon) copyFilesIntoSandbox(ctx context.Context, runID string, files map[string]sandbox.File) error {
+	packed, err := sandbox.Pack(files)
+	if err != nil {
+		return err
+	}
 	run, err := d.store.GetRun(runID)
 	if err != nil {
 		return err
@@ -211,26 +215,31 @@ func (d *Daemon) copyFilesIntoSandbox(ctx context.Context, runID string, files m
 	if err != nil {
 		return err
 	}
-	packed, err := sandbox.Pack(files)
-	if err != nil {
+	return b.locked(ctx, func() error {
+		if !b.run.Sandbox.Running {
+			return errors.New("sandbox is not running")
+		}
+		unpackCtx, cancel := context.WithTimeout(ctx, boxCommandLimit)
+		defer cancel()
+		_, _, err := b.tool.Exec(unpackCtx, b.run.Sandbox.Name, packed, "sh", "-c", `mkdir -p "$HOME/dispatch/run/lavish-inbox" && tar -xf - -C "$HOME"`)
 		return err
-	}
-	unpackCtx, cancel := context.WithTimeout(ctx, boxCommandLimit)
-	defer cancel()
-	_, _, err = b.tool.Exec(unpackCtx, b.run.Sandbox.Name, packed, "sh", "-c", `mkdir -p "$HOME/dispatch/run/lavish-inbox" && tar -xf - -C "$HOME"`)
-	return err
+	})
 }
 
 func (d *Daemon) recordSandboxBoardURL(runID, boardURL string) {
 	if boardURL == "" {
 		return
 	}
-	saved, err := d.updateSandbox(runID, func(s *model.RunSandbox) { s.BoardURL = boardURL })
-	if err != nil {
+	d.pollMu.Lock()
+	run, err := d.store.GetRun(runID)
+	if err != nil || !run.Status.IsActive() || !run.Sandbox.Running {
+		d.pollMu.Unlock()
 		return
 	}
-	if saved.ArtifactDir != "" {
-		_ = os.WriteFile(filepath.Join(saved.ArtifactDir, "board-url.txt"), []byte(boardURL+"\n"), 0o644)
+	saved, err := d.store.UpdateSandbox(runID, func(s *model.RunSandbox) { s.BoardURL = boardURL })
+	d.pollMu.Unlock()
+	if err != nil {
+		return
 	}
 	d.checkLavishBoard(saved, boardURL)
 	d.TriggerPoll()
@@ -247,6 +256,8 @@ func (d *Daemon) clearSandboxBoardURL(runID string) {
 
 func (d *Daemon) openSandboxBoard(ctx context.Context, params ipc.SandboxBoardParams) (ipc.SandboxBoardResult, error) {
 	runID := strings.TrimSpace(params.ID)
+	requestedFile := strings.TrimSpace(params.File)
+	params.File = requestedFile
 	run, err := d.store.GetRun(runID)
 	if err != nil {
 		return ipc.SandboxBoardResult{}, err
@@ -255,7 +266,12 @@ func (d *Daemon) openSandboxBoard(ctx context.Context, params ipc.SandboxBoardPa
 		return ipc.SandboxBoardResult{}, fmt.Errorf("run %s is not sandboxed", run.ID)
 	}
 	if run.IsMirror() {
-		if _, client, cerr := d.serverClient(run.Owner); cerr == nil {
+		_, client, cerr := d.serverClient(run.Owner)
+		if cerr != nil {
+			if requestedFile != "" {
+				return ipc.SandboxBoardResult{}, cerr
+			}
+		} else {
 			var remote ipc.SandboxBoardResult
 			if _, callErr := client.Call(ctx, "sandbox.open_board", params, &remote); callErr == nil && remote.URL != "" {
 				reachable, rerr := d.reachableURL(ctx, run, remote.URL)
@@ -263,8 +279,11 @@ func (d *Daemon) openSandboxBoard(ctx context.Context, params ipc.SandboxBoardPa
 					return ipc.SandboxBoardResult{}, rerr
 				}
 				return ipc.SandboxBoardResult{URL: reachable}, nil
-			} else if callErr != nil && params.File != "" {
-				return ipc.SandboxBoardResult{}, unanswered(run.Owner, callErr)
+			} else if requestedFile != "" {
+				if callErr != nil {
+					return ipc.SandboxBoardResult{}, unanswered(run.Owner, callErr)
+				}
+				return ipc.SandboxBoardResult{}, fmt.Errorf("run %s did not return a Lavish board URL for %s", run.ID, requestedFile)
 			}
 		}
 		if boardURL := d.runBoardURL(ctx, run); boardURL != "" {
@@ -280,7 +299,7 @@ func (d *Daemon) openSandboxBoard(ctx context.Context, params ipc.SandboxBoardPa
 	if run.Sandbox.Running && run.Sandbox.Launched {
 		_ = d.syncSandboxArtifactsForBoard(ctx, run.ID)
 	}
-	hostFile, err := resolveSandboxBoardArtifact(run, strings.TrimSpace(params.File))
+	hostFile, err := resolveSandboxBoardArtifact(run, requestedFile)
 	if err != nil {
 		return ipc.SandboxBoardResult{}, err
 	}

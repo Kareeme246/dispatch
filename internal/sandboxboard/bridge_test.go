@@ -1,6 +1,7 @@
 package sandboxboard
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -293,5 +294,92 @@ func TestBridgeEndToEndWithRealPythonShimAndNPXWrapper(t *testing.T) {
 	_ = pyIn.Close()
 	if err := <-bridgeDone; err != nil {
 		t.Fatalf("bridge: %v", err)
+	}
+}
+
+func TestForwardStateFilesSymlinkWrappersOrderingAndChunking(t *testing.T) {
+	root := t.TempDir()
+	realState := filepath.Join(root, "actual-lavish-storage")
+	linkState := filepath.Join(root, "link-dir")
+	if err := os.MkdirAll(filepath.Join(realState, "shots"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realState, linkState); err != nil {
+		t.Fatal(err)
+	}
+	resolvedState, err := filepath.EvalSymlinks(realState)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	shortFile := filepath.Join(resolvedState, "shots", "a.png")
+	longFile := filepath.Join(resolvedState, "shots", "a.png.full.png")
+	chunkA := filepath.Join(resolvedState, "shots", "big1.bin")
+	chunkB := filepath.Join(resolvedState, "shots", "big2.bin")
+	tooBig := filepath.Join(resolvedState, "shots", "huge.bin")
+
+	if err := os.WriteFile(shortFile, []byte("short"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(longFile, []byte("long"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chunkA, bytes.Repeat([]byte("A"), 1200<<10), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chunkB, bytes.Repeat([]byte("B"), 1200<<10), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tooBig, bytes.Repeat([]byte("X"), sandbox.MaxFilesIn+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout := strings.Join([]string{
+		"wrapped: (" + shortFile + ")",
+		"backtick: `" + longFile + "`",
+		"chunk1: [" + chunkA + "]",
+		"chunk2: {" + chunkB + "}",
+		"oversized: " + tooBig,
+	}, "\n")
+
+	var batches int
+	copied := map[string]int{}
+	out := forwardStateFiles(context.Background(), stdout, linkState, "/home/agent", func(_ context.Context, files map[string]sandbox.File) error {
+		batches++
+		if _, err := sandbox.Pack(files); err != nil {
+			t.Errorf("batch %d exceeded sandbox.Pack limit: %v", batches, err)
+			return err
+		}
+		for name, f := range files {
+			copied[name] = len(f.Data)
+		}
+		return nil
+	})
+
+	if batches < 2 {
+		t.Fatalf("expected multi-batch copyIn for >2 MiB total attachments, got %d batch(es)", batches)
+	}
+	if len(copied) != 4 {
+		t.Fatalf("expected 4 valid attachments copied (skipping oversized), got %d: %v", len(copied), copied)
+	}
+	for _, leaked := range []string{shortFile, longFile, chunkA, chunkB} {
+		if strings.Contains(out, leaked) {
+			t.Fatalf("path %q was not rewritten in:\n%s", leaked, out)
+		}
+	}
+	if !strings.Contains(out, tooBig) {
+		t.Fatalf("oversized attachment should not be rewritten by forwardStateFiles:\n%s", out)
+	}
+	if strings.Contains(out, ".full.png") && strings.Contains(out, "-a.png.full.png") {
+		if strings.Count(out, "-a.png.full.png") != 1 {
+			t.Fatalf("expected clean rewrite for longer prefix-overlapping path:\n%s", out)
+		}
+	}
+	lines := strings.Split(out, "\n")
+	if !strings.HasPrefix(lines[0], "wrapped: (/home/agent/dispatch/run/lavish-inbox/") || !strings.HasSuffix(lines[0], "-a.png)") {
+		t.Fatalf("left/right parens wrapper corrupted: %q", lines[0])
+	}
+	if !strings.HasPrefix(lines[1], "backtick: `/home/agent/dispatch/run/lavish-inbox/") || !strings.HasSuffix(lines[1], "-a.png.full.png`") {
+		t.Fatalf("prefix-overlapping path corrupted: %q", lines[1])
 	}
 }

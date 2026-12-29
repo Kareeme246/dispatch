@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -157,6 +159,120 @@ func TestSandboxedRunOpensLiveBoardViaBridgeAndRejectsSpoofedURLs(t *testing.T) 
 	}
 	if stopped := m.run("run-board"); stopped.Sandbox.BoardURL != "" {
 		t.Fatalf("expected BoardURL cleared on stop, got %q", stopped.Sandbox.BoardURL)
+	}
+	if err := m.d.copyFilesIntoSandbox(ctx, "run-board", map[string]sandbox.File{
+		"dispatch/run/lavish-inbox/a.txt": {Data: []byte("hi"), Mode: 0o644},
+	}); err == nil {
+		t.Fatal("copyFilesIntoSandbox should fail when sandbox is not running")
+	}
+	if _, err := os.Stat(filepath.Join(run.ArtifactDir, "board-url.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recordSandboxBoardURL should not write host board-url.txt: err=%v", err)
+	}
+}
+
+func TestRecordSandboxBoardURLDoesNotResurrectInactiveRun(t *testing.T) {
+	m := newSandboxedMachine(t, nil)
+	m.start()
+
+	m.queue("run-suspend", func(run *model.Run) {
+		run.Task = model.TaskDesign
+		run.DesignHook = lavishHook
+	})
+	m.waitFor("run-suspend", model.RunWorking)
+
+	if _, err := m.d.SuspendRun(context.Background(), "run-suspend"); err != nil {
+		t.Fatal(err)
+	}
+	m.d.recordSandboxBoardURL("run-suspend", "http://127.0.0.1:4387/session/late")
+	after := m.run("run-suspend")
+	if after.Status != model.RunParked {
+		t.Fatalf("inactive run was resurrected to %s", after.Status)
+	}
+	if after.Sandbox.BoardURL != "" {
+		t.Fatalf("inactive run recorded BoardURL %q", after.Sandbox.BoardURL)
+	}
+}
+
+func TestResumeInSandboxStartsBoardBridgeImmediately(t *testing.T) {
+	m := newSandboxedMachine(t, nil)
+
+	streamCount := 0
+	var streamMu sync.Mutex
+	resumedStream := make(chan struct{}, 2)
+
+	m.boxes.with(func() {
+		m.boxes.onStream = func(ctx context.Context, _ string, _ ...string) (sandbox.Stream, error) {
+			streamMu.Lock()
+			streamCount++
+			n := streamCount
+			streamMu.Unlock()
+			if n >= 2 {
+				select {
+				case resumedStream <- struct{}{}:
+				default:
+				}
+			}
+			return newIdleFakeStream(ctx), nil
+		}
+	})
+	m.start()
+
+	m.queue("run-resume-bridge", func(run *model.Run) {
+		run.Task = model.TaskDesign
+		run.DesignHook = lavishHook
+	})
+	m.waitFor("run-resume-bridge", model.RunWorking)
+
+	eventually(t, "initial bridge stream", func() bool {
+		streamMu.Lock()
+		defer streamMu.Unlock()
+		return streamCount >= 1
+	}, func() string { return "stream not started" })
+
+	if _, err := m.d.SuspendRun(context.Background(), "run-resume-bridge"); err != nil {
+		t.Fatal(err)
+	}
+	m.waitFor("run-resume-bridge", model.RunParked)
+
+	if _, err := m.d.ResumeRun(context.Background(), "run-resume-bridge"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-resumedStream:
+	case <-time.After(3 * time.Second):
+		t.Fatal("board bridge did not start immediately after resume")
+	}
+}
+
+func TestOpenSandboxBoardMirrorRejectsFileWhenServerOffline(t *testing.T) {
+	_, st, _, d := setupTestEnv(t, nil)
+	cachedURL := "http://pro16.tailnet.ts.net:4391/session/cached1"
+	run := model.Run{
+		ID:           "run-mirror-offline",
+		Project:      "app",
+		Owner:        "pro16",
+		AssignedHost: "pro16",
+		RexHost:      "pro16",
+		Status:       model.RunWorking,
+		Sandbox:      model.RunSandbox{Provider: model.SandboxDocker, Running: true},
+		Actions: []model.RunAction{
+			{Kind: model.ActionOpenBoard, Label: "open board", URL: cachedURL},
+		},
+	}
+	if _, err := st.CreateRun(run); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := d.openSandboxBoard(context.Background(), ipc.SandboxBoardParams{
+		ID:   run.ID,
+		File: "other.html",
+	}); err == nil {
+		t.Fatal("expected offline error when mirror openSandboxBoard specifies a file")
+	}
+
+	res, err := d.openSandboxBoard(context.Background(), ipc.SandboxBoardParams{ID: run.ID})
+	if err != nil || res.URL != cachedURL {
+		t.Fatalf("openSandboxBoard without file on offline mirror: res=%+v err=%v", res, err)
 	}
 }
 

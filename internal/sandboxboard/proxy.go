@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -160,9 +161,16 @@ func (m *Manager) EnsureStarted(ctx context.Context) error {
 	if err := os.MkdirAll(m.stateDir, 0o700); err != nil {
 		return fmt.Errorf("create sandbox lavish state dir: %w", err)
 	}
+	allocatedUpstream := false
 	if m.upstreamURL == nil {
 		if _, err := m.runner.LookPath(); err != nil {
 			return errors.New("lavish-axi is not installed on the host; install it with 'npm install -g lavish-axi'")
+		}
+		stopCtx, cancel := context.WithTimeout(ctx, shutdownLimit)
+		_, _, _, _ = m.runner.Run(stopCtx, isolatedEnvFor(0, m.stateDir), nil, "stop")
+		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		port, err := pickFreePort("127.0.0.1")
 		if err != nil {
@@ -175,8 +183,14 @@ func (m *Manager) EnsureStarted(ctx context.Context) error {
 		m.upstreamPort = port
 		m.upstreamURL = parsed
 		m.ownUpstream = true
+		allocatedUpstream = true
 	}
 	if err := m.startProxyListeners(ctx); err != nil {
+		if allocatedUpstream {
+			m.upstreamPort = 0
+			m.upstreamURL = nil
+			m.ownUpstream = false
+		}
 		return err
 	}
 	m.started = true
@@ -298,7 +312,10 @@ func (m *Manager) isolatedEnv() []string {
 	port := m.upstreamPort
 	stateDir := m.stateDir
 	m.mu.Unlock()
+	return isolatedEnvFor(port, stateDir)
+}
 
+func isolatedEnvFor(port int, stateDir string) []string {
 	base := make([]string, 0, len(os.Environ())+8)
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "LAVISH_AXI_") || strings.HasPrefix(kv, "SSH_AUTH_SOCK=") {
@@ -306,15 +323,18 @@ func (m *Manager) isolatedEnv() []string {
 		}
 		base = append(base, kv)
 	}
-	return append(base,
+	env := append(base,
 		"LAVISH_AXI_STATE_DIR="+stateDir,
-		"LAVISH_AXI_PORT="+strconv.Itoa(port),
 		"LAVISH_AXI_HOST=127.0.0.1",
 		"LAVISH_AXI_NO_OPEN=1",
 		"LAVISH_AXI_IDLE_TIMEOUT_MS=0",
 		"LAVISH_AXI_DISCONNECT_GRACE_MS=off",
 		"LAVISH_AXI_ALLOWED_HOSTS=*",
 	)
+	if port > 0 {
+		env = append(env, "LAVISH_AXI_PORT="+strconv.Itoa(port))
+	}
+	return env
 }
 
 func (m *Manager) RewriteURL(text string) (rewritten, boardURL string) {
@@ -428,21 +448,46 @@ func pickFreePort(host string) (int, error) {
 	return addr.Port, nil
 }
 
-func redactHostPaths(text, hostArtifactDir, sandboxArtifactDir, hostStateDir, sandboxInboxDir string) string {
+type pathRewrite struct {
+	from string
+	to   string
+}
+
+func replaceLongestFirst(text string, rewrites []pathRewrite) string {
+	if len(rewrites) == 0 {
+		return text
+	}
+	ordered := slices.Clone(rewrites)
+	slices.SortFunc(ordered, func(a, b pathRewrite) int {
+		if len(a.from) != len(b.from) {
+			return len(b.from) - len(a.from)
+		}
+		return strings.Compare(a.from, b.from)
+	})
 	out := text
+	for _, rw := range ordered {
+		if rw.from != "" {
+			out = strings.ReplaceAll(out, rw.from, rw.to)
+		}
+	}
+	return out
+}
+
+func redactHostPaths(text, hostArtifactDir, sandboxArtifactDir, hostStateDir, sandboxInboxDir string) string {
+	var rewrites []pathRewrite
 	if hostArtifactDir != "" && sandboxArtifactDir != "" {
 		cleanHost := filepath.Clean(hostArtifactDir)
-		out = strings.ReplaceAll(out, cleanHost, sandboxArtifactDir)
+		rewrites = append(rewrites, pathRewrite{from: cleanHost, to: sandboxArtifactDir})
 		if resolved, err := filepath.EvalSymlinks(cleanHost); err == nil && resolved != cleanHost {
-			out = strings.ReplaceAll(out, resolved, sandboxArtifactDir)
+			rewrites = append(rewrites, pathRewrite{from: resolved, to: sandboxArtifactDir})
 		}
 	}
 	if hostStateDir != "" && sandboxInboxDir != "" {
 		cleanState := filepath.Clean(hostStateDir)
-		out = strings.ReplaceAll(out, cleanState, sandboxInboxDir)
+		rewrites = append(rewrites, pathRewrite{from: cleanState, to: sandboxInboxDir})
 		if resolved, err := filepath.EvalSymlinks(cleanState); err == nil && resolved != cleanState {
-			out = strings.ReplaceAll(out, resolved, sandboxInboxDir)
+			rewrites = append(rewrites, pathRewrite{from: resolved, to: sandboxInboxDir})
 		}
 	}
-	return out
+	return replaceLongestFirst(text, rewrites)
 }

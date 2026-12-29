@@ -71,13 +71,27 @@ func (d *Daemon) checkLavishBoard(run model.Run, boardURL string) {
 		return
 	}
 	key := run.ID + "|" + boardURL
+	now := d.now()
 	d.pollMu.Lock()
-	opened := d.openedBoards[key]
-	d.openedBoards[key] = true
-	d.pollMu.Unlock()
-	if opened {
+	if d.openedBoards[key] {
+		d.pollMu.Unlock()
 		return
 	}
+	fresh, err := d.store.GetRun(run.ID)
+	if err != nil || !fresh.Status.IsActive() {
+		d.pollMu.Unlock()
+		return
+	}
+	fresh.Status = model.RunBlocked
+	fresh.StatusMsg = "awaiting Lavish review: " + boardURL
+	updated, uerr := d.store.UpdateRun(fresh)
+	if uerr != nil {
+		d.pollMu.Unlock()
+		return
+	}
+	d.openedBoards[key] = true
+	d.pollMu.Unlock()
+	run = updated
 	d.logger.LogRun(run.RunDir, debuglog.Entry{
 		Level:     "info",
 		Component: "lavish",
@@ -86,12 +100,6 @@ func (d *Daemon) checkLavishBoard(run model.Run, boardURL string) {
 		Action:    "lavish.board_opened",
 		Details:   map[string]any{"board_url": boardURL, "rex_host": run.RexHost},
 	})
-	now := d.now()
-	run.Status = model.RunBlocked
-	run.StatusMsg = "awaiting Lavish review: " + boardURL
-	if updated, uerr := d.commitRun(run); uerr == nil {
-		run = updated
-	}
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
 		Timestamp: now,
 		RunID:     run.ID,

@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -120,11 +122,7 @@ func AllowedHost(hostHeader string, extraHosts []string) bool {
 func OriginAllowed(r *http.Request, extraHosts []string) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin != "" {
-		u, err := url.Parse(origin)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !AllowedHost(u.Host, extraHosts) {
-			return false
-		}
-		return strings.EqualFold(u.Host, strings.TrimSpace(r.Host))
+		return originURLAllowed(origin, r.Host, extraHosts, false)
 	}
 	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		return false
@@ -134,13 +132,23 @@ func OriginAllowed(r *http.Request, extraHosts []string) bool {
 	}
 	referer := strings.TrimSpace(r.Header.Get("Referer"))
 	if referer == "" {
-		return true
-	}
-	u, err := url.Parse(referer)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !AllowedHost(u.Host, extraHosts) {
 		return false
 	}
-	return strings.EqualFold(u.Host, strings.TrimSpace(r.Host))
+	return originURLAllowed(referer, r.Host, extraHosts, true)
+}
+
+func originURLAllowed(raw, reqHost string, extraHosts []string, allowPath bool) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	if !allowPath && (u.Path != "" || u.RawQuery != "" || u.Fragment != "") {
+		return false
+	}
+	if !AllowedHost(u.Host, extraHosts) {
+		return false
+	}
+	return strings.EqualFold(u.Host, strings.TrimSpace(reqHost))
 }
 
 func hostWithoutPort(authority string) string {
@@ -148,11 +156,54 @@ func hostWithoutPort(authority string) string {
 	if authority == "" {
 		return ""
 	}
-	if strings.ContainsAny(authority, " \t\r\n/\\@") {
+	for i := 0; i < len(authority); i++ {
+		c := authority[i]
+		valid := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':' || c == '[' || c == ']'
+		if !valid {
+			return ""
+		}
+	}
+	if strings.HasPrefix(authority, "[") {
+		if strings.HasSuffix(authority, "]") {
+			inner := authority[1 : len(authority)-1]
+			if !isIPv6Literal(inner) {
+				return ""
+			}
+			return inner
+		}
+		h, p, err := net.SplitHostPort(authority)
+		if err != nil || !validPort(p) || !isIPv6Literal(h) {
+			return ""
+		}
+		return h
+	}
+	if strings.ContainsAny(authority, "[]") {
 		return ""
 	}
-	if h, _, err := net.SplitHostPort(authority); err == nil {
-		return strings.Trim(h, "[]")
+	if strings.Contains(authority, ":") {
+		h, p, err := net.SplitHostPort(authority)
+		if err != nil || h == "" || !validPort(p) {
+			return ""
+		}
+		return h
 	}
-	return strings.Trim(authority, "[]")
+	return authority
+}
+
+func isIPv6Literal(host string) bool {
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.Is6() && !addr.Is4In6() && addr.Zone() == ""
+}
+
+func validPort(port string) bool {
+	if port == "" || port[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(port); i++ {
+		if port[i] < '0' || port[i] > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535
 }

@@ -134,7 +134,6 @@ func (d *Daemon) startAgentInBox(ctx context.Context, b *box, run *model.Run, bu
 	if _, _, err := b.tool.Exec(unpackCtx, b.run.Sandbox.Name, packed, "sh", "-c", unpackBoxScript, "unpack", stage); err != nil {
 		return &sandboxStartError{fmt.Errorf("copy the prompts into the sandbox: %w", err)}
 	}
-	d.ensureSandboxBoardBridge(b.run)
 	terminal, err := b.tool.TerminalCommand(b.run.Sandbox.Name, "sh", path.Join(b.run.Sandbox.Home, boxRunDir, "launch.sh"), startID)
 	if err != nil {
 		return err
@@ -165,6 +164,7 @@ func (d *Daemon) startAgentInBox(ctx context.Context, b *box, run *model.Run, bu
 	if !d.saveIfStatus(run, wanted) {
 		return errStartOver
 	}
+	d.ensureSandboxBoardBridge(*run)
 	return nil
 }
 
