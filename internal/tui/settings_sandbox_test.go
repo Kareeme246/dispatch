@@ -50,6 +50,10 @@ func TestSettingsChangeTheSandboxOnlyWhenItIsReady(t *testing.T) {
 		t.Fatalf("saved %+v, %v", saved, err)
 	}
 	press()
+	if saved, err = config.ReadSandbox(m.cfg.BaseDir); err != nil || saved.Provider != model.SandboxOpenShell {
+		t.Fatalf("tart was saved although it is not ready: %+v, %v", saved, err)
+	}
+	press()
 	if saved, err = config.ReadSandbox(m.cfg.BaseDir); err != nil || saved.Provider != model.SandboxNone {
 		t.Fatalf("saved %+v, %v", saved, err)
 	}

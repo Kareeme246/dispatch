@@ -77,12 +77,12 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 	cfg := d.freshConfig()
 	d.reconcileLinks(cfg)
 
-	activeRuns, err := d.store.ListActiveRuns()
+	runs, err := d.store.ListRuns(store.RunFilter{})
 	if err != nil {
 		return 0, nil, err
 	}
 	activeCounts := make(map[string]int)
-	for _, r := range activeRuns {
+	for _, r := range runs {
 		if !r.HoldsHostSlot() {
 			continue
 		}
@@ -105,7 +105,8 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 	if err != nil {
 		return 0, nil, err
 	}
-	servers := d.readyServers(activeCounts, activeRuns)
+	servers := d.readyServers(activeCounts, runs)
+	tartCounts := tartCountsByHost(runs)
 
 	now := d.now()
 	var batch sync.WaitGroup
@@ -117,7 +118,7 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 			d.noteQueueWait(run, err.Error())
 			continue
 		}
-		chosen, reason, ok := d.placeRun(ctx, snap, run, activeCounts, cfg, servers)
+		chosen, reason, ok := d.placeRun(ctx, snap, run, activeCounts, tartCounts, cfg, servers)
 		if !ok {
 			d.noteQueueWait(run, reason)
 			continue
@@ -125,12 +126,18 @@ func (d *Daemon) scheduleQueued(ctx context.Context) (placed int, wait func(), e
 		if sl := d.serverLink(chosen); sl != nil {
 			if d.handOff(run, sl, reason) {
 				activeCounts[chosen]++
+				if run.Sandbox.Provider == model.SandboxTart {
+					tartCounts[chosen]++
+				}
 				placed++
 			}
 			continue
 		}
 		if d.startOn(ctx, &batch, run, chosen, reason) {
 			activeCounts[chosen]++
+			if run.Sandbox.Provider == model.SandboxTart {
+				tartCounts[chosen]++
+			}
 			placed++
 		}
 	}

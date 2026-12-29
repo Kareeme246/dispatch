@@ -244,7 +244,7 @@ func (b *box) voidLaunch(ctx context.Context) {
 		_ = b.ensureHome(ctx)
 	}
 	if b.run.Sandbox.Home != "" {
-		_, _, _ = b.Run(ctx, "", "rm", "-f", b.runFile("launch.sh"))
+		_, _, _ = b.Run(ctx, "", "rm", "-f", b.runFile("launch.sh"), b.runFile("tart-env.sh"))
 	}
 }
 

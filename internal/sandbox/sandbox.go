@@ -83,6 +83,8 @@ func New(provider model.SandboxProvider, runner Runner, settings func() (config.
 		return nil, errors.New("this run has no sandbox")
 	case model.SandboxDocker:
 		return &Docker{tool: tool{name: "sbx", runner: runner}, settings: settings}, nil
+	case model.SandboxTart:
+		return newTart(runner, settings), nil
 	default:
 		return nil, fmt.Errorf("unknown sandbox provider %q", provider)
 	}

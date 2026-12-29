@@ -32,12 +32,27 @@ func (d *Daemon) sandboxHarnesses(ctx context.Context) []string {
 	return names
 }
 
+func (d *Daemon) tartVMLimit() int {
+	settings, err := d.sandboxSettings()
+	if err != nil {
+		if d.cfg.IsServer() {
+			return 2
+		}
+		return 1
+	}
+	return settings.TartMaxVMs(d.cfg.IsServer())
+}
+
 func (d *Daemon) sandboxStatus(ctx context.Context, provider model.SandboxProvider) model.SandboxStatus {
 	harnesses := []model.SandboxHarness{}
 	for _, name := range d.sandboxHarnesses(ctx) {
 		harnesses = append(harnesses, model.SandboxHarness{Name: name, Problem: d.sandboxProblem(ctx, provider, name)})
 	}
-	return model.NewSandboxStatus(provider, harnesses)
+	status := model.NewSandboxStatus(provider, harnesses)
+	if provider == model.SandboxTart {
+		status.MaxActive = d.tartVMLimit()
+	}
+	return status
 }
 
 func (d *Daemon) describeSandboxes(ctx context.Context, hosts []model.HostMetrics) []model.HostMetrics {
@@ -63,7 +78,7 @@ func (d *Daemon) sandboxToCheck(params ipc.SandboxParams) (model.SandboxProvider
 		provider = settings.Provider
 	}
 	if provider == model.SandboxNone {
-		return "", errors.New("no sandbox is set; name one: docker or openshell")
+		return "", errors.New("no sandbox is set; name one: docker, openshell or tart")
 	}
 	return model.ParseSandboxProvider(string(provider))
 }

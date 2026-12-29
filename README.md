@@ -173,32 +173,33 @@ The path must resolve to a linked worktree of the registered project's repositor
 
 ## Sandboxed Agents
 
-By default an agent runs on the machine itself, with your files and logins. One setting starts every new agent in a sandbox instead, with [NVIDIA OpenShell](https://docs.nvidia.com/openshell) or [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`):
+By default an agent runs on the machine itself, with your files and logins. One setting starts every new agent in a sandbox instead, with [NVIDIA OpenShell](https://docs.nvidia.com/openshell), [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`), or [Tart](https://tart.run) macOS VMs (`tart`):
 
 ```sh
 dispatch sandbox setup openshell                 # builds the images, sets the network rules, asks for credentials
 dispatch sandbox test                            # starts one, clones a project, asks the agent for one answer
-dispatch config set sandbox.provider openshell   # or docker, or none; also in Settings > workflow
+dispatch config set sandbox.provider openshell   # or docker, tart, or none; also in Settings > workflow
+dispatch project set my-ios-app --sandbox tart   # optional per-project provider override (cannot disable a global sandbox)
 ```
 
 **What it does.** The repository is cloned from GitHub inside the sandbox and nothing from the machine is mounted, so the agent cannot read your files, use your logins or leave something behind that git runs later. Its permission prompts are off, because the sandbox is the boundary. A run that should have a sandbox never starts without one: it waits, or fails with the check that did not pass. Status, questions, approvals, resume and the files an agent writes work as for other runs.
 
-**What stays open.** Only named hosts can be reached, but that does not stop all data from leaving: GitHub accepts pushes, and model providers fetch web pages for the agent. An agent can also do everything your GitHub token allows. Use a fine-grained token for only the repositories you dispatch to.
+**What stays open.** OpenShell and Docker restrict egress to named hosts, and Tart uses Softnet to isolate VMs from the host and LAN. Neither stops all data from leaving: GitHub accepts pushes, and model providers fetch web pages for the agent. An agent can also do everything your GitHub token allows. Use a fine-grained token for only the repositories you dispatch to.
 
-**What is different.** The agent starts from what is on GitHub, so commits you did not push are not there. Dependencies are installed for each run. It works for repositories on github.com with Claude Code, Codex and Antigravity, on Linux only, so it cannot build for macOS or iOS. Arbitrary port forwards, split reviews and `--save-progress` are not available, and HTML from a sandbox is not opened directly from disk (live Lavish boards and `dispatch artifact open --lavish` run through dispatch's host-managed strict-CSP proxy instead).
+**What is different.** The agent starts from what is on GitHub, so commits you did not push are not there. Dependencies are installed for each run. It works for repositories on github.com with Claude Code, Codex and Antigravity. OpenShell and Docker run Linux, while Tart runs ephemeral macOS VMs on Apple Silicon Macs (up to 2 concurrent VMs per host under Apple's `Virtualization.framework` limit: default 1 on the master, 2 on a server) for macOS and iOS builds. Arbitrary port forwards, split reviews and `--save-progress` are not available, and HTML from a sandbox is not opened directly from disk (live Lavish boards and `dispatch artifact open --lavish` run through dispatch's host-managed strict-CSP proxy instead).
 
 ### Credentials
 
-The sandbox tool keeps the real values on the machine and puts them into requests to the right host. Inside the sandbox there is only a placeholder. Dispatch does not store or print them.
+OpenShell and Docker keep the real values on the host and put them into requests to approved hosts, leaving only placeholders inside the sandbox. Tart stores scoped credentials in macOS Keychain (`dispatch-tart-*`) and injects them over stdin into an ephemeral file inside the VM that is deleted on stop. Dispatch does not store or print secret values.
 
-| | OpenShell | Docker |
-| --- | --- | --- |
-| GitHub | fine-grained token, or your `gh` login | the same |
-| Claude Code | API key, or the token from `claude setup-token` | API key, or `/login` during setup |
-| Codex | OpenAI API key | API key or ChatGPT login |
-| Antigravity | Gemini API key | Gemini API key |
+| | OpenShell | Docker | Tart |
+| --- | --- | --- | --- |
+| GitHub | fine-grained token, or your `gh` login | the same | fine-grained token, or your `gh` login |
+| Claude Code | API key, or the token from `claude setup-token` | API key, or `/login` during setup | API key, or the token from `claude setup-token` |
+| Codex | OpenAI API key | API key or ChatGPT login | OpenAI API key |
+| Antigravity | Gemini API key | Gemini API key | Gemini API key |
 
-Set them again with `dispatch sandbox setup openshell --replace-credentials`. Setup also updates the agents in the images, so run it again from time to time.
+Set them again with `dispatch sandbox setup <provider> --replace-credentials`. Setup also updates the agents in the images, so run it again from time to time.
 
 ### Look inside, and see what is wrong
 
@@ -223,6 +224,8 @@ sandbox:
   provider: openshell
   memory: 8g
   cpus: 4
+  max_vms: 1                                                    # Tart macOS VM cap per host (1..2; default 1 on master, 2 on server)
+  tart_base_image: ghcr.io/cirruslabs/macos-sequoia-xcode:latest
   allow_hosts: [registry.example.com]
   image:
     claude: my-image:1        # your own image instead of the one setup builds

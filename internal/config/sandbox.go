@@ -20,6 +20,8 @@ import (
 const (
 	defaultSandboxMemory = "8g"
 	defaultSandboxCPUs   = 4
+	defaultTartBaseImage = "ghcr.io/cirruslabs/macos-sequoia-xcode:latest"
+	maxAppleMacOSVMs     = 2
 )
 
 var (
@@ -33,11 +35,13 @@ var (
 )
 
 type SandboxConfig struct {
-	Provider   model.SandboxProvider `yaml:"provider,omitempty" json:"provider,omitempty"`
-	Memory     string                `yaml:"memory,omitempty" json:"memory,omitempty"`
-	CPUs       int                   `yaml:"cpus,omitempty" json:"cpus,omitempty"`
-	AllowHosts []string              `yaml:"allow_hosts,omitempty" json:"allow_hosts,omitempty"`
-	Image      map[string]string     `yaml:"image,omitempty" json:"image,omitempty"`
+	Provider      model.SandboxProvider `yaml:"provider,omitempty" json:"provider,omitempty"`
+	Memory        string                `yaml:"memory,omitempty" json:"memory,omitempty"`
+	CPUs          int                   `yaml:"cpus,omitempty" json:"cpus,omitempty"`
+	MaxVMs        int                   `yaml:"max_vms,omitempty" json:"max_vms,omitempty"`
+	TartBaseImage string                `yaml:"tart_base_image,omitempty" json:"tart_base_image,omitempty"`
+	AllowHosts    []string              `yaml:"allow_hosts,omitempty" json:"allow_hosts,omitempty"`
+	Image         map[string]string     `yaml:"image,omitempty" json:"image,omitempty"`
 }
 
 func (s SandboxConfig) MemoryLimit() string {
@@ -47,11 +51,41 @@ func (s SandboxConfig) MemoryLimit() string {
 	return s.Memory
 }
 
+func (s SandboxConfig) MemoryMB() int {
+	raw := s.MemoryLimit()
+	unit := raw[len(raw)-1]
+	n, err := strconv.Atoi(raw[:len(raw)-1])
+	if err != nil || n <= 0 {
+		return 8192
+	}
+	if unit == 'g' {
+		return n * 1024
+	}
+	return n
+}
+
 func (s SandboxConfig) CPULimit() int {
 	if s.CPUs == 0 {
 		return defaultSandboxCPUs
 	}
 	return s.CPUs
+}
+
+func (s SandboxConfig) TartMaxVMs(isServer bool) int {
+	if s.MaxVMs > 0 {
+		return min(s.MaxVMs, maxAppleMacOSVMs)
+	}
+	if isServer {
+		return maxAppleMacOSVMs
+	}
+	return 1
+}
+
+func (s SandboxConfig) TartBase() string {
+	if v := strings.TrimSpace(s.TartBaseImage); v != "" {
+		return v
+	}
+	return defaultTartBaseImage
 }
 
 func (s SandboxConfig) Validate() error {
@@ -63,6 +97,12 @@ func (s SandboxConfig) Validate() error {
 	}
 	if s.CPUs < 0 {
 		return fmt.Errorf("sandbox.cpus cannot be negative")
+	}
+	if s.MaxVMs < 0 || s.MaxVMs > maxAppleMacOSVMs {
+		return fmt.Errorf("sandbox.max_vms must be between 1 and %d (Apple Virtualization.framework limit)", maxAppleMacOSVMs)
+	}
+	if strings.ContainsAny(s.TartBaseImage, " \t\r\n") {
+		return fmt.Errorf("sandbox.tart_base_image %q must not contain whitespace", s.TartBaseImage)
 	}
 	for _, host := range s.AllowHosts {
 		if err := ValidSandboxHost(host); err != nil {

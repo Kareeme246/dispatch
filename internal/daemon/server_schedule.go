@@ -17,16 +17,20 @@ func (d *Daemon) scheduleSlots(ctx context.Context) (placed int, wait func(), er
 		return 0, nil, err
 	}
 	taken := 0
+	tartTaken := 0
 	for _, run := range runs {
 		if run.Status != model.RunQueued && run.HoldsHostSlot() {
 			taken++
+			if run.Sandbox.Provider == model.SandboxTart {
+				tartTaken++
+			}
 		}
 	}
 	queued, err := d.store.ListQueuedRuns()
 	if err != nil {
 		return 0, nil, err
 	}
-	limit, now := d.runLimit(), d.now()
+	limit, tartLimit, now := d.runLimit(), d.tartVMLimit(), d.now()
 	var batch sync.WaitGroup
 	for _, run := range queued {
 		if run.NextRetryAt != nil && now.Before(*run.NextRetryAt) || !run.RunsHere() {
@@ -34,6 +38,10 @@ func (d *Daemon) scheduleSlots(ctx context.Context) (placed int, wait func(), er
 		}
 		if taken >= limit {
 			d.noteQueueWait(run, slotsTakenReason(limit))
+			continue
+		}
+		if run.Sandbox.Provider == model.SandboxTart && tartTaken >= tartLimit {
+			d.noteQueueWait(run, tartLimitReason(tartLimit))
 			continue
 		}
 		if run.Sandboxed() {
@@ -44,6 +52,9 @@ func (d *Daemon) scheduleSlots(ctx context.Context) (placed int, wait func(), er
 		}
 		if d.startOn(ctx, &batch, run, "local", "a slot is free") {
 			taken++
+			if run.Sandbox.Provider == model.SandboxTart {
+				tartTaken++
+			}
 			placed++
 		}
 	}

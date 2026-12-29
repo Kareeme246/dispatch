@@ -9,7 +9,7 @@ import (
 
 const usedDir = "sandboxes"
 
-var Tools = []model.SandboxProvider{model.SandboxDocker, model.SandboxOpenShell}
+var Tools = []model.SandboxProvider{model.SandboxDocker, model.SandboxOpenShell, model.SandboxTart}
 
 func NoteUsed(home string, provider model.SandboxProvider) error {
 	dir := filepath.Join(home, usedDir)

@@ -160,6 +160,7 @@ type Project struct {
 	Repo             string            `json:"repo"`
 	HostPaths        map[string]string `json:"host_paths,omitempty"`
 	Sources          map[string]string `json:"sources,omitempty"`
+	SandboxProvider  SandboxProvider   `json:"sandbox_provider,omitempty"`
 	LegacyLinearTeam string            `json:"linear_team,omitempty"`
 	CreatedAt        time.Time         `json:"created_at"`
 	UpdatedAt        time.Time         `json:"updated_at"`
