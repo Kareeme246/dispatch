@@ -48,6 +48,10 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.issueEditor != nil {
 		return m.updateIssueEditorMsg(msg)
 	}
+	if m.onboardingModal != nil {
+		_, _, cmd := m.onboardingModal.update(msg)
+		return m, cmd
+	}
 	if m.wizard != nil {
 		if m.wizard.submitting {
 			if keyMsg, ok := msg.(tea.KeyPressMsg); ok && keyMsg.String() == "esc" {
@@ -87,7 +91,7 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.addProjModal = nil
 			if added == nil && m.onboardingAddProject {
 				m.onboardingAddProject = false
-				ob := newOnboardingModal(m.cfg, m.toolMgr, m.harnessReg)
+				ob := m.newOnboarding()
 				ob.step = onboardStepProject
 				ob.statusMsg = "Add a project or press s to skip"
 				m.onboardingModal = ob
@@ -120,11 +124,17 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 				extraCmds = append(extraCmds, rcmd)
 			}
 		}
+		openAddHost := m.settingsModal.takeOpenAddHost()
 		if closed {
 			m.settingsModal = nil
 		}
 		if launchOnboarding {
-			m.onboardingModal = newOnboardingModal(m.cfg, m.toolMgr, m.harnessReg)
+			m.onboardingModal = m.newOnboarding()
+		}
+		if openAddHost {
+			if hcmd := m.openAddHost(); hcmd != nil {
+				extraCmds = append(extraCmds, hcmd)
+			}
 		}
 		if len(extraCmds) == 0 {
 			return m, nil
@@ -135,9 +145,24 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		closed, res, cmd := m.addHostModal.update(msg)
 		if closed {
 			m.addHostModal = nil
+			if res == nil && m.onboardingAddHost {
+				m.onboardingAddHost = false
+				ob := m.newOnboarding()
+				ob.step = onboardStepServers
+				ob.statusMsg = "Add a remote server or continue to projects"
+				m.onboardingModal = ob
+				return m, nil
+			}
 		}
 		if res != nil {
 			m.hosts = appendHostConfigIfMissing(m.hosts, res.Host)
+			if m.onboardingAddHost {
+				m.onboardingAddHost = false
+				ob := m.newOnboarding()
+				ob.step = onboardStepServers
+				ob.statusMsg = "Added remote server " + res.Host.Alias
+				m.onboardingModal = ob
+			}
 			return m, tea.Batch(cmd, m.fetchSnapshotCmd())
 		}
 		return m, cmd
@@ -159,10 +184,12 @@ func (m *Model) openAddHost() tea.Cmd {
 
 func (m *Model) modalAllowsHelp() bool {
 	switch {
-	case m.messagesOverlay != nil, m.pruneModal != nil, m.closeConfirm != nil, m.releaseConfirm != nil, m.onboardingModal != nil:
+	case m.messagesOverlay != nil, m.pruneModal != nil, m.closeConfirm != nil, m.releaseConfirm != nil:
 		return true
+	case m.onboardingModal != nil:
+		return !m.onboardingModal.inTextInput()
 	case m.settingsModal != nil:
-		if m.settingsModal.adding || m.settingsModal.connectors.editing() {
+		if m.settingsModal.adding || m.settingsModal.connectors.editing() || m.settingsModal.inWorkflowSubView() {
 			return false
 		}
 		return m.settingsModal.project == nil || !m.settingsModal.project.inSubView()

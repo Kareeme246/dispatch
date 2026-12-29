@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/harness"
@@ -16,6 +17,8 @@ type onboardingStep int
 const (
 	onboardStepTools onboardingStep = iota
 	onboardStepHarnesses
+	onboardStepSandboxes
+	onboardStepServers
 	onboardStepProject
 )
 
@@ -25,23 +28,33 @@ const (
 	onboardNone onboardingOutcome = iota
 	onboardFinished
 	onboardOpenAddProject
+	onboardOpenAddHost
 )
 
 type onboardingModal struct {
-	cfg           *config.Config
-	toolMgr       *tools.Manager
-	harnessReg    *harness.Registry
-	req           requestTracker
-	step          onboardingStep
-	tools         []tools.ToolStatus
-	toolCursor    int
-	harnesses     []harness.HarnessInfo
-	harnessCursor int
-	harnessOffset int
-	busy          bool
-	busyText      string
-	statusMsg     string
-	errText       string
+	cfg               *config.Config
+	toolMgr           *tools.Manager
+	harnessReg        *harness.Registry
+	copyText          func(string) tea.Cmd
+	req               requestTracker
+	step              onboardingStep
+	tools             []tools.ToolStatus
+	toolCursor        int
+	harnesses         []harness.HarnessInfo
+	harnessCursor     int
+	harnessOffset     int
+	addingHarness     bool
+	harnessField      int
+	harnessAdapterIdx int
+	harnessNameInput  textinput.Model
+	harnessEnvInput   textinput.Model
+	sandboxForm       *sandboxForm
+	serverCursor      int
+	projectCount      int
+	busy              bool
+	busyText          string
+	statusMsg         string
+	errText           string
 }
 
 func (m *onboardingModal) reloadTools() {
@@ -78,7 +91,7 @@ func (m *onboardingModal) reloadHarnesses(focusName string) {
 	m.harnessOffset = clampScrollWindow(m.harnessCursor, m.harnessOffset, len(m.harnesses), settingsMaxRows)
 }
 
-func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnessesChanged bool, cmd tea.Cmd) {
+func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, changed bool, cmd tea.Cmd) {
 	switch msg := msg.(type) {
 	case toolActionDoneMsg:
 		if msg.seq != 0 && !m.req.finish(msg.seq) {
@@ -90,128 +103,158 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 		m.statusMsg, m.errText = formatToolActionResult(msg)
 		return onboardNone, false, nil
 
-	case tea.KeyPressMsg:
-		if m.busy {
-			if msg.String() == "esc" {
-				m.req.cancelNow()
-				m.busy = false
-				m.busyText = ""
-				m.statusMsg = "Canceled"
-				m.errText = ""
+	case sandboxFormCheckedMsg:
+		return m.updateSandboxStep(msg)
+	}
+
+	if m.busy {
+		if km, ok := msg.(tea.KeyPressMsg); ok && km.String() == "esc" {
+			m.req.cancelNow()
+			m.busy = false
+			m.busyText = ""
+			m.statusMsg = "Canceled"
+			m.errText = ""
+		}
+		return onboardNone, false, nil
+	}
+
+	if m.step == onboardStepHarnesses && m.addingHarness {
+		return m.updateAddHarnessForm(msg)
+	}
+	if m.step == onboardStepSandboxes {
+		return m.updateSandboxStep(msg)
+	}
+	if m.step == onboardStepServers {
+		return m.updateServersStep(msg)
+	}
+
+	keyMsg, ok := msg.(tea.KeyPressMsg)
+	if !ok {
+		return onboardNone, false, nil
+	}
+
+	m.errText = ""
+	switch m.step {
+	case onboardStepTools:
+		if handleListNavKey(keyMsg.String(), &m.toolCursor, len(m.tools)) {
+			return onboardNone, false, nil
+		}
+		switch keyMsg.String() {
+		case "esc":
+			m.markCompleted()
+			return onboardFinished, false, nil
+		case "i":
+			if m.toolCursor < 0 || m.toolCursor >= len(m.tools) {
+				return onboardNone, false, nil
+			}
+			t := m.tools[m.toolCursor]
+			if t.Installed {
+				m.statusMsg = fmt.Sprintf("%s is already installed", t.Name)
+				return onboardNone, false, nil
+			}
+			ctx, seq := m.req.begin(requestTimeoutTool)
+			m.busy = true
+			m.busyText = fmt.Sprintf("Installing %s...", t.Name)
+			m.statusMsg = ""
+			return onboardNone, false, installToolCmd(ctx, "onboarding", seq, m.toolMgr, t.Name)
+		case "u":
+			if m.toolCursor < 0 || m.toolCursor >= len(m.tools) {
+				return onboardNone, false, nil
+			}
+			t := m.tools[m.toolCursor]
+			ctx, seq := m.req.begin(requestTimeoutTool)
+			m.busy = true
+			m.busyText = fmt.Sprintf("Updating %s...", t.Name)
+			m.statusMsg = ""
+			return onboardNone, false, updateToolCmd(ctx, "onboarding", seq, m.toolMgr, t.Name)
+		case "I":
+			ctx, seq := m.req.begin(requestTimeoutTool)
+			m.busy = true
+			m.busyText = "Installing missing tools..."
+			m.statusMsg = ""
+			return onboardNone, false, installMissingToolsCmd(ctx, "onboarding", seq, m.toolMgr)
+		case "U":
+			ctx, seq := m.req.begin(requestTimeoutTool)
+			m.busy = true
+			m.busyText = "Updating installed tools..."
+			m.statusMsg = ""
+			return onboardNone, false, updateInstalledToolsCmd(ctx, "onboarding", seq, m.toolMgr)
+		case "enter", "l", "right", "e":
+			m.step = onboardStepHarnesses
+			m.statusMsg = ""
+			m.errText = ""
+			m.reloadHarnesses("")
+			return onboardNone, false, nil
+		}
+		return onboardNone, false, nil
+
+	case onboardStepHarnesses:
+		if handleListNavKey(keyMsg.String(), &m.harnessCursor, len(m.harnesses)) {
+			m.harnessOffset = clampScrollWindow(m.harnessCursor, m.harnessOffset, len(m.harnesses), settingsMaxRows)
+			return onboardNone, false, nil
+		}
+		switch keyMsg.String() {
+		case "esc":
+			m.markCompleted()
+			return onboardFinished, false, nil
+		case "backspace", "h", "left", "q":
+			m.step = onboardStepTools
+			m.statusMsg = ""
+			m.errText = ""
+			m.reloadTools()
+			return onboardNone, false, nil
+		case "n":
+			m.addingHarness = true
+			m.harnessField = 0
+			m.harnessAdapterIdx = 0
+			m.harnessNameInput.SetValue("")
+			m.harnessEnvInput.SetValue("")
+			m.statusMsg = ""
+			m.errText = ""
+			return onboardNone, false, m.focusHarnessFormField()
+		case "enter":
+			if m.harnessReg == nil || m.harnessCursor < 0 || m.harnessCursor >= len(m.harnesses) {
+				return onboardNone, false, nil
+			}
+			item := m.harnesses[m.harnessCursor]
+			nextEnabled := !item.Enabled
+			if err := m.harnessReg.SetEnabled(item.Name, nextEnabled); err != nil {
+				m.errText = err.Error()
+				return onboardNone, false, nil
+			}
+			m.reloadHarnesses(item.Name)
+			state := "disabled"
+			if nextEnabled {
+				state = "enabled"
+			}
+			m.statusMsg = fmt.Sprintf("%s %s (saved)", item.Name, state)
+			return onboardNone, true, nil
+		case "l", "right", "e":
+			m.step = onboardStepSandboxes
+			m.statusMsg = ""
+			m.errText = ""
+			if m.sandboxForm != nil {
+				m.sandboxForm.loadFromConfig()
+				return onboardNone, false, m.sandboxForm.focusField()
 			}
 			return onboardNone, false, nil
 		}
-		m.errText = ""
-		switch m.step {
-		case onboardStepTools:
-			if handleListNavKey(msg.String(), &m.toolCursor, len(m.tools)) {
-				return onboardNone, false, nil
-			}
-			switch msg.String() {
-			case "esc":
-				m.markCompleted()
-				return onboardFinished, false, nil
-			case "i":
-				if m.toolCursor < 0 || m.toolCursor >= len(m.tools) {
-					return onboardNone, false, nil
-				}
-				t := m.tools[m.toolCursor]
-				if t.Installed {
-					m.statusMsg = fmt.Sprintf("%s is already installed", t.Name)
-					return onboardNone, false, nil
-				}
-				ctx, seq := m.req.begin(requestTimeoutTool)
-				m.busy = true
-				m.busyText = fmt.Sprintf("Installing %s...", t.Name)
-				m.statusMsg = ""
-				return onboardNone, false, installToolCmd(ctx, "onboarding", seq, m.toolMgr, t.Name)
-			case "u":
-				if m.toolCursor < 0 || m.toolCursor >= len(m.tools) {
-					return onboardNone, false, nil
-				}
-				t := m.tools[m.toolCursor]
-				ctx, seq := m.req.begin(requestTimeoutTool)
-				m.busy = true
-				m.busyText = fmt.Sprintf("Updating %s...", t.Name)
-				m.statusMsg = ""
-				return onboardNone, false, updateToolCmd(ctx, "onboarding", seq, m.toolMgr, t.Name)
-			case "I":
-				ctx, seq := m.req.begin(requestTimeoutTool)
-				m.busy = true
-				m.busyText = "Installing missing tools..."
-				m.statusMsg = ""
-				return onboardNone, false, installMissingToolsCmd(ctx, "onboarding", seq, m.toolMgr)
-			case "U":
-				ctx, seq := m.req.begin(requestTimeoutTool)
-				m.busy = true
-				m.busyText = "Updating installed tools..."
-				m.statusMsg = ""
-				return onboardNone, false, updateInstalledToolsCmd(ctx, "onboarding", seq, m.toolMgr)
-			case "enter", "l", "right", "e":
-				m.step = onboardStepHarnesses
-				m.statusMsg = ""
-				m.errText = ""
-				m.reloadHarnesses("")
-				return onboardNone, false, nil
-			}
-			return onboardNone, false, nil
+		return onboardNone, false, nil
 
-		case onboardStepHarnesses:
-			if handleListNavKey(msg.String(), &m.harnessCursor, len(m.harnesses)) {
-				m.harnessOffset = clampScrollWindow(m.harnessCursor, m.harnessOffset, len(m.harnesses), settingsMaxRows)
-				return onboardNone, false, nil
-			}
-			switch msg.String() {
-			case "esc":
-				m.markCompleted()
-				return onboardFinished, false, nil
-			case "backspace", "h", "left", "q":
-				m.step = onboardStepTools
-				m.statusMsg = ""
-				m.errText = ""
-				m.reloadTools()
-				return onboardNone, false, nil
-			case "enter":
-				if m.harnessReg == nil || m.harnessCursor < 0 || m.harnessCursor >= len(m.harnesses) {
-					return onboardNone, false, nil
-				}
-				item := m.harnesses[m.harnessCursor]
-				nextEnabled := !item.Enabled
-				if err := m.harnessReg.SetEnabled(item.Name, nextEnabled); err != nil {
-					m.errText = err.Error()
-					return onboardNone, false, nil
-				}
-				m.reloadHarnesses(item.Name)
-				state := "disabled"
-				if nextEnabled {
-					state = "enabled"
-				}
-				m.statusMsg = fmt.Sprintf("%s %s (saved)", item.Name, state)
-				return onboardNone, true, nil
-			case "l", "right", "e":
-				m.step = onboardStepProject
-				m.statusMsg = ""
-				m.errText = ""
-				return onboardNone, false, nil
-			}
-			return onboardNone, false, nil
-
-		case onboardStepProject:
-			switch msg.String() {
-			case "enter":
-				return onboardOpenAddProject, false, nil
-			case "s", "esc":
-				m.markCompleted()
-				return onboardFinished, false, nil
-			case "backspace", "h", "left", "q":
-				m.step = onboardStepHarnesses
-				m.statusMsg = ""
-				m.errText = ""
-				m.reloadHarnesses("")
-				return onboardNone, false, nil
-			}
+	case onboardStepProject:
+		switch keyMsg.String() {
+		case "enter":
+			return onboardOpenAddProject, false, nil
+		case "s", "esc":
+			m.markCompleted()
+			return onboardFinished, false, nil
+		case "backspace", "h", "left", "q":
+			m.step = onboardStepServers
+			m.statusMsg = ""
+			m.errText = ""
 			return onboardNone, false, nil
 		}
+		return onboardNone, false, nil
 	}
 	return onboardNone, false, nil
 }
@@ -219,7 +262,7 @@ func (m *onboardingModal) update(msg tea.Msg) (outcome onboardingOutcome, harnes
 func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame string) string {
 	boxWidth, innerWidth := resolveOverlayWidths(overlayWidthWide, maxWidth)
 
-	stepNames := []string{"tools", "harnesses", "first project"}
+	stepNames := []string{"tools", "harnesses", "sandboxes", "servers", "project"}
 	tabs := make([]tabItem, 0, len(stepNames))
 	for i, name := range stepNames {
 		lbl := fmt.Sprintf("%d %s", i+1, name)
@@ -237,8 +280,8 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 	switch m.step {
 	case onboardStepTools:
 		body = append(body,
-			st.overlaySection.Render(" companion tools"),
-			st.overlaySubtitle.Render(truncateText(" verify companion cli tools on PATH (install or update inline)", innerWidth)),
+			st.overlaySection.Render(" companion tools & live boards"),
+			st.overlaySubtitle.Render(truncateText(" verify companion cli tools on PATH (lavish-axi powers live host and sandbox boards)", innerWidth)),
 			"",
 		)
 		if len(m.tools) == 0 {
@@ -252,29 +295,50 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 		primary = " ↵ next "
 
 	case onboardStepHarnesses:
-		body = append(body,
-			st.overlaySection.Render(" harnesses & accounts"),
-			st.overlaySubtitle.Render(truncateText(" toggle detected harnesses and profiles (saved to ~/.dispatch/config.yaml)", innerWidth)),
-			"",
-		)
-		if len(m.harnesses) == 0 {
-			body = append(body, st.overlayMuted.Render("   no harnesses detected"))
+		if m.addingHarness {
+			body, hint, primary = m.renderAddHarnessBody(st, innerWidth)
+			cancel = " esc back "
 		} else {
-			end := minInt(len(m.harnesses), m.harnessOffset+settingsMaxRows)
-			for i := m.harnessOffset; i < end; i++ {
-				body = append(body, renderHarnessCheckRow(st, m.harnesses[i], innerWidth, i == m.harnessCursor))
+			body = append(body,
+				st.overlaySection.Render(" harnesses & accounts"),
+				st.overlaySubtitle.Render(truncateText(" toggle detected harnesses or press n to add a named profile", innerWidth)),
+				"",
+			)
+			if len(m.harnesses) == 0 {
+				body = append(body, st.overlayMuted.Render("   no harnesses detected"))
+			} else {
+				end := minInt(len(m.harnesses), m.harnessOffset+settingsMaxRows)
+				for i := m.harnessOffset; i < end; i++ {
+					body = append(body, renderHarnessCheckRow(st, m.harnesses[i], innerWidth, i == m.harnessCursor))
+				}
 			}
+			hint = "j/k move  enter toggle  n add profile  q back  e next"
+			primary = " ↵ toggle "
 		}
-		hint = "j/k move  enter toggle  q back  e next"
-		primary = " ↵ toggle "
+
+	case onboardStepSandboxes:
+		body = m.sandboxForm.renderLines(st, innerWidth, "configure Docker, OpenShell, or Tart macOS VM sandboxes (per-project overrides live in project settings)")
+		hint = "tab field  ctrl+s save  ctrl+r check  ctrl+y copy setup  q/ctrl+p back  e/ctrl+n next"
+		primary = " ctrl+s save "
+
+	case onboardStepServers:
+		body, hint, primary = m.renderServersBody(st, innerWidth)
 
 	case onboardStepProject:
+		title := " add your first project"
+		sub := " add a local git repository to browse issues and dispatch agents"
+		if m.projectCount > 0 {
+			title = " add another project"
+			sub = fmt.Sprintf(" %d projects already configured · add another repo or finish setup", m.projectCount)
+		}
 		body = append(body,
-			st.overlaySection.Render(" add your first project"),
-			st.overlaySubtitle.Render(truncateText(" add a local git repository to browse issues and dispatch agents", innerWidth)),
+			st.overlaySection.Render(title),
+			st.overlaySubtitle.Render(truncateText(sub, innerWidth)),
 			"",
 			renderOverlayChoiceRow(st, innerWidth, "open directory explorer to add a project", true),
 			overlayPadLine(st, st.overlayMuted.Render("   press s or esc to skip and go straight to the dashboard"), innerWidth),
+			"",
+			overlayPadLine(st, st.overlayMuted.Render("   tip: configure per-project sandbox overrides (such as tart) in settings → project"), innerWidth),
 		)
 		hint = "enter open explorer  q back  s skip"
 		primary = " ↵ add project "
@@ -308,5 +372,6 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 		minBodyLines: settingsMinBodyLines,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
+		focusLine:    onboardingFocusLine(body),
 	})
 }

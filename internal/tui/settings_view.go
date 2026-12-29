@@ -197,6 +197,9 @@ func (m *harnessSettingsModal) view(st styles, maxWidth int, maxHeight int, spin
 	if m.project.inSubView() {
 		return m.viewProjectSubView(st, boxWidth, innerWidth, maxHeight, spinnerFrame)
 	}
+	if m.inWorkflowSubView() {
+		return m.viewWorkflowSubView(st, boxWidth, innerWidth, maxHeight, spinnerFrame)
+	}
 
 	var body []string
 	var hint string
@@ -255,8 +258,12 @@ func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]stri
 	for i, t := range m.tools {
 		body = append(body, renderToolCheckRow(st, t, innerWidth, m.toolCursor == i+1))
 	}
+	body = append(body, "", renderReplayOnboardingRow(st, innerWidth, m.toolCursor == len(m.tools)+1))
 	primaryLabel := " ↵ update "
-	if m.toolCursor == 0 {
+	switch {
+	case m.toolCursor == len(m.tools)+1:
+		primaryLabel = " ↵ replay onboarding "
+	case m.toolCursor == 0:
 		body = append(body, renderDispatchUpdateDetail(st, innerWidth, info)...)
 		switch {
 		case info.CanSelfUpdate:
@@ -266,7 +273,7 @@ func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]stri
 		default:
 			primaryLabel = " ↵ info "
 		}
-	} else if m.toolCursor > 0 && m.toolCursor-1 < len(m.tools) {
+	case m.toolCursor > 0 && m.toolCursor-1 < len(m.tools):
 		sel := m.tools[m.toolCursor-1]
 		if !sel.Installed {
 			switch {

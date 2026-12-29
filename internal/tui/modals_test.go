@@ -490,24 +490,32 @@ func TestFirstRunOnboardingFlowAndPersistence(t *testing.T) {
 		t.Fatalf("expected e on step 1 to advance to step 2, got %v", m.onboardingModal.step)
 	}
 	sendKey(m, "e")
-	if m.onboardingModal.step != onboardStepProject {
-		t.Fatalf("expected e on step 2 to advance to step 3, got %v", m.onboardingModal.step)
+	if m.onboardingModal.step != onboardStepSandboxes {
+		t.Fatalf("expected e on step 2 to advance to step 3 (sandboxes), got %v", m.onboardingModal.step)
 	}
-	step3View := viewRaw(m)
-	if !strings.Contains(step3View, "add your first project") || !strings.Contains(step3View, "directory explorer") {
-		t.Fatalf("expected step 3 view to prompt adding first project via directory explorer:\n%s", step3View)
+	sendKey(m, "e")
+	if m.onboardingModal.step != onboardStepServers {
+		t.Fatalf("expected e on step 3 to advance to step 4 (servers), got %v", m.onboardingModal.step)
+	}
+	sendKey(m, "e")
+	if m.onboardingModal.step != onboardStepProject {
+		t.Fatalf("expected e on step 4 to advance to step 5 (project), got %v", m.onboardingModal.step)
+	}
+	step5View := viewRaw(m)
+	if !strings.Contains(step5View, "add your first project") || !strings.Contains(step5View, "directory explorer") {
+		t.Fatalf("expected step 5 view to prompt adding first project via directory explorer:\n%s", step5View)
 	}
 
 	sendKey(m, "enter")
 	if m.onboardingModal != nil {
-		t.Fatalf("expected onboardingModal closed after Enter on step 3")
+		t.Fatalf("expected onboardingModal closed after Enter on step 5")
 	}
 	if m.addProjModal == nil {
-		t.Fatalf("expected Directory Explorer (addProjModal) opened immediately after Enter on step 3")
+		t.Fatalf("expected Directory Explorer (addProjModal) opened immediately after Enter on step 5")
 	}
 	sendKey(m, "esc")
 	if m.addProjModal != nil || m.onboardingModal == nil || m.onboardingModal.step != onboardStepProject {
-		t.Fatalf("expected cancelling add-project to reopen onboarding at step 3, add=%v onboarding=%v", m.addProjModal, m.onboardingModal)
+		t.Fatalf("expected cancelling add-project to reopen onboarding at step 5, add=%v onboarding=%v", m.addProjModal, m.onboardingModal)
 	}
 	sendKey(m, "s")
 
