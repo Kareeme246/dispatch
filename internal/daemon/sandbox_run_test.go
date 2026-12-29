@@ -26,13 +26,11 @@ func TestASandboxedRunStartsStopsAndIsRemoved(t *testing.T) {
 	}
 
 	m.setBlock(run, "idle")
-	eventually(t, "the files to come back", func() bool {
-		data, _ := os.ReadFile(filepath.Join(run.ArtifactDir, "plan.md"))
-		return string(data) == "the plan"
+	eventually(t, "the files and the blocked hosts to come back", func() bool {
+		plan, _ := os.ReadFile(filepath.Join(run.ArtifactDir, "plan.md"))
+		blocked, _ := os.ReadFile(filepath.Join(run.RunDir, ipc.SandboxBlocked))
+		return string(plan) == "the plan" && string(blocked) == "example.com\n"
 	})
-	if data, err := os.ReadFile(filepath.Join(run.RunDir, ipc.SandboxBlocked)); err != nil || string(data) != "example.com\n" {
-		t.Fatalf("blocked list %q, %v", data, err)
-	}
 
 	m.tools.set(func() { m.tools.prs[run.Branch] = "MERGED" })
 	run = m.delivered("run-1")

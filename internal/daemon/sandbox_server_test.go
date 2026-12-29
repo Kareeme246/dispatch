@@ -119,9 +119,7 @@ func TestARefusedSandboxedRunIsNotSentAgainUntilTheServerChanges(t *testing.T) {
 		return model.SandboxProblem(status.Server.Sandboxes, model.SandboxOpenShell, "claude") == ""
 	})
 	wire := r.wires["server1"]
-	wire.rule("server.submit", wireRule{rewrite: func(resp *ipc.Response) {
-		resp.OK, resp.Data, resp.Error, resp.Code = false, nil, "openshell was stopped", store.CodeNoSandbox
-	}, times: 1})
+	wire.rule("server.submit", wireRule{refusal: &ipc.Response{Error: "openshell was stopped", Code: store.CodeNoSandbox}})
 	run := r.dispatch("server1")
 	r.queuedFor(run.ID, "openshell was stopped")
 	for range 5 {

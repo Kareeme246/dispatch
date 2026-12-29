@@ -22,6 +22,7 @@ import (
 
 type wireRule struct {
 	blockRequest bool
+	refusal      *ipc.Response
 	dropReply    bool
 	hold         chan struct{}
 	held         chan struct{}
@@ -71,12 +72,14 @@ func (w *wire) requests(method string) int {
 	return w.seen[method]
 }
 
-func (w *wire) arrives(method string) (blocked bool) {
+func (w *wire) arrives(method string) wireRule {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.seen[method]++
-	r := w.rules[method]
-	return r != nil && r.blockRequest
+	if r := w.rules[method]; r != nil {
+		return *r
+	}
+	return wireRule{}
 }
 
 func (w *wire) take(method string) wireRule {
@@ -174,7 +177,12 @@ func (t *wireTunnel) relay(client net.Conn) {
 	}
 	var req ipc.Request
 	_ = json.Unmarshal(line, &req)
-	if t.wire.arrives(req.Method) {
+	switch rule := t.wire.arrives(req.Method); {
+	case rule.blockRequest:
+		return
+	case rule.refusal != nil:
+		reply, _ := json.Marshal(rule.refusal)
+		_, _ = client.Write(append(reply, '\n'))
 		return
 	}
 	server, err := net.Dial("unix", filepath.Join(t.wire.server.home, "daemon.sock"))
