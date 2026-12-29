@@ -402,7 +402,8 @@ func TestForwardStateFilesExtractsMarkdownAndKeyValuePaths(t *testing.T) {
 	mdImg := filepath.Join(resolvedState, "attachments", "shot.png")
 	mdLink := filepath.Join(resolvedState, "attachments", "spec.png")
 	kvFile := filepath.Join(resolvedState, "attachments", "note.png")
-	for _, p := range []string{mdImg, mdLink, kvFile} {
+	toonFile := filepath.Join(resolvedState, "attachments", "ebf4f635.png")
+	for _, p := range []string{mdImg, mdLink, kvFile, toonFile} {
 		if err := os.WriteFile(p, []byte("imgdata"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -412,6 +413,7 @@ func TestForwardStateFilesExtractsMarkdownAndKeyValuePaths(t *testing.T) {
 		"![shot](" + mdImg + ")",
 		"[spec](" + mdLink + ").",
 		"file=" + kvFile,
+		"      ebf4f635.png,image," + toonFile + ",image/png,67,1,1",
 	}, "\n")
 
 	copied := map[string]bool{}
@@ -422,8 +424,8 @@ func TestForwardStateFilesExtractsMarkdownAndKeyValuePaths(t *testing.T) {
 		return nil
 	})
 
-	if len(copied) != 3 {
-		t.Fatalf("expected 3 forwarded attachments, got %d: %v", len(copied), copied)
+	if len(copied) != 4 {
+		t.Fatalf("expected 4 forwarded attachments, got %d: %v", len(copied), copied)
 	}
 	lines := strings.Split(out, "\n")
 	if !strings.HasPrefix(lines[0], "![shot](/home/agent/dispatch/run/lavish-inbox/") || !strings.HasSuffix(lines[0], "-shot.png)") {
@@ -434,6 +436,9 @@ func TestForwardStateFilesExtractsMarkdownAndKeyValuePaths(t *testing.T) {
 	}
 	if !strings.HasPrefix(lines[2], "file=/home/agent/dispatch/run/lavish-inbox/") || !strings.HasSuffix(lines[2], "-note.png") {
 		t.Fatalf("key=value path not rewritten cleanly: %q", lines[2])
+	}
+	if !strings.Contains(lines[3], "ebf4f635.png,image,/home/agent/dispatch/run/lavish-inbox/") || !strings.HasSuffix(lines[3], "-ebf4f635.png,image/png,67,1,1") {
+		t.Fatalf("toon csv attachment not rewritten cleanly: %q", lines[3])
 	}
 }
 

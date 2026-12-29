@@ -185,7 +185,7 @@ dispatch config set sandbox.provider openshell   # or docker, or none; also in S
 
 **What stays open.** Only named hosts can be reached, but that does not stop all data from leaving: GitHub accepts pushes, and model providers fetch web pages for the agent. An agent can also do everything your GitHub token allows. Use a fine-grained token for only the repositories you dispatch to.
 
-**What is different.** The agent starts from what is on GitHub, so commits you did not push are not there. Dependencies are installed for each run. It works for repositories on github.com with Claude Code, Codex and Antigravity, on Linux only, so it cannot build for macOS or iOS. Lavish boards, port forwards, split reviews and `--save-progress` are not available, and HTML from a sandbox is not opened.
+**What is different.** The agent starts from what is on GitHub, so commits you did not push are not there. Dependencies are installed for each run. It works for repositories on github.com with Claude Code, Codex and Antigravity, on Linux only, so it cannot build for macOS or iOS. Arbitrary port forwards, split reviews and `--save-progress` are not available, and HTML from a sandbox is not opened directly from disk (live Lavish boards and `dispatch artifact open --lavish` run through dispatch's host-managed strict-CSP proxy instead).
 
 ### Credentials
 

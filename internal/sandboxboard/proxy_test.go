@@ -395,3 +395,82 @@ func TestOSLavishRunnerReportsContextCancelAndTimeout(t *testing.T) {
 		t.Fatalf("non-zero exit: code=%d err=%v, want code=7 err=nil", code, err)
 	}
 }
+
+func TestCloseStopsUpstreamWithFreshContextWhileSSEOpen(t *testing.T) {
+	sseStarted := make(chan struct{})
+	stopUpstream := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/events/") {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			close(sseStarted)
+			select {
+			case <-stopUpstream:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	var stopCtxErr error
+	var stopCalled bool
+	runner := &fakeLavishRunner{
+		handler: func(ctx context.Context, _ []string, _ io.Reader, args ...string) (string, string, int, error) {
+			if len(args) > 0 && args[0] == "stop" {
+				stopCalled = true
+				stopCtxErr = ctx.Err()
+				select {
+				case <-stopUpstream:
+				default:
+					close(stopUpstream)
+				}
+			}
+			return "", "", 0, nil
+		},
+	}
+
+	mgr := NewManager(Options{
+		StateDir:        t.TempDir(),
+		Runner:          runner,
+		UpstreamURL:     upstream.URL,
+		DetectTailscale: func(context.Context) (TailscaleNet, bool) { return TailscaleNet{}, false },
+	})
+	if err := mgr.EnsureStarted(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mgr.mu.Lock()
+	mgr.ownUpstream = true
+	mgr.mu.Unlock()
+
+	sseCtx, sseCancel := context.WithCancel(context.Background())
+	defer sseCancel()
+	req, err := http.NewRequestWithContext(sseCtx, http.MethodGet, mgr.PublicOrigin()+"/events/abc123", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	<-sseStarted
+
+	start := time.Now()
+	if err := mgr.Close(); err != nil {
+		t.Fatalf("Close with open SSE failed: %v", err)
+	}
+	if !stopCalled {
+		t.Fatal("expected Close to run lavish-axi stop")
+	}
+	if stopCtxErr != nil {
+		t.Fatalf("lavish-axi stop received expired context: %v", stopCtxErr)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("Close took too long (%v) with open SSE stream", elapsed)
+	}
+}

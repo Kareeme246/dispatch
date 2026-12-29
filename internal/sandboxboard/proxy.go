@@ -316,14 +316,14 @@ func (m *Manager) isolatedEnv() []string {
 }
 
 func isolatedEnvFor(port int, stateDir string) []string {
-	base := make([]string, 0, len(os.Environ())+8)
+	env := make([]string, 0, len(os.Environ())+8)
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "LAVISH_AXI_") || strings.HasPrefix(kv, "SSH_AUTH_SOCK=") {
 			continue
 		}
-		base = append(base, kv)
+		env = append(env, kv)
 	}
-	env := append(base,
+	env = append(env,
 		"LAVISH_AXI_STATE_DIR="+stateDir,
 		"LAVISH_AXI_HOST=127.0.0.1",
 		"LAVISH_AXI_NO_OPEN=1",
@@ -420,17 +420,22 @@ func (m *Manager) Close() error {
 	started := m.started
 	m.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), shutdownLimit)
-	defer cancel()
+	if started && ownUpstream {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), shutdownLimit)
+		_, _, _, _ = m.runner.Run(stopCtx, m.isolatedEnv(), nil, "stop")
+		stopCancel()
+	}
+
+	srvCtx, srvCancel := context.WithTimeout(context.Background(), shutdownLimit)
+	defer srvCancel()
 
 	var errs []error
 	for _, srv := range servers {
-		if err := srv.Shutdown(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errs = append(errs, err)
+		if err := srv.Shutdown(srvCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if closeErr := srv.Close(); closeErr != nil && !errors.Is(closeErr, http.ErrServerClosed) {
+				errs = append(errs, closeErr)
+			}
 		}
-	}
-	if started && ownUpstream {
-		_, _, _, _ = m.runner.Run(ctx, m.isolatedEnv(), nil, "stop")
 	}
 	return errors.Join(errs...)
 }

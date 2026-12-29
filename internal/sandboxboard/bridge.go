@@ -36,7 +36,7 @@ const (
 
 var (
 	safePlaybookName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-	statePathToken   = regexp.MustCompile(`[^\s"'<>|]+`)
+	statePathToken   = regexp.MustCompile(`[^\s"'<>|,]+`)
 )
 
 type bridgeFrame struct {
