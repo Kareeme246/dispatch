@@ -52,6 +52,8 @@ func (d *Daemon) promptConfigForRun(run model.Run) *config.Config {
 	}
 	cp := *d.cfg
 	cp.Hooks.SplitReviewBlock = run.SplitReviewBlock
+	cp.Hooks.Design = withHookPrompt(cp.Hooks.Design, run.HookPrompts.Design)
+	cp.Hooks.Review = withHookPrompt(cp.Hooks.Review, run.HookPrompts.Review)
 	return &cp
 }
 

@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -29,9 +28,9 @@ func (d *Daemon) verifyWorktreeClean(ctx context.Context, run model.Run, deliver
 }
 
 func (d *Daemon) returnWorktreeDirect(ctx context.Context, run model.Run, wtPath string, force bool) error {
-	project, err := d.store.GetProject(run.Project)
+	project, err := d.runProject(run)
 	if err != nil {
-		return fmt.Errorf("load project: %w", err)
+		return err
 	}
 	host := d.runHost(run)
 	sshTarget, _ := d.hosts.ResolveTarget(host)

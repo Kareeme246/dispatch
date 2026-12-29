@@ -610,9 +610,8 @@ func (d *Daemon) prepareResumePromptFiles(ctx context.Context, run model.Run, re
 	localTaskPath := filepath.Join(run.RunDir, "task_prompt.md")
 	localPromptPath := filepath.Join(run.RunDir, "prompt.md")
 
-	if _, err := os.Stat(localSysPath); err == nil {
-		opts.SystemPromptFile = localSysPath
-	}
+	d.writeSystemPrompt(run, localSysPath)
+	opts.SystemPromptFile = localSysPath
 	if _, err := os.Stat(localTaskPath); err == nil {
 		opts.TaskPromptFile = localTaskPath
 	} else if _, err := os.Stat(localPromptPath); err == nil {

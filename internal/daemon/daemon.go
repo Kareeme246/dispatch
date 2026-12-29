@@ -465,8 +465,17 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 	now := time.Now().UTC()
 	runID := generateRunID(now, req.Source, req.IssueID)
 
+	masterID, err := d.cfg.MasterID()
+	if err != nil {
+		d.dispatchMu.Unlock()
+		return model.Run{}, fmt.Errorf("load master ID: %w", err)
+	}
+
 	run := model.Run{
 		ID:               runID,
+		MasterID:         masterID,
+		Repo:             project.RunRepo(),
+		Force:            req.Force,
 		IdempotencyKey:   req.IdempotencyKey,
 		Project:          project.Name,
 		Source:           req.Source,
@@ -492,46 +501,12 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		CreatedAt:        now,
 	}
 
-	run, err = d.store.CreateRun(run)
+	run.HookPrompts = d.chosenHookPrompts(run)
+	run, err = d.createQueuedRun(run, details)
 	d.dispatchMu.Unlock()
 	if err != nil {
-		return model.Run{}, fmt.Errorf("create run: %w", err)
-	}
-
-	if err := d.writeRunPrompts(run, details); err != nil {
 		return model.Run{}, err
 	}
-
-	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{
-		Timestamp: now,
-		RunID:     run.ID,
-		Type:      "queued",
-		Status:    model.RunQueued,
-		Message:   "run queued",
-		Source:    "daemon",
-	})
-
-	d.logger.LogRun(run.RunDir, debuglog.Entry{
-		Level:     "info",
-		Component: "daemon",
-		RunID:     run.ID,
-		Host:      run.RequestedHost,
-		Action:    "run.queued",
-		Details: map[string]any{
-			"project":        run.Project,
-			"source":         run.Source,
-			"issue_id":       run.IssueID,
-			"task":           string(run.Task),
-			"harness":        run.Harness,
-			"model":          run.Model,
-			"effort":         run.Effort,
-			"priority":       string(run.Priority),
-			"design_hook":    run.DesignHook,
-			"review":         run.ReviewMethod,
-			"merge":          string(run.MergePolicy),
-			"requested_host": run.RequestedHost,
-		},
-	})
 
 	d.broadcastEvent("run.updated", &run)
 	d.TriggerTick()
@@ -608,9 +583,9 @@ func (d *Daemon) provisionAndStart(ctx context.Context, run model.Run) bool {
 		return false
 	}
 
-	project, err := d.store.GetProject(run.Project)
+	project, err := d.runProject(run)
 	if err != nil {
-		return failRun(fmt.Errorf("load project: %w", err), false, "", "", "")
+		return failRun(err, false, "", "", "")
 	}
 
 	sshTarget, rexHost := d.hosts.ResolveTarget(run.AssignedHost)

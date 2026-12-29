@@ -21,14 +21,17 @@ import (
 )
 
 type Request struct {
-	Method string          `json:"method"`
-	Params json.RawMessage `json:"params,omitempty"`
+	Method   string          `json:"method"`
+	MasterID string          `json:"master_id,omitempty"`
+	Params   json.RawMessage `json:"params,omitempty"`
 }
 
 type Response struct {
 	OK    bool            `json:"ok"`
 	Data  json.RawMessage `json:"data,omitempty"`
 	Error string          `json:"error,omitempty"`
+	Code  string          `json:"code,omitempty"`
+	Epoch string          `json:"epoch,omitempty"`
 }
 
 type StateSnapshot struct {
@@ -210,20 +213,30 @@ var defaultCallTimeout = 30 * time.Second
 
 type Client struct {
 	socketPath string
+	masterID   string
 }
 
 func NewClient(socketPath string) *Client {
 	return &Client{socketPath: socketPath}
 }
 
+func NewMasterClient(socketPath, masterID string) *Client {
+	return &Client{socketPath: socketPath, masterID: masterID}
+}
+
 func (c *Client) call(ctx context.Context, method string, params any, out any) error {
+	_, err := c.Call(ctx, method, params, out)
+	return err
+}
+
+func (c *Client) Call(ctx context.Context, method string, params any, out any) (epoch string, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	dialer := net.Dialer{Timeout: 3 * time.Second}
 	conn, err := dialer.DialContext(ctx, "unix", c.socketPath)
 	if err != nil {
-		return fmt.Errorf("connect daemon socket %s: %w", c.socketPath, err)
+		return "", fmt.Errorf("connect daemon socket %s: %w", c.socketPath, err)
 	}
 	defer func() { _ = conn.Close() }()
 
@@ -243,63 +256,72 @@ func (c *Client) call(ctx context.Context, method string, params any, out any) e
 		_ = conn.SetDeadline(time.Now().Add(defaultCallTimeout))
 	}
 
-	req := Request{Method: method}
+	req := Request{Method: method, MasterID: c.masterID}
 	if params != nil {
 		raw, err := json.Marshal(params)
 		if err != nil {
-			return fmt.Errorf("marshal params for %s: %w", method, err)
+			return "", fmt.Errorf("marshal params for %s: %w", method, err)
 		}
 		req.Params = raw
 	}
 
 	payload, err := json.Marshal(req)
 	if err != nil {
-		return fmt.Errorf("marshal request for %s: %w", method, err)
+		return "", fmt.Errorf("marshal request for %s: %w", method, err)
 	}
 	payload = append(payload, '\n')
 	if _, err := conn.Write(payload); err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return "", ctx.Err()
 		}
-		return fmt.Errorf("write request %s: %w", method, err)
+		return "", fmt.Errorf("write request %s: %w", method, err)
 	}
 
 	reader := bufio.NewReader(conn)
 	line, err := reader.ReadBytes('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return "", ctx.Err()
 		}
-		return fmt.Errorf("read response %s: %w", method, err)
+		return "", fmt.Errorf("read response %s: %w", method, err)
 	}
 	line = []byte(strings.TrimSpace(string(line)))
 	if len(line) == 0 {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return "", ctx.Err()
 		}
-		return fmt.Errorf("empty response for %s", method)
+		return "", fmt.Errorf("empty response for %s", method)
 	}
 
 	var resp Response
 	if err := json.Unmarshal(line, &resp); err != nil {
-		return fmt.Errorf("decode response %s: %w", method, err)
+		return "", fmt.Errorf("decode response %s: %w", method, err)
 	}
 	if !resp.OK {
-		if resp.Error != "" {
-			return &RemoteError{Message: resp.Error}
+		if resp.Error == "" {
+			resp.Error = fmt.Sprintf("rpc %s failed", method)
 		}
-		return &RemoteError{Message: fmt.Sprintf("rpc %s failed", method)}
+		return resp.Epoch, &RemoteError{Message: resp.Error, Code: resp.Code}
 	}
 	if out != nil && len(resp.Data) > 0 {
 		if err := json.Unmarshal(resp.Data, out); err != nil {
-			return fmt.Errorf("decode data for %s: %w", method, err)
+			return resp.Epoch, fmt.Errorf("decode data for %s: %w", method, err)
 		}
 	}
-	return nil
+	return resp.Epoch, nil
 }
 
 type RemoteError struct {
 	Message string
+	Code    string
+}
+
+func ErrorCode(err error) string {
+	var remote *RemoteError
+	if errors.As(err, &remote) {
+		return remote.Code
+	}
+	return ""
 }
 
 func (e *RemoteError) Error() string {

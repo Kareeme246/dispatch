@@ -54,7 +54,7 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 			}
 		}
 	} else {
-		project, perr := d.store.GetProject(run.Project)
+		project, perr := d.runProject(run)
 		var stateErr error
 		if perr == nil {
 			state, stateErr = d.checkDelivery(ctx, run)

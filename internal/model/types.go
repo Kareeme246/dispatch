@@ -388,6 +388,15 @@ type DispatchRequest struct {
 
 type Run struct {
 	ID                     string       `json:"id"`
+	MasterID               string       `json:"master_id,omitempty"`
+	Owner                  string       `json:"owner,omitempty"`
+	Handoff                HandoffState `json:"handoff,omitempty"`
+	HandoffEpoch           string       `json:"handoff_epoch,omitempty"`
+	Rev                    int64        `json:"rev,omitempty"`
+	Repo                   RunRepo      `json:"repo,omitzero"`
+	HookPrompts            HookPrompts  `json:"hook_prompts,omitzero"`
+	ObservedClosed         []string     `json:"observed_closed,omitempty"`
+	Force                  bool         `json:"force,omitempty"`
 	IdempotencyKey         string       `json:"idempotency_key,omitempty"`
 	Project                string       `json:"project"`
 	Source                 string       `json:"source"`

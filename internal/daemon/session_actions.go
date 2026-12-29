@@ -324,12 +324,15 @@ func (d *Daemon) saveProvisioning(run *model.Run) bool {
 func (d *Daemon) saveIfStatus(run *model.Run, want model.RunStatus) bool {
 	d.pollMu.Lock()
 	defer d.pollMu.Unlock()
-	if fresh, err := d.store.GetRun(run.ID); err == nil && fresh.Status != want {
+	fresh, err := d.store.GetRun(run.ID)
+	if err != nil || fresh.Status != want {
 		return false
 	}
-	if updated, err := d.store.UpdateRun(*run); err == nil {
-		*run = updated
+	updated, err := d.store.UpdateRun(*run)
+	if err != nil {
+		return false
 	}
+	*run = updated
 	return true
 }
 

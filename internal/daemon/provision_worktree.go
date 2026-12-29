@@ -29,7 +29,13 @@ func (d *Daemon) acquireRunWorktree(ctx context.Context, run model.Run, project 
 	}
 
 	repoStart := time.Now()
-	cloned, err := d.worktree.EnsureRemoteRepo(ctx, run.AssignedHost, sshTarget, repoPath, project.RemoteURL)
+	var cloned bool
+	var err error
+	if sshTarget == "" {
+		cloned, err = d.worktree.EnsureRepo(ctx, repoPath, project.RemoteURL)
+	} else {
+		cloned, err = d.worktree.EnsureRemoteRepo(ctx, run.AssignedHost, sshTarget, repoPath, project.RemoteURL)
+	}
 	if err != nil || cloned {
 		logEntry("worktree.ensure_repo", repoStart, err, map[string]any{
 			"repo_path":  repoPath,
@@ -40,7 +46,7 @@ func (d *Daemon) acquireRunWorktree(ctx context.Context, run model.Run, project 
 		})
 	}
 	if err != nil {
-		return worktree.LeaseResult{}, fmt.Errorf("prepare remote repo: %w", err)
+		return worktree.LeaseResult{}, fmt.Errorf("prepare repo: %w", err)
 	}
 
 	wtStart := time.Now()

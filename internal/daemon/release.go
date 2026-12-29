@@ -200,7 +200,7 @@ func (d *Daemon) probePRHealth(ctx context.Context, run model.Run, state deliver
 	if run.Status != model.RunAwaitingMerge || state.PRState != delivery.PROpen {
 		return prHealth{}
 	}
-	project, err := d.store.GetProject(run.Project)
+	project, err := d.runProject(run)
 	if err != nil {
 		return prHealth{}
 	}

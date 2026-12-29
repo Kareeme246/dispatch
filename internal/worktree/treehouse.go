@@ -413,7 +413,7 @@ func (m *Manager) SyncFileToRemote(ctx context.Context, sshTarget string, remote
 func ResolveRepoPath(project model.Project, hostAlias string, cfg *config.Config) string {
 	alias := strings.TrimSpace(hostAlias)
 	if isLocalHost(alias) {
-		return project.LocalPath
+		return ExpandHome(project.LocalPath)
 	}
 
 	if len(project.HostPaths) > 0 {
@@ -562,6 +562,18 @@ func shortName(s string) string {
 		return s[:idx]
 	}
 	return s
+}
+
+func ExpandHome(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed != "~" && !strings.HasPrefix(trimmed, "~/") {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return p
+	}
+	return filepath.Join(home, strings.TrimPrefix(trimmed, "~"))
 }
 
 func collapseHome(p string) string {

@@ -598,18 +598,13 @@ func TestPruneRecordsWarningAndZeroBytesWhenRemoveRunDirFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	parentDir := filepath.Dir(r.RunDir)
-	if err := os.Chmod(r.RunDir, 0o555); err != nil {
+	if err := os.WriteFile(filepath.Join(r.ArtifactDir, "plan.md"), []byte("plan"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(parentDir, 0o555); err != nil {
-		_ = os.Chmod(r.RunDir, 0o755)
+	if err := os.Chmod(r.ArtifactDir, 0o555); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = os.Chmod(parentDir, 0o755)
-		_ = os.Chmod(r.RunDir, 0o755)
-	})
+	t.Cleanup(func() { _ = os.Chmod(r.ArtifactDir, 0o755) })
 
 	res, err := d.Prune(context.Background(), ipc.PruneParams{
 		Apply:     true,

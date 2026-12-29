@@ -42,7 +42,7 @@ func (d *Daemon) buildRunDispatchEnv(run model.Run, project model.Project, artif
 }
 
 func (d *Daemon) buildResumeDispatchEnv(ctx context.Context, run model.Run, artifactDir string) map[string]string {
-	project, _ := d.store.GetProject(run.Project)
+	project, _ := d.runProject(run)
 	sshTarget, _ := d.hosts.ResolveTarget(d.runHost(run))
 	remoteRunDir := ""
 	if sshTarget != "" {

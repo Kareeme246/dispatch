@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Kareeme246/dispatch/internal/model"
 )
 
 type OrphanDir struct {
@@ -41,11 +43,18 @@ func (s *Store) DeleteRuns(ids []string) error {
 			return err
 		}
 		changed := false
+		now := time.Now().UTC()
 		for id := range drop {
-			if _, ok := st.Runs[id]; ok {
-				delete(st.Runs, id)
-				changed = true
+			run, ok := st.Runs[id]
+			if !ok {
+				continue
 			}
+			if err := s.removeManifest(run); err != nil {
+				return err
+			}
+			delete(st.Runs, id)
+			st.markGone(id, run.MasterID, GonePruned, now)
+			changed = true
 		}
 		for artID, art := range st.Artifacts {
 			if _, ok := drop[art.RunID]; ok {
@@ -58,6 +67,17 @@ func (s *Store) DeleteRuns(ids []string) error {
 		}
 		return s.writeStateLocked(st)
 	})
+}
+
+func (s *Store) removeManifest(r model.Run) error {
+	if r.RunDir == "" {
+		return nil
+	}
+	err := os.Remove(filepath.Join(r.RunDir, "manifest.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func (s *Store) RemoveRunDir(runDir string) (int64, error) {

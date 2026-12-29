@@ -95,7 +95,7 @@ func (d *Daemon) checkDeliveryFor(ctx context.Context, candidate model.Run) {
 }
 
 func (d *Daemon) checkDelivery(ctx context.Context, run model.Run) (delivery.State, error) {
-	project, err := d.store.GetProject(run.Project)
+	project, err := d.runProject(run)
 	if err != nil {
 		return delivery.State{}, err
 	}
@@ -213,7 +213,7 @@ func (d *Daemon) tryReturnWorktree(ctx context.Context, run *model.Run, delivere
 		return status.KeepReason(), nil
 	}
 	if status.Exists {
-		project, perr := d.store.GetProject(run.Project)
+		project, perr := d.runProject(*run)
 		if perr != nil {
 			d.logWorktreeKept(*run, host, "project lookup failed", perr)
 			return "could not return it", perr

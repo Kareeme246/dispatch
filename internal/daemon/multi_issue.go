@@ -158,9 +158,7 @@ func (d *Daemon) writeRunPrompts(run model.Run, details []*model.IssueDetail) er
 
 func (d *Daemon) ensureProvisionPrompts(ctx context.Context, project model.Project, run model.Run, localSysPath, localTaskPath, localPromptPath string) string {
 	promptCfg := d.promptConfigForRun(run)
-	if _, statErr := os.Stat(localSysPath); errors.Is(statErr, os.ErrNotExist) {
-		_ = os.WriteFile(localSysPath, []byte(prompt.RenderSystemContract(promptCfg, run)), 0o644)
-	}
+	contract := d.writeSystemPrompt(run, localSysPath)
 	if _, statErr := os.Stat(localTaskPath); errors.Is(statErr, os.ErrNotExist) {
 		if run.IsMultiIssue() {
 			details := d.fetchRunIssueDetails(ctx, project, run)
@@ -172,7 +170,16 @@ func (d *Daemon) ensureProvisionPrompts(ctx context.Context, project model.Proje
 		}
 		return localPromptPath
 	}
+	if task, err := os.ReadFile(localTaskPath); err == nil {
+		_, _ = d.store.WritePrompt(run, strings.TrimSpace(contract)+"\n\n"+strings.TrimSpace(string(task))+"\n")
+	}
 	return localTaskPath
+}
+
+func (d *Daemon) writeSystemPrompt(run model.Run, path string) string {
+	contract := prompt.RenderSystemContract(d.promptConfigForRun(run), run)
+	_ = os.WriteFile(path, []byte(contract), 0o644)
+	return contract
 }
 
 func (d *Daemon) fetchRunIssueDetails(ctx context.Context, project model.Project, run model.Run) []*model.IssueDetail {
