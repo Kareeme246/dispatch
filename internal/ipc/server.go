@@ -32,6 +32,9 @@ type ServerState struct {
 	SlotsInUse int      `json:"slots_in_use"`
 	QueuedRuns int      `json:"queued_runs"`
 	Harnesses  []string `json:"harnesses"`
+
+	Sandboxes       []model.SandboxStatus `json:"sandboxes,omitempty"`
+	SandboxRequired bool                  `json:"sandbox_required,omitempty"`
 }
 
 type ServerChangesParams struct {
@@ -95,6 +98,11 @@ type RunFile struct {
 	Name   string `json:"name"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256,omitempty"`
+}
+
+type RunFilesParams struct {
+	ID      string `json:"id"`
+	Refresh bool   `json:"refresh,omitempty"`
 }
 
 type RunFileParams struct {

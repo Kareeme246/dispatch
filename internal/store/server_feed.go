@@ -15,6 +15,7 @@ const (
 	CodeNoSlot        = "no_slot"
 	CodeNoHarness     = "no_harness"
 	CodeNoSandbox     = "no_sandbox"
+	CodeNeedsSandbox  = "sandbox_required"
 )
 
 type Refusal struct {
@@ -31,7 +32,7 @@ type Submission struct {
 	Epoch       string
 	RequireSlot bool
 	MaxRuns     int
-	HasHarness  bool
+	Refusal     *Refusal
 	Prepare     func(model.Run) error
 }
 
@@ -68,8 +69,8 @@ func (s *Store) Submit(sub Submission) (run model.Run, epoch string, created boo
 		if sub.RequireSlot && st.slotsTaken() >= sub.MaxRuns {
 			return &Refusal{Code: CodeNoSlot, Message: "no free slot"}
 		}
-		if !sub.HasHarness {
-			return &Refusal{Code: CodeNoHarness, Message: "harness " + sub.Run.Harness + " is not available"}
+		if sub.Refusal != nil {
+			return sub.Refusal
 		}
 		if _, err := sub.Run.SandboxProvider(); err != nil {
 			return &Refusal{Code: CodeNoSandbox, Message: err.Error()}

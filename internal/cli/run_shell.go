@@ -37,6 +37,9 @@ func (a *app) runShell(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if run.IsMirror() {
+		return a.onServer(ctx, run.Owner, "run", "shell", run.ID)
+	}
 	inspect := fmt.Sprintf("Run 'dispatch run inspect %s' to see its state", run.ID)
 	if !run.Sandboxed() {
 		where := "it has no worktree any more"

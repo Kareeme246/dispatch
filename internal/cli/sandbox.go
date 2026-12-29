@@ -50,10 +50,11 @@ func sandboxTool(raw string) (model.SandboxProvider, error) {
 func (a *app) newSandboxSetupCmd() *cobra.Command {
 	var agents []string
 	var replace bool
+	var host string
 	cmd := &cobra.Command{
 		Use:     "setup <docker|openshell>",
 		Short:   "Build the agent images and set the credentials for sandboxes",
-		Example: "dispatch sandbox setup openshell\ndispatch sandbox setup openshell --agent claude,codex --replace-credentials",
+		Example: "dispatch sandbox setup openshell\ndispatch sandbox setup openshell --agent claude,codex --replace-credentials\ndispatch sandbox setup openshell --host worker1",
 		Args: exactArgs(1, "missing required argument <docker|openshell>",
 			"Run 'dispatch sandbox setup openshell'",
 			"Run 'dispatch sandbox setup docker'",
@@ -66,10 +67,21 @@ func (a *app) newSandboxSetupCmd() *cobra.Command {
 			if err := a.initRuntime(); err != nil {
 				return err
 			}
+			if host != "" && !strings.EqualFold(host, "local") {
+				remote := []string{"sandbox", "setup", string(provider)}
+				if len(agents) > 0 {
+					remote = append(remote, "--agent", strings.Join(agents, ","))
+				}
+				if replace {
+					remote = append(remote, "--replace-credentials")
+				}
+				return a.onServer(cmd.Context(), host, remote...)
+			}
 			return a.setupSandbox(cmd.Context(), provider, agents, replace)
 		},
 	}
 	cmd.Flags().StringSliceVar(&agents, "agent", nil, "Agents to prepare (claude|codex|agy, default=the installed ones)")
+	cmd.Flags().StringVar(&host, "host", "", "Server to set up over ssh (default=this machine)")
 	cmd.Flags().BoolVar(&replace, "replace-credentials", false, "Ask for the credentials again, also when they are already set")
 	return cmd
 }

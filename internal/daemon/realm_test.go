@@ -234,11 +234,18 @@ type realm struct {
 
 func newRealm(t *testing.T, slots ...int) *realm {
 	t.Helper()
+	return newRealmWith(t, func(*machine) {}, slots...)
+}
+
+func newRealmWith(t *testing.T, prepare func(*machine), slots ...int) *realm {
+	t.Helper()
 	f := &realm{t: t, servers: map[string]*machine{}, wires: wires{}}
 	var hosts []config.HostConfig
 	for i, n := range slots {
 		alias := "server" + string(rune('1'+i))
-		f.servers[alias] = newServer(t, alias, n).start()
+		f.servers[alias] = newServer(t, alias, n)
+		prepare(f.servers[alias])
+		f.servers[alias].start()
 		f.wires[alias] = newWire(f.servers[alias])
 		hosts = append(hosts, config.HostConfig{Alias: alias, SSH: alias + ".local", RexHost: alias, ResourceHost: alias + ".local", Server: true, Socket: "/home/me/.dispatch/daemon.sock"})
 	}
@@ -246,7 +253,12 @@ func newRealm(t *testing.T, slots ...int) *realm {
 	if err := os.WriteFile(filepath.Join(f.master.home, "master_id"), []byte(testMaster+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	prepare(f.master)
+	prepared := f.master.ready
 	f.master.ready = func(d *Daemon) {
+		if prepared != nil {
+			prepared(d)
+		}
 		d.links.transport = f.wires
 		d.links.pause = func(ctx context.Context, _ time.Duration) error { return pauseFor(ctx, 5*time.Millisecond) }
 	}

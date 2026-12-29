@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -102,5 +104,41 @@ func TestShellRefusesARunWithoutASandbox(t *testing.T) {
 	defer a.close()
 	if err := a.runShell(context.Background(), "run-1"); err == nil || !strings.Contains(err.Error(), "daemon is not running") {
 		t.Fatalf("without a daemon: %v", err)
+	}
+}
+
+func TestCommandsOnAServerKeepTheAgentKeysHere(t *testing.T) {
+	home := t.TempDir()
+	cfg := config.DefaultConfig(home)
+	cfg.Hosts = []config.HostConfig{{Alias: "server1", SSH: "dev@server1.local", RexHost: "server1", Server: true}, {Alias: "worker1", RexHost: "worker1"}}
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	var ran []string
+	attach := func(_ context.Context, argv []string) error { ran = argv; return nil }
+	run := func(args ...string) (int, string) {
+		var out bytes.Buffer
+		code := Execute(args, Options{
+			BaseDir: home, Runner: newFakeRunner(), Stdout: &out, Stderr: &out, Attach: attach, IsInteractive: func() bool { return true },
+		})
+		return code, out.String()
+	}
+	if code, out := run("sandbox", "setup", "openshell", "--host", "server1", "--agent", "claude"); code != 0 {
+		t.Fatalf("code %d:\n%s", code, out)
+	}
+	line := strings.Join(ran, " ")
+	for _, want := range []string{"ssh -t -o ForwardAgent=no", "-- ", "server1", ".local/bin/dispatch", "sandbox", "--agent"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("no %q in %s", want, line)
+		}
+	}
+	ran = nil
+	if code, out := run("sandbox", "setup", "openshell", "--host", "worker1"); code != 1 || ran != nil || !strings.Contains(out, "dispatch server setup worker1") {
+		t.Fatalf("code %d, ran %q:\n%s", code, ran, out)
+	}
+	hostile := serverCommand("server1", []string{"run", "shell", "x'; touch /tmp/pwned; '"})
+	out, err := exec.Command("sh", "-c", "HOME=/nonexistent; "+strings.Replace(hostile[len(hostile)-1], `exec "$HOME/.local/bin/dispatch"`, "printf %s,", 1)).Output()
+	if err != nil || string(out) != "run,shell,x'; touch /tmp/pwned; '," {
+		t.Fatalf("the shell saw %q, %v", out, err)
 	}
 }

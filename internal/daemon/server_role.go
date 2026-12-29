@@ -82,7 +82,7 @@ func (d *Daemon) answerMaster(ctx context.Context, conn net.Conn, req ipc.Reques
 	case "server.configure":
 		return serve(req, func(p ipc.ServerConfigureParams) (ipc.ServerState, error) { return d.configureServer(ctx, p) })
 	case "run.files":
-		return serve(req, func(p ipc.RunIDParams) ([]ipc.RunFile, error) { return d.runFiles(p.ID) })
+		return serve(req, func(p ipc.RunFilesParams) ([]ipc.RunFile, error) { return d.runFilesFor(ctx, p) })
 	case "run.file":
 		return serve(req, d.runFileChunk)
 	case "run.resume_all":
@@ -144,12 +144,15 @@ func (d *Daemon) serverChanges(ctx context.Context, masterID string, params ipc.
 	defer wait.Stop()
 	for waiting := params.WaitMS > 0; ; {
 		changed := d.store.Watch()
+		news := d.noteSandboxes(ctx)
 		set, err := d.store.Changes(masterID, params.Epoch, params.Since)
 		if err != nil {
 			return ipc.ServerChanges{}, err
 		}
-		if !waiting || set.Reset || len(set.Runs)+len(set.Gone) > 0 {
+		if !waiting || set.Reset || len(set.Runs)+len(set.Gone) > 0 || news.version != news.told {
 			state, err := d.serverState(ctx)
+			state.Sandboxes, state.SandboxRequired = news.statuses, news.required
+			d.toldSandboxes(news.version)
 			return ipc.ServerChanges{ChangeSet: set, ServerState: state}, err
 		}
 		select {
@@ -158,6 +161,7 @@ func (d *Daemon) serverChanges(ctx context.Context, masterID string, params ipc.
 		case <-wait.C:
 			waiting = false
 		case <-changed:
+		case <-news.changed:
 		}
 	}
 }
@@ -167,7 +171,8 @@ func (d *Daemon) serverState(ctx context.Context) (ipc.ServerState, error) {
 	if err != nil {
 		return ipc.ServerState{}, err
 	}
-	state := ipc.ServerState{MaxRuns: d.runLimit(), Harnesses: d.usableHarnesses(ctx)}
+	sandboxes, required := d.sandboxesHere(ctx)
+	state := ipc.ServerState{MaxRuns: d.runLimit(), Harnesses: d.usableHarnesses(ctx), Sandboxes: sandboxes, SandboxRequired: required}
 	for _, run := range runs {
 		switch {
 		case run.Status == model.RunQueued:
@@ -223,7 +228,7 @@ func (d *Daemon) acceptRun(ctx context.Context, masterID string, params ipc.Serv
 		Epoch:       params.Epoch,
 		RequireSlot: params.RequireSlot,
 		MaxRuns:     d.runLimit(),
-		HasHarness:  slices.Contains(d.usableHarnesses(ctx), run.Harness),
+		Refusal:     d.refuseSubmission(ctx, run),
 		Prepare:     func(r model.Run) error { return writePapers(r, params.Papers) },
 	})
 	if err != nil || !created {

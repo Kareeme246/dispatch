@@ -43,7 +43,7 @@ func record(run model.Run, status model.RunStatus, rev int64) model.Run {
 }
 
 func submit(run model.Run, epoch string) Submission {
-	return Submission{Run: run, Epoch: epoch, MaxRuns: 1, HasHarness: true, Prepare: func(model.Run) error { return nil }}
+	return Submission{Run: run, Epoch: epoch, MaxRuns: 1, Prepare: func(model.Run) error { return nil }}
 }
 
 func storedRun(t *testing.T, s *Store, id string) model.Run {
@@ -270,7 +270,7 @@ func TestSubmitChecksInOrder(t *testing.T) {
 	next := run
 	next.ID = "run-2"
 	full := submit(next, epoch)
-	full.RequireSlot, full.HasHarness = true, false
+	full.RequireSlot, full.Refusal = true, &Refusal{Code: CodeNoHarness}
 	if got := code(full); got != CodeNoSlot {
 		t.Fatalf("full: %q", got)
 	}

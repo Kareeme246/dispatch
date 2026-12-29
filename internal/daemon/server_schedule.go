@@ -11,6 +11,7 @@ import (
 )
 
 func (d *Daemon) scheduleSlots(ctx context.Context) (placed int, wait func(), err error) {
+	d.noteSandboxes(ctx)
 	runs, err := d.runsHere(store.RunFilter{})
 	if err != nil {
 		return 0, nil, err

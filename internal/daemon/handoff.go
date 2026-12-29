@@ -140,7 +140,13 @@ func (d *Daemon) submitRun(ctx context.Context, sl *serverLink, client *ipc.Clie
 		})
 		settled, err = d.store.ReturnHandoff(run.ID, noHarnessReason(alias, run.Harness))
 	case code == store.CodeNoSandbox:
+		sl.Update(func(s *ipc.ServerState) {
+			s.Sandboxes = model.WithSandboxProblem(s.Sandboxes, run.Sandbox.Provider, run.Harness, err.Error())
+		})
 		settled, err = d.store.ReturnHandoff(run.ID, alias+": "+err.Error())
+	case code == store.CodeNeedsSandbox:
+		sl.Update(func(s *ipc.ServerState) { s.SandboxRequired = true })
+		settled, err = d.store.ReturnHandoff(run.ID, alias+" "+needsSandbox)
 	case code == store.CodeConflict, code == store.CodeWithdrawn:
 		settled, err = d.store.FailHandoff(run.ID, fmt.Sprintf("%s refused this run: %v", alias, err))
 	default:

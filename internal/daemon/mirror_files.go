@@ -84,8 +84,9 @@ func (d *Daemon) copySettled(ctx context.Context, sl *serverLink, client *ipc.Cl
 	}
 	ctx, cancel := context.WithTimeout(ctx, copyTimeout)
 	defer cancel()
-	for copied := 1; copied > 0 && err == nil; {
-		copied, err = d.copyRunFiles(ctx, client, run)
+	refresh := true
+	for copied := 1; copied > 0 && err == nil; refresh = false {
+		copied, err = d.copyRunFiles(ctx, client, run, refresh)
 	}
 	if err != nil {
 		var remote *ipc.RemoteError
@@ -112,7 +113,7 @@ func (d *Daemon) syncRunFiles(ctx context.Context, id string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, syncFilesTimeout)
 	defer cancel()
-	_, err = d.copyRunFiles(ctx, client, run)
+	_, err = d.copyRunFiles(ctx, client, run, true)
 	return err
 }
 
@@ -127,7 +128,7 @@ func (d *Daemon) runFilesLock(id string) *sync.Mutex {
 	return lock
 }
 
-func (d *Daemon) copyRunFiles(ctx context.Context, client *ipc.Client, run model.Run) (int, error) {
+func (d *Daemon) copyRunFiles(ctx context.Context, client *ipc.Client, run model.Run, refresh bool) (int, error) {
 	lock := d.runFilesLock(run.ID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -139,7 +140,7 @@ func (d *Daemon) copyRunFiles(ctx context.Context, client *ipc.Client, run model
 	if err := root.MkdirAll(ipc.ArtifactDir, 0o755); err != nil {
 		return 0, err
 	}
-	fetch := runFetcher{ctx: ctx, client: client, root: root, runID: run.ID}
+	fetch := runFetcher{ctx: ctx, client: client, root: root, runID: run.ID, refresh: refresh}
 	copied := 0
 	for attempt := 1; ; attempt++ {
 		n, err := fetch.all()
@@ -158,17 +159,19 @@ func (d *Daemon) copyRunFiles(ctx context.Context, client *ipc.Client, run model
 }
 
 type runFetcher struct {
-	ctx    context.Context
-	client *ipc.Client
-	root   *os.Root
-	runID  string
+	ctx     context.Context
+	client  *ipc.Client
+	root    *os.Root
+	runID   string
+	refresh bool
 }
 
-func (f runFetcher) all() (copied int, err error) {
+func (f *runFetcher) all() (copied int, err error) {
 	var files []ipc.RunFile
-	if _, err := f.client.Call(f.ctx, "run.files", ipc.RunIDParams{ID: f.runID}, &files); err != nil {
+	if _, err := f.client.Call(f.ctx, "run.files", ipc.RunFilesParams{ID: f.runID, Refresh: f.refresh}, &files); err != nil {
 		return 0, err
 	}
+	f.refresh = false
 	var moved error
 	for _, file := range files {
 		if !isRunFileName(file.Name) || !isRunLog(file.Name) && file.Size > ipc.MaxFileSize {

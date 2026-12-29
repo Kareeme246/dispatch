@@ -29,6 +29,7 @@ type sandboxState struct {
 	ready   map[readyKey]*readyResult
 	shells  map[string]bool
 	sweptAt time.Time
+	news    sandboxNews
 	work    sync.WaitGroup
 }
 

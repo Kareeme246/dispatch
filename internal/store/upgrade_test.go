@@ -49,7 +49,7 @@ func TestRunsWithoutAProviderAreNotTakenIn(t *testing.T) {
 	prepare := func(model.Run) error { return nil }
 	for _, provider := range []model.SandboxProvider{"", "podman"} {
 		run := model.Run{ID: "r", Project: "app", MasterID: testMaster, Sandbox: model.RunSandbox{Provider: provider}}
-		if _, _, created, err := s.Submit(Submission{Run: run, Epoch: epoch, MaxRuns: 1, HasHarness: true, Prepare: prepare}); err == nil || created {
+		if _, _, created, err := s.Submit(Submission{Run: run, Epoch: epoch, MaxRuns: 1, Prepare: prepare}); err == nil || created {
 			t.Fatalf("submit took a run with provider %q", provider)
 		}
 		if _, created, err := s.Import(run, prepare); err == nil || created {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/Kareeme246/dispatch/internal/approval"
 	"github.com/Kareeme246/dispatch/internal/ipc"
+	"github.com/Kareeme246/dispatch/internal/link"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/sandbox"
 )
@@ -91,7 +92,45 @@ func (d *Daemon) sandboxReport(ctx context.Context, params ipc.SandboxParams) (i
 			})
 		}
 	}
+	if d.cfg.IsServer() {
+		return report, nil
+	}
+	for _, sl := range d.serverLinks() {
+		for _, check := range serverChecks(sl.Status(), provider, params.Harness) {
+			report.Ready = report.Ready || check.OK
+			report.Checks = append(report.Checks, check)
+		}
+	}
 	return report, nil
+}
+
+func serverChecks(status link.Status, provider model.SandboxProvider, harness string) []ipc.SandboxCheck {
+	if status.State != link.Ready {
+		return []ipc.SandboxCheck{{Host: status.Alias, Harness: harness, ID: "link", Message: "the server is " + string(status.State)}}
+	}
+	checks := []ipc.SandboxCheck{}
+	for _, reported := range status.Server.Sandboxes {
+		if reported.Provider != provider {
+			continue
+		}
+		for _, h := range reported.Harnesses {
+			if harness != "" && h.Name != harness {
+				continue
+			}
+			check := ipc.SandboxCheck{Host: status.Alias, Harness: h.Name, ID: "ready", OK: h.Problem == "", Message: "ready", Fix: ""}
+			if h.Problem != "" {
+				check.Message = h.Problem
+			}
+			checks = append(checks, check)
+		}
+	}
+	if len(checks) == 0 {
+		return []ipc.SandboxCheck{{
+			Host: status.Alias, Harness: harness, ID: "setup", Message: string(provider) + " sandboxes are not set up there",
+			Fix: "run 'dispatch sandbox setup " + string(provider) + " --host " + status.Alias + "'",
+		}}
+	}
+	return checks
 }
 
 func (d *Daemon) testSandbox(ctx context.Context, params ipc.SandboxParams) (ipc.SandboxTest, error) {

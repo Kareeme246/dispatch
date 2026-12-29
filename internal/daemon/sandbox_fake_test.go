@@ -301,19 +301,23 @@ type sandboxedMachine struct {
 
 func newSandboxedMachine(t *testing.T, mutate func(*config.Config)) *sandboxedMachine {
 	t.Helper()
-	m := &sandboxedMachine{machine: newMachine(t, "worker1", mutate), boxes: newFakeSandboxes()}
-	m.tools.opened = m.boxes.opened
-	home := t.TempDir()
+	m := newMachine(t, "worker1", mutate)
+	return &sandboxedMachine{machine: m, boxes: giveSandboxes(m)}
+}
+
+func giveSandboxes(m *machine) *fakeSandboxes {
+	boxes, home := newFakeSandboxes(), m.t.TempDir()
+	m.tools.opened = boxes.opened
 	m.ready = func(d *Daemon) {
 		d.sandboxes.open = func(provider model.SandboxProvider) (sandbox.Provider, error) {
 			if provider != model.SandboxOpenShell {
 				return nil, fmt.Errorf("unexpected provider %q", provider)
 			}
-			return m.boxes, nil
+			return boxes, nil
 		}
 		d.userHome = func() (string, error) { return home, nil }
 	}
-	return m
+	return boxes
 }
 
 func (m *sandboxedMachine) queue(id string, change func(*model.Run)) model.Run {

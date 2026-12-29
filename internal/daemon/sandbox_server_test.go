@@ -1,0 +1,174 @@
+package daemon
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Kareeme246/dispatch/internal/config"
+	"github.com/Kareeme246/dispatch/internal/ipc"
+	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/store"
+)
+
+type sandboxRealm struct {
+	*realm
+	boxes map[string]*fakeSandboxes
+}
+
+func newSandboxRealm(t *testing.T, prepare func(m *machine, boxes *fakeSandboxes)) sandboxRealm {
+	t.Helper()
+	r := sandboxRealm{boxes: map[string]*fakeSandboxes{}}
+	r.realm = newRealmWith(t, func(m *machine) {
+		r.boxes[m.tools.name] = giveSandboxes(m)
+		if prepare != nil {
+			prepare(m, r.boxes[m.tools.name])
+		}
+	}, 1)
+	return r
+}
+
+func setSandbox(t *testing.T, m *machine, provider model.SandboxProvider) {
+	t.Helper()
+	cfg, err := config.Load(m.home)
+	if err == nil {
+		err = cfg.Update(func(c *config.Config) { c.Sandbox.Provider = provider })
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sandboxEverywhere(t *testing.T) func(*machine, *fakeSandboxes) {
+	return func(m *machine, _ *fakeSandboxes) { setSandbox(t, m, model.SandboxOpenShell) }
+}
+
+func (r sandboxRealm) queuedFor(id, why string) model.Run {
+	r.t.Helper()
+	return r.waitRun(id, "queued because "+why, func(run model.Run) bool {
+		return run.Status == model.RunQueued && run.Handoff == "" && strings.Contains(run.StatusMsg, why)
+	})
+}
+
+func TestASandboxedRunRunsOnAServer(t *testing.T) {
+	r := newSandboxRealm(t, sandboxEverywhere(t))
+	boxes := r.boxes["server1"]
+	boxes.with(func() { boxes.artifacts["plan.md"] = "first plan"; boxes.blocked = []string{"example.com"} })
+	mirror, record := r.startOnServer("server1")
+	if mirror.Sandbox.Name != record.Sandbox.Name || mirror.Sandbox.Provider != model.SandboxOpenShell || len(boxes.one(t).agents) != 1 || len(r.boxes["master"].ops) != 0 {
+		t.Fatalf("mirror %+v, record %+v, master did %v", mirror.Sandbox, record.Sandbox, r.boxes["master"].ops)
+	}
+	fetched := func(name, want string) {
+		t.Helper()
+		eventually(t, name+" to be "+want, func() bool {
+			data, _ := os.ReadFile(filepath.Join(mirror.RunDir, name))
+			return string(data) == want
+		})
+	}
+	r.servers["server1"].setBlock(record, "idle")
+	fetched("artifacts/plan.md", "first plan")
+	fetched(ipc.SandboxBlocked, "example.com\n")
+
+	boxes.with(func() { boxes.artifacts["plan.md"] = "second plan" })
+	if err := r.client.SyncRunFiles(context.Background(), mirror.ID); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(mirror.RunDir, "artifacts/plan.md")); string(data) != "second plan" {
+		t.Fatalf("a requested copy is %q", data)
+	}
+
+	if _, err := r.client.CloseRun(context.Background(), mirror.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if run := r.waitRun(mirror.ID, "closed", func(run model.Run) bool { return run.Status.IsTerminal() }); run.HasWorkspace() || len(boxes.state.boxes) != 0 {
+		t.Fatalf("the closed run keeps %+v", run.Sandbox)
+	}
+	if n := r.servers["server1"].tools.count(func(c runnerCall) bool { return c.Name == "treehouse" }); n != 0 {
+		t.Fatal("the server leased a worktree")
+	}
+}
+
+func TestAServerThatIsNotReadyGetsNoSandboxedRun(t *testing.T) {
+	r := newSandboxRealm(t, func(m *machine, _ *fakeSandboxes) {
+		if m.tools.name == "master" {
+			setSandbox(t, m, model.SandboxOpenShell)
+		}
+	})
+	run := r.dispatch("server1")
+	r.queuedFor(run.ID, "server1: openshell sandboxes are not set up there; run 'dispatch sandbox setup openshell --host server1'")
+	if n := r.wires["server1"].requests("server.submit"); n != 0 {
+		t.Fatalf("the run was sent %d times", n)
+	}
+	boxes := r.boxes["server1"]
+	boxes.with(func() { boxes.problem = "openshell is stopped" })
+	setSandbox(t, r.servers["server1"], model.SandboxOpenShell)
+	r.servers["server1"].d.TriggerTick()
+	r.queuedFor(run.ID, "server1: openshell is stopped; run 'fix it'")
+
+	boxes.with(func() { boxes.problem = "" })
+	r.servers["server1"].d.refreshSandbox(context.Background(), model.SandboxOpenShell, "claude")
+	r.waitStatus(run.ID, model.RunWorking)
+}
+
+func TestARefusedSandboxedRunIsNotSentAgainUntilTheServerChanges(t *testing.T) {
+	r := newSandboxRealm(t, sandboxEverywhere(t))
+	eventually(t, "the server to be ready", func() bool {
+		status := r.master.d.serverLink("server1").Status()
+		return model.SandboxProblem(status.Server.Sandboxes, model.SandboxOpenShell, "claude") == ""
+	})
+	wire := r.wires["server1"]
+	wire.rule("server.submit", wireRule{rewrite: func(resp *ipc.Response) {
+		resp.OK, resp.Data, resp.Error, resp.Code = false, nil, "openshell was stopped", store.CodeNoSandbox
+	}, times: 1})
+	run := r.dispatch("server1")
+	r.queuedFor(run.ID, "openshell was stopped")
+	for range 5 {
+		if err := r.client.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := wire.requests("server.submit"); n != 1 {
+		t.Fatalf("the run was sent %d times", n)
+	}
+}
+
+func TestAServerThatNeedsASandboxRefusesPlainRuns(t *testing.T) {
+	r := newSandboxRealm(t, func(m *machine, _ *fakeSandboxes) {
+		if m.tools.name == "server1" {
+			setSandbox(t, m, model.SandboxOpenShell)
+		}
+	})
+	run := r.dispatch("server1")
+	r.queuedFor(run.ID, "runs agents only in a sandbox")
+	server := r.servers["server1"]
+	client := ipc.NewMasterClient(server.cfg.SocketPath(), testMaster)
+	epoch, err := server.st.Epoch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Call(context.Background(), "server.submit", testSubmission(epoch, "run-9"), nil)
+	if ipc.ErrorCode(err) != store.CodeNeedsSandbox {
+		t.Fatalf("submit answered %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(server.home, "config.yaml"), []byte("sandbox:\n  provider: [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.Call(context.Background(), "server.submit", testSubmission(epoch, "run-9"), nil); ipc.ErrorCode(err) != store.CodeNeedsSandbox {
+		t.Fatalf("submit with an unreadable setting answered %v", err)
+	}
+}
+
+func TestAServerThatReportsNoSandboxesGetsNone(t *testing.T) {
+	run := testSubmission("", "run-1").Run
+	run.Sandbox.Provider = model.SandboxOpenShell
+	older := ipc.ServerState{Harnesses: []string{"claude"}}
+	if why := sandboxOnServer("server1", run, older); !strings.Contains(why, "not set up there") {
+		t.Fatalf("an older server was accepted: %q", why)
+	}
+	run.Sandbox.Provider = model.SandboxNone
+	if why := sandboxOnServer("server1", run, older); why != "" {
+		t.Fatalf("a plain run was refused: %q", why)
+	}
+}

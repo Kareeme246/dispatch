@@ -77,6 +77,39 @@ func (s SandboxStatus) Summary() string {
 	}
 }
 
+func SandboxProblem(reported []SandboxStatus, provider SandboxProvider, harness string) string {
+	for _, status := range reported {
+		if status.Provider != provider {
+			continue
+		}
+		for _, h := range status.Harnesses {
+			if h.Name == harness {
+				return h.Problem
+			}
+		}
+		return harness + " cannot run in a sandbox there"
+	}
+	return fmt.Sprintf("%s sandboxes are not set up there", provider)
+}
+
+func WithSandboxProblem(reported []SandboxStatus, provider SandboxProvider, harness, problem string) []SandboxStatus {
+	changed := []SandboxStatus{}
+	for _, status := range reported {
+		if status.Provider == provider {
+			harnesses := []SandboxHarness{}
+			for _, h := range status.Harnesses {
+				if h.Name == harness {
+					h.Problem = problem
+				}
+				harnesses = append(harnesses, h)
+			}
+			status = NewSandboxStatus(provider, harnesses)
+		}
+		changed = append(changed, status)
+	}
+	return changed
+}
+
 func (h HostMetrics) SandboxLabel() string {
 	labels := []string{}
 	for _, status := range h.Sandboxes {
