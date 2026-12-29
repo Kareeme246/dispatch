@@ -181,3 +181,48 @@ func TestTheRunnerDropsTheSSHAgentAndKillsAtTheLimit(t *testing.T) {
 	defer cancel()
 	mustFail(t, OSRunner{}.Run(ctx, Call{Name: "sleep", Args: []string{"30"}}), "did not answer in time")
 }
+
+func TestUnpackPreservesDirectoryAndUnchangedFiles(t *testing.T) {
+	dir := artifactDir(t)
+	samePath := filepath.Join(dir, "same.html")
+	must(t, os.WriteFile(samePath, []byte("xxx"), 0o644))
+	past := time.Now().Add(-time.Hour).Truncate(time.Second)
+	must(t, os.Chtimes(samePath, past, past))
+	dirBefore, err := os.Stat(dir)
+	must(t, err)
+
+	limits := Limits{Files: 10, FileBytes: 100, TotalBytes: 1000}
+	_, err = unpack(bytes.NewReader(tarOf(t,
+		entry{name: "same.html", size: 3},
+		entry{name: "fresh.html", size: 5},
+	)), dir, limits)
+	must(t, err)
+
+	dirAfter, err := os.Stat(dir)
+	must(t, err)
+	if !os.SameFile(dirBefore, dirAfter) {
+		t.Fatal("unpack replaced the artifact directory inode")
+	}
+	sameAfter, err := os.Stat(samePath)
+	must(t, err)
+	if !sameAfter.ModTime().Equal(past) {
+		t.Fatalf("unchanged file mtime changed: %v -> %v", past, sameAfter.ModTime())
+	}
+	if got := names(t, dir); got != "fresh.html same.html" {
+		t.Fatalf("files: %s", got)
+	}
+}
+
+func TestToolStreamBidirectionalIO(t *testing.T) {
+	s, err := (tool{name: "sh", runner: OSRunner{}}).stream(context.Background(), "-c", `while IFS= read -r line; do printf 'echo:%s\n' "$line"; done`)
+	must(t, err)
+	if _, err := io.WriteString(s, "hello\n"); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 32)
+	n, err := s.Read(buf)
+	if err != nil || string(buf[:n]) != "echo:hello\n" {
+		t.Fatalf("read %q, %v", buf[:n], err)
+	}
+	must(t, s.Close())
+}

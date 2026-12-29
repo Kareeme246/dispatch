@@ -1,0 +1,179 @@
+package daemon
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Kareeme246/dispatch/internal/ipc"
+	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/sandbox"
+	"github.com/Kareeme246/dispatch/internal/sandboxboard"
+)
+
+type pipeTestStream struct {
+	r    *io.PipeReader
+	w    *io.PipeWriter
+	done chan struct{}
+	once sync.Once
+}
+
+func (s *pipeTestStream) Read(p []byte) (int, error)  { return s.r.Read(p) }
+func (s *pipeTestStream) Write(p []byte) (int, error) { return s.w.Write(p) }
+func (s *pipeTestStream) Close() error {
+	s.once.Do(func() {
+		_ = s.w.Close()
+		_ = s.r.Close()
+		close(s.done)
+	})
+	return nil
+}
+func (s *pipeTestStream) Wait() error {
+	<-s.done
+	return nil
+}
+
+type fakeBoardRunner struct {
+	mu    sync.Mutex
+	calls [][]string
+}
+
+func (f *fakeBoardRunner) LookPath() (string, error) { return "/usr/local/bin/lavish-axi", nil }
+
+func (f *fakeBoardRunner) Run(_ context.Context, env []string, _ io.Reader, args ...string) (string, string, int, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, append([]string(nil), args...))
+	f.mu.Unlock()
+	var port string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "LAVISH_AXI_PORT="); ok {
+			port = v
+		}
+	}
+	if len(args) > 0 && args[0] == "stop" {
+		return "", "", 0, nil
+	}
+	return "url: http://127.0.0.1:" + port + "/session/live1\nfile: " + args[0] + "\n", "", 0, nil
+}
+
+func TestSandboxedRunOpensLiveBoardViaBridgeAndRejectsSpoofedURLs(t *testing.T) {
+	m := newSandboxedMachine(t, nil)
+
+	hostToBoxR, hostToBoxW := io.Pipe()
+	boxToHostR, boxToHostW := io.Pipe()
+	streamReady := make(chan struct{}, 1)
+
+	m.boxes.with(func() {
+		m.boxes.artifacts["design.html"] = "<!doctype html><h1>Plan</h1>"
+		m.boxes.onStream = func(_ context.Context, _ string, _ ...string) (sandbox.Stream, error) {
+			select {
+			case streamReady <- struct{}{}:
+			default:
+			}
+			return &pipeTestStream{r: boxToHostR, w: hostToBoxW, done: make(chan struct{})}, nil
+		}
+	})
+
+	fakeLavish := &fakeBoardRunner{}
+	origReady := m.ready
+	m.ready = func(d *Daemon) {
+		origReady(d)
+		d.boards.manager = sandboxboard.NewManager(sandboxboard.Options{
+			StateDir: filepath.Join(d.cfg.BaseDir, "sandbox-lavish"),
+			Runner:   fakeLavish,
+			DetectTailscale: func(context.Context) (sandboxboard.TailscaleNet, bool) {
+				return sandboxboard.TailscaleNet{}, false
+			},
+		})
+	}
+	m.start()
+
+	m.queue("run-board", func(run *model.Run) {
+		run.Task = model.TaskDesign
+		run.DesignHook = lavishHook
+	})
+	m.waitFor("run-board", model.RunWorking)
+
+	select {
+	case <-streamReady:
+	case <-time.After(5 * time.Second):
+		t.Fatal("sandbox board bridge stream never started")
+	}
+
+	req := `{"type":"req","id":1,"args":["/home/agent/dispatch/run/artifacts/design.html"],"cwd":"/home/agent/dispatch/repo"}` + "\n"
+	if _, err := io.WriteString(boxToHostW, req); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(hostToBoxR).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		ExitCode int    `json:"exit_code"`
+		Stdout   string `json:"stdout"`
+		Stderr   string `json:"stderr"`
+	}
+	if err := json.Unmarshal([]byte(line), &resp); err != nil {
+		t.Fatalf("unmarshal bridge response: %v (%q)", err, line)
+	}
+	if resp.ExitCode != 0 {
+		t.Fatalf("bridge open failed: code=%d stderr=%q stdout=%q", resp.ExitCode, resp.Stderr, resp.Stdout)
+	}
+	wantURL := m.d.boards.manager.PublicOrigin() + "/session/live1"
+	if !strings.Contains(resp.Stdout, wantURL) {
+		t.Fatalf("expected strict-CSP proxy URL %q in %q", wantURL, resp.Stdout)
+	}
+
+	eventually(t, "board URL recorded on run", func() bool {
+		return m.run("run-board").Sandbox.BoardURL == wantURL
+	}, func() string { return m.run("run-board").Sandbox.BoardURL })
+
+	ctx := context.Background()
+	run := m.run("run-board")
+	if got := m.d.runBoardURL(ctx, run); got != wantURL {
+		t.Fatalf("runBoardURL = %q, want %q", got, wantURL)
+	}
+	fwd, err := m.d.ForwardRun(ctx, ipc.ForwardRunParams{ID: "run-board"})
+	if err != nil || fwd.URL != wantURL {
+		t.Fatalf("ForwardRun for host-managed board: %+v err=%v", fwd, err)
+	}
+	if _, err := m.d.ForwardRun(ctx, ipc.ForwardRunParams{ID: "run-board", Target: "http://127.0.0.1:9999"}); err == nil {
+		t.Fatal("arbitrary port forward on sandboxed run should remain refused")
+	}
+
+	opened, err := m.d.openSandboxBoard(ctx, ipc.SandboxBoardParams{ID: "run-board", File: "design.html"})
+	if err != nil || opened.URL != wantURL {
+		t.Fatalf("openSandboxBoard = %+v, err=%v", opened, err)
+	}
+
+	if _, err := m.d.SuspendRun(ctx, "run-board"); err != nil {
+		t.Fatal(err)
+	}
+	if stopped := m.run("run-board"); stopped.Sandbox.BoardURL != "" {
+		t.Fatalf("expected BoardURL cleared on stop, got %q", stopped.Sandbox.BoardURL)
+	}
+}
+
+func TestReachableURLReturnsTailnetBoardDirectly(t *testing.T) {
+	_, _, _, d := setupTestEnv(t, nil)
+	remoteRun := model.Run{
+		ID:           "run-remote",
+		AssignedHost: "pro16",
+		RexHost:      "pro16",
+		Sandbox:      model.RunSandbox{Provider: model.SandboxDocker},
+	}
+	tailnetURL := "http://pro16.tailnet.ts.net:4391/session/s1"
+	got, err := d.reachableURL(context.Background(), remoteRun, tailnetURL)
+	if err != nil {
+		t.Fatalf("reachableURL tailnet: %v", err)
+	}
+	if got != tailnetURL {
+		t.Fatalf("got %q, want %q", got, tailnetURL)
+	}
+}

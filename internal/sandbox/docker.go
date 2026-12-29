@@ -139,6 +139,13 @@ func (d *Docker) Exec(ctx context.Context, name string, stdin io.Reader, argv ..
 	return out, code, err
 }
 
+func (d *Docker) Stream(ctx context.Context, name string, argv ...string) (Stream, error) {
+	if err := ValidName(name); err != nil {
+		return nil, err
+	}
+	return d.tool.stream(ctx, d.execArgs(name, "-i", argv)...)
+}
+
 func (d *Docker) CopyOut(ctx context.Context, name, from, to string, limits Limits) ([]string, error) {
 	if err := ValidName(name); err != nil {
 		return nil, err

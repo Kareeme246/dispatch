@@ -19,6 +19,7 @@ type RunSandbox struct {
 	Provider  SandboxProvider `json:"provider,omitempty"`
 	Name      string          `json:"name,omitempty"`
 	Home      string          `json:"home,omitempty"`
+	BoardURL  string          `json:"board_url,omitempty"`
 	Running   bool            `json:"running,omitempty"`
 	Launched  bool            `json:"launched,omitempty"`
 	Discard   bool            `json:"discard,omitempty"`

@@ -14,6 +14,7 @@ import (
 
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/sandbox"
+	"github.com/Kareeme246/dispatch/internal/sandboxboard"
 )
 
 const (
@@ -98,6 +99,7 @@ if [ "${1:-}" != ` + startID + ` ] || ! mkdir "$HOME/dispatch/run/start-` + star
   exit 1
 fi
 cd "$HOME/dispatch/repo"
+export PATH="$HOME/dispatch/run/bin:$PATH"
 export DISABLE_AUTOUPDATER=1
 if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
   unset ANTHROPIC_API_KEY
@@ -192,8 +194,15 @@ func (d *Daemon) agentInstructionFile(agent string) ([]byte, error) {
 
 func (d *Daemon) boxFiles(run model.Run, agent, launch string) (map[string]sandbox.File, error) {
 	files := map[string]sandbox.File{
-		boxRunDir + "launch.sh": {Data: []byte(launch), Mode: 0o755},
-		boxRunDir + "finish.sh": {Data: []byte(finishScriptContent()), Mode: 0o755},
+		boxRunDir + "launch.sh":                 {Data: []byte(launch), Mode: 0o755},
+		boxRunDir + "finish.sh":                 {Data: []byte(finishScriptContent()), Mode: 0o755},
+		boxRunDir + "lavish-bridge.py":          {Data: []byte(sandboxboard.BridgeScript), Mode: 0o755},
+		boxRunDir + "bin/lavish-axi":            {Data: []byte(sandboxboard.ShimScript), Mode: 0o755},
+		boxRunDir + "bin/npx":                   {Data: []byte(sandboxboard.NPXWrapperScript), Mode: 0o755},
+		".agents/skills/lavish/SKILL.md":        {Data: []byte(sandboxboard.SandboxLavishSkill), Mode: 0o644},
+		".claude/skills/lavish/SKILL.md":        {Data: []byte(sandboxboard.SandboxLavishSkill), Mode: 0o644},
+		".codex/skills/lavish/SKILL.md":         {Data: []byte(sandboxboard.SandboxLavishSkill), Mode: 0o644},
+		".gemini/config/skills/lavish/SKILL.md": {Data: []byte(sandboxboard.SandboxLavishSkill), Mode: 0o644},
 	}
 	for _, name := range []string{"system_prompt.md", "task_prompt.md", "prompt.md", resumePromptFileName} {
 		data, err := os.ReadFile(filepath.Join(run.RunDir, name))

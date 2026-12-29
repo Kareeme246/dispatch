@@ -31,6 +31,9 @@ func (d *Daemon) tendSandboxes(ctx context.Context, outcomes []runProbeOutcome) 
 		return
 	}
 	for _, run := range runs {
+		if run.Sandbox.Running && run.Status.IsActive() {
+			d.ensureSandboxBoardBridge(run)
+		}
 		if run.Sandbox.Running && !run.Status.IsActive() {
 			d.stopIdleSandbox(ctx, run)
 		}

@@ -56,6 +56,7 @@ type fakeSandboxes struct {
 	answer    string
 	hold      chan struct{}
 	onExec    func(script string)
+	onStream  func(ctx context.Context, name string, argv ...string) (sandbox.Stream, error)
 }
 
 func newFakeSandboxes() *fakeSandboxes {
@@ -204,6 +205,48 @@ func (f *fakeSandboxes) Exec(ctx context.Context, name string, stdin io.Reader, 
 		return []byte(fakeHome + "\n"), 0, nil
 	}
 	return nil, 0, ctx.Err()
+}
+
+func (f *fakeSandboxes) Stream(ctx context.Context, name string, argv ...string) (sandbox.Stream, error) {
+	f.mu.Lock()
+	h := f.onStream
+	b := f.state.boxes[name]
+	running := b != nil && b.running
+	f.mu.Unlock()
+	if !running {
+		return nil, errors.New("the sandbox does not run")
+	}
+	if h != nil {
+		return h(ctx, name, argv...)
+	}
+	return newIdleFakeStream(ctx), nil
+}
+
+type idleFakeStream struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+func newIdleFakeStream(ctx context.Context) *idleFakeStream {
+	c, cancel := context.WithCancel(ctx)
+	return &idleFakeStream{ctx: c, cancel: cancel}
+}
+
+func (s *idleFakeStream) Read([]byte) (int, error) {
+	<-s.ctx.Done()
+	return 0, io.EOF
+}
+
+func (s *idleFakeStream) Write(p []byte) (int, error) { return len(p), nil }
+
+func (s *idleFakeStream) Close() error {
+	s.cancel()
+	return nil
+}
+
+func (s *idleFakeStream) Wait() error {
+	<-s.ctx.Done()
+	return nil
 }
 
 func (f *fakeSandboxes) CopyOut(_ context.Context, name, from, to string, _ sandbox.Limits) ([]string, error) {

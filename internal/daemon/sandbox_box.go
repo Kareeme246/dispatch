@@ -204,6 +204,7 @@ func (b *box) giveBack(ctx context.Context, force bool) error {
 }
 
 func (b *box) remove(ctx context.Context) error {
+	b.d.stopSandboxBoardBridge(b.run.ID)
 	if b.run.Sandbox.Running && b.run.Sandbox.Launched {
 		_ = b.copyBack(ctx)
 	}
@@ -227,13 +228,14 @@ func (b *box) stop(ctx context.Context) error {
 			last = &model.SandboxCheck{Head: status.Head, Dirty: status.Dirty, Unpushed: status.Unpushed}
 		}
 	}
+	b.d.stopSandboxBoardBridge(b.run.ID)
 	b.voidLaunch(ctx)
 	if err := b.tool.Stop(ctx, b.run.Sandbox.Name); err != nil {
 		b.log("sandbox.stop", err, nil)
 		return err
 	}
 	b.log("sandbox.stop", nil, nil)
-	return b.update(func(s *model.RunSandbox) { s.Running, s.LastCheck = false, last })
+	return b.update(func(s *model.RunSandbox) { s.Running, s.BoardURL, s.LastCheck = false, "", last })
 }
 
 func (b *box) voidLaunch(ctx context.Context) {

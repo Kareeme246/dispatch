@@ -98,7 +98,6 @@ func TestRunsThatCannotBeSandboxedAreRefusedWhenCreated(t *testing.T) {
 		"other git host":  {model.DispatchRequest{Project: "gitlab", Harness: "claude"}, "github.com"},
 		"shell in name":   {model.DispatchRequest{Project: "odd", Harness: "claude"}, "not a GitHub repository name"},
 		"dots":            {model.DispatchRequest{Project: "dots", Harness: "claude"}, "not a GitHub repository name"},
-		"lavish":          {model.DispatchRequest{Project: "dispatch", Harness: "claude", Task: model.TaskDesign, DesignHook: "lavish-axi"}, "Lavish"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.req.Source, tc.req.IssueID = "github", "1"
@@ -107,9 +106,9 @@ func TestRunsThatCannotBeSandboxedAreRefusedWhenCreated(t *testing.T) {
 			}
 		})
 	}
-	run, err := d.DispatchRun(context.Background(), model.DispatchRequest{Project: "dispatch", Source: "github", IssueID: "1", Harness: "codex", Task: model.TaskDesign})
-	if err != nil || run.DesignHook != "native-plan" {
-		t.Fatalf("a sandboxed design run must use the written plan, got %q, %v", run.DesignHook, err)
+	run, err := d.DispatchRun(context.Background(), model.DispatchRequest{Project: "dispatch", Source: "github", IssueID: "1", Harness: "codex", Task: model.TaskDesign, DesignHook: "lavish-axi"})
+	if err != nil || run.DesignHook != "lavish-axi" {
+		t.Fatalf("a sandboxed design run should support lavish-axi, got %q, %v", run.DesignHook, err)
 	}
 }
 

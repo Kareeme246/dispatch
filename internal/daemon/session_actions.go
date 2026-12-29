@@ -24,6 +24,9 @@ func (d *Daemon) dispatchSessionRPC(ctx context.Context, req ipc.Request) (ipc.R
 	case "sandbox.test":
 		return serve(req, func(p ipc.SandboxParams) (ipc.SandboxTest, error) { return d.testSandbox(ctx, p) }), false
 
+	case "sandbox.open_board":
+		return serve(req, func(p ipc.SandboxBoardParams) (ipc.SandboxBoardResult, error) { return d.openSandboxBoard(ctx, p) }), false
+
 	case "run.suspend":
 		var params ipc.RunIDParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {

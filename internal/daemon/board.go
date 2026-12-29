@@ -14,6 +14,9 @@ import (
 var lavishSessionURLPattern = regexp.MustCompile(`https?://[^\s"'<>]+/session/[a-zA-Z0-9_-]+`)
 
 func (d *Daemon) detectLavishBoardURL(ctx context.Context, run model.Run) string {
+	if run.Sandboxed() {
+		return d.sandboxBoardURL(run)
+	}
 	if strings.TrimSpace(run.ArtifactDir) != "" {
 		if raw, err := os.ReadFile(filepath.Join(run.ArtifactDir, "board-url.txt")); err == nil {
 			if match := lavishSessionURLPattern.FindString(strings.TrimSpace(string(raw))); match != "" {
@@ -41,6 +44,9 @@ func (d *Daemon) runBoardURL(ctx context.Context, run model.Run) string {
 		}
 		return ""
 	}
+	if run.Sandboxed() {
+		return d.sandboxBoardURL(run)
+	}
 	if !isLavishDesignRun(run) {
 		return ""
 	}
@@ -48,7 +54,7 @@ func (d *Daemon) runBoardURL(ctx context.Context, run model.Run) string {
 }
 
 func isLavishDesignRun(run model.Run) bool {
-	if run.Sandboxed() || run.Task != model.TaskDesign && run.Task != model.TaskDesignImplement {
+	if run.Task != model.TaskDesign && run.Task != model.TaskDesignImplement {
 		return false
 	}
 	hook := strings.TrimSpace(run.DesignHook)

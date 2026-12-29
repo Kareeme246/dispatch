@@ -203,6 +203,13 @@ func (o *OpenShell) Exec(ctx context.Context, name string, stdin io.Reader, argv
 	return o.tool.exec(ctx, stdin, o.execArgs(name, "--no-tty", argv)...)
 }
 
+func (o *OpenShell) Stream(ctx context.Context, name string, argv ...string) (Stream, error) {
+	if err := ValidName(name); err != nil {
+		return nil, err
+	}
+	return o.tool.stream(ctx, o.execArgs(name, "--no-tty", argv)...)
+}
+
 func (o *OpenShell) CopyOut(ctx context.Context, name, from, to string, limits Limits) ([]string, error) {
 	if err := ValidName(name); err != nil {
 		return nil, err

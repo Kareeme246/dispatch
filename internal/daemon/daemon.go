@@ -73,6 +73,7 @@ type Daemon struct {
 	deliveryCh       chan string
 	sandboxSettings  func() (config.SandboxConfig, error)
 	sandboxes        *sandboxState
+	boards           *sandboxBoardState
 	userHome         func() (string, error)
 }
 
@@ -118,6 +119,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		userHome:         os.UserHomeDir,
 	}
 	d.sandboxes = newSandboxState(runner, func() (config.SandboxConfig, error) { return d.sandboxSettings() })
+	d.boards = newSandboxBoardState(cfg.BaseDir)
 	return d
 }
 
@@ -241,6 +243,8 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}()
 
 	defer d.closeForwards()
+	d.setSandboxBoardContext(runCtx)
+	defer d.closeSandboxBoards()
 	d.startLinks(runCtx)
 	defer d.stopLinks()
 	d.initWatchers(runCtx, &wg)

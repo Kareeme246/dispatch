@@ -131,13 +131,65 @@ func writeNew(target string, from io.Reader) error {
 }
 
 func replaceDir(fresh, target string) error {
-	old := fresh + "-old"
-	err := os.Rename(target, old)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	info, err := os.Stat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return os.Rename(fresh, target)
+	}
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(fresh, target); err != nil {
-		return errors.Join(err, os.Rename(old, target))
+	if !info.IsDir() {
+		old := fresh + "-old"
+		if err := os.Rename(target, old); err != nil {
+			return err
+		}
+		if err := os.Rename(fresh, target); err != nil {
+			return errors.Join(err, os.Rename(old, target))
+		}
+		return os.RemoveAll(old)
 	}
-	return os.RemoveAll(old)
+	return syncDir(fresh, target)
+}
+
+func syncDir(fresh, target string) error {
+	incoming, err := os.ReadDir(fresh)
+	if err != nil {
+		return err
+	}
+	keep := make(map[string]bool, len(incoming))
+	for _, entry := range incoming {
+		name := entry.Name()
+		keep[name] = true
+		src := filepath.Join(fresh, name)
+		dst := filepath.Join(target, name)
+		if sameFileContents(src, dst) {
+			continue
+		}
+		if err := os.Rename(src, dst); err != nil {
+			return err
+		}
+	}
+	existing, err := os.ReadDir(target)
+	if err != nil {
+		return err
+	}
+	for _, entry := range existing {
+		if !keep[entry.Name()] {
+			if err := os.RemoveAll(filepath.Join(target, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func sameFileContents(a, b string) bool {
+	infoA, errA := os.Lstat(a)
+	infoB, errB := os.Lstat(b)
+	if errA != nil || errB != nil || !infoA.Mode().IsRegular() || !infoB.Mode().IsRegular() || infoA.Size() != infoB.Size() {
+		return false
+	}
+	dataA, errA := os.ReadFile(a)
+	dataB, errB := os.ReadFile(b)
+	return errA == nil && errB == nil && bytes.Equal(dataA, dataB)
 }

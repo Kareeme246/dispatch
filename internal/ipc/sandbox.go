@@ -83,6 +83,15 @@ type SandboxTest struct {
 	Answer   string                `json:"answer"`
 }
 
+type SandboxBoardParams struct {
+	ID   string `json:"id"`
+	File string `json:"file,omitempty"`
+}
+
+type SandboxBoardResult struct {
+	URL string `json:"url"`
+}
+
 type ShellSession struct {
 	Argv []string `json:"argv"`
 
@@ -102,6 +111,14 @@ func (c *Client) TestSandbox(ctx context.Context, params SandboxParams) (Sandbox
 	ctx, cancel := withDefaultTimeout(ctx, sandboxTestTimeout)
 	defer cancel()
 	err := c.call(ctx, "sandbox.test", params, &out)
+	return out, err
+}
+
+func (c *Client) OpenSandboxBoard(ctx context.Context, params SandboxBoardParams) (SandboxBoardResult, error) {
+	var out SandboxBoardResult
+	ctx, cancel := withDefaultTimeout(ctx, 45*time.Second)
+	defer cancel()
+	err := c.call(ctx, "sandbox.open_board", params, &out)
 	return out, err
 }
 

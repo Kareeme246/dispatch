@@ -10,7 +10,7 @@ One global setting makes dispatch start every agent inside a sandbox: Docker San
 4. When a sandbox cannot start, the user sees which check failed on which machine and the command that fixes it, before a run is placed there where possible.
 5. Status, questions, approvals, resume, artifacts and cleanup work as they do for other runs.
 
-Not in the first version: live Lavish boards from a sandbox, copying extra host files in, the `opencode` and `pi` harnesses, repositories outside github.com, cloud sandboxes, Kubernetes, GPU. Never: macOS and iOS builds, because both sandboxes run Linux.
+Not in the first version: copying extra host files in, the `opencode` and `pi` harnesses, repositories outside github.com, cloud sandboxes, Kubernetes, GPU. Never for Linux sandboxes: macOS and iOS builds, because Docker and OpenShell sandboxes run Linux.
 
 ## Setting
 
@@ -128,11 +128,11 @@ Tested in OpenShell 0.1.12 with fake values: the sandbox sees only a placeholder
 
 **openshell.** Defaults are lenient. The policy sets `landlock.compatibility: hard_requirement` (tested to start on Docker Desktop) and `enforcement: enforce`. Beside the home directory and `/tmp` it opens `/var/tmp`, `/dev/shm` and the terminal devices, which belong to the container: without them Codex does not start and no program in the sandbox can open a terminal.
 
-**Artifacts.** `dispatch artifact open` opens only file types that show and do not run: text, Markdown, JSON, images and PDF. For anything else it prints the path; SVG is one of these, because it can hold scripts. HTML opens for normal runs as today. For a sandboxed run it is not opened, because a page opened from disk runs scripts on this machine without the sandbox's network rules; `--lavish` is refused for the same reason.
+**Artifacts.** `dispatch artifact open` opens only file types that show and do not run: text, Markdown, JSON, images and PDF. For anything else it prints the path; SVG is one of these, because it can hold scripts. HTML opens for normal runs as today. For a sandboxed run, opening HTML directly from disk is still refused, because a `file://` page runs scripts without a strict CSP; pass `--lavish` to open it through dispatch's host-managed strict-CSP Lavish proxy instead.
 
 **Terminal text.** `design-summary.md` and other agent text shown in the TUI goes through `approval.Sanitize`; links are shown only for http and https.
 
-**Boards.** For sandboxed runs dispatch ignores `board-url.txt` and board addresses in terminal output, and publishes no ports. The design hook for these runs is the written plan. `run proxy`, port forwards and `run review` (which runs `no-mistakes` on the host) are refused for them.
+**Boards.** Sandboxed runs support live Lavish boards through a host-managed proxy and stdio bridge on the owning machine. Dispatch packs a `lavish-axi` shim (and `npx` wrapper) into `$HOME/dispatch/run/bin` and supervises a bidirectional `Exec` stdio bridge (`lavish-bridge.py`) with zero host mounts and zero host network ports. The owning host runs an isolated loopback `lavish-axi` server (`<home>/sandbox-lavish`, `--no-open`, `LAVISH_AXI_DISCONNECT_GRACE_MS=off`) behind a Go HTTP/WebSocket reverse proxy bound on `127.0.0.1` and (when Tailscale is running) the owning host's Tailscale IPv4 with MagicDNS links so boards on a server stay reachable while the master sleeps. The proxy enforces Host and Origin checks, blocks `/share`, `/shutdown`, and external control endpoints, tightens the chrome iframe `sandbox` attribute to `allow-scripts allow-forms`, and serves every `/artifact/*` response with a strict zero-exfiltration CSP (`connect-src 'none'`, `form-action 'none'`, `frame-src 'none'`, `object-src 'none'`, `base-uri 'none'`, allowing scripts/styles/assets only from the proxy's `/sdk.js`, `/design/`, and `/artifact/<key>/`). Before each open, poll, or reply, dispatch syncs `$DISPATCH_ARTIFACT_DIR` in-place under `ArtifactLimits` so file watchers stay alive; poll attachments inside the isolated state dir are size-capped and copied into `$HOME/dispatch/run/lavish-inbox` with host paths redacted. Dispatch never trusts scraped `board-url.txt` or terminal output for sandboxed runs: `open-board` and `run proxy` accept only the host-recorded proxy URL, while arbitrary port forwards and `run review` remain refused.
 
 What stays open, and is said in the README: an allow-list does not stop all data from leaving, because GitHub accepts pushes and model providers fetch web pages for the agent.
 

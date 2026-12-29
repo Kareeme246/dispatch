@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -148,6 +149,48 @@ func (t tool) exec(ctx context.Context, stdin io.Reader, args ...string) ([]byte
 		return out.Bytes(), exit.Code, exit
 	}
 	return out.Bytes(), 0, err
+}
+
+type pipeStream struct {
+	reader *io.PipeReader
+	writer *io.PipeWriter
+	cancel context.CancelFunc
+	done   chan struct{}
+	err    error
+	once   sync.Once
+}
+
+func (s *pipeStream) Read(p []byte) (int, error)  { return s.reader.Read(p) }
+func (s *pipeStream) Write(p []byte) (int, error) { return s.writer.Write(p) }
+
+func (s *pipeStream) Close() error {
+	var err error
+	s.once.Do(func() {
+		err = errors.Join(s.writer.Close(), s.reader.Close())
+		s.cancel()
+	})
+	<-s.done
+	return err
+}
+
+func (s *pipeStream) Wait() error {
+	<-s.done
+	return s.err
+}
+
+func (t tool) stream(ctx context.Context, args ...string) (Stream, error) {
+	runCtx, cancel := context.WithCancel(ctx)
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	s := &pipeStream{reader: outR, writer: inW, cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(s.done)
+		err := t.runner.Run(runCtx, Call{Name: t.name, Args: args, Stdin: inR, Stdout: outW})
+		s.err = err
+		_ = inR.Close()
+		_ = outW.CloseWithError(err)
+	}()
+	return s, nil
 }
 
 func (t tool) copyOut(ctx context.Context, to string, limits Limits, args ...string) ([]string, error) {
