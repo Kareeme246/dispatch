@@ -194,17 +194,66 @@ func TestDockerRemoveListAndBlocked(t *testing.T) {
 	}
 }
 
-func TestDockerSetupAsksOnlyForWhatIsMissing(t *testing.T) {
-	f := newFakeSbx()
-	dir := t.TempDir()
-	steps, err := dockerWith(f, config.SandboxConfig{Image: map[string]string{"codex": "own:1"}}).Setup(context.Background(), []string{"claude", "codex"}, dir, false)
-	must(t, err)
+func stepIDs(steps []Step) []string {
 	ids := []string{}
 	for _, step := range steps {
 		ids = append(ids, step.ID)
 	}
-	if !slices.Equal(ids, []string{"image", "openai", "access"}) {
-		t.Fatalf("steps %q", ids)
+	return ids
+}
+
+func TestDockerSetupPlansOnlyWhatIsMissing(t *testing.T) {
+	cases := map[string]struct {
+		spoil func(f *fakeSbx)
+		opts  SetupOptions
+		want  []string
+	}{
+		"all is ready":        {want: []string{}},
+		"rebuild":             {opts: SetupOptions{RebuildImages: true}, want: []string{"image"}},
+		"replace credentials": {opts: SetupOptions{ReplaceCredentials: true}, want: []string{"github", "anthropic"}},
+		"no image":            {spoil: func(f *fakeSbx) { f.images = "" }, want: []string{"image"}},
+		"no credential":       {spoil: func(f *fakeSbx) { f.secrets = "github\n" }, want: []string{"anthropic"}},
+		"open setting":        {spoil: func(f *fakeSbx) { f.settings["browser.enabled"] = "true" }, want: []string{"access"}},
+		"open network":        {spoil: func(f *fakeSbx) { f.policy["localhost:80"] = `{"allowed":true}` }, want: []string{"network"}},
+		"not signed in":       {spoil: func(f *fakeSbx) { f.fail["ls"] = errors.New("not signed in") }, want: []string{LoginStep}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeSbx()
+			if tc.spoil != nil {
+				tc.spoil(f)
+			}
+			steps, err := dockerWith(f, config.SandboxConfig{}).Setup(context.Background(), []string{"claude"}, t.TempDir(), tc.opts)
+			must(t, err)
+			if got := stepIDs(steps); !slices.Equal(got, tc.want) {
+				t.Fatalf("steps %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDockerSetupPlansNothingWhenSbxCannotBeAsked(t *testing.T) {
+	for call, opts := range map[string]SetupOptions{
+		"ls":          {AfterLogin: true},
+		"template ls": {},
+		"secret ls":   {},
+	} {
+		f := newFakeSbx()
+		f.fail[call] = errors.New("no answer")
+		steps, err := dockerWith(f, config.SandboxConfig{}).Setup(context.Background(), []string{"claude"}, t.TempDir(), opts)
+		if err == nil || !strings.Contains(err.Error(), "no answer") || len(steps) != 0 {
+			t.Fatalf("%s: steps %q, error %v", call, stepIDs(steps), err)
+		}
+	}
+}
+
+func TestDockerSetupLeavesAnOwnImageAlone(t *testing.T) {
+	f := newFakeSbx()
+	settings := config.SandboxConfig{Image: map[string]string{"claude": "own:1"}}
+	steps, err := dockerWith(f, settings).Setup(context.Background(), []string{"claude"}, t.TempDir(), SetupOptions{RebuildImages: true})
+	must(t, err)
+	if len(steps) != 0 {
+		t.Fatalf("steps %q", stepIDs(steps))
 	}
 }
 

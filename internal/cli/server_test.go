@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,7 +118,7 @@ func TestServerSetupStopsBeforeChangingAnythingWhenTheHostIsNotReady(t *testing.
 				if err := os.WriteFile(filepath.Join(dst, "out"), []byte(outputs[rdir]), 0o600); err != nil {
 					t.Fatal(err)
 				}
-			} else if strings.HasSuffix(dst, "/.local/bin/.dispatch.new") {
+			} else if strings.Contains(dst, "/.local/bin/.dispatch.new-") {
 				copied = true
 			}
 			return nil, nil, nil
@@ -139,7 +140,10 @@ func TestServerSetupStopsBeforeChangingAnythingWhenTheHostIsNotReady(t *testing.
 		t.Fatal("expected rex run blocks to be closed")
 	}
 	joined := strings.Join(scripts, "\n")
-	if !strings.Contains(joined, "rm -f") || strings.Contains(joined, "mv -f") {
+	removed := slices.ContainsFunc(scripts, func(script string) bool {
+		return strings.Contains(script, "/.local/bin/.dispatch.new-") && !strings.Contains(script, "server join")
+	})
+	if !removed || strings.Contains(joined, "mv -f") {
 		t.Fatalf("the staged binary must be removed and nothing replaced: %v", scripts)
 	}
 	if saved, _ := config.Load(dir); len(saved.Hosts) != 0 {
@@ -271,11 +275,11 @@ func TestRemoteMachineExecRespectsCancelledContext(t *testing.T) {
 func TestServerSetupIdempotentWithMirroredServerRuns(t *testing.T) {
 	_, cfg, st := openTestHome(t)
 	if err := cfg.Update(func(c *config.Config) {
-		c.Hosts = []config.HostConfig{{Alias: "pro16", Transport: "rex", RexHost: "pro16", Server: true}}
+		c.Hosts = []config.HostConfig{{Alias: "worker1", Transport: "rex", RexHost: "worker1", Server: true}}
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.ApplyMirror(store.ServerRef{Alias: "pro16", RexHost: "pro16"}, "epoch-1", model.Run{
+	if _, _, err := st.ApplyMirror(store.ServerRef{Alias: "worker1", RexHost: "worker1"}, "epoch-1", model.Run{
 		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 		ID:           "run-srv-1",
 		AssignedHost: "local",
@@ -286,7 +290,7 @@ func TestServerSetupIdempotentWithMirroredServerRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &app{cfg: cfg, store: st, hosts: hosts.NewManager(cfg, nil, nil, nil, nil)}
-	if err := a.refuseActiveRuns("pro16", "pro16"); err != nil {
+	if err := a.refuseActiveRuns("worker1", "worker1"); err != nil {
 		t.Fatalf("expected re-running setup on server with mirrored runs to be allowed, got %v", err)
 	}
 
@@ -294,13 +298,13 @@ func TestServerSetupIdempotentWithMirroredServerRuns(t *testing.T) {
 		Sandbox:      model.RunSandbox{Provider: model.SandboxNone},
 		Harness:      "claude",
 		ID:           "run-legacy-1",
-		AssignedHost: "pro16",
+		AssignedHost: "worker1",
 		Project:      "alpha",
 		Status:       model.RunWorking,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.refuseActiveRuns("pro16", "pro16"); err == nil {
-		t.Fatal("expected legacy master-owned active run on pro16 to still be refused")
+	if err := a.refuseActiveRuns("worker1", "worker1"); err == nil {
+		t.Fatal("expected legacy master-owned active run on worker1 to still be refused")
 	}
 }

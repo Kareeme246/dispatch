@@ -34,7 +34,7 @@ func TestWithTheRealOpenShell(t *testing.T) {
 		}
 	})
 	for range 2 {
-		steps, err := o.Setup(ctx, []string{"claude"}, t.TempDir(), true)
+		steps, err := o.Setup(ctx, []string{"claude"}, t.TempDir(), SetupOptions{RebuildImages: true, ReplaceCredentials: true})
 		must(t, err)
 		for _, step := range steps {
 			err := runner.Run(ctx, Call{Name: step.Argv[0], Args: step.Argv[1:], Stdin: strings.NewReader("fake-value-for-a-test\n")})
@@ -52,6 +52,11 @@ func TestWithTheRealOpenShell(t *testing.T) {
 	})
 	if problem := Problem(driver.Check(ctx, "claude")); problem != "" {
 		t.Fatal(problem)
+	}
+	again, err := o.Setup(ctx, []string{"claude"}, t.TempDir(), SetupOptions{})
+	must(t, err)
+	if len(again) != 0 {
+		t.Fatalf("a ready machine still plans %q", stepIDs(again))
 	}
 
 	s := Spec{Name: name, RunID: "run-real", Agent: "claude", MustExist: true}

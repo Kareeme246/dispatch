@@ -110,7 +110,8 @@ a sandbox with its own clone from GitHub. Unpushed local commits are not in it.
 A run that waits with a sandbox problem needs the user: show them the reason and
 the command from `dispatch sandbox check`. Never turn the setting off, pass
 `--force` to `config set sandbox.provider`, or run `dispatch sandbox setup`
-yourself. `run review`, `--save-progress`, and arbitrary port forwards via
+yourself. Tell the user that it does only what is missing and can be run again,
+and that `--rebuild-images` updates the agents in the images. `run review`, `--save-progress`, and arbitrary port forwards via
 `run proxy` are refused for these runs (`run proxy` opens only the
 host-recorded Lavish board URL). `artifact open` refuses to open HTML directly
 from disk (`file://`) and prints the path with a hint to pass `--lavish` to

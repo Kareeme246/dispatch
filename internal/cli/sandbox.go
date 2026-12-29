@@ -49,11 +49,11 @@ func sandboxTool(raw string) (model.SandboxProvider, error) {
 
 func (a *app) newSandboxSetupCmd() *cobra.Command {
 	var agents []string
-	var replace bool
+	var opts sandbox.SetupOptions
 	var host string
 	cmd := &cobra.Command{
 		Use:     "setup <docker|openshell|tart>",
-		Short:   "Build the agent images and set the credentials for sandboxes",
+		Short:   "Build missing agent images and set missing credentials for sandboxes",
 		Example: "dispatch sandbox setup docker\ndispatch sandbox setup tart --agent claude,codex\ndispatch sandbox setup openshell --host worker1",
 		Args: exactArgs(1, "missing required argument <docker|openshell|tart>",
 			"Run 'dispatch sandbox setup docker'",
@@ -72,21 +72,25 @@ func (a *app) newSandboxSetupCmd() *cobra.Command {
 				if len(agents) > 0 {
 					remote = append(remote, "--agent", strings.Join(agents, ","))
 				}
-				if replace {
+				if opts.RebuildImages {
+					remote = append(remote, "--rebuild-images")
+				}
+				if opts.ReplaceCredentials {
 					remote = append(remote, "--replace-credentials")
 				}
 				return a.onServer(cmd.Context(), host, remote...)
 			}
-			return a.setupSandbox(cmd.Context(), provider, agents, replace)
+			return a.setupSandbox(cmd.Context(), provider, agents, opts)
 		},
 	}
 	cmd.Flags().StringSliceVar(&agents, "agent", nil, "Agents to prepare (claude|codex|agy, default=the installed ones)")
 	cmd.Flags().StringVar(&host, "host", "", "Server to set up over ssh (default=this machine)")
-	cmd.Flags().BoolVar(&replace, "replace-credentials", false, "Ask for the credentials again, also when they are already set")
+	cmd.Flags().BoolVar(&opts.RebuildImages, "rebuild-images", false, "Build the images again, to update the agents in them")
+	cmd.Flags().BoolVar(&opts.ReplaceCredentials, "replace-credentials", false, "Ask for the credentials again, also when they are already set")
 	return cmd
 }
 
-func (a *app) setupSandbox(ctx context.Context, provider model.SandboxProvider, agents []string, replace bool) error {
+func (a *app) setupSandbox(ctx context.Context, provider model.SandboxProvider, agents []string, opts sandbox.SetupOptions) error {
 	if !a.isInteractive() {
 		return runtimeError(errors.New("setup asks for credentials, so it needs a terminal"),
 			fmt.Sprintf("Run 'dispatch sandbox setup %s' in a terminal yourself", provider))
@@ -104,15 +108,17 @@ func (a *app) setupSandbox(ctx context.Context, provider model.SandboxProvider, 
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	retry := fmt.Sprintf("Run 'dispatch sandbox setup %s' again after fixing it", provider)
-	steps, err := sandbox.SetupSteps(ctx, provider, func() (config.SandboxConfig, error) { return config.ReadSandbox(a.cfg.BaseDir) }, agents, dir, replace)
+	release, err := a.cfg.Lock("sandbox-setup-"+string(provider)+".lock", false)
+	if errors.Is(err, config.ErrLocked) {
+		return runtimeError(fmt.Errorf("another %s sandbox setup is running on this machine", provider),
+			fmt.Sprintf("Wait for it to finish, then run 'dispatch sandbox setup %s' again", provider))
+	}
 	if err != nil {
 		return runtimeError(err, retry)
 	}
-	for _, step := range steps {
-		a.step(step.Title)
-		if err := a.attach(ctx, step.Argv); err != nil {
-			return runtimeError(fmt.Errorf("%s: %w", strings.ToLower(step.Title), err), retry)
-		}
+	defer release()
+	if err := a.runSetupSteps(ctx, provider, agents, dir, opts); err != nil {
+		return runtimeError(err, retry)
 	}
 	if err := sandbox.NoteUsed(a.cfg.BaseDir, provider); err != nil {
 		return runtimeError(err, retry)
@@ -121,6 +127,42 @@ func (a *app) setupSandbox(ctx context.Context, provider model.SandboxProvider, 
 		fmt.Sprintf("Run 'dispatch sandbox test --provider %s' to try the credentials", provider),
 		fmt.Sprintf("Run 'dispatch config set %s %s' to run every new agent in a sandbox", sandboxProviderKey, provider),
 	)
+}
+
+func (a *app) runSetupSteps(ctx context.Context, provider model.SandboxProvider, agents []string, dir string, opts sandbox.SetupOptions) error {
+	settings := func() (config.SandboxConfig, error) { return config.ReadSandbox(a.cfg.BaseDir) }
+	for {
+		steps, err := sandbox.SetupSteps(ctx, provider, settings, agents, dir, opts)
+		if err != nil {
+			return err
+		}
+		if len(steps) == 0 {
+			return a.reportNothingToSetUp(provider, agents, settings)
+		}
+		for _, step := range steps {
+			a.step(step.Title)
+			if err := a.attach(ctx, step.Argv); err != nil {
+				return fmt.Errorf("%s: %w", strings.ToLower(step.Title), err)
+			}
+		}
+		if steps[0].ID != sandbox.LoginStep {
+			return nil
+		}
+		opts.AfterLogin = true
+	}
+}
+
+func (a *app) reportNothingToSetUp(provider model.SandboxProvider, agents []string, settings func() (config.SandboxConfig, error)) error {
+	current, err := settings()
+	if err != nil {
+		return err
+	}
+	message := "Everything is ready for " + strings.Join(agents, ", ") + "; there was nothing to set up."
+	if slices.ContainsFunc(agents, func(agent string) bool { return current.Image[agent] == "" }) {
+		message += fmt.Sprintf(" To update the agents in the images, run 'dispatch sandbox setup %s --rebuild-images'.", provider)
+	}
+	a.note(message)
+	return nil
 }
 
 func (a *app) sandboxAgents(ctx context.Context, asked []string) ([]string, error) {

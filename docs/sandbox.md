@@ -162,7 +162,17 @@ Each check has a stable ID, a message and the command that fixes it: platform (A
 - openshell: `docker build` from a Dockerfile that runs the script.
 - tart: clone `sandbox.tart_base_image` (default `ghcr.io/cirruslabs/macos-sequoia-xcode:latest`), boot headless, install missing prerequisites (`gh`, `node`, `jq`, `ripgrep`, `python3` via Homebrew), the agent, `gh-axi`, `no-mistakes` (arm64 macOS release verified against its SHA-256 checksum) and skills under `/usr/local/share/dispatch/home` via `tart exec -i`, then stop and rename to the template VM.
 
-The tag (or Tart template name) contains a hash of the build script (plus `sandbox.tart_base_image` for Tart). Running setup again updates the agent. Setup asks only for credentials that are missing, unless `--replace-credentials` is given. `sandbox.image.<agent>` names the user's own image.
+The tag (or Tart template name) contains a hash of the build script (plus `sandbox.tart_base_image` for Tart), so a changed recipe counts as a missing image. `sandbox.image.<agent>` names the user's own image, which dispatch never builds.
+
+**Setup does only what is missing**, so it can be run again at any time, also after an interruption:
+
+- An image is built when the check says it is missing. A check that fails (the tool cannot be asked) ends setup with that error and starts no build.
+- `--rebuild-images` builds the images again, which updates the agents in them. It does not touch credentials.
+- A credential is asked for when it is missing. `--replace-credentials` asks for all of them again and does not rebuild anything.
+- For OpenShell a network profile is set when the gateway's export differs from the one dispatch ships.
+- For Docker, the sign-in comes first, because nothing else can be asked before it. The network policy and the settings of this machine are changed only when their check fails.
+
+Only one setup per tool runs on a machine at a time; a second one is refused.
 
 ## Network
 

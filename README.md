@@ -61,7 +61,7 @@ dispatch server ls                    # link, version, slots in use and queue
 
 In the TUI, you can also add remote Rex servers and copy `dispatch server setup <alias>` from onboarding or Settings > **workflow** > **remote servers**.
 
-Setup checks the machine first and changes nothing if something is missing. It then installs the same dispatch version in `~/.local/bin`, starts it as a background service, and hands over runs an older dispatch left on that host. Run it again at any time; it continues where it stopped. No port is opened and no credentials are copied: the master reaches the server through Rex.
+Setup checks the machine first and changes nothing if something is missing. It then installs the same dispatch version in `~/.local/bin`, starts it as a background service, and hands over runs an older dispatch left on that host. Run it again at any time; it continues where it stopped. No port is opened and no credentials are copied: the master reaches the server through Rex. Ctrl+C is safe during setup and update: they clean up first, and once the new version is being put in place they finish the restart before they stop. A second Ctrl+C quits at once.
 
 - Runs still working on that host under an older dispatch block setup until they end.
 - On macOS the service starts when that user logs in, so turn on automatic login for a server without a screen. On Linux, setup asks systemd to keep it running without a login and says so if that was refused.
@@ -180,7 +180,7 @@ The path must resolve to a linked worktree of the registered project's repositor
 By default an agent runs on the machine itself, with your files and logins. One setting starts every new agent in a sandbox instead, with [NVIDIA OpenShell](https://docs.nvidia.com/openshell), [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`), or [Tart](https://tart.run) macOS VMs (`tart`):
 
 ```sh
-dispatch sandbox setup openshell                 # builds the images, sets the network rules, asks for credentials
+dispatch sandbox setup openshell                 # builds missing images, sets the network rules, asks for missing credentials
 dispatch sandbox test                            # starts one, clones a project, asks the agent for one answer
 dispatch config set sandbox.provider openshell   # or docker, tart, or none; also in Settings > workflow
 dispatch project set my-ios-app --sandbox tart   # optional per-project override (also in Settings > project; cannot disable a global sandbox)
@@ -203,7 +203,7 @@ OpenShell and Docker keep the real values on the host and put them into requests
 | Codex | OpenAI API key | API key or ChatGPT login | OpenAI API key |
 | Antigravity | Gemini API key | Gemini API key | Gemini API key |
 
-Set them again with `dispatch sandbox setup <provider> --replace-credentials`. Setup also updates the agents in the images, so run it again from time to time.
+Setup does only what is missing, so it is safe to run again after an interruption. Set the credentials again with `dispatch sandbox setup <provider> --replace-credentials`. The images keep the agents they were built with; update them from time to time with `dispatch sandbox setup <provider> --rebuild-images`.
 
 ### Look inside, and see what is wrong
 

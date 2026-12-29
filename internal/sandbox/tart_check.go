@@ -78,7 +78,7 @@ func (t *Tart) checkImage(ctx context.Context, agent, image string, own bool) Ch
 		if own {
 			return failed("image", "custom tart VM image "+image+" is missing", "create or pull '"+image+"' with tart")
 		}
-		return failed("image", "the tart VM template "+image+" is missing or out of date", setupTartFix(agent))
+		return missing("image", "the tart VM template "+image+" is missing or out of date", setupTartFix(agent))
 	}
 	return passed("image", "template "+image)
 }

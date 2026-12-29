@@ -37,6 +37,8 @@ type fakeTool struct {
 	status  string
 	drivers string
 	creds   []string
+	noImage bool
+	exports map[string]string
 	onExec  func(ctx context.Context, call Call) error
 }
 
@@ -82,7 +84,16 @@ func (f *fakeTool) answer(call Call) (string, error) {
 	verb := strings.Join(call.Args[:min(2, len(call.Args))], " ")
 	switch {
 	case call.Name == "docker":
-		return "sha256:1", nil
+		if f.noImage {
+			return "", nil
+		}
+		return "1a2b3c4d5e6f\n", nil
+	case verb == "provider profile":
+		exported, ok := f.exports[call.Args[3]]
+		if !ok {
+			return "", &ExitError{Code: 1, Stderr: "profile not found"}
+		}
+		return exported, nil
 	case verb == "--version":
 		return f.version, nil
 	case verb == "status -o":

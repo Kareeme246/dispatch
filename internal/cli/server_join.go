@@ -110,6 +110,11 @@ func (a *app) joinMaster(ctx context.Context, master string, check bool) (joinRe
 	if err != nil || check || len(report.Problems) > 0 {
 		return report, err
 	}
+	release, err := a.cfg.Lock("server-join.lock", true)
+	if err != nil {
+		return report, err
+	}
+	defer release()
 	if err := svc.Stop(ctx); err != nil {
 		return report, err
 	}

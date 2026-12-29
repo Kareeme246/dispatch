@@ -11,6 +11,7 @@ import (
 
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/model"
+	"gopkg.in/yaml.v3"
 )
 
 func TestOnlyAKnownProviderGivesADriver(t *testing.T) {
@@ -170,14 +171,12 @@ func TestTheCheckNamesTheFirstProblem(t *testing.T) {
 		spoil func(f *fakeTool)
 		id    string
 	}{
-		"not installed": {func(f *fakeTool) { f.missing = []string{"openshell"} }, "tool"},
-		"too old":       {func(f *fakeTool) { f.version = "openshell 0.1.9" }, "tool"},
-		"no gateway":    {func(f *fakeTool) { f.status = "disconnected" }, "gateway"},
-		"no driver":     {func(f *fakeTool) { f.drivers = "[]" }, "driver"},
-		"no image": {func(f *fakeTool) {
-			f.fail["docker image inspect"] = &ExitError{Code: 1, Stderr: "No such image: x"}
-		}, "image"},
-		"no docker":            {func(f *fakeTool) { f.fail["docker image inspect"] = errors.New("refused") }, "image"},
+		"not installed":        {func(f *fakeTool) { f.missing = []string{"openshell"} }, "tool"},
+		"too old":              {func(f *fakeTool) { f.version = "openshell 0.1.9" }, "tool"},
+		"no gateway":           {func(f *fakeTool) { f.status = "disconnected" }, "gateway"},
+		"no driver":            {func(f *fakeTool) { f.drivers = "[]" }, "driver"},
+		"no image":             {func(f *fakeTool) { f.noImage = true }, "image"},
+		"no docker":            {func(f *fakeTool) { f.fail["docker image ls"] = errors.New("refused") }, "image"},
 		"no github credential": {func(f *fakeTool) { f.creds = []string{"dispatch-claude"} }, "github"},
 		"no agent credential":  {func(f *fakeTool) { f.creds = []string{githubProvider} }, "agent-credential"},
 		"credentials unknown":  {func(f *fakeTool) { f.fail["openshell provider list"] = errors.New("denied") }, "github"},
@@ -243,9 +242,11 @@ func (p printing) Run(_ context.Context, call Call) error {
 }
 
 func TestSetupStepsNeverHoldASecretAndBuildOnlyOurImages(t *testing.T) {
-	o := openShellWith(newFakeTool())
+	f := newFakeTool()
+	f.noImage = true
+	o := openShellWith(f)
 	dir := t.TempDir()
-	steps, err := o.Setup(context.Background(), []string{"claude", "codex"}, dir, true)
+	steps, err := o.Setup(context.Background(), []string{"claude", "codex"}, dir, SetupOptions{ReplaceCredentials: true})
 	must(t, err)
 	ids := []string{}
 	for _, step := range steps {
@@ -264,5 +265,75 @@ func TestSetupStepsNeverHoldASecretAndBuildOnlyOurImages(t *testing.T) {
 	}
 	if strings.Contains(string(asset("dispatch-claude.yaml")), "mcp-proxy") {
 		t.Fatal("the Claude profile opens the user's connectors")
+	}
+}
+
+func asTheGatewayExports(t *testing.T, provider string) string {
+	t.Helper()
+	var profile struct {
+		Credentials []map[string]any `yaml:"credentials"`
+		Rest        map[string]any   `yaml:",inline"`
+	}
+	must(t, yaml.Unmarshal(asset(provider+".yaml"), &profile))
+	profile.Rest["resource_version"], profile.Rest["source"], profile.Rest["scope"] = 3, "user", "workspace"
+	profile.Rest["description"], profile.Rest["inference_capable"] = "", false
+	for _, credential := range profile.Credentials {
+		credential["description"], credential["query_param"] = "", ""
+	}
+	out, err := yaml.Marshal(profile)
+	must(t, err)
+	return string(out)
+}
+
+func readyOpenShell(t *testing.T) *fakeTool {
+	t.Helper()
+	f := newFakeTool()
+	f.exports = map[string]string{}
+	for _, provider := range []string{githubProvider, "dispatch-claude"} {
+		f.exports[provider] = asTheGatewayExports(t, provider)
+	}
+	return f
+}
+
+func TestOpenShellSetupPlansOnlyWhatIsMissing(t *testing.T) {
+	cases := map[string]struct {
+		spoil func(f *fakeTool)
+		opts  SetupOptions
+		want  []string
+	}{
+		"all is ready":        {want: []string{}},
+		"rebuild":             {opts: SetupOptions{RebuildImages: true}, want: []string{"image"}},
+		"replace credentials": {opts: SetupOptions{ReplaceCredentials: true}, want: []string{githubProvider, "dispatch-claude"}},
+		"no image":            {spoil: func(f *fakeTool) { f.noImage = true }, want: []string{"image"}},
+		"no credential":       {spoil: func(f *fakeTool) { f.creds = []string{githubProvider} }, want: []string{"dispatch-claude"}},
+		"no profile":          {spoil: func(f *fakeTool) { delete(f.exports, "dispatch-claude") }, want: []string{"profile"}},
+		"older network rules": {spoil: func(f *fakeTool) {
+			f.exports[githubProvider] = strings.Replace(f.exports[githubProvider], "/user/keys", "/user/other", 1)
+		}, want: []string{"profile"}},
+		"an extra permission": {spoil: func(f *fakeTool) {
+			f.exports["dispatch-claude"] += "extra_access: full\n"
+		}, want: []string{"profile"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := readyOpenShell(t)
+			if tc.spoil != nil {
+				tc.spoil(f)
+			}
+			steps, err := openShellWith(f).Setup(context.Background(), []string{"claude"}, t.TempDir(), tc.opts)
+			must(t, err)
+			if got := stepIDs(steps); !slices.Equal(got, tc.want) {
+				t.Fatalf("steps %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestOpenShellSetupPlansNothingWhenDockerCannotBeAsked(t *testing.T) {
+	f := readyOpenShell(t)
+	f.fail["docker image ls"] = errors.New("no answer")
+	steps, err := openShellWith(f).Setup(context.Background(), []string{"claude"}, t.TempDir(), SetupOptions{})
+	if err == nil || !strings.Contains(err.Error(), "no answer") || len(steps) != 0 {
+		t.Fatalf("steps %q, error %v", stepIDs(steps), err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Kareeme246/dispatch/internal/axi"
@@ -68,6 +69,7 @@ type app struct {
 	opts      Options
 	stdout    io.Writer
 	stderr    io.Writer
+	noteMu    sync.Mutex
 	baseDir   string
 	jsonOut   bool
 	headless  bool

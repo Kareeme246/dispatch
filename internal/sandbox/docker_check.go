@@ -150,7 +150,7 @@ func (d *Docker) checkImage(ctx context.Context, agent, image string, own bool) 
 		return failed("image", "the sandbox images could not be listed: "+err.Error(), "")
 	}
 	if !slices.ContainsFunc(strings.Fields(string(out)), func(name string) bool { return name == image || strings.HasSuffix(name, "/"+image) }) {
-		return failed("image", "the sandbox image is missing or out of date", setupDockerFix(agent))
+		return missing("image", "the sandbox image is missing or out of date", setupDockerFix(agent))
 	}
 	return passed("image", "image "+image)
 }

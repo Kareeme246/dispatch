@@ -7,18 +7,36 @@ import (
 	"syscall"
 )
 
-func (c *Config) Update(mutate func(*Config)) error {
+var ErrLocked = errors.New("locked by another process")
+
+func (c *Config) Lock(name string, wait bool) (release func(), err error) {
 	if err := c.EnsureDirs(); err != nil {
-		return err
+		return nil, err
 	}
-	lock, err := os.OpenFile(c.ConfigPath()+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(filepath.Join(c.BaseDir, name), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	how := syscall.LOCK_EX
+	if !wait {
+		how |= syscall.LOCK_NB
+	}
+	if err := syscall.Flock(int(lock.Fd()), how); err != nil {
+		_ = lock.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, ErrLocked
+		}
+		return nil, err
+	}
+	return func() { _ = lock.Close() }, nil
+}
+
+func (c *Config) Update(mutate func(*Config)) error {
+	release, err := c.Lock(filepath.Base(c.ConfigPath())+".lock", true)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lock.Close() }()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
+	defer release()
 	fresh, err := Load(c.BaseDir)
 	if err != nil {
 		return err
