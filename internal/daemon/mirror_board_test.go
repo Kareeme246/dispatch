@@ -109,7 +109,6 @@ while :; do sleep 1; done
 		t.Fatalf("open-board resA.Run StatusMsg = %q, want %q", resA.Run.StatusMsg, awaitingLavishReviewPrefix+wantA)
 	}
 
-	// Second remote run on the same remote port 4387 gets its own ephemeral forwarded URL.
 	resB, err := d.RunAction(ctx, ipc.RunActionParams{ID: runB.ID, Kind: model.ActionOpenBoard})
 	if err != nil {
 		t.Fatalf("open-board run-b: %v", err)
@@ -121,7 +120,6 @@ while :; do sleep 1; done
 		t.Fatalf("open-board resB.Run StatusMsg = %q, want %q", resB.Run.StatusMsg, awaitingLavishReviewPrefix+wantB)
 	}
 
-	// Non-loopback Tailscale board URL is left untouched without creating a Rex forward.
 	resC, err := d.RunAction(ctx, ipc.RunActionParams{ID: runC.ID, Kind: model.ActionOpenBoard})
 	if err != nil {
 		t.Fatalf("open-board run-c: %v", err)
@@ -133,7 +131,6 @@ while :; do sleep 1; done
 		t.Fatalf("open-board resC.Run StatusMsg = %q, want %q", resC.Run.StatusMsg, awaitingLavishReviewPrefix+tailscaleC)
 	}
 
-	// Stored mirror URLs remain raw remote loopback targets (so future opens reuse the same forward).
 	storedA, err := st.GetRun(runA.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +142,6 @@ while :; do sleep 1; done
 		t.Fatalf("stored run-a StatusMsg mutated to %q, want %q", storedA.StatusMsg, awaitingLavishReviewPrefix+rawA)
 	}
 
-	// shownBoardURL rewrites a copy without mutating the caller's Actions slice.
 	shownA := d.shownBoardURL(storedA)
 	if got := syncedBoardURL(shownA); got != wantA {
 		t.Fatalf("shownBoardURL run-a = %q, want %q", got, wantA)
@@ -165,7 +161,6 @@ while :; do sleep 1; done
 		t.Fatalf("shownBoardURL without actions StatusMsg = %q, want %q", got, awaitingLavishReviewPrefix+wantA)
 	}
 
-	// Calling open-board again hits the same forward key without starting another Rex forward.
 	if resA2, err := d.RunAction(ctx, ipc.RunActionParams{ID: runA.ID, Kind: model.ActionOpenBoard}); err != nil || resA2.URL != wantA {
 		t.Fatalf("repeat open-board run-a = %q err=%v, want %q", resA2.URL, err, wantA)
 	}
@@ -181,13 +176,11 @@ while :; do sleep 1; done
 		t.Fatalf("unexpected rex forward args:\n%s", string(logRaw))
 	}
 
-	// Offline mirror link still clears actions (never shows a stale forwarded URL).
 	offlineShown := d.shown(offlineMirror)
 	if len(offlineShown.Actions) != 0 {
 		t.Fatalf("expected offline mirror to clear actions, got %+v", offlineShown.Actions)
 	}
 
-	// Verify run.updated event carried the forwarded URL for run-a.
 	sawRunA := false
 	deadline := time.After(500 * time.Millisecond)
 	for !sawRunA {
@@ -203,7 +196,6 @@ while :; do sleep 1; done
 		}
 	}
 
-	// ForwardRun with empty target picks the board URL over the Rex block ID.
 	fwdRes, err := d.ForwardRun(ctx, ipc.ForwardRunParams{ID: runA.ID})
 	if err != nil {
 		t.Fatalf("ForwardRun run-a: %v", err)
