@@ -324,7 +324,7 @@ func appCommands() []command {
 
 func moveCommands() []command {
 	return []command{
-		{id: cmdBack, label: "Go back", short: "back", action: actBack, places: places(inWorkspace, inNeedsYou, inTrace, inDetail)},
+		{id: cmdBack, label: "Go back", short: "back", action: actBack, places: places(inWorkspace, inNeedsYou, inDetail)},
 		{id: "move", label: "Move down / up", short: "move", action: actMoveDown, pair: actMoveUp, places: places(inWorkspace, inTrace)},
 		{id: "ends", label: "Jump to the top / bottom", action: actTop, pair: actBottom, places: places(inWorkspace, inTrace)},
 		{id: "focus", label: "Move focus into the main pane", action: actFocusList, places: places(inWorkspace)},

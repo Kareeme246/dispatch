@@ -222,6 +222,32 @@ func TestTraceNumbersAreLeftOutWhenNobodyRecordedThem(t *testing.T) {
 	}
 }
 
+func TestTraceBarsHaveTheColourOfTheResult(t *testing.T) {
+	m := openTraceModel(t, 120, 40, weekOfRuns()...)
+	st := m.styles
+	bar := func(id string, selected bool) lipgloss.Style {
+		s := m.traceScreen(m.computeLayout())
+		traced, ok := s.runAt(s.lineOf(id))
+		if !ok {
+			t.Fatalf("%s is not in the trace", id)
+		}
+		for _, seg := range m.traceBar(s, traced, selected) {
+			if strings.Contains(seg.text, "▇") {
+				return seg.style
+			}
+		}
+		t.Fatalf("%s has no bar", id)
+		return lipgloss.Style{}
+	}
+	for id, status := range map[string]model.RunStatus{"run-a": model.RunFinished, "run-c": model.RunFailed} {
+		for _, selected := range []bool{false, true} {
+			if got, want := bar(id, selected).GetForeground(), st.statusStyle(status).GetForeground(); got != want {
+				t.Errorf("%s (selected: %v) is %v, want the colour of %s %v", id, selected, got, status, want)
+			}
+		}
+	}
+}
+
 func TestTraceGroupsByIssueAndAgent(t *testing.T) {
 	m := openTraceModel(t, 120, 40, weekOfRuns()...)
 	sendKey(m, "tab")
@@ -285,10 +311,19 @@ func TestTraceOpensOnlyFromHistoryAndLeadsBack(t *testing.T) {
 	if !m.traceOpen() {
 		t.Fatal("esc in the run detail should lead back to the trace")
 	}
-	sendKey(m, "esc")
+	if hints := strings.Split(viewText(m), "\n")[0]; !strings.Contains(hints, "list t") || strings.Contains(hints, "esc") {
+		t.Fatalf("the trace should name t as the way to the list: %q", hints)
+	}
+	if sendKey(m, "esc"); !m.traceOpen() {
+		t.Fatal("esc should not leave the trace")
+	}
+	sendKey(m, "t")
 	run, ok := m.selectedRun()
 	if m.traceOpen() || !m.isHistoryTab() || !ok || run.ID != "run-a" {
-		t.Fatalf("esc should lead back to run-a in History, got %q", run.ID)
+		t.Fatalf("t should switch to run-a in the list, got %q", run.ID)
+	}
+	if hints := strings.Split(viewText(m), "\n")[0]; !strings.Contains(hints, "trace t") {
+		t.Fatalf("the list should name t as the way to the trace: %q", hints)
 	}
 	readTrace(t, m, "t")
 	sendKey(m, "q")
@@ -340,7 +375,7 @@ func TestTraceSelectsAnotherRunWhenItsRunIsPruned(t *testing.T) {
 func TestTraceIgnoresResultsAfterItCloses(t *testing.T) {
 	m := openTraceModel(t, 120, 40, weekOfRuns()...)
 	view := m.trace
-	sendKey(m, "esc")
+	sendKey(m, "t")
 	if _, cmd := m.Update(traceReadMsg{view: view}); cmd != nil || m.trace != nil {
 		t.Fatal("a late read kept the closed trace alive")
 	}
@@ -400,7 +435,7 @@ func TestTraceIsInTheCommandListOfHistoryOnly(t *testing.T) {
 	if has() {
 		t.Error("the open trace offers itself")
 	}
-	sendKey(m, "esc")
+	sendKey(m, "t")
 	if !has() {
 		t.Error("History does not offer the trace")
 	}

@@ -37,11 +37,14 @@ func traceMark(phase trace.Phase) (glyph, about string) {
 	}
 }
 
-func (s styles) traceMarkStyle(phase trace.Phase) lipgloss.Style {
-	if phase == trace.Working || phase == trace.Unlogged {
-		return s.tinted(s.theme.Subtext0)
+func (s styles) traceMarkStyle(phase trace.Phase, run model.Run) lipgloss.Style {
+	if phase != trace.Working && phase != trace.Unlogged {
+		return s.syncTag
 	}
-	return s.syncTag
+	if run.WasInterrupted() {
+		return s.tinted(s.statusColorHex(model.RunFailed))
+	}
+	return s.tinted(s.statusColorHex(run.Status))
 }
 
 func (m *Model) renderTrace(lay layoutMetrics) string {
@@ -376,7 +379,7 @@ func (m *Model) renderTraceGroup(s *traceScreen, group traceGroup) string {
 
 func (m *Model) traceBar(s *traceScreen, t trace.Trace, selected bool) []textSeg {
 	st := m.styles
-	accent, empty := st.highlighted(st.tinted(st.theme.Accent)), st.onRowSelected(st.dividerMuted)
+	empty := st.onRowSelected(st.dividerMuted)
 	cells := s.axis.Cells(t)
 	var segs []textSeg
 	add := func(text string, style lipgloss.Style, joins bool) {
@@ -390,9 +393,9 @@ func (m *Model) traceBar(s *traceScreen, t trace.Trace, selected bool) []textSeg
 	for col, phase := range cells {
 		glyph, _ := traceMark(phase)
 		blank := glyph == " "
-		style := st.traceMarkStyle(phase)
+		style := st.traceMarkStyle(phase, t.Run)
 		if selected {
-			style = accent
+			style = st.onRowSelected(style)
 		}
 		if blank {
 			phase, style = "", st.dividerMuted
@@ -470,7 +473,7 @@ func (m *Model) tracePhases(t trace.Trace, width int) []textSeg {
 			part = append(part, textSeg{"   ", st.rowMuted})
 		}
 		if mark != " " {
-			part = append(part, textSeg{mark + " ", st.tinted(st.theme.Accent)})
+			part = append(part, textSeg{mark + " ", st.traceMarkStyle(phase, t.Run)})
 		}
 		part = append(part, textSeg{trace.TimeText(spent), st.rowNormal}, textSeg{" " + about, st.rowMuted})
 		if len(phases) > 0 && segsWidth(phases)+segsWidth(part) > width {

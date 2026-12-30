@@ -106,7 +106,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"ctrl+c": actQuit,
 	},
 	ctxTrace: {
-		"esc": actBack, "t": actBack,
+		"t": actTrace,
 		"j": actMoveDown, "down": actMoveDown,
 		"k": actMoveUp, "up": actMoveUp,
 		"g": actTop, "G": actBottom,

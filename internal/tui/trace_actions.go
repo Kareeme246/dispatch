@@ -22,6 +22,7 @@ const (
 	actTraceGroup   keyAction = "trace_group"
 
 	cmdTrace      commandID = "trace"
+	cmdTraceList  commandID = "trace_list"
 	cmdTraceMove  commandID = "trace_move"
 	cmdTraceRange commandID = "trace_range"
 	cmdTraceGroup commandID = "trace_group"
@@ -35,6 +36,7 @@ var inTrace = commandPlace{ctxTrace, sectionTrace}
 func traceCommands() []command {
 	return []command{
 		{id: cmdTrace, label: "Trace: when and where runs worked", short: "trace", action: actTrace, places: places(inHistory), cli: literalCLI("dispatch run trace"), run: appAction(actTrace)},
+		{id: cmdTraceList, label: "Back to the list of runs", short: "list", action: actTrace, places: places(inTrace)},
 		{id: cmdTraceOpen, label: "Show the details of the run", short: "details", action: actOpen, pair: actInfo, places: places(inTrace)},
 		{id: cmdTraceMove, label: "Go to earlier / later runs", short: "move", action: actTraceEarlier, pair: actTraceLater, places: places(inTrace)},
 		{id: cmdTraceRange, label: "Show a shorter / longer time", short: "range", action: actTraceCloser, pair: actTraceWider, places: places(inTrace)},
@@ -183,7 +185,7 @@ func (m *Model) keepTraceSelection(direction int) {
 func (m *Model) handleTraceAction(action keyAction) tea.Cmd {
 	v := m.trace
 	switch action {
-	case actBack:
+	case actTrace:
 		m.closeTrace()
 	case actMoveDown, actMoveUp, actTop, actBottom:
 		m.moveTraceCursor(action)

@@ -326,11 +326,11 @@ Approve and deny send a key only when the agent reports that it is blocked on a 
 
 ## Trace: Where and How Long Runs Worked
 
-Press `t` on the **History** tab to look back at when your agents worked, for how long and on which machine. Each run is a row on one time axis, grouped by machine.
+Press `t` on the **History** tab to switch between the list of runs and the trace, which shows when your agents worked, for how long and on which machine. Each run is a row on one time axis, grouped by machine.
 
-- A solid bar is time the agent worked. A thin line is time it waited for you (a prompt, a design or a finished turn), dashes are time its machine did not answer, dots are time in the queue. Suspended time is empty. All of this comes from the status changes in the run's log. A run without a log here gets a shaded bar from start to end, and its worked time is shown as `≤`.
+- A solid bar is time the agent worked. It has the colour of the mark before the run, so a failed run is red. A thin line is time it waited for you (a prompt, a design or a finished turn), dashes are time its machine did not answer, dots are time in the queue. Suspended time is empty. All of this comes from the status changes in the run's log. A run without a log here gets a shaded bar from start to end, and its worked time is shown as `≤`.
 - Long stretches in which no agent worked, such as nights, are skipped. A `╱` marks the place and `+15h` above it says how much is left out.
-- `h` and `l` go to earlier and later runs, `+` and `-` change the time shown (1, 3, 7 or 30 days, or all), `Tab` groups by machine, issue or agent, and `Enter` opens the run. `Esc` goes back.
+- `h` and `l` go to earlier and later runs, `+` and `-` change the time shown (1, 3, 7 or 30 days, or all), `Tab` groups by machine, issue or agent, and `Enter` opens the run.
 - `dispatch run trace` prints the same for scripts. Add `--json` for every period of every run.
 
 On wider terminals the trace also shows tokens and cost, but only when the agent's own files have them. Dispatch has no price table and never estimates. A total with `≥` leaves out runs without a number.
