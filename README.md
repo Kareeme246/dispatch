@@ -299,7 +299,7 @@ Run `dispatch --headless` or `dispatch status` for a text dashboard instead of t
 
 ## Keys and Commands
 
-Each key is shown as a small box right before the thing it does, such as `tab` before **answer** or `⇧A` before **+ add project**. The bottom line lists the main keys for the selected row, then settings, all keys and commands. A key is shown only when it works at that moment.
+Each key is shown as a small box right after the thing it does, such as **answer** `tab` or **+ add project** `⇧A`. The bottom line lists the main keys for the selected row, then settings, all keys and commands. A key is shown only when it works at that moment.
 
 Press `Ctrl+P` or `:` to open the command list. It starts with the actions for what you have selected, then the agents that need you, then everything else. Type to find a command, an agent (by issue, title, agent, model or host), an issue or a project, and press `Enter` to run it. An action you cannot use now stays in the list with the reason, and the last line shows the same command for the CLI.
 
