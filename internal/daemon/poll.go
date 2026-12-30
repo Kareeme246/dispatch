@@ -250,7 +250,7 @@ func (d *Daemon) applyLiveStateLocked(run model.Run, out runProbeOutcome, now ti
 	status := out.state.Status
 	statusMsg := out.state.Message
 	app := out.state.App
-	if status == "" && isDaemonLavishBlock(run) && boardStateNotWaiting(out.boardState) {
+	if !out.state.Reported && isDaemonLavishBlock(run) && boardStateNotWaiting(out.boardState) {
 		status = model.RunWorking
 		statusMsg = string(model.RunWorking)
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/rex"
 	"github.com/Kareeme246/dispatch/internal/sandboxboard"
 )
 
@@ -249,38 +250,153 @@ func TestLavishEndedClearsDaemonBlockWithoutOverridingPermission(t *testing.T) {
 		sessionKey = "ended123"
 		boardURL   = "http://127.0.0.1:4387/session/" + sessionKey
 	)
-	home := t.TempDir()
-	stateDir := filepath.Join(home, ".lavish-axi")
-	t.Setenv("LAVISH_AXI_STATE_DIR", "")
+	for _, tc := range []struct {
+		name    string
+		session lavishSession
+	}{
+		{name: "working", session: lavishSession{Status: "feedback", PendingPrompts: 1}},
+		{name: "ended", session: lavishSession{Status: "ended", EndedBy: "user"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			stateDir := filepath.Join(home, ".lavish-axi")
+			t.Setenv("LAVISH_AXI_STATE_DIR", "")
 
-	// No OSC7501 status reported by rex, but daemon had blocked run on Lavish.
-	agent := &fakeAgent{status: `{"records":[]}`}
-	d, st, run := newActionRun(t, agent, func(r *model.Run) {
-		r.Task, r.DesignHook = model.TaskDesign, "lavish-axi"
-		r.Status = model.RunBlocked
-		r.StatusMsg = awaitingLavishReviewPrefix + boardURL
-	})
-	d.userHome = func() (string, error) { return home, nil }
-	if err := os.WriteFile(filepath.Join(run.ArtifactDir, "board-url.txt"), []byte(boardURL+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+			agent := &fakeAgent{status: `{"records":[]}`}
+			d, st, run := newActionRun(t, agent, func(r *model.Run) {
+				r.Task, r.DesignHook = model.TaskDesign, "lavish-axi"
+				r.Status = model.RunBlocked
+				r.StatusMsg = awaitingLavishReviewPrefix + boardURL
+			})
+			d.userHome = func() (string, error) { return home, nil }
+			if err := os.WriteFile(filepath.Join(run.ArtifactDir, "board-url.txt"), []byte(boardURL+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			writeLavishState(t, stateDir, map[string]lavishSession{
+				sessionKey: tc.session,
+			})
+			run = pollRun(t, d, st, run.ID)
+			if run.Status != model.RunWorking || run.StatusMsg != string(model.RunWorking) || run.NeedsUser() {
+				t.Fatalf("expected daemon Lavish block to clear to working, got status=%s msg=%q actions=%+v", run.Status, run.StatusMsg, run.Actions)
+			}
+
+			agent.mu.Lock()
+			agent.status = permissionStatus
+			agent.screen = promptScreen(t, "claude-bash")
+			agent.mu.Unlock()
+			run = pollRun(t, d, st, run.ID)
+			if run.Status != model.RunBlocked || run.StatusMsg != "approve Bash" || !run.NeedsUser() {
+				t.Fatalf("expected permission block to remain blocked, got status=%s msg=%q", run.Status, run.StatusMsg)
+			}
+		})
+	}
+}
+
+func TestApplyLiveStateLockedClearsDaemonLavishBlock(t *testing.T) {
+	const boardURL = "http://127.0.0.1:4387/session/direct123"
+	lavishMsg := awaitingLavishReviewPrefix + boardURL
+
+	tests := []struct {
+		name       string
+		initialMsg string
+		state      rex.BlockState
+		boardState lavishReviewState
+		wantStatus model.RunStatus
+		wantMsg    string
+		wantNeeds  bool
+	}{
+		{
+			name:       "unreported empty status with working board clears block",
+			initialMsg: lavishMsg,
+			state:      rex.BlockState{Reported: false},
+			boardState: lavishStateWorking,
+			wantStatus: model.RunWorking,
+			wantMsg:    string(model.RunWorking),
+			wantNeeds:  false,
+		},
+		{
+			name:       "unreported empty status with ended board clears block",
+			initialMsg: lavishMsg,
+			state:      rex.BlockState{Reported: false},
+			boardState: lavishStateEnded,
+			wantStatus: model.RunWorking,
+			wantMsg:    string(model.RunWorking),
+			wantNeeds:  false,
+		},
+		{
+			name:       "unreported non-empty status with ended board clears block",
+			initialMsg: lavishMsg,
+			state:      rex.BlockState{Status: model.RunBlocked, Reported: false},
+			boardState: lavishStateEnded,
+			wantStatus: model.RunWorking,
+			wantMsg:    string(model.RunWorking),
+			wantNeeds:  false,
+		},
+		{
+			name:       "unreported empty status with waiting board stays blocked",
+			initialMsg: lavishMsg,
+			state:      rex.BlockState{Reported: false},
+			boardState: lavishStateWaiting,
+			wantStatus: model.RunBlocked,
+			wantMsg:    lavishMsg,
+			wantNeeds:  true,
+		},
+		{
+			name:       "reported permission block with ended board stays blocked",
+			initialMsg: lavishMsg,
+			state: rex.BlockState{
+				Status:    model.RunBlocked,
+				Message:   "waiting for permission",
+				Reported:  true,
+				BlockedOn: model.BlockedOnPermission,
+			},
+			boardState: lavishStateEnded,
+			wantStatus: model.RunBlocked,
+			wantMsg:    "waiting for permission",
+			wantNeeds:  true,
+		},
+		{
+			name:       "unreported empty status does not clear non-lavish block",
+			initialMsg: "waiting for permission",
+			state:      rex.BlockState{Reported: false},
+			boardState: lavishStateEnded,
+			wantStatus: model.RunBlocked,
+			wantMsg:    "waiting for permission",
+			wantNeeds:  true,
+		},
 	}
 
-	writeLavishState(t, stateDir, map[string]lavishSession{
-		sessionKey: {Status: "ended", EndedBy: "user"},
-	})
-	run = pollRun(t, d, st, run.ID)
-	if run.Status != model.RunWorking || run.NeedsUser() {
-		t.Fatalf("expected daemon Lavish block to clear to working, got status=%s msg=%q actions=%+v", run.Status, run.StatusMsg, run.Actions)
-	}
-
-	// Real OSC7501 permission block must NOT be cleared by an ended Lavish board.
-	agent.mu.Lock()
-	agent.status = permissionStatus
-	agent.screen = promptScreen(t, "claude-bash")
-	agent.mu.Unlock()
-	run = pollRun(t, d, st, run.ID)
-	if run.Status != model.RunBlocked || !run.NeedsUser() {
-		t.Fatalf("expected permission block to remain blocked, got status=%s msg=%q", run.Status, run.StatusMsg)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d, st, run := newActionRun(t, &fakeAgent{}, func(r *model.Run) {
+				r.Task, r.DesignHook = model.TaskDesign, "lavish-axi"
+				r.Status = model.RunBlocked
+				r.StatusMsg = tc.initialMsg
+			})
+			out := runProbeOutcome{
+				runID:      run.ID,
+				blockID:    run.RexBlockID,
+				state:      tc.state,
+				boardURL:   boardURL,
+				boardState: tc.boardState,
+			}
+			d.pollMu.Lock()
+			got := d.applyLiveStateLocked(run, out, d.now())
+			d.pollMu.Unlock()
+			saved, err := st.GetRun(run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != tc.wantStatus || got.StatusMsg != tc.wantMsg || got.NeedsUser() != tc.wantNeeds {
+				t.Fatalf("returned run = (status=%s msg=%q needs=%v), want (status=%s msg=%q needs=%v)",
+					got.Status, got.StatusMsg, got.NeedsUser(), tc.wantStatus, tc.wantMsg, tc.wantNeeds)
+			}
+			if saved.Status != tc.wantStatus || saved.StatusMsg != tc.wantMsg || saved.NeedsUser() != tc.wantNeeds {
+				t.Fatalf("saved run = (status=%s msg=%q needs=%v), want (status=%s msg=%q needs=%v)",
+					saved.Status, saved.StatusMsg, saved.NeedsUser(), tc.wantStatus, tc.wantMsg, tc.wantNeeds)
+			}
+		})
 	}
 }
 
