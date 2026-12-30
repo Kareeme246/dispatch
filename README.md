@@ -23,7 +23,7 @@ dispatch update --check        # Check for a newer release and show the command 
 dispatch update                # Update in place, or print the command to run when dispatch must not do it itself
 ```
 
-Dispatch displays the current version in the top-right of the TUI (switching to `vX.Y.Z ↑` when an update is available, with full build metadata in Settings → **about**), checks for newer releases in the background (cached for 24 hours in `~/.dispatch/update-check.json`), and surfaces a notice in the TUI footer, Settings → **tools**, Settings → **about**, and `dispatch status` / `dispatch version` / `dispatch doctor`. Press `⇧U` on the main screen (`update_dispatch` in `[keys.main]`) to check for updates, self-update directly when supported (also shown in the footer update pill), or open Settings → **tools** otherwise; in Settings → **about**, press `c` to check and `u`/`Enter` to update or copy the update command when an update is available. It detects how `dispatch` was installed so updates never shadow an existing binary:
+Dispatch displays the current version in the top-right of the TUI (switching to `vX.Y.Z ↑` when an update is available, with full build metadata in Settings → **about**), checks for newer releases in the background (cached for 24 hours in `~/.dispatch/update-check.json`), and surfaces a notice in the TUI footer, Settings → **tools**, Settings → **about**, and `dispatch status` / `dispatch version` / `dispatch doctor`. Press `⇧U` on the main screen (`update_dispatch` in `[keys.main]`) to check for updates, self-update directly when supported (also shown in the footer update pill at 72 columns and wider), or open Settings → **tools** otherwise; in Settings → **about**, press `c` to check and `u`/`Enter` to update or copy the update command when an update is available. It detects how `dispatch` was installed so updates never shadow an existing binary:
 
 - **Shell script (`install.sh`)**: updates the running binary's directory (`DISPATCH_INSTALL_DIR`) with the verified release archive (or prints the exact command if the directory is not writable).
 - **Go install (`go install`)**: runs `go install` for the latest release into the running binary's directory when `go` is on `PATH`, instead of dropping a second binary in `~/.local/bin`.
@@ -36,7 +36,7 @@ To disable automatic background update checks, set `DISPATCH_NO_UPDATE_CHECK=1` 
 
 ## Quick Start
 
-The TUI needs a terminal of at least 32x8, so it also works in Rex on a phone. Under 72 columns it shows one pane at a time: `Enter` opens a project and `Esc` goes back to the project list. Under 14 rows, for example with the on-screen keyboard open, it leaves out titles and spacing to keep more rows for content. The layout follows the terminal size, so you can fold, unfold or rotate the device at any time. Smaller terminals show a centered `terminal too small` message instead of the dashboard.
+The TUI needs a terminal of at least 32x8, so it also works in Rex [on a phone](https://offlinestudios.net/dispatch/docs/guide/tui#on-a-phone). Smaller terminals show a centered `terminal too small` message instead of the dashboard.
 
 ```sh
 dispatch                       # Open the TUI
