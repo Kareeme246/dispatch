@@ -356,7 +356,7 @@ func TestOverviewListsEveryAgentWhenNoProjectIsSelected(t *testing.T) {
 		}
 	}
 	for _, unwanted := range []string{"issues"} {
-		if strings.Contains(strings.Split(view, "\n")[0], unwanted) {
+		if strings.Contains(strings.Split(view, "\n")[1], unwanted) {
 			t.Fatalf("overview must not show the %q tab, got:\n%s", unwanted, view)
 		}
 	}
@@ -400,7 +400,7 @@ func TestStartupShowsTheOverview(t *testing.T) {
 	m, _, _, st := newTestHarnessModel(t)
 	reopened := newModelWithDeps(m.cfg, st, &fakeRunner{}, &fakeDaemon{}, issues.NewRegistry())
 	if !reopened.inOverview() || reopened.projectCursor != 1 {
-		t.Fatalf("expected startup in the overview with the cursor on the first project, got selected=%q cursor=%d", reopened.selectedProjectName, reopened.projectCursor)
+		t.Fatalf("expected startup in the overview with the cursor on (overview), got selected=%q cursor=%d", reopened.selectedProjectName, reopened.projectCursor)
 	}
 }
 

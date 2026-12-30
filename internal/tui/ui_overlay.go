@@ -185,7 +185,7 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 	if st.overlayToast != "" && slices.ContainsFunc(spec.statusLines, func(line string) bool { return strings.Contains(line, st.overlayToast) }) {
 		st.overlayToast = ""
 	}
-	if spec.hint != "" {
+	if spec.hint != "" || spec.fixedBody {
 		postLines++
 	}
 	if spec.primaryLabel != "" || spec.cancelLabel != "" {
@@ -272,6 +272,8 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 
 	if spec.hint != "" {
 		lines = append(lines, overlayPadLine(st, st.overlayHint.Render(truncateText(" "+spec.hint, innerWidth)), innerWidth))
+	} else if spec.fixedBody {
+		lines = append(lines, overlayBlankLine(st, innerWidth))
 	}
 	if spec.primaryLabel != "" || spec.cancelLabel != "" {
 		lines = append(lines, renderActionBar(st, innerWidth, spec.primaryLabel, spec.cancelLabel))

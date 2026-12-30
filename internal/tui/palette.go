@@ -66,8 +66,8 @@ func (m *Model) paletteSubject() paletteSubject {
 	case m.traceOpen():
 		return paletteSubject{runID: m.trace.selected}
 	case m.activePane == paneProjects:
-		if m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
-			return paletteSubject{project: m.projects[m.projectCursor-1].Name}
+		if proj, ok := m.sidebarProjectAt(m.projectCursor); ok {
+			return paletteSubject{project: proj.Name}
 		}
 	case m.inboxFocused():
 		return paletteSubject{runID: m.inbox.runID, card: true}

@@ -73,8 +73,8 @@ func TestTUIUpdateBannerAndSettingsToolsDetail(t *testing.T) {
 	if cmd != nil || m.settingsModal.busy {
 		t.Fatal("expected homebrew install not to spawn mutating self-update command")
 	}
-	if !strings.Contains(m.settingsModal.statusMsg, "use the command above") {
-		t.Fatalf("expected statusMsg to point at the command, got %q", m.settingsModal.statusMsg)
+	if !strings.Contains(m.settingsModal.statusMsg, "press enter to copy update command") {
+		t.Fatalf("expected statusMsg to tell how to copy the update command, got %q", m.settingsModal.statusMsg)
 	}
 
 	runner.mu.Lock()
@@ -95,7 +95,7 @@ func TestTUIUpdateBannerAndSettingsToolsDetail(t *testing.T) {
 	if m.settingsModal.busy {
 		t.Fatal("expected busy cleared after check")
 	}
-	if !strings.Contains(m.settingsModal.statusMsg, "v0.5.0") || !strings.Contains(m.settingsModal.statusMsg, "use the command above") {
+	if !strings.Contains(m.settingsModal.statusMsg, "v0.5.0") || !strings.Contains(m.settingsModal.statusMsg, "press enter to copy update command") {
 		t.Fatalf("expected refreshed status message with v0.5.0, got %q (err=%q)", m.settingsModal.statusMsg, m.settingsModal.errText)
 	}
 }

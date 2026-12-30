@@ -164,9 +164,9 @@ func (m *Model) syncInbox(byUser bool) {
 func (m *Model) inboxArea() (width, rows int) {
 	lay := m.computeLayout()
 	if m.inboxWide() {
-		return m.inboxWidth(lay.mainInnerW), lay.paneInnerH - 2
+		return m.inboxWidth(lay.mainInnerW), lay.paneInnerH - 3
 	}
-	return lay.mainInnerW, lay.paneInnerH - 2
+	return lay.mainInnerW, lay.paneInnerH - 3
 }
 
 func (m *Model) handleInboxAction(action keyAction) tea.Cmd {
@@ -627,11 +627,11 @@ func (m *Model) joinInbox(lines []string, width, inboxW int) {
 		div = st.dividerActive
 	}
 	title := renderTopRightHeader(st, m.inboxTitle(), inboxW, m.version)
-	right := append([]string{title, div.Render(strings.Repeat("─", inboxW))}, m.renderInbox(inboxW, len(lines)-2)...)
+	right := append([]string{"", title, div.Render(strings.Repeat("─", inboxW))}, m.renderInbox(inboxW, len(lines)-3)...)
 	for i := range lines {
 		pad := strings.Repeat(" ", maxInt(0, width-lipgloss.Width(lines[i])))
 		sep, cell := bar.Render(" │ "), ""
-		if i == 1 {
+		if i == 2 {
 			sep = bar.Render("─┼─")
 		}
 		if i < len(right) {

@@ -165,7 +165,7 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 
 	case actFocusList:
 		if m.activePane == paneProjects {
-			if m.projectCursor >= 2 && m.projectCursor <= len(m.projects)+1 {
+			if m.projectCursor >= 1 && m.projectCursor <= len(m.projects)+1 {
 				return m, m.triggerEnter()
 			}
 			m.activePane = paneMain
@@ -346,10 +346,6 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 func (m *Model) moveCursor(pane paneID, delta int) tea.Cmd {
 	switch pane {
 	case paneProjects:
-		total := len(m.projects) + 2
-		if total <= 0 {
-			return nil
-		}
 		m.projectCursor += delta
 		m.clampProjectCursor()
 		return nil

@@ -106,8 +106,8 @@ func (m *Model) newIssueProject() (model.Project, bool) {
 	if proj, ok := m.selectedProject(); ok {
 		return proj, true
 	}
-	if m.activePane == paneProjects && m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
-		return m.projects[m.projectCursor-1], true
+	if m.activePane == paneProjects {
+		return m.sidebarProjectAt(m.projectCursor)
 	}
 	return model.Project{}, false
 }
