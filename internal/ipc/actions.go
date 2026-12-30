@@ -2,14 +2,20 @@ package ipc
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/model"
 )
+
+const unknownRunAction = "unknown run action"
 
 type RunActionParams struct {
 	ID          string              `json:"id"`
 	Kind        model.RunActionKind `json:"kind"`
 	PromptHash  string              `json:"prompt_hash,omitempty"`
+	Text        string              `json:"text,omitempty"`
 	ViewerBlock string              `json:"viewer_block,omitempty"`
 }
 
@@ -35,7 +41,19 @@ func (c *Client) RunAction(ctx context.Context, params RunActionParams) (RunActi
 	ctx, cancel := withDefaultTimeout(ctx, runActionTimeout)
 	defer cancel()
 	err := c.call(ctx, "run.act", params, &out)
+	if params.Kind == model.ActionSend && IsUnknownRunAction(err) {
+		err = errors.New("the running dispatch daemon is too old to send messages. Nothing was sent; run 'dispatch daemon stop', then 'dispatch daemon start'")
+	}
 	return out, err
+}
+
+func UnknownRunAction(kind model.RunActionKind) error {
+	return fmt.Errorf("%s %q", unknownRunAction, kind)
+}
+
+func IsUnknownRunAction(err error) bool {
+	var remote *RemoteError
+	return errors.As(err, &remote) && strings.HasPrefix(remote.Message, unknownRunAction)
 }
 
 func (c *Client) ForwardRun(ctx context.Context, params ForwardRunParams) (ForwardRunResult, error) {

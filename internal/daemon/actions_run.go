@@ -25,15 +25,19 @@ func (d *Daemon) RunAction(ctx context.Context, params ipc.RunActionParams) (ipc
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if !model.ValidRunActionKind(params.Kind) {
-		return ipc.RunActionResult{}, fmt.Errorf("unknown run action %q", params.Kind)
+	if params.Kind != model.ActionSend && !model.ValidRunActionKind(params.Kind) {
+		return ipc.RunActionResult{}, ipc.UnknownRunAction(params.Kind)
 	}
 	runID := strings.TrimSpace(params.ID)
 	if params.Kind == model.ActionJump {
 		return d.jumpAction(ctx, runID, params.ViewerBlock)
 	}
 
-	release, err := d.beginRunOp(ctx, runID, "answering a request")
+	op := "answering a request"
+	if params.Kind == model.ActionSend {
+		op = "sending a message"
+	}
+	release, err := d.beginRunOp(ctx, runID, op)
 	if err != nil {
 		return ipc.RunActionResult{}, err
 	}
@@ -58,6 +62,9 @@ func (d *Daemon) RunAction(ctx context.Context, params ipc.RunActionParams) (ipc
 		d.TriggerPoll()
 	case model.ActionApproveDesign:
 		res, err = d.approveDesign(ctx, run)
+		d.TriggerPoll()
+	case model.ActionSend:
+		res, err = d.sendMessage(ctx, run, params.Text)
 		d.TriggerPoll()
 	case model.ActionOpenBoard:
 		res, err = d.openBoard(ctx, run)
@@ -88,14 +95,25 @@ func (d *Daemon) jumpAction(ctx context.Context, runID, viewerBlock string) (ipc
 	return ipc.RunActionResult{Run: run, Kind: model.ActionJump, Message: "Jumped to the agent's Rex block"}, nil
 }
 
+func (d *Daemon) checkAgent(ctx context.Context, rexHost, blockID string) (rex.BlockState, error) {
+	state, err := d.rex.InspectBlockState(ctx, rexHost, blockID)
+	if err == nil {
+		err = state.ProcessErr
+	}
+	if err != nil {
+		return rex.BlockState{}, fmt.Errorf("could not check the agent. Nothing was sent: %w", err)
+	}
+	return state, nil
+}
+
 func (d *Daemon) answerPermission(ctx context.Context, run model.Run, kind model.RunActionKind, wantHash string) (ipc.RunActionResult, error) {
 	if wantHash == "" {
 		return ipc.RunActionResult{}, fmt.Errorf("%s needs the hash of the prompt you read. Nothing was sent", kind)
 	}
 	rexHost := d.resolveRunRexHost(run)
-	state, err := d.rex.InspectBlockState(ctx, rexHost, run.RexBlockID)
+	state, err := d.checkAgent(ctx, rexHost, run.RexBlockID)
 	if err != nil {
-		return ipc.RunActionResult{}, fmt.Errorf("could not check the agent. Nothing was sent: %w", err)
+		return ipc.RunActionResult{}, err
 	}
 	if state.ProcessExited || state.Status != model.RunBlocked || state.BlockedOn != model.BlockedOnPermission {
 		return ipc.RunActionResult{}, errors.New("the agent is no longer waiting for permission. Nothing was sent")
@@ -121,9 +139,15 @@ func (d *Daemon) answerPermission(ctx context.Context, run model.Run, kind model
 }
 
 func (d *Daemon) promptCleared(ctx context.Context, run model.Run, rexHost, requestID string) bool {
+	return d.agentReaches(ctx, run, rexHost, func(state rex.BlockState) bool {
+		return state.Status != model.RunBlocked || state.RequestID != requestID
+	})
+}
+
+func (d *Daemon) agentReaches(ctx context.Context, run model.Run, rexHost string, wanted func(rex.BlockState) bool) bool {
 	for range answerCheckAttempts {
 		state, err := d.rex.InspectBlockState(ctx, rexHost, run.RexBlockID)
-		if err == nil && (state.Status != model.RunBlocked || state.RequestID != requestID) {
+		if err == nil && wanted(state) {
 			return true
 		}
 		select {
@@ -137,15 +161,18 @@ func (d *Daemon) promptCleared(ctx context.Context, run model.Run, rexHost, requ
 
 func (d *Daemon) approveDesign(ctx context.Context, run model.Run) (ipc.RunActionResult, error) {
 	rexHost := d.resolveRunRexHost(run)
-	state, err := d.rex.InspectBlockState(ctx, rexHost, run.RexBlockID)
+	state, err := d.checkAgent(ctx, rexHost, run.RexBlockID)
 	if err != nil {
-		return ipc.RunActionResult{}, fmt.Errorf("could not check the agent. Nothing was sent: %w", err)
+		return ipc.RunActionResult{}, err
 	}
 	if !designSummaryReady(run) || !d.designAwaitsApproval(ctx, run, state) {
 		return ipc.RunActionResult{}, errors.New("the agent is not waiting for design approval. Nothing was sent")
 	}
-	state, err = d.rex.InspectBlockState(ctx, rexHost, run.RexBlockID)
-	if err != nil || state.ProcessExited || !state.Reported || state.Status != model.RunIdle {
+	state, err = d.checkAgent(ctx, rexHost, run.RexBlockID)
+	if err != nil {
+		return ipc.RunActionResult{}, err
+	}
+	if state.ProcessExited || !state.Reported || state.Status != model.RunIdle {
 		return ipc.RunActionResult{}, errors.New("the agent moved on before the approval was sent. Nothing was sent")
 	}
 	if err := d.rex.SubmitText(ctx, rexHost, run.RexBlockID, designApprovedMessage); err != nil {

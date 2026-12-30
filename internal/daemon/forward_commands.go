@@ -49,6 +49,9 @@ func (d *Daemon) forwardCommand(ctx context.Context, req ipc.Request) (ipc.Respo
 	defer cancel()
 	var answer json.RawMessage
 	epoch, err := client.Call(ctx, req.Method, req.Params, &answer)
+	if target.Kind == model.ActionSend && ipc.IsUnknownRunAction(err) {
+		return errResponse(fmt.Errorf("dispatch on %[1]s is too old to send messages. Nothing was sent; run 'dispatch server update %[1]s', or jump to the agent", run.Owner)), true
+	}
 	if err != nil {
 		return errResponse(unanswered(run.Owner, err)), true
 	}

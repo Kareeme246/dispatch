@@ -210,6 +210,8 @@ func (m *Model) handleInboxAction(action keyAction) tea.Cmd {
 		return m.primaryInboxAction(run)
 	case actJumpToBlock:
 		return m.jumpToRun(run)
+	case actSendMessage:
+		return m.openSendMessage(run)
 	case actInfo:
 		m.openRunDetail(run, "")
 	case actResume:
@@ -364,8 +366,8 @@ func (m *Model) approveAgain() string {
 func (m *Model) inboxCaps(run model.Run) []string {
 	st := m.styles
 	t := m.forRun(run)
-	caps := make([]string, 0, 7)
-	for _, id := range []commandID{cmdRunApprove, cmdRunDeny, cmdRunBoard, cmdRunJump, cmdRunDetails, cmdRunResume, cmdRunClose} {
+	caps := make([]string, 0, 8)
+	for _, id := range []commandID{cmdRunApprove, cmdRunDeny, cmdRunBoard, cmdRunJump, cmdRunSend, cmdRunDetails, cmdRunResume, cmdRunClose} {
 		caps = append(caps, m.capForCommand(id, t, st.detailValue))
 	}
 	return caps

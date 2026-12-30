@@ -169,7 +169,7 @@ func TestDetailCapsShowOnlyWhatWorks(t *testing.T) {
 		Sandbox: model.RunSandbox{Provider: model.SandboxNone},
 	}
 	m.openRunDetail(active, "")
-	if view := viewText(m); !strings.Contains(view, "jump  b   suspend  s   review  ⇧R   close  x") {
+	if view := viewText(m); !strings.Contains(view, "jump  b   message  w   suspend  s   review  ⇧R   close  x") {
 		t.Fatalf("active run detail is missing its keys:\n%s", view)
 	}
 	active.RexBlockID = ""

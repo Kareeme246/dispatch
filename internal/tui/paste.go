@@ -1,6 +1,10 @@
 package tui
 
-import tea "charm.land/bubbletea/v2"
+import (
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+)
 
 func (m *registerHostModal) updateInputMsg(msg tea.Msg) tea.Cmd {
 	if m.busy {
@@ -20,6 +24,10 @@ func (m *registerHostModal) updateInputMsg(msg tea.Msg) tea.Cmd {
 }
 
 func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if paste, ok := msg.(tea.PasteMsg); ok {
+		paste.Content = strings.ReplaceAll(paste.Content, "\r\n", "\n")
+		msg = paste
+	}
 	if m.palette != nil {
 		return m, m.updatePalette(msg)
 	}
@@ -47,6 +55,9 @@ func (m *Model) updateModalMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.releaseConfirm != nil {
 		return m, m.updateReleaseConfirm(msg)
+	}
+	if m.sendMessage != nil {
+		return m, m.updateSendMessage(msg)
 	}
 	if m.issueEditor != nil {
 		return m.updateIssueEditorMsg(msg)
@@ -222,6 +233,9 @@ func (m *Model) renderActiveModal(lay layoutMetrics) (string, bool) {
 	}
 	if m.releaseConfirm != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.releaseConfirm.view(st, lay.width, lay.height)), true
+	}
+	if m.sendMessage != nil {
+		return renderOverlayCenter(lay.width, lay.height, m.sendMessage.view(st, lay.width, lay.height, m.spinner.View())), true
 	}
 	if m.issueEditor != nil {
 		return renderOverlayCenter(lay.width, lay.height, m.issueEditor.view(st, lay.width, lay.height, m.spinner.View())), true

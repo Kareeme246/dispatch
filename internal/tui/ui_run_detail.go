@@ -103,6 +103,8 @@ func (m *Model) handleRunDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 		return command(cmdRunClose, fmt.Sprintf("Run %s has no %s left to clean up", run.ID, run.WorkspaceKind()))
 	case actJumpToBlock:
 		return command(cmdRunJump, fmt.Sprintf("Run %s has no live Rex block (%s)", run.ID, run.Status))
+	case actSendMessage:
+		return m, m.openSendMessage(run)
 	case actStartReview:
 		return m, m.startReviewRun(run)
 	case actOpenBrowser:

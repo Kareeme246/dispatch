@@ -119,7 +119,7 @@ func TestSuspendAndCloseHintsAndFlows(t *testing.T) {
 	selectAgentByID(t, m, "run-1")
 
 	view := viewText(m)
-	if !strings.Contains(view, "jump enter · suspend s · close x") {
+	if !strings.Contains(view, "jump enter · message w · suspend s · close x") {
 		t.Fatalf("expected active agent footer hints, got:\n%s", view)
 	}
 

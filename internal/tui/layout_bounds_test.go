@@ -268,6 +268,14 @@ func TestFullRenderBoundsAcrossStatesAndModals(t *testing.T) {
 				PRNumber: 12, MergePolicy: model.MergeHuman, WorktreePath: "/tmp/wt/run-release",
 			}}
 		}},
+		{name: "send-message", setup: func(_ *testing.T, m *Model) {
+			m.sendMessage = &sendMessageModal{
+				run:     model.Run{Project: strings.Repeat("long-project-", 8), Source: "github", IssueID: "42", Harness: "claude"},
+				input:   newFormTextarea("Type a message", 0, 0, messageFieldRows),
+				errText: strings.Repeat("could not confirm that the message reached the agent; ", 8),
+			}
+			m.sendMessage.input.SetValue(strings.Repeat("a long line that wraps ", 30))
+		}},
 		{name: "messages", setup: func(_ *testing.T, m *Model) {
 			m.messages = messageLog{
 				{text: "first message"},

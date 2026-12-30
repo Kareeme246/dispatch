@@ -207,7 +207,7 @@ func (m *Model) runHints(run model.Run) []string {
 	t := m.forRun(run)
 	enter := m.enterCommand(run)
 	hints := []string{m.enterHint(enter, t)}
-	for _, id := range []commandID{cmdRunJump, cmdRunSuspend, cmdRunResume, cmdRunClose, cmdRunDetails} {
+	for _, id := range []commandID{cmdRunJump, cmdRunSend, cmdRunSuspend, cmdRunResume, cmdRunClose, cmdRunDetails} {
 		if id != enter {
 			hints = append(hints, m.hintFor(id, t))
 		}

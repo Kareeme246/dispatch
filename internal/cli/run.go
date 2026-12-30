@@ -506,7 +506,7 @@ func (a *app) newRunCmd() *cobra.Command {
 
 	resumeCmd := a.newRunResumeCmd()
 
-	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), a.newRunLogsCmd(), a.newRunTraceCmd(), focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunReleaseCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), a.newRunShellCmd(), cancelCmd, cleanupCmd)
+	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), a.newRunLogsCmd(), a.newRunTraceCmd(), focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunReleaseCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), a.newRunSendCmd(), a.newRunShellCmd(), cancelCmd, cleanupCmd)
 	return cmd
 }
 

@@ -23,6 +23,8 @@ type fakeAgent struct {
 	screen   string
 	readErr  error
 	answered bool
+	exited   bool
+	procErr  error
 	sent     [][]string
 	worktree string
 }
@@ -51,6 +53,12 @@ func (a *fakeAgent) handle(_, name string, args []string) ([]byte, []byte, error
 	case slices.Contains(args, "program_status"):
 		return []byte(a.status), nil, nil
 	case slices.Contains(args, "process"):
+		if a.procErr != nil {
+			return nil, []byte("boom"), a.procErr
+		}
+		if a.exited {
+			return []byte(`{"running":false,"last_exit":0}`), nil, nil
+		}
 		return []byte(`{"running":true}`), nil, nil
 	case slices.Contains(args, "format"):
 		if a.readErr != nil {
@@ -244,7 +252,7 @@ func TestApproveDesign(t *testing.T) {
 	if _, err := d.RunAction(context.Background(), ipc.RunActionParams{ID: run.ID, Kind: model.ActionApproveDesign}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"send", "--submit", "-b", "block:b1", designApprovedMessage}
+	want := []string{"send", "--submit", "-b", "block:b1", "--", designApprovedMessage}
 	if sent := agent.sends(); len(sent) != 1 || !slices.Equal(sent[0], want) {
 		t.Fatalf("sent %v", sent)
 	}

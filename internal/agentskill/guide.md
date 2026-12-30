@@ -195,6 +195,7 @@ dispatch run shell RUN_ID               # for the user: a shell in the sandbox o
 dispatch run actions [RUN_ID]           # what runs are waiting for, with the full permission prompt and its hash
 dispatch run act RUN_ID open-board      # open the run's Lavish board (also: open-review, jump, approve-design)
 dispatch run act RUN_ID approve --prompt HASH  # or deny; sends nothing if the prompt changed
+dispatch run send RUN_ID "TEXT"         # type a message into the agent's prompt and press Enter (- reads stdin; put -- before text that starts with a dash)
 dispatch config show                    # inspect hooks.split_review_block, updates.check and defaults
 dispatch config set hooks.split_review_block true
 dispatch config set updates.check false # disable automatic 24h update checks (or set DISPATCH_NO_UPDATE_CHECK=1)
@@ -215,7 +216,9 @@ a run you didn't start: these act on someone else's work. `--force` on
 `run close` or `run finish` discards uncommitted and unpushed work, so use it
 only when the user agrees to lose that work. Never use `run act` to `approve`,
 `deny` or `approve-design` unless the user told you to for that prompt or
-design: show them the prompt from `run actions` and let them decide. Use `run focus` only when the user
+design: show them the prompt from `run actions` and let them decide. The same
+goes for `run send`: use it only when the user told you to send that message to
+that agent. It sends nothing while the agent waits for an answer. Use `run focus` only when the user
 wants to see the agent.
 
 ## Where things live

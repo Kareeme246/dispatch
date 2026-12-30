@@ -240,6 +240,9 @@ func (d *Daemon) applyLiveStateLocked(run model.Run, out runProbeOutcome, now ti
 	d.noteRunSeen(run.ID, now)
 	sessionBound := d.bindSessionProbe(&run, out.session, now)
 	actionsChanged := setRunActions(&run, out, now)
+	refusal := d.sendRefusal(run, out.state)
+	refusalChanged := refusal != run.SendRefusal
+	run.SendRefusal = refusal
 
 	if wasDisconnected {
 		run = d.restoreReconnectedRunLocked(run, prevUnreachCount, out.state.Status, out.state.Message, now)
@@ -257,7 +260,7 @@ func (d *Daemon) applyLiveStateLocked(run model.Run, out runProbeOutcome, now ti
 
 	statusChanged := status != "" && status != run.Status
 	msgChanged := statusMsg != "" && statusMsg != run.StatusMsg
-	if statusChanged || msgChanged || sessionBound || actionsChanged {
+	if statusChanged || msgChanged || sessionBound || actionsChanged || refusalChanged {
 		prevStatus := run.Status
 		if status != "" {
 			run.Status = status

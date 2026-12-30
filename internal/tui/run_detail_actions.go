@@ -56,7 +56,7 @@ func (m *Model) reselectRun(runID string) {
 
 func (m *Model) detailHandles(action keyAction) bool {
 	switch action {
-	case actCopyError, actOpen, actMessages:
+	case actCopyError, actOpen, actMessages, actSendMessage:
 		return m.runDetail != nil
 	default:
 		return true
@@ -99,7 +99,7 @@ func (m *runDetailView) actionCaps(st styles, km keyMap) []string {
 			caps = append(caps, capFor(cmdRunAnswer))
 		}
 	}
-	for _, id := range []commandID{cmdRunJump, cmdRunResume, cmdRunSuspend, cmdRunReview, cmdRunClose} {
+	for _, id := range []commandID{cmdRunJump, cmdRunSend, cmdRunResume, cmdRunSuspend, cmdRunReview, cmdRunClose} {
 		caps = append(caps, capFor(id))
 	}
 	return caps

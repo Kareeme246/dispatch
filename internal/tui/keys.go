@@ -43,6 +43,7 @@ const (
 	actDispatch             keyAction = "dispatch"
 	actNewAgent             keyAction = "new_agent"
 	actJumpToBlock          keyAction = "jump_to_block"
+	actSendMessage          keyAction = "send_message"
 	actSuspend              keyAction = "suspend"
 	actResume               keyAction = "resume"
 	actProxy                keyAction = "proxy"
@@ -90,6 +91,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"d":      actDispatch,
 		"c":      actNewAgent,
 		"b":      actJumpToBlock,
+		"w":      actSendMessage,
 		"s":      actSuspend,
 		"u":      actResume,
 		"p":      actProxy,
@@ -129,6 +131,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"g": actScrollTop,
 		"G": actScrollBottom,
 		"b": actJumpToBlock, "f": actJumpToBlock,
+		"w":     actSendMessage,
 		"R":     actStartReview,
 		"s":     actSuspend,
 		"u":     actResume,
@@ -150,7 +153,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"pgdown": actPageDown, "ctrl+d": actPageDown,
 		"pgup": actPageUp, "ctrl+u": actPageUp,
 		"a": actApprove, "n": actDeny,
-		"enter": actOpen, "b": actJumpToBlock,
+		"enter": actOpen, "b": actJumpToBlock, "w": actSendMessage,
 		"i": actInfo, "u": actResume, "x": actClose,
 		":": actPalette, "ctrl+p": actPalette,
 	},

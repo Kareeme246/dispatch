@@ -218,3 +218,22 @@ func TestCaptureTailKeepsWholeCharacters(t *testing.T) {
 		}
 	}
 }
+
+func TestInspectBlockStateReportsAnUnreadableProcess(t *testing.T) {
+	for name, process := range map[string]response{
+		"failed call":   {stderr: []byte("boom"), err: errors.New("exit 1")},
+		"broken answer": {stdout: []byte("not json")},
+		"empty answer":  {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runner := &fakeRunner{responses: []response{{stdout: []byte(`{"records":[{"state":"done","app":"claude"}]}`)}, process}}
+			state, err := NewClient(runner).InspectBlockState(context.Background(), "", "block:1")
+			if err != nil || state.Status != model.RunIdle || !state.Reported {
+				t.Fatalf("the reported status was lost: %+v, %v", state, err)
+			}
+			if state.ProcessErr == nil {
+				t.Fatal("the unreadable process looks alive")
+			}
+		})
+	}
+}

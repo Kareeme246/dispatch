@@ -86,7 +86,7 @@ func (m *Model) runDetailAction(action keyAction) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) hasDialog() bool {
-	return m.onboardingModal != nil || m.wizard != nil || m.issueEditor != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.releaseConfirm != nil || m.pruneModal != nil || m.messagesOverlay != nil || m.showHelp
+	return m.onboardingModal != nil || m.wizard != nil || m.issueEditor != nil || m.addProjModal != nil || m.addHostModal != nil || m.settingsModal != nil || m.closeConfirm != nil || m.releaseConfirm != nil || m.sendMessage != nil || m.pruneModal != nil || m.messagesOverlay != nil || m.showHelp
 }
 
 func (m *Model) hasOpenModal() bool {
@@ -309,6 +309,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		}
 		m.setToast("Select an agent on the Agents tab to jump to its Rex block", true)
 		return m, nil
+
+	case actSendMessage:
+		return m, m.sendMessageToSelectedRun()
 
 	case actSuspend:
 		return m, m.suspendSelectedRun()
