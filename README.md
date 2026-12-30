@@ -322,7 +322,7 @@ dispatch run act <run-id> approve --prompt <hash> # or deny
 dispatch run act <run-id> open-board              # also: approve-design, open-review, jump
 ```
 
-Approve and deny send a key only when the agent reports that it is blocked on a permission. Dispatch reads the terminal again just before it sends, and sends nothing if the prompt changed, is cut off or cannot be read. They work for Claude Code and for Codex command prompts; for other harnesses, jump to the terminal. Change the keys with `harnesses.<name>.approval.approve` and `.deny` in `~/.dispatch/config.yaml`, or turn them off with `harnesses.<name>.approval.disabled: true`.
+Approve and deny send a key only when the agent reports that it is blocked on a permission. Dispatch reads the terminal again just before it sends, and sends nothing if the prompt changed, is cut off or cannot be read. They work for Claude Code, Codex and Antigravity (`agy`) command prompts; for other harnesses, jump to the terminal. Change the keys with `harnesses.<name>.approval.approve` and `.deny` in `~/.dispatch/config.yaml`, or turn them off with `harnesses.<name>.approval.disabled: true`.
 
 ## Trace: Where and How Long Runs Worked
 

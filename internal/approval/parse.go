@@ -2,6 +2,7 @@ package approval
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -29,7 +30,7 @@ var (
 
 	agyFooter   = regexp.MustCompile(`^  ↑/↓ Navigate · tab Amend · ctrl\+g edit/expand command$`)
 	agyApprove  = regexp.MustCompile(`^[> ] 1\. Yes, run command$`)
-	agyOption   = regexp.MustCompile(`^[> ] \d+\. \S`)
+	agyOption   = regexp.MustCompile(`^[> ] (\d+)\. \S`)
 	agyQuestion = regexp.MustCompile(`^Run this command\?$`)
 	agyHeading  = regexp.MustCompile(`^Requesting permission for:$`)
 	agyRule     = regexp.MustCompile(`^─{20,}$`)
@@ -151,28 +152,44 @@ func parseAgy(lines []string) ([]string, []string, error) {
 }
 
 func findAgyApprove(lines []string, footer int) (int, error) {
-	inOption := false
-	for i := footer - 1; i >= 0; i-- {
-		line := lines[i]
-		switch {
-		case line == "":
-			if inOption {
-				return 0, ErrNoPrompt
-			}
-		case agyClipped.MatchString(line):
+	end := lastNonBlank(lines[:footer])
+	if end < 0 {
+		return 0, ErrNoPrompt
+	}
+	start := end
+	for start > 0 && lines[start-1] != "" {
+		start--
+	}
+	approve := -1
+	for i := start; i <= end; i++ {
+		if agyClipped.MatchString(lines[i]) {
 			return 0, ErrClipped
-		case agyApprove.MatchString(line):
-			return i, nil
-		case agyOption.MatchString(line):
-			inOption = true
-		case agyQuestion.MatchString(line):
-			return 0, ErrNoPrompt
-		default:
-			// Wrapped continuation lines on options 2-4 start at column 0 in agy.
-			inOption = true
+		}
+		if approve < 0 && agyApprove.MatchString(lines[i]) {
+			approve = i
 		}
 	}
-	return 0, ErrNoPrompt
+	if approve < 0 || approve == end {
+		return 0, ErrNoPrompt
+	}
+	option := 1
+	for i := approve + 1; i <= end; i++ {
+		line := lines[i]
+		if agyQuestion.MatchString(line) {
+			return 0, ErrNoPrompt
+		}
+		if m := agyOption.FindStringSubmatch(line); m != nil {
+			if m[1] != strconv.Itoa(option+1) {
+				return 0, ErrNoPrompt
+			}
+			option++
+			continue
+		}
+		if option == 1 || option >= 4 || strings.HasPrefix(line, " ") {
+			return 0, ErrNoPrompt
+		}
+	}
+	return approve, nil
 }
 
 func findAgyFooter(lines []string) int {
