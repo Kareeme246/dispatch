@@ -22,7 +22,6 @@ func (r *readOnlyProvider) DisplayName() string        { return "Read Only" }
 func (r *readOnlyProvider) Available() bool            { return true }
 func (r *readOnlyProvider) StatusNote() string         { return "ready" }
 func (r *readOnlyProvider) Enabled(model.Project) bool { return true }
-func (r *readOnlyProvider) MatchesID(string) bool      { return false }
 func (r *readOnlyProvider) List(context.Context, model.Project, string, int) ([]model.Issue, error) {
 	return nil, nil
 }

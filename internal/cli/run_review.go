@@ -200,7 +200,7 @@ func runDetailDoc(r model.Run, hints ...string) *axi.Doc {
 		fields = append(fields, [2]any{"review", chosen.Review}, [2]any{"merge", string(chosen.Merge)})
 	}
 	if r.IsMultiIssue() {
-		fields = append(fields, [2]any{"issues", strings.Join(r.IssueRefs(), ", ")})
+		fields = append(fields, [2]any{"issues", strings.Join(r.IssueSpecs(), ", ")})
 	}
 	if r.SplitReviewBlock {
 		fields = append(fields, [2]any{"split_review_block", true})

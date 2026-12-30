@@ -60,7 +60,7 @@ func TestDispatchProviderServesStoredIssues(t *testing.T) {
 	prov, _ := reg.Get("dispatch")
 	project := model.Project{Name: "app"}
 
-	if !prov.Available() || !prov.Enabled(project) || !prov.MatchesID("d-7") || prov.MatchesID("ENG-7") || prov.MatchesID("42") {
+	if !prov.Available() || !prov.Enabled(project) {
 		t.Fatalf("unexpected availability or ID matching")
 	}
 	list, err := prov.List(context.Background(), project, "open", 50)
@@ -118,25 +118,6 @@ func TestDispatchProviderWithoutStoreIsUnavailable(t *testing.T) {
 	}
 	if _, err := p.List(context.Background(), model.Project{Name: "app"}, "open", 10); err == nil {
 		t.Fatalf("expected List to fail without a store")
-	}
-}
-
-func TestResolvePrefersDispatchForAnExistingDispatchIssue(t *testing.T) {
-	cfg := config.DefaultConfig("")
-	cfg.Linear.APIKey = "lin_api_test"
-	st := newMemIssueStore(model.InternalIssue{Project: "app", ID: "D-3", Title: "x", State: model.IssueStateOpen})
-	reg := NewDefaultRegistry(&fakeRunner{}, cfg, st)
-	project := model.Project{Name: "app", Sources: map[string]string{"linear": "ENG"}}
-
-	p, err := reg.Resolve(project, "", "D-3")
-	if err != nil || p.Name() != "dispatch" {
-		t.Fatalf("expected D-3 resolved to dispatch, got %v err=%v", p, err)
-	}
-	if _, err := reg.Resolve(project, "", "D-4"); !errors.Is(err, ErrAmbiguousID) {
-		t.Fatalf("expected an unknown D-4 to stay ambiguous with linear, got %v", err)
-	}
-	if p, err := reg.Resolve(project, "", "ENG-4"); err != nil || p.Name() != "linear" {
-		t.Fatalf("expected ENG-4 resolved to linear, got %v err=%v", p, err)
 	}
 }
 

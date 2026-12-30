@@ -27,7 +27,7 @@ func TestIssueRef(t *testing.T) {
 	for _, tc := range []struct{ source, id, want string }{
 		{"github", "42", "#42"},
 		{"github", "#42", "#42"},
-		{"", "7", "#7"},
+		{"", "7", "7"},
 		{"linear", "ENG-1", "ENG-1"},
 		{"jira", "PROJ-9", "PROJ-9"},
 		{"github", "", ""},

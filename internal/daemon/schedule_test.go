@@ -63,7 +63,7 @@ func (f *fleet) run(_, name string, args []string) ([]byte, []byte, error) {
 
 func dispatchTo(t *testing.T, d *Daemon, issue, harnessName, host string) model.Run {
 	t.Helper()
-	run, err := d.DispatchRun(context.Background(), model.DispatchRequest{Project: "dispatch", IssueID: issue, Harness: harnessName, TargetHost: host})
+	run, err := d.DispatchRun(context.Background(), model.DispatchRequest{Project: "dispatch", Source: "github", IssueID: issue, Harness: harnessName, TargetHost: host})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -40,7 +40,7 @@ func TestRunStartReviewAndMergeFlags(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			baseDir, runner := deliveryProject(t)
-			args := append([]string{"run", "start", "--project", "demo-app", "--issue", "7", "--harness", "claude", "--no-daemon", "--json"}, tc.flags...)
+			args := append([]string{"run", "start", "--project", "demo-app", "--issue", "github:7", "--harness", "claude", "--no-daemon", "--json"}, tc.flags...)
 			code, out, _ := runCLI(t, baseDir, runner, nil, args...)
 			var run model.Run
 			if code != 0 || json.Unmarshal([]byte(out), &run) != nil {
@@ -66,7 +66,7 @@ func TestRunStartRejectsBadDeliveryFlags(t *testing.T) {
 		"invalid --delivery":         {"--delivery", "self"},
 		"need a task that implement": {"--task", "design", "--merge", "human"},
 	} {
-		args := append([]string{"run", "start", "--project", "demo-app", "--issue", "7", "--harness", "claude", "--no-daemon"}, flags...)
+		args := append([]string{"run", "start", "--project", "demo-app", "--issue", "github:7", "--harness", "claude", "--no-daemon"}, flags...)
 		if code, out, _ := runCLI(t, baseDir, runner, nil, args...); code != 2 || !strings.Contains(out, want) {
 			t.Errorf("%v: code=%d, want %q in:\n%s", flags, code, want, out)
 		}

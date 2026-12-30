@@ -61,6 +61,7 @@ func TestProvisionRetryReattachesAfterUncertainOpenWindow(t *testing.T) {
 
 	run, err := d.DispatchRun(context.Background(), model.DispatchRequest{
 		Project: "dispatch",
+		Source:  "github",
 		IssueID: "55",
 		Harness: "claude",
 	})

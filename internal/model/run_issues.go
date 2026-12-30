@@ -1,9 +1,32 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
+
+var ErrIssueSourceMissing = errors.New("issue has no source")
+
+func IssueSpec(source, id string) string {
+	source, id = NormalizeIssueSource(source), NormalizeIssueID(id)
+	if source == "" {
+		return id
+	}
+	return source + ":" + id
+}
+
+func ParseIssueSpec(spec string) (RunIssue, error) {
+	source, id, hasSource := strings.Cut(strings.TrimSpace(spec), ":")
+	if !hasSource {
+		return RunIssue{}, fmt.Errorf("%w: %q", ErrIssueSourceMissing, spec)
+	}
+	item := RunIssue{Source: source, ID: id}.Normalized()
+	if item.Source == "" || !ValidIssueID(item.ID) {
+		return RunIssue{}, fmt.Errorf("invalid issue %q", spec)
+	}
+	return item, nil
+}
 
 func NormalizeIssueSource(source string) string {
 	return strings.ToLower(strings.TrimSpace(source))
@@ -25,6 +48,10 @@ func (ri RunIssue) Normalized() RunIssue {
 func (ri RunIssue) Key() string {
 	n := ri.Normalized()
 	return n.Source + ":" + strings.ToLower(n.ID)
+}
+
+func (ri RunIssue) Spec() string {
+	return IssueSpec(ri.Source, ri.ID)
 }
 
 func (ri RunIssue) Ref() string {
@@ -63,54 +90,8 @@ func DeduplicateRunIssues(items []RunIssue) []RunIssue {
 }
 
 func NormalizeDispatchIssues(req DispatchRequest) []RunIssue {
-	defaultSrc := NormalizeIssueSource(req.Source)
-	primaryID := NormalizeIssueID(req.IssueID)
-	primaryTitle := strings.TrimSpace(req.IssueTitle)
-
-	raw := make([]RunIssue, 0, len(req.Issues)+1)
-	if len(req.Issues) == 0 {
-		if primaryID != "" {
-			raw = append(raw, RunIssue{
-				Source: defaultSrc,
-				ID:     primaryID,
-				Title:  primaryTitle,
-			})
-		}
-		return DeduplicateRunIssues(raw)
-	}
-
-	if primaryID != "" {
-		found := false
-		for _, item := range req.Issues {
-			n := item.Normalized()
-			if strings.EqualFold(n.ID, primaryID) && (n.Source == defaultSrc || n.Source == "" || defaultSrc == "") {
-				found = true
-				break
-			}
-		}
-		if !found {
-			raw = append(raw, RunIssue{
-				Source: defaultSrc,
-				ID:     primaryID,
-				Title:  primaryTitle,
-			})
-		}
-	}
-
-	for i, item := range req.Issues {
-		n := item.Normalized()
-		if n.ID == "" {
-			continue
-		}
-		if n.Source == "" && (primaryID == "" || strings.EqualFold(n.ID, primaryID)) {
-			n.Source = defaultSrc
-		}
-		if i == 0 && n.Title == "" && primaryTitle != "" && (primaryID == "" || strings.EqualFold(n.ID, primaryID)) {
-			n.Title = primaryTitle
-		}
-		raw = append(raw, n)
-	}
-	return DeduplicateRunIssues(raw)
+	primary := RunIssue{Source: req.Source, ID: req.IssueID, Title: req.IssueTitle}
+	return DeduplicateRunIssues(append([]RunIssue{primary}, req.Issues...))
 }
 
 func (r Run) AllIssues() []RunIssue {
@@ -149,16 +130,16 @@ func (r Run) AdditionalIssueCount() int {
 	return n
 }
 
-func (r Run) IssueRefs() []string {
+func (r Run) IssueSpecs() []string {
 	all := r.AllIssues()
 	if len(all) == 0 {
 		return nil
 	}
-	refs := make([]string, len(all))
+	specs := make([]string, len(all))
 	for i, it := range all {
-		refs[i] = it.Ref()
+		specs[i] = it.Spec()
 	}
-	return refs
+	return specs
 }
 
 func (r Run) IssueBadge() string {

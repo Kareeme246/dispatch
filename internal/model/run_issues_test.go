@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -26,12 +27,12 @@ func TestRunAllIssuesBackwardCompatible(t *testing.T) {
 	if legacy.IssueBadge() != "#42" {
 		t.Fatalf("IssueBadge() = %q, want #42", legacy.IssueBadge())
 	}
-	if !reflect.DeepEqual(legacy.IssueRefs(), []string{"#42"}) {
-		t.Fatalf("IssueRefs() = %+v, want [#42]", legacy.IssueRefs())
+	if !reflect.DeepEqual(legacy.IssueSpecs(), []string{"github:42"}) {
+		t.Fatalf("IssueSpecs() = %+v, want [github:42]", legacy.IssueSpecs())
 	}
 
 	empty := Run{}
-	if len(empty.AllIssues()) != 0 || empty.IsMultiIssue() || empty.AdditionalIssueCount() != 0 || empty.IssueBadge() != "" || len(empty.IssueRefs()) != 0 {
+	if len(empty.AllIssues()) != 0 || empty.IsMultiIssue() || empty.AdditionalIssueCount() != 0 || empty.IssueBadge() != "" || len(empty.IssueSpecs()) != 0 {
 		t.Fatalf("expected empty run helpers to return zero values")
 	}
 }
@@ -73,9 +74,9 @@ func TestRunMultiIssueHelpersAndJSONRoundTrip(t *testing.T) {
 	if decoded.IssueBadge() != "OFF-19 +2" {
 		t.Fatalf("IssueBadge() = %q, want OFF-19 +2", decoded.IssueBadge())
 	}
-	wantRefs := []string{"OFF-19", "OFF-20", "#42"}
-	if !reflect.DeepEqual(decoded.IssueRefs(), wantRefs) {
-		t.Fatalf("IssueRefs() = %+v, want %+v", decoded.IssueRefs(), wantRefs)
+	wantSpecs := []string{"linear:OFF-19", "linear:OFF-20", "github:42"}
+	if !reflect.DeepEqual(decoded.IssueSpecs(), wantSpecs) {
+		t.Fatalf("IssueSpecs() = %+v, want %+v", decoded.IssueSpecs(), wantSpecs)
 	}
 }
 
@@ -111,19 +112,9 @@ func TestNormalizeDispatchIssues(t *testing.T) {
 		t.Fatalf("multi normalize = %+v, want %+v", multi, wantMulti)
 	}
 
-	sharedDefault := NormalizeDispatchIssues(DispatchRequest{
-		Source: "linear",
-		Issues: []RunIssue{
-			{ID: "OFF-1"},
-			{ID: "OFF-2"},
-		},
-	})
-	wantShared := []RunIssue{
-		{Source: "linear", ID: "OFF-1"},
-		{Source: "linear", ID: "OFF-2"},
-	}
-	if !reflect.DeepEqual(sharedDefault, wantShared) {
-		t.Fatalf("shared default normalize = %+v, want %+v", sharedDefault, wantShared)
+	bare := NormalizeDispatchIssues(DispatchRequest{Source: "linear", Issues: []RunIssue{{ID: "OFF-1"}}})
+	if wantBare := []RunIssue{{ID: "OFF-1"}}; !reflect.DeepEqual(bare, wantBare) {
+		t.Fatalf("an issue must not borrow the request's source: got %+v, want %+v", bare, wantBare)
 	}
 
 	prependedPrimary := NormalizeDispatchIssues(DispatchRequest{
@@ -140,5 +131,30 @@ func TestNormalizeDispatchIssues(t *testing.T) {
 	}
 	if !reflect.DeepEqual(prependedPrimary, wantPrepended) {
 		t.Fatalf("prepended primary normalize = %+v, want %+v", prependedPrimary, wantPrepended)
+	}
+}
+
+func TestParseIssueSpec(t *testing.T) {
+	for spec, want := range map[string]RunIssue{
+		"github:42":         {Source: "github", ID: "42"},
+		"github:#42":        {Source: "github", ID: "42"},
+		"Linear: ENG-7":     {Source: "linear", ID: "ENG-7"},
+		"dispatch:D-3":      {Source: "dispatch", ID: "D-3"},
+		"jira-cloud:PAY-12": {Source: "jira-cloud", ID: "PAY-12"},
+	} {
+		got, err := ParseIssueSpec(spec)
+		if err != nil || got != want {
+			t.Errorf("ParseIssueSpec(%q) = %+v, %v; want %+v", spec, got, err, want)
+		}
+	}
+	for _, spec := range []string{"42", "#42", "ENG-7", "D-3", ""} {
+		if _, err := ParseIssueSpec(spec); !errors.Is(err, ErrIssueSourceMissing) {
+			t.Errorf("ParseIssueSpec(%q): expected a missing source, got %v", spec, err)
+		}
+	}
+	for _, spec := range []string{"linear:", ":42", "github:--web", "github:4 2", "a:b:c"} {
+		if _, err := ParseIssueSpec(spec); err == nil || errors.Is(err, ErrIssueSourceMissing) {
+			t.Errorf("ParseIssueSpec(%q): expected an invalid issue, got %v", spec, err)
+		}
 	}
 }

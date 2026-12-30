@@ -90,15 +90,15 @@ func TestRunStartMultiIssueRepeatedCommaCrossSourceAndLsInspect(t *testing.T) {
 	code, out, _ := runCLI(t, baseDir, runner, nil,
 		"run", "start",
 		"--project", "app",
-		"--issue", "OFF-19",
-		"--issue", "OFF-20",
+		"--issue", "linear:OFF-19",
+		"--issue", "linear:OFF-20",
 		"--harness", "claude",
 		"--no-daemon",
 	)
 	if code != 0 {
 		t.Fatalf("repeated --issue start failed (%d): %s", code, out)
 	}
-	for _, want := range []string{"issue: OFF-19", "issues: OFF-19, OFF-20", "issues[2]{source,id,title}"} {
+	for _, want := range []string{"issue: OFF-19", "issues: linear:OFF-19, linear:OFF-20", "issues[2]{source,id,title}"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("expected %q in run start output:\n%s", want, out)
 		}
@@ -135,7 +135,7 @@ func TestRunStartMultiIssueRepeatedCommaCrossSourceAndLsInspect(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("run inspect failed (%d): %s", code, out)
 	}
-	for _, want := range []string{"issues: OFF-21, #42", "issues[2]{source,id,title}", "linear,OFF-21", "github,42"} {
+	for _, want := range []string{"issues: linear:OFF-21, github:42", "issues[2]{source,id,title}", "linear,OFF-21", "github,42"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("expected %q in run inspect output:\n%s", want, out)
 		}
@@ -148,7 +148,7 @@ func TestRunStartMultiIssueRepeatedCommaCrossSourceAndLsInspect(t *testing.T) {
 		"--harness", "claude",
 		"--no-daemon",
 	)
-	if code == 0 || !strings.Contains(out, "invalid --issue") {
+	if code == 0 || !strings.Contains(out, "invalid issue") {
 		t.Fatalf("expected usage error for malformed source:id (%d):\n%s", code, out)
 	}
 }

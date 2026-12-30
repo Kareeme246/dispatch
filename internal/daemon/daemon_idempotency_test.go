@@ -328,6 +328,7 @@ func TestDaemonIdempotentLifecycleOperations(t *testing.T) {
 
 	queuedRun, err := d.DispatchRun(ctx, model.DispatchRequest{
 		Project: "dispatch",
+		Source:  "github",
 		IssueID: "503",
 		Harness: "claude",
 	})

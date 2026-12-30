@@ -95,7 +95,7 @@ func TestIssueCreateCLI(t *testing.T) {
 			"id: 55",
 			"source: github",
 			"title: GitHub bug",
-			"dispatch run start --project demo-app --issue 55 --source github --harness claude",
+			"dispatch run start --project demo-app --issue github:55 --harness claude",
 		} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("expected %q in output:\n%s", want, out)

@@ -40,10 +40,6 @@ func (g *GitHubProvider) DisplayName() string {
 	return "GitHub"
 }
 
-func (g *GitHubProvider) MatchesID(id string) bool {
-	return githubIssueNumber(id) != ""
-}
-
 func (g *GitHubProvider) IssueClosed(context.Context, model.Project, string) (bool, error) {
 	return false, ErrUnsupported
 }

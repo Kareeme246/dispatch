@@ -378,8 +378,8 @@ func (a *app) writeCreatedIssue(proj model.Project, detail *model.IssueDetail) e
 		fields = append(fields, [2]any{"body", strings.TrimSpace(detail.Body)})
 	}
 	doc := axi.NewDoc().Object("issue", fields).Help(
-		fmt.Sprintf("Run 'dispatch issue view %s --project %s --source %s' to inspect the issue", detail.ID, proj.Name, detail.Source),
-		fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --source %s --harness claude' to dispatch an agent", proj.Name, detail.ID, detail.Source),
+		fmt.Sprintf("Run 'dispatch issue view %s --project %s' to inspect the issue", model.IssueSpec(detail.Source, detail.ID), proj.Name),
+		fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --harness claude' to dispatch an agent", proj.Name, model.IssueSpec(detail.Source, detail.ID)),
 	)
 	return a.writeDoc(doc)
 }

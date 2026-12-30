@@ -188,7 +188,7 @@ func buildIssueContextLinesWithState(st styles, issue model.Issue, detail *model
 	issue = mergeIssue(issue, detail)
 
 	glyph, colour := st.sourceMark(issue.Source)
-	heading := glyph + " " + formatIssueBadge(issue.Source, issue.ID) + " · " + providerDisplayName(issueSourceKey(issue.Source))
+	heading := glyph + " " + formatIssueBadge(issue.Source, issue.ID) + " · " + providerDisplayName(model.NormalizeIssueSource(issue.Source))
 	lines := []string{st.tinted(colour).Bold(true).Render(truncateText(heading, width))}
 	for _, tl := range wrapText(issue.Title, width) {
 		lines = append(lines, st.previewTitle.Render(tl))

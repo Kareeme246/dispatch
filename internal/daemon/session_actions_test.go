@@ -351,11 +351,11 @@ func TestSchedulerSkipsQueuedRunClosedWhileAnotherProvisions(t *testing.T) {
 	})
 	d = dd
 	ctx := context.Background()
-	first, err := d.DispatchRun(ctx, model.DispatchRequest{Project: "dispatch", IssueID: "1", Harness: "claude", Priority: model.PriorityHigh})
+	first, err := d.DispatchRun(ctx, model.DispatchRequest{Project: "dispatch", Source: "github", IssueID: "1", Harness: "claude", Priority: model.PriorityHigh})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := d.DispatchRun(ctx, model.DispatchRequest{Project: "dispatch", IssueID: "2", Harness: "claude", Priority: model.PriorityLow})
+	second, err := d.DispatchRun(ctx, model.DispatchRequest{Project: "dispatch", Source: "github", IssueID: "2", Harness: "claude", Priority: model.PriorityLow})
 	if err != nil {
 		t.Fatal(err)
 	}

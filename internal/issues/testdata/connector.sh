@@ -32,7 +32,7 @@ case "$mode" in
     ;;
   readonly)
     if [ "$op" = "describe" ]; then
-      printf '{"protocol":1,"name":"tracker","display_name":"Tracker","id_pattern":"T-[0-9]+","capabilities":["list","get"]}'
+      printf '{"protocol":1,"name":"tracker","display_name":"Tracker","capabilities":["list","get"]}'
       exit 0
     fi
     ;;
@@ -52,7 +52,7 @@ esac
 case "$op" in
   describe)
     cat <<'EOF'
-{"protocol":1,"name":"tracker","display_name":"Tracker \u001b[2J","id_pattern":"T-[0-9]+","capabilities":["list","get","state","scope","create_schema","create"]}
+{"protocol":1,"name":"tracker","display_name":"Tracker \u001b[2J","capabilities":["list","get","state","scope","create_schema","create"]}
 EOF
     ;;
   list)

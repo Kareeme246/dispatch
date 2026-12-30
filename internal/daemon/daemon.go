@@ -389,7 +389,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 		return model.Run{}, fmt.Errorf("load project %q: %w", req.Project, err)
 	}
 
-	resolvedIssues, draft, err := d.dispatchTargets(project, &req)
+	resolvedIssues, draft, err := d.dispatchTargets(&req)
 	if err != nil {
 		return model.Run{}, err
 	}

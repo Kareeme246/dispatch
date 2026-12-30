@@ -77,7 +77,6 @@ type ConnectorDescription struct {
 	Protocol     int      `json:"protocol"`
 	Name         string   `json:"name"`
 	DisplayName  string   `json:"display_name"`
-	IDPattern    string   `json:"id_pattern"`
 	Capabilities []string `json:"capabilities"`
 }
 
@@ -96,7 +95,6 @@ type ExternalProvider struct {
 
 	mu        sync.Mutex
 	described *ConnectorDescription
-	idPattern *regexp.Regexp
 }
 
 func NewExternalProvider(name string, spec config.ConnectorConfig) (*ExternalProvider, error) {
@@ -212,15 +210,6 @@ func (e *ExternalProvider) Enabled(project model.Project) bool {
 	return ok
 }
 
-func (e *ExternalProvider) MatchesID(id string) bool {
-	if _, err := e.Describe(context.Background()); err != nil {
-		return false
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.idPattern != nil && e.idPattern.MatchString(id)
-}
-
 func (e *ExternalProvider) Describe(ctx context.Context) (ConnectorDescription, error) {
 	e.mu.Lock()
 	if e.described != nil {
@@ -240,17 +229,8 @@ func (e *ExternalProvider) Describe(ctx context.Context) (ConnectorDescription, 
 		return ConnectorDescription{}, fmt.Errorf("connector %s must support the %q and %q operations", e.name, CapabilityList, CapabilityGet)
 	}
 	desc.DisplayName = SanitizeLine(desc.DisplayName)
-	var pattern *regexp.Regexp
-	if strings.TrimSpace(desc.IDPattern) != "" {
-		compiled, err := regexp.Compile(`^(?:` + desc.IDPattern + `)$`)
-		if err != nil {
-			return ConnectorDescription{}, fmt.Errorf("connector %s has an invalid id_pattern: %w", e.name, err)
-		}
-		pattern = compiled
-	}
 	e.mu.Lock()
 	e.described = &desc
-	e.idPattern = pattern
 	e.mu.Unlock()
 	return desc, nil
 }

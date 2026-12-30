@@ -254,42 +254,10 @@ func formatDispatchCLIIssues(req model.DispatchRequest) []string {
 	if req.NewIssue != nil {
 		return formatNewIssueCLI(*req.NewIssue)
 	}
-	if len(req.Issues) <= 1 {
-		var parts []string
-		if req.Source != "" {
-			parts = append(parts, "--source", cliQuote(req.Source))
-		}
-		if req.IssueID != "" {
-			parts = append(parts, "--issue", cliQuote(req.IssueID))
-		}
-		return parts
-	}
-
-	sharedSrc := model.NormalizeIssueSource(req.Issues[0].Source)
-	sameSource := sharedSrc != ""
-	for _, it := range req.Issues[1:] {
-		if model.NormalizeIssueSource(it.Source) != sharedSrc {
-			sameSource = false
-			break
-		}
-	}
-
-	parts := make([]string, 0, len(req.Issues)*2+2)
-	if sameSource {
-		parts = append(parts, "--source", cliQuote(sharedSrc))
-		for _, it := range req.Issues {
-			parts = append(parts, "--issue", cliQuote(model.NormalizeIssueID(it.ID)))
-		}
-		return parts
-	}
-	for _, it := range req.Issues {
-		src := model.NormalizeIssueSource(it.Source)
-		id := model.NormalizeIssueID(it.ID)
-		val := id
-		if src != "" {
-			val = src + ":" + id
-		}
-		parts = append(parts, "--issue", cliQuote(val))
+	items := model.NormalizeDispatchIssues(req)
+	parts := make([]string, 0, len(items)*2)
+	for _, it := range items {
+		parts = append(parts, "--issue", cliQuote(it.Spec()))
 	}
 	return parts
 }

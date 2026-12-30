@@ -14,7 +14,6 @@ import (
 
 type startIssueFlags struct {
 	issues   []string
-	source   string
 	title    string
 	body     string
 	bodyFile string
@@ -30,8 +29,7 @@ type startTarget struct {
 }
 
 func (f *startIssueFlags) register(cmd *cobra.Command) {
-	cmd.Flags().StringArrayVar(&f.issues, "issue", nil, "Issue ID or number (repeatable, comma-separated, or source:id; required unless --title creates a dispatch issue)")
-	cmd.Flags().StringVar(&f.source, "source", "", "Issue source such as github, linear or dispatch (default: inferred from the ID)")
+	cmd.Flags().StringArrayVar(&f.issues, "issue", nil, "Issue as source:id, such as github:42 or linear:ENG-7 (repeatable or comma-separated; required unless --title creates a dispatch issue)")
 	cmd.Flags().StringVar(&f.title, "title", "", "Without --issue: title of a new dispatch issue to create and run. With --issue: override for the issue title")
 	cmd.Flags().StringVar(&f.body, "body", "", "Description of the new dispatch issue (with --title, without --issue)")
 	cmd.Flags().StringVar(&f.bodyFile, "body-file", "", "Read the new dispatch issue's description from a UTF-8 file, or - for stdin")
@@ -62,7 +60,7 @@ func (a *app) prepareStartTarget(cmd *cobra.Command, projectName string, f start
 			"Drop --issue to create a dispatch issue from --title and --body",
 		)
 	}
-	resolved, err := a.resolveStartIssues(proj, f.issues, f.source)
+	resolved, err := a.lookupStartIssues(proj.Name, f.issues)
 	if err != nil {
 		return startTarget{}, err
 	}
@@ -79,12 +77,6 @@ func (a *app) prepareStartTarget(cmd *cobra.Command, projectName string, f start
 }
 
 func newIssueTarget(cmd *cobra.Command, proj model.Project, f startIssueFlags) (startTarget, error) {
-	if src := strings.TrimSpace(f.source); src != "" && !issues.IsInternal(src) {
-		return startTarget{}, usageError(fmt.Sprintf("--title without --issue creates a dispatch issue, so --source %s does not apply", src),
-			fmt.Sprintf("Run 'dispatch run start --project %s --title \"...\" --harness claude' without --source", proj.Name),
-			fmt.Sprintf("Run 'dispatch issue create --project %s --source %s --title \"...\"' to create the issue there first", proj.Name, src),
-		)
-	}
 	body := f.body
 	if path := strings.TrimSpace(f.bodyFile); path != "" {
 		if cmd.Flags().Changed("body") {
@@ -110,20 +102,17 @@ func newIssueTarget(cmd *cobra.Command, proj model.Project, f startIssueFlags) (
 }
 
 func issueFlagHint(items []model.RunIssue) string {
-	if len(items) == 1 {
-		return "--issue " + items[0].ID
-	}
-	refs := make([]string, 0, len(items))
+	specs := make([]string, 0, len(items))
 	for _, it := range items {
-		refs = append(refs, it.Source+":"+it.ID)
+		specs = append(specs, it.Spec())
 	}
-	return "--issue " + strings.Join(refs, ",")
+	return "--issue " + strings.Join(specs, ",")
 }
 
 func missingIssueError(project string) error {
 	return usageError("missing required flag --issue (or --title to create a dispatch issue)",
 		fmt.Sprintf("Run 'dispatch issue ls --project %s' to browse open issues", project),
-		fmt.Sprintf("Run 'dispatch run start --project %s --issue <id> --harness claude'", project),
+		fmt.Sprintf("Run 'dispatch run start --project %s --issue <source>:<id> --harness claude'", project),
 		fmt.Sprintf("Run 'dispatch run start --project %s --title \"Fix the flaky test\" --body \"...\" --harness claude' to start an agent without an existing issue", project),
 	)
 }

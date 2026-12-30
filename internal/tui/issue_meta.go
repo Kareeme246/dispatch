@@ -99,16 +99,8 @@ func (s styles) metaChip(glyph, text, colour string) metaPart {
 	}
 }
 
-func issueSourceKey(source string) string {
-	key := strings.ToLower(strings.TrimSpace(source))
-	if key == "" {
-		return model.SourceGitHub
-	}
-	return key
-}
-
 func (s styles) sourceMark(source string) (string, string) {
-	switch issueSourceKey(source) {
+	switch model.NormalizeIssueSource(source) {
 	case model.SourceLinear:
 		return "◆", s.theme.Mauve
 	case model.SourceGitHub:
@@ -231,7 +223,7 @@ func knowsAssignee(issue model.Issue) bool {
 	if issue.Assignee != "" {
 		return true
 	}
-	source := issueSourceKey(issue.Source)
+	source := model.NormalizeIssueSource(issue.Source)
 	return issue.StateType != "" && (source == model.SourceLinear || source == model.SourceGitHub)
 }
 

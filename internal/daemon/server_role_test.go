@@ -36,7 +36,7 @@ func TestServerAnswersOnlyItsMaster(t *testing.T) {
 	if hello := mustAsk[ipc.ServerHello](master, "server.hello", nil); hello.Protocol != ipc.Protocol || hello.Epoch == "" {
 		t.Fatalf("unexpected hello %+v", hello)
 	}
-	if _, err := srv.d.DispatchRun(context.Background(), model.DispatchRequest{Project: "app", IssueID: "1"}); err == nil || !strings.Contains(err.Error(), "start runs on its master") {
+	if _, err := srv.d.DispatchRun(context.Background(), model.DispatchRequest{Project: "app", Source: "github", IssueID: "1"}); err == nil || !strings.Contains(err.Error(), "start runs on its master") {
 		t.Fatalf("expected run start to be refused, got %v", err)
 	}
 	if _, err := ipc.NewClient(srv.cfg.SocketPath()).Snapshot(context.Background()); err != nil {
