@@ -22,7 +22,6 @@ func TestWizardSetDefaultAndFinishWithDefaults(t *testing.T) {
 		t.Fatal("expected wizard open")
 	}
 
-	// Move to "Implement" (index 1 on stepTask) and save as default with s.
 	sendKey(m, "j")
 	sendKey(m, "s")
 	if m.cfg.Defaults.Task != model.TaskImplement {
@@ -45,7 +44,6 @@ func TestWizardSetDefaultAndFinishWithDefaults(t *testing.T) {
 		t.Fatalf("expected (default) marker on saved default option:\n%s", view)
 	}
 
-	// Save additional defaults directly on config and verify finish w/ defaults uses all of them.
 	if err := m.cfg.Update(func(c *config.Config) {
 		c.Defaults.TargetHost = "mac-studio"
 		c.Defaults.Priority = model.PriorityHigh
@@ -166,13 +164,18 @@ func TestWizardDefaultNoticeClearedOnBack(t *testing.T) {
 
 func TestWizardCustomModelDefaultSaveAndMark(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
+	if err := m.cfg.Update(func(c *config.Config) {
+		c.Defaults.Harness = "claude"
+	}); err != nil {
+		t.Fatal(err)
+	}
 	m.openDispatchWizardForIssue(m.issues[0])
 	w := m.wizard
+	w.req.Harness = "claude"
 	w.modelOptions = []string{"discovered-model"}
 	w.stepIdx = slices.Index(w.steps, stepModel)
 	w.syncCursorForCurrentStep()
 
-	// Move cursor to Custom model... with empty input: must refuse.
 	w.cursor = len(w.optionsForStep(stepModel)) - 1
 	sendKey(m, "s")
 	if m.cfg.Defaults.Model != "" {
@@ -182,7 +185,6 @@ func TestWizardCustomModelDefaultSaveAndMark(t *testing.T) {
 		t.Fatalf("expected blank custom model refusal notice, got %q", w.defaultNotice)
 	}
 
-	// With a custom model id present, s saves the trimmed value and marks Custom model... as (default).
 	w.customModelInput.SetValue("  my-custom-model  ")
 	sendKey(m, "s")
 	if m.cfg.Defaults.Model != "my-custom-model" {
@@ -199,7 +201,6 @@ func TestWizardCustomModelDefaultSaveAndMark(t *testing.T) {
 		t.Fatalf("expected rendered (default) marker on Custom model...:\n%s", view)
 	}
 
-	// When a discovered model is saved as default, Custom model... must not be marked.
 	if err := m.cfg.Update(func(c *config.Config) {
 		c.Defaults.Model = "discovered-model"
 	}); err != nil {
@@ -237,5 +238,84 @@ func TestWizardFinishDefaultsRefreshesModelOptionsForEffortSync(t *testing.T) {
 	}
 	if slices.Contains(w.steps, stepEffort) || w.req.Effort != "" {
 		t.Fatalf("expected stepEffort removed and effort cleared for agy model without effort support, got steps=%v effort=%q", w.steps, w.req.Effort)
+	}
+}
+
+func TestWizardFinishDefaultsSyncsTaskInNewIssueWizard(t *testing.T) {
+	w := newOptionsWizard(t, agyInfo())
+	w.steps = append([]wizardStep{stepIssue}, w.steps...)
+	w.stepIdx = slices.Index(w.steps, stepTask)
+	w.req.Task = model.TaskDesign
+	w.req.DesignHook = "lavish-axi"
+	w.syncEffortStep()
+	if err := w.cfg.Update(func(c *config.Config) {
+		c.Defaults.Task = model.TaskImplement
+		c.Hooks.DefaultReview = model.ReviewSelf
+		c.Hooks.DefaultMerge = model.MergeHuman
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	w.update(keyPress("f"))
+	if w.currentStep() != stepConfirm {
+		t.Fatalf("expected f to jump to confirm, got %v", w.currentStep())
+	}
+	if w.req.Task != model.TaskImplement {
+		t.Fatalf("expected Task=implement, got %q", w.req.Task)
+	}
+	if w.req.DesignHook != "" {
+		t.Fatalf("expected DesignHook cleared for implement, got %q", w.req.DesignHook)
+	}
+	if w.req.ReviewMethod != model.ReviewSelf || w.req.MergePolicy != model.MergeHuman {
+		t.Fatalf("expected review=self merge=human, got review=%q merge=%q", w.req.ReviewMethod, w.req.MergePolicy)
+	}
+}
+
+func TestWizardSavedModelIgnoredForDifferentHarness(t *testing.T) {
+	w := newOptionsWizard(t,
+		harness.HarnessInfo{Name: "claude", Enabled: true, Installed: true, Models: []string{"claude-opus-4"}},
+		harness.HarnessInfo{Name: "codex", Enabled: true, Installed: true, Models: []string{"gpt-5"}},
+	)
+	if err := w.cfg.Update(func(c *config.Config) {
+		c.Defaults.Harness = "claude"
+		c.Defaults.Model = "claude-opus-4"
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	w.req.Harness = "codex"
+	w.modelOptions = []string{"gpt-5"}
+	if got := w.resolveDefaultForStep(stepModel); got != "" {
+		t.Fatalf("expected empty model default when harness differs from saved default harness, got %q", got)
+	}
+	if w.isSavedDefault(stepModel, customModelOption) {
+		t.Fatal("did not expect Custom model... marked as default for mismatched harness")
+	}
+
+	w.stepIdx = slices.Index(w.steps, stepModel)
+	w.update(keyPress("f"))
+	if w.currentStep() != stepConfirm {
+		t.Fatalf("expected f to jump to confirm, got %v", w.currentStep())
+	}
+	if w.req.Model != "" {
+		t.Fatalf("expected finishWithDefaults not to carry claude model onto codex, got %q", w.req.Model)
+	}
+
+	if err := w.cfg.Update(func(c *config.Config) {
+		c.Defaults.Harness = ""
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.resolveDefaultForStep(stepModel); got != "" {
+		t.Fatalf("expected empty model default when saved model is absent from populated modelOptions, got %q", got)
+	}
+
+	if err := w.cfg.Update(func(c *config.Config) {
+		c.Defaults.Model = "gpt-5"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.resolveDefaultForStep(stepModel); got != "gpt-5" {
+		t.Fatalf("expected matching model from modelOptions, got %q", got)
 	}
 }

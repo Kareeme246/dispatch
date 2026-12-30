@@ -56,8 +56,8 @@ type dispatchWizard struct {
 	keys          keyMap
 	defaultNotice string
 	harnesses     []harness.HarnessInfo
-	hosts      []model.HostMetrics
-	harnessReg *harness.Registry
+	hosts         []model.HostMetrics
+	harnessReg    *harness.Registry
 
 	steps   []wizardStep
 	stepIdx int
@@ -485,8 +485,8 @@ func (w *dispatchWizard) syncCursorForCurrentStep() {
 		}
 	case stepModel:
 		desired = strings.TrimSpace(w.req.Model)
-		if desired == "" && w.cfg != nil {
-			desired = strings.TrimSpace(w.cfg.Defaults.Model)
+		if desired == "" {
+			desired, _ = w.savedDefaultForStep(stepModel)
 		}
 		if desired == "" {
 			w.cursor = 0

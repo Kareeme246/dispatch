@@ -31,7 +31,7 @@ func (w *dispatchWizard) savedDefaultForStep(step wizardStep) (string, bool) {
 	case stepHarness:
 		return w.cfg.Defaults.Harness, w.cfg.Defaults.Harness != ""
 	case stepModel:
-		if trimmed := strings.TrimSpace(w.cfg.Defaults.Model); trimmed != "" {
+		if trimmed := strings.TrimSpace(w.cfg.Defaults.Model); trimmed != "" && w.savedModelValidForHarness(trimmed) {
 			return trimmed, true
 		}
 		return "", false
@@ -50,6 +50,22 @@ func (w *dispatchWizard) savedDefaultForStep(step wizardStep) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+func (w *dispatchWizard) savedModelValidForHarness(saved string) bool {
+	if w.cfg == nil || saved == "" {
+		return false
+	}
+	if defHarness := w.cfg.Defaults.Harness; defHarness != "" && w.req.Harness != defHarness {
+		return false
+	}
+	if len(w.modelOptions) > 0 {
+		if slices.Contains(w.modelOptions, saved) {
+			return true
+		}
+		return w.cfg.Defaults.Harness != "" && w.req.Harness == w.cfg.Defaults.Harness
+	}
+	return true
 }
 
 func (w *dispatchWizard) isSavedDefault(step wizardStep, value string) bool {
@@ -220,9 +236,7 @@ func (w *dispatchWizard) finishWithDefaults() tea.Cmd {
 		}
 	}
 
-	if w.stepIdx == 0 && w.steps[0] == stepTask {
-		w.req.Task = model.TaskType(w.resolveDefaultForStep(stepTask))
-	} else if w.req.Task == "" {
+	if w.currentStep() == stepTask || w.req.Task == "" {
 		w.req.Task = model.TaskType(w.resolveDefaultForStep(stepTask))
 	}
 	w.syncEffortStep()
