@@ -213,7 +213,7 @@ func (m *Model) selectProjectByName(name string) {
 	m.selectedProjectName = name
 	for i, p := range m.projects {
 		if p.Name == name {
-			m.projectCursor = i + 1
+			m.projectCursor = i + 2
 			break
 		}
 	}
@@ -226,8 +226,16 @@ func (m *Model) clampAllOffsets() {
 	m.clampIssueCursor()
 }
 
+func (m *Model) sidebarProjectAt(cursor int) (model.Project, bool) {
+	idx := cursor - 2
+	if idx < 0 || idx >= len(m.projects) {
+		return model.Project{}, false
+	}
+	return m.projects[idx], true
+}
+
 func (m *Model) sidebarAddHostIdx() int {
-	return len(m.projects) + 1
+	return len(m.projects) + 2
 }
 
 func (m *Model) clampProjectCursor() {
@@ -238,8 +246,8 @@ func (m *Model) clampProjectCursor() {
 		m.projectCursor = m.sidebarAddHostIdx()
 	}
 	rows := m.computeLayout().projectsListRows
-	listCursor := minInt(m.projectCursor, len(m.projects))
-	m.projectOffset = adjustOffset(listCursor, m.projectOffset, rows, len(m.projects)+1)
+	listCursor := minInt(m.projectCursor, len(m.projects)+1)
+	m.projectOffset = adjustOffset(listCursor, m.projectOffset, rows, len(m.projects)+2)
 }
 
 func (m *Model) clampIssueCursor() {

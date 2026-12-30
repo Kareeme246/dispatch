@@ -64,9 +64,6 @@ func (m *Model) renderEmptyRunsState(width, rows int) []string {
 	if m.isAgentsTab() {
 		entries = append(entries, m.commandEntry(cmdNewAgent, "+ new agent")...)
 	}
-	if _, shown := m.runsHeader(m.headerBudget()); !shown && m.filterAgentsByProject && !m.inOverview() {
-		entries = append(entries, m.commandEntry(cmdFilter, "show all projects")...)
-	}
 	return wrapEmptyStateLines(entries, width, rows)
 }
 

@@ -53,16 +53,22 @@ func fitWorkspaceHeader(st styles, width int, offline string, includeVersion boo
 	return clamp.Render(left + strings.Repeat(" ", gap) + right)
 }
 
-func (m *Model) runsHeader(leftBudget int) (header string, filterShown bool) {
-	header = m.renderTabs(m.activePane == paneMain)
-	if withCap := m.withTabsCap(header); lipgloss.Width(withCap) <= leftBudget {
-		header = withCap
+func (m *Model) mainHintRow(width int) string {
+	if m.activePane != paneMain || width <= 0 {
+		return ""
 	}
-	filter := m.capForCommand(cmdFilter, m.app(), m.styles.rowMuted)
-	if candidate := joinCaps(header, filter); lipgloss.Width(candidate) <= leftBudget {
-		return candidate, true
+	var hints []string
+	if m.hasFocusView() {
+		hints = append(hints, m.hintFor(cmdBack, m.app()))
 	}
-	return header, false
+	if tabsKey := m.livePair(actPrevTab, actNextTab); tabsKey != "" {
+		hints = append(hints, keyHint(tabsKey, "tabs"))
+	}
+	return m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText(joinHints(hints...), width))
+}
+
+func (m *Model) runsHeader(_ int) string {
+	return m.renderTabs(m.activePane == paneMain)
 }
 
 func (m *Model) headerBudget() int {
@@ -76,18 +82,13 @@ func (m *Model) headerBudget() int {
 func (m *Model) appendCrumb(tabs string, leftBudget int) string {
 	st := m.styles
 	crumb := " " + st.syncTag.Render("›") + " "
-	back := capGap + m.capForCommand(cmdBack, m.app(), st.detailValue)
 	name := m.focusViewCrumb()
-	need := lipgloss.Width(crumb) + lipgloss.Width(name) + lipgloss.Width(back)
-	if withCap := m.withTabsCap(tabs); lipgloss.Width(withCap)+need <= leftBudget {
-		tabs = withCap
-	}
 	room := leftBudget - lipgloss.Width(tabs) - lipgloss.Width(crumb)
-	if room-lipgloss.Width(back) >= minCrumbWidth {
-		return tabs + crumb + st.paneTitleAct.Render(truncateText(name, room-lipgloss.Width(back))) + back
+	if room >= minCrumbWidth {
+		return tabs + crumb + st.paneTitleAct.Render(truncateText(name, room))
 	}
-	room = maxInt(1, leftBudget-lipgloss.Width(crumb)-lipgloss.Width(back))
-	return crumb + st.paneTitleAct.Render(truncateText(name, room)) + back
+	room = maxInt(1, leftBudget-lipgloss.Width(crumb))
+	return crumb + st.paneTitleAct.Render(truncateText(name, room))
 }
 
 func (m *Model) renderMainHeader(lay layoutMetrics, focused bool) string {
@@ -100,7 +101,6 @@ func (m *Model) renderMainHeader(lay layoutMetrics, focused bool) string {
 			header, _ := m.issuesHeader(leftBudget)
 			return header
 		}
-		header, _ := m.runsHeader(leftBudget)
-		return header
+		return m.runsHeader(leftBudget)
 	})
 }

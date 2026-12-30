@@ -32,11 +32,11 @@ func (m *Model) computeLayout() layoutMetrics {
 	paneInnerH := bodyH
 
 	hostSectionRows := m.sidebarHostSectionRows(paneInnerH)
-	projectsListRows := maxInt(1, paneInnerH-2-hostSectionRows)
-	agentsListRows := maxInt(2, paneInnerH-2)
+	projectsListRows := maxInt(1, paneInnerH-3-hostSectionRows)
+	agentsListRows := maxInt(2, paneInnerH-3)
 
 	previewRows := maxInt(5, paneInnerH/3)
-	issuesListRows := maxInt(2, paneInnerH-2-previewRows)
+	issuesListRows := maxInt(2, paneInnerH-3-previewRows)
 
 	return layoutMetrics{
 		width:            w,
@@ -124,17 +124,39 @@ func (m *Model) renderProjectsPane(lay layoutMetrics) string {
 	attentionCounts := m.projectAttentionCounts(time.Now())
 
 	lines := make([]string, 0, lay.paneInnerH)
+	lines = append(lines, "")
 	lines = append(lines, titleStyle.MaxWidth(lay.leftInnerW).MaxHeight(1).Render(truncateText("projects", lay.leftInnerW)))
 	lines = append(lines, divStyle.Render(strings.Repeat("─", lay.leftInnerW)))
 
-	total := len(m.projects) + 1
+	total := len(m.projects) + 2
 	end := minInt(total, m.projectOffset+lay.projectsListRows)
 	for i := m.projectOffset; i < end; i++ {
 		if i == 0 {
 			lines = append(lines, m.renderAddRow(cmdAddProject, lay.leftInnerW, focused && i == m.projectCursor))
 			continue
 		}
-		p := m.projects[i-1]
+		if i == 1 {
+			marker := "  "
+			if m.inOverview() {
+				marker = "• "
+			}
+			label := "(overview)"
+			totalActive := 0
+			for _, c := range activeCounts {
+				totalActive += c
+			}
+			if totalActive > 0 {
+				label = fmt.Sprintf("%s (%d)", label, totalActive)
+			}
+			text := truncateText(marker+label, lay.leftInnerW)
+			if focused && i == m.projectCursor {
+				lines = append(lines, m.styles.rowSelected.Width(lay.leftInnerW).MaxWidth(lay.leftInnerW).MaxHeight(1).Render(text))
+			} else {
+				lines = append(lines, m.styles.rowNormal.MaxWidth(lay.leftInnerW).MaxHeight(1).Render(text))
+			}
+			continue
+		}
+		p := m.projects[i-2]
 		marker := "  "
 		if p.Name == m.selectedProjectName {
 			marker = "• "
@@ -187,6 +209,7 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 	header := m.renderMainHeader(lay, focused)
 
 	lines := make([]string, 0, lay.paneInnerH)
+	lines = append(lines, m.mainHintRow(lay.mainInnerW))
 	lines = append(lines, header)
 	lines = append(lines, divStyle.Render(strings.Repeat("─", lay.mainInnerW)))
 	lines = append(lines, m.resourceErrLines(lay.mainInnerW)...)

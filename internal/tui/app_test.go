@@ -397,9 +397,10 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 		t.Fatalf("expected l on a project to focus the workspace, got %v", m.activePane)
 	}
 	sendKey(m, "h")
-	if m.activePane != paneProjects || m.projectCursor != 1 {
-		t.Fatalf("expected h to return to Projects sidebar, got pane=%v cursor=%d", m.activePane, m.projectCursor)
+	if m.activePane != paneProjects || m.projectCursor != 1 || !m.inOverview() {
+		t.Fatalf("expected h to return to Projects sidebar on (overview), got pane=%v cursor=%d selected=%q", m.activePane, m.projectCursor, m.selectedProjectName)
 	}
+	sendKey(m, "j")
 	pumpCmd(m, sendKey(m, "enter"))
 	if m.activePane != paneMain {
 		t.Fatalf("expected Enter on a project to drill into its workspace, got %v", m.activePane)
@@ -408,9 +409,10 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 		t.Fatalf("expected the Agents tab selected once inside the workspace")
 	}
 	sendKey(m, "esc")
-	if m.activePane != paneProjects || m.projectCursor != 1 {
-		t.Fatalf("expected Esc to go back up to Projects on the selected project, got pane=%v cursor=%d", m.activePane, m.projectCursor)
+	if m.activePane != paneProjects || m.projectCursor != 1 || !m.inOverview() {
+		t.Fatalf("expected Esc to go back to Projects on (overview), got pane=%v cursor=%d selected=%q", m.activePane, m.projectCursor, m.selectedProjectName)
 	}
+	sendKey(m, "j")
 	pumpCmd(m, sendKey(m, "enter"))
 
 	sendKey(m, "j")
@@ -473,11 +475,8 @@ func TestKeyboardNavigationAndTabs(t *testing.T) {
 	}
 
 	sendKey(m, "f")
-	if m.filterAgentsByProject || len(m.visibleRuns()) != 3 {
-		t.Fatalf("expected all 3 runs visible with filter off, got filter=%v len=%d", m.filterAgentsByProject, len(m.visibleRuns()))
-	}
-	if !strings.Contains(viewText(m), " f  this project") {
-		t.Fatalf("expected the filter key to offer the way back to this project")
+	if len(m.visibleRuns()) != 2 {
+		t.Fatalf("expected f to do nothing and keep only alpha's 2 runs visible, got len=%d", len(m.visibleRuns()))
 	}
 	selectAgentByID(t, m, "run-1")
 	pumpCmd(m, sendKey(m, "enter"))

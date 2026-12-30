@@ -49,7 +49,7 @@ func TestCloseOfHumanReviewRunOffersToKeepTracking(t *testing.T) {
 	m, daemon := releaseModel(t)
 	sendKey(m, "x")
 	view := viewText(m)
-	for _, want := range []string{"close agent?", "PR #58 is open and waiting for human review.", "↵ close agent", " d  Close agent and stop tracking PR", "esc cancel"} {
+	for _, want := range []string{"close agent?", "PR #58 is open and waiting for human review.", "↵ close agent", "Close agent and stop tracking PR  d", "esc cancel"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("missing %q in:\n%s", want, view)
 		}
@@ -97,7 +97,7 @@ func TestAwaitingMergeRunKeepsTrackingByDefault(t *testing.T) {
 	m, daemon := releaseModel(t)
 	m.runs[0].Status = model.RunAwaitingMerge
 	selectAgentByID(t, m, m.runs[0].ID)
-	if view := viewText(m); !strings.Contains(view, "u resume · x close") {
+	if view := viewText(m); !strings.Contains(view, "resume u · close x") {
 		t.Fatalf("expected resume and close hints:\n%s", view)
 	}
 	sendKey(m, "x")

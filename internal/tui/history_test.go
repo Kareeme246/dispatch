@@ -21,7 +21,7 @@ func TestEndedRunsMoveFromAgentsToHistory(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
 	m.activePane = paneMain
 	m.mainTab = tabAgents
-	m.filterAgentsByProject = false
+	m.clearProjectSelection()
 	m.upsertRun(model.Run{ID: "run-done", Project: "alpha", Source: "github", IssueID: "7", Status: model.RunWorking})
 	selectAgentByID(t, m, "run-done")
 
@@ -58,13 +58,13 @@ func TestParkedRunsStayOnAgentsWithResumeAndCleanup(t *testing.T) {
 	m, daemon, _, _ := newTestHarnessModel(t)
 	m.activePane = paneMain
 	m.mainTab = tabAgents
-	m.filterAgentsByProject = false
+	m.clearProjectSelection()
 	m.upsertRun(model.Run{ID: "run-parked", Project: "alpha", Source: "github", IssueID: "9", Status: model.RunParked,
 		StatusMsg: "Rex terminal closed · worktree kept", WorktreePath: "/tmp/wt-9", RexSessionID: "sess-9"})
 	selectAgentByID(t, m, "run-parked")
 
 	view := viewText(m)
-	for _, want := range []string{"‖", "Rex terminal closed · worktree kept", "u resume · x close"} {
+	for _, want := range []string{"‖", "Rex terminal closed · worktree kept", "resume u · close x"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q for a parked run:\n%s", want, view)
 		}

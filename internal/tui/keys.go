@@ -48,7 +48,6 @@ const (
 	actStartReview  keyAction = "start_review"
 	actClose        keyAction = "close"
 	actPrune        keyAction = "prune"
-	actToggleFilter keyAction = "toggle_filter"
 	actToggleDebug  keyAction = "toggle_debug"
 	actBack         keyAction = "back"
 	actFocusList    keyAction = "focus_list"
@@ -93,7 +92,6 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"R":      actStartReview,
 		"x":      actClose,
 		"P":      actPrune,
-		"f":      actToggleFilter,
 		"r":      actRefresh,
 		",":      actSettings,
 		"n":      actAddHost,

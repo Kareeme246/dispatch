@@ -98,17 +98,6 @@ func (m *Model) renderTabs(focused bool) string {
 	return renderPaneTabBar(m.styles, items, focused)
 }
 
-func (m *Model) withTabsCap(tabs string) string {
-	if m.activePane != paneMain {
-		return tabs
-	}
-	keys := m.livePair(actPrevTab, actNextTab)
-	if keys == "" {
-		return tabs
-	}
-	return m.styles.keyCap.Render(keys) + " " + tabs
-}
-
 func (m *Model) activeAgentCount() int {
 	count := 0
 	for _, r := range m.liveRuns() {
@@ -131,9 +120,6 @@ func (m *Model) agentsTabLabel() string {
 }
 
 func (m *Model) runInScope(r model.Run) bool {
-	if !m.filterAgentsByProject {
-		return true
-	}
 	proj, ok := m.selectedProject()
 	return !ok || r.Project == proj.Name
 }
@@ -176,7 +162,7 @@ func runEndedAt(r model.Run) time.Time {
 func (m *Model) emptyRunsText() string {
 	switch {
 	case m.isHistoryTab():
-		if proj, ok := m.selectedProject(); ok && m.filterAgentsByProject {
+		if proj, ok := m.selectedProject(); ok {
 			return "No past runs for " + proj.Name + ". Delivered, failed and cancelled runs land here."
 		}
 		return "No past runs yet. Delivered, failed and cancelled runs land here."
@@ -184,7 +170,7 @@ func (m *Model) emptyRunsText() string {
 		return "No agents running. Select a project to browse its issues and dispatch one."
 	default:
 		base := "No agents running."
-		if proj, ok := m.selectedProject(); ok && m.filterAgentsByProject {
+		if proj, ok := m.selectedProject(); ok {
 			base = "No agents running for " + proj.Name + "."
 		}
 		return base + " Dispatch an issue from the issues tab, or start an agent without one."

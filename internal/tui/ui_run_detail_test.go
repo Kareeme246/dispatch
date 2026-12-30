@@ -88,8 +88,8 @@ func TestRunDetailViewHierarchySectionsAndDebugToggle(t *testing.T) {
 		"feat/off-14-redesign",
 		"#42 ✓ merged",
 		"↗ github.com/acme/dispatch/pull/42",
-		"▸ Debug details   v  show",
-		"↗ github.com/acme/dispatch/pull/42   o  open",
+		"▸ Debug details  show  v",
+		"↗ github.com/acme/dispatch/pull/42  open  o",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("expected %q in redesigned runDetailView:\n%s", want, plain)
@@ -122,7 +122,7 @@ func TestRunDetailViewHierarchySectionsAndDebugToggle(t *testing.T) {
 	}
 	expanded := viewText(m)
 	for _, want := range []string{
-		"▾ Debug details   v  hide",
+		"▾ Debug details  hide  v",
 		"run-off14",
 		"/tmp/wt/off-14",
 		"debug.jsonl",
@@ -133,7 +133,7 @@ func TestRunDetailViewHierarchySectionsAndDebugToggle(t *testing.T) {
 		"blk-off14",
 		"host:pro16",
 		"idem-off14",
-		" v  hide",
+		"hide  v",
 	} {
 		if !strings.Contains(expanded, want) {
 			t.Fatalf("expected %q when debug details are expanded:\n%s", want, expanded)
@@ -263,7 +263,7 @@ func TestRunDetailViewCustomToggleDebugKeyBinding(t *testing.T) {
 	}, "")
 
 	plain := viewText(m)
-	if !strings.Contains(plain, "Debug details   z  show") {
+	if !strings.Contains(plain, "Debug details  show  z") {
 		t.Fatalf("expected custom toggle key z reflected in its cap:\n%s", plain)
 	}
 	sendKey(m, "z")

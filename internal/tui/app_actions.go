@@ -145,6 +145,8 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 	case actBack:
 		if m.activePane == paneProjects && !m.inOverview() {
 			m.clearProjectSelection()
+			m.projectCursor = 1
+			m.clampProjectCursor()
 			return m, nil
 		}
 		if m.activePane == paneMain {
@@ -152,21 +154,15 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.activePane = paneProjects
-			if proj, ok := m.selectedProject(); ok {
-				m.selectProjectByName(proj.Name)
-				m.clampProjectCursor()
-			}
+			m.clearProjectSelection()
+			m.projectCursor = 1
+			m.clampProjectCursor()
 		}
 		return m, nil
 
 	case actFocusList:
 		if m.activePane == paneProjects {
-			if m.inOverview() {
-				m.activePane = paneMain
-				m.clampAgentCursor()
-				return m, nil
-			}
-			if m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
+			if m.projectCursor >= 2 && m.projectCursor <= len(m.projects)+1 {
 				return m, m.triggerEnter()
 			}
 			m.activePane = paneMain
@@ -278,8 +274,8 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 	case actInfo:
 		switch m.activePane {
 		case paneProjects:
-			if m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
-				m.openProjectInfo(m.projects[m.projectCursor-1])
+			if proj, ok := m.sidebarProjectAt(m.projectCursor); ok {
+				m.openProjectInfo(proj)
 				return m, nil
 			}
 			m.setToast("Select a project to inspect", true)
@@ -317,24 +313,6 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 	case actStartReview:
 		return m, m.startReviewSelectedRun()
 
-	case actToggleFilter:
-		if !m.isAgentsTab() && !m.isHistoryTab() {
-			return m, nil
-		}
-		m.filterAgentsByProject = !m.filterAgentsByProject
-		m.agentCursor = 0
-		m.agentOffset = 0
-		if m.filterAgentsByProject {
-			if p, ok := m.selectedProject(); ok {
-				m.setToast("Agents filtered to project: "+p.Name, false)
-			} else {
-				m.setToast("Agents filter: selected project", false)
-			}
-		} else {
-			m.setToast("Agents filter: all projects", false)
-		}
-		return m, nil
-
 	case actRefresh:
 		m.snapshotCurrentIssuesSelection()
 		m.setToast("Refreshing issues, hosts, and daemon snapshot...", false)
@@ -362,7 +340,7 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 func (m *Model) moveCursor(pane paneID, delta int) tea.Cmd {
 	switch pane {
 	case paneProjects:
-		total := len(m.projects) + 1
+		total := len(m.projects) + 2
 		if total <= 0 {
 			return nil
 		}
@@ -474,11 +452,17 @@ func (m *Model) triggerEnter() tea.Cmd {
 			m.addProjModal = newAddProjectModal(m.runner, m.store)
 			return nil
 		}
+		if m.projectCursor == 1 {
+			m.clearProjectSelection()
+			m.activePane = paneMain
+			m.clampAgentCursor()
+			return nil
+		}
 		if m.projectCursor == m.sidebarAddHostIdx() {
 			return m.openAddHost()
 		}
-		if m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
-			return m.openProject(m.projects[m.projectCursor-1].Name)
+		if proj, ok := m.sidebarProjectAt(m.projectCursor); ok {
+			return m.openProject(proj.Name)
 		}
 	case paneMain:
 		if m.isRunsTab() {

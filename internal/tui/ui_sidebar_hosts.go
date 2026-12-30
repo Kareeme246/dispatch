@@ -43,14 +43,14 @@ func (m *Model) renderAddRow(id commandID, width int, selected bool) string {
 	}
 	label := c.short
 	line := row.Render(lead)
+	keyRendered := ""
 	if key := capText(m.liveKey(c.action)); key != "" {
-		pressed := keyCap.Render(key)
-		if lipgloss.Width(lead+pressed+label)+1 <= width {
-			line += pressed
-			label = " " + label
+		candidate := keyCap.Render(key)
+		if lipgloss.Width(lead+label+candidate)+1 <= width {
+			keyRendered = row.Render(" ") + candidate
 		}
 	}
-	line += row.Render(truncateText(label, width-lipgloss.Width(line)))
+	line += row.Render(truncateText(label, maxInt(0, width-lipgloss.Width(line)-lipgloss.Width(keyRendered)))) + keyRendered
 	if selected {
 		line += row.Render(strings.Repeat(" ", maxInt(0, width-lipgloss.Width(line))))
 	}

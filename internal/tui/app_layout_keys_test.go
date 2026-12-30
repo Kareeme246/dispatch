@@ -22,11 +22,11 @@ func TestNoHeaderBarAndBorderlessLayout(t *testing.T) {
 		t.Fatalf("expected body height m.height-1 (%d), got %d", m.height-1, lay.paneOuterH)
 	}
 	rows := strings.Split(viewText(m), "\n")
-	if !strings.Contains(rows[0], "projects") || !strings.Contains(rows[0], "agents") {
-		t.Fatalf("expected the pane titles and tabs on the first row with no header bar, got %q", rows[0])
+	if !strings.Contains(rows[1], "projects") || !strings.Contains(rows[1], "agents") {
+		t.Fatalf("expected the pane titles and tabs on the second row (below hint row) with no header bar, got %q", rows[1])
 	}
-	if !strings.Contains(rows[2], "+ add project") {
-		t.Fatalf("expected lists to start on the third row of borderless panes, got %q", rows[2])
+	if !strings.Contains(rows[3], "+ add project") {
+		t.Fatalf("expected lists to start on the fourth row of borderless panes, got %q", rows[3])
 	}
 	if lay.leftOuterW < 22 || lay.leftOuterW > 34 {
 		t.Fatalf("expected leftOuterW within [22,34], got %d", lay.leftOuterW)
@@ -91,14 +91,14 @@ func TestAgentRowWorkingSelectedDoesNotWrapOrClipHeader(t *testing.T) {
 		if len(lines) != m.height {
 			t.Fatalf("cursor=%d: expected exact height %d, got %d lines:\n%s", cursor, m.height, len(lines), view)
 		}
-		topLine := lines[0]
+		topLine := lines[1]
 		if !strings.Contains(topLine, "projects") || !strings.Contains(topLine, "agents") || !strings.Contains(topLine, "issues") {
-			t.Fatalf("cursor=%d: expected top line to retain projects/agents/issues, got %q", cursor, topLine)
+			t.Fatalf("cursor=%d: expected tab line to retain projects/agents/issues, got %q", cursor, topLine)
 		}
 		if cursor == 0 {
-			workingRow := lines[3]
+			workingRow := lines[4]
 			if !strings.Contains(workingRow, "⠋ ◇ gh#509") {
-				t.Fatalf("expected working agent icon and gh#509 on the same line, got line2=%q line3=%q", lines[2], lines[3])
+				t.Fatalf("expected working agent icon and gh#509 on the same line, got line3=%q line4=%q", lines[3], lines[4])
 			}
 		}
 	}
@@ -261,7 +261,7 @@ func TestReboundKeysDriveTheTUIAndHelp(t *testing.T) {
 		t.Fatalf("expected o to jump to the agent block after rebinding")
 	}
 	m.toastText, m.toastCLI = "", ""
-	if !strings.Contains(viewText(m), "o jump") {
+	if !strings.Contains(viewText(m), "jump o") {
 		t.Fatalf("expected the footer hint to follow the rebinding:\n%s", viewText(m))
 	}
 	m.width = 140
@@ -343,11 +343,10 @@ func TestOverviewListsEveryAgentWhenNoProjectIsSelected(t *testing.T) {
 
 	sendKey(m, "esc")
 	if m.activePane != paneProjects {
-		t.Fatalf("esc from main should go to Projects first")
+		t.Fatalf("esc from main should go to Projects")
 	}
-	sendKey(m, "esc")
 	if !m.inOverview() || m.selectedProjectName != "" {
-		t.Fatalf("esc on Projects should clear the project selection, got %q", m.selectedProjectName)
+		t.Fatalf("esc from main should clear the project selection immediately, got %q", m.selectedProjectName)
 	}
 
 	view := viewText(m)
@@ -390,7 +389,7 @@ func TestOverviewListsEveryAgentWhenNoProjectIsSelected(t *testing.T) {
 	}
 
 	m.activePane = paneProjects
-	m.projectCursor = 2
+	m.projectCursor = 3
 	sendKey(m, "enter")
 	if m.inOverview() || m.selectedProjectName != "beta" || !strings.Contains(viewText(m), "issues") {
 		t.Fatalf("selecting a project should leave the overview for its tabs")

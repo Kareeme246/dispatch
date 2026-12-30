@@ -46,9 +46,9 @@ func TestIssuesTabMultiSelectToggleOrderEscClearAndProjectScope(t *testing.T) {
 	plain := viewText(m)
 	for _, want := range []string{
 		"2 selected",
-		"space unselect",
-		" d  dispatch both",
-		" esc  clear",
+		"unselect space",
+		"dispatch both  d",
+		"clear  esc",
 		"✓",
 		"·",
 	} {

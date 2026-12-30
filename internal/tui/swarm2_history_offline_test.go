@@ -45,7 +45,7 @@ func TestHistoryRowsShareTwoLineLayoutAndUseFullHeight(t *testing.T) {
 
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
 	lay := m.computeLayout()
-	wantRows := maxInt(2, lay.paneInnerH-2)
+	wantRows := maxInt(2, lay.paneInnerH-3)
 	if lay.agentsListRows != wantRows {
 		t.Fatalf("overview History got %d rows, want full height %d", lay.agentsListRows, wantRows)
 	}
@@ -80,7 +80,7 @@ func TestDaemonOfflineTagStaysVisibleAtAllTestedWidths(t *testing.T) {
 		m.mainTab = tabAgents
 		m.daemonOnline = false
 		view := viewText(m)
-		first := strings.TrimRight(strings.Split(view, "\n")[0], " ")
+		first := strings.TrimRight(strings.Split(view, "\n")[1], " ")
 		if width < 90 {
 			if !strings.HasSuffix(first, "⊘ offline") {
 				t.Fatalf("width %d: expected right-aligned compact offline tag, got %q", width, first)
@@ -101,7 +101,7 @@ func TestDaemonOfflineTagStaysVisibleAtAllTestedWidths(t *testing.T) {
 		run.IssueID = strings.Repeat("9", 60)
 		m.openRunDetail(run, "")
 		detailView := viewText(m)
-		detailFirst := strings.TrimRight(strings.Split(detailView, "\n")[0], " ")
+		detailFirst := strings.TrimRight(strings.Split(detailView, "\n")[1], " ")
 		if !strings.Contains(detailFirst, "offline") || (width < 90 && !strings.HasSuffix(detailFirst, "⊘ offline")) {
 			t.Fatalf("width %d: offline tag vanished or not right-aligned in run detail: %q", width, detailFirst)
 		}

@@ -156,19 +156,21 @@ func TestTopLeftAddProjectAndDirectoryExplorer(t *testing.T) {
 	m, _, _, st := newTestHarnessModel(t)
 	m.runner = execx.NewOSRunner()
 
-	if m.projectCursor != 1 {
-		t.Fatalf("expected initial projectCursor 1 when projects exist, got %d", m.projectCursor)
+	if m.projectCursor != 2 {
+		t.Fatalf("expected initial projectCursor 2 (first project below + add project and (overview)), got %d", m.projectCursor)
 	}
 	projPaneView := m.renderProjectsPane(m.computeLayout())
 	addIdx := strings.Index(projPaneView, "+ add project")
+	overviewIdx := strings.Index(projPaneView, "(overview)")
 	alphaIdx := strings.Index(projPaneView, "alpha")
-	if addIdx < 0 || alphaIdx < 0 || addIdx > alphaIdx {
-		t.Fatalf("expected + add project rendered at index 0 above alpha; addIdx=%d alphaIdx=%d\n%s", addIdx, alphaIdx, projPaneView)
+	if addIdx < 0 || overviewIdx < 0 || alphaIdx < 0 || addIdx > overviewIdx || overviewIdx > alphaIdx {
+		t.Fatalf("expected + add project, (overview), alpha in order; addIdx=%d overviewIdx=%d alphaIdx=%d\n%s", addIdx, overviewIdx, alphaIdx, projPaneView)
 	}
 
 	sendKey(m, "k")
+	sendKey(m, "k")
 	if m.projectCursor != 0 {
-		t.Fatalf("expected projectCursor 0 after k, got %d", m.projectCursor)
+		t.Fatalf("expected projectCursor 0 after k k, got %d", m.projectCursor)
 	}
 	sendKey(m, "enter")
 	if m.addProjModal == nil {
@@ -707,7 +709,7 @@ func TestSidebarAddHostPicksADiscoveredMachine(t *testing.T) {
 	if m.projectCursor != m.sidebarAddHostIdx() {
 		t.Fatalf("expected G in the sidebar to land on [+ Add Host], got cursor %d", m.projectCursor)
 	}
-	if !strings.Contains(viewText(m), "▸  n  + add host") {
+	if !strings.Contains(viewText(m), "▸ + add host  n") {
 		t.Fatalf("expected + add host highlighted in the sidebar")
 	}
 	sendKey(m, "enter")

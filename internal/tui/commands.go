@@ -41,7 +41,6 @@ const (
 	cmdGoAgents      commandID = "go.agents"
 	cmdGoIssues      commandID = "go.issues"
 	cmdGoHistory     commandID = "go.history"
-	cmdFilter        commandID = "filter"
 	cmdPrune         commandID = "prune"
 	cmdRefresh       commandID = "refresh"
 	cmdMessages      commandID = "messages"
@@ -310,7 +309,6 @@ func appCommands() []command {
 		{id: cmdGoAgents, label: "Go to agents", cli: literalCLI("dispatch run ls"), run: goToTab(tabAgents)},
 		{id: cmdGoIssues, label: "Go to issues", refuse: refuseWithoutProject, cli: projectIssuesCLI, run: goToTab(tabIssues)},
 		{id: cmdGoHistory, label: "Go to history", cli: literalCLI("dispatch run ls --history"), run: goToTab(tabHistory)},
-		{id: cmdFilter, label: "Show this project or all projects", short: "all projects", action: actToggleFilter, places: places(inAgents, inHistory), words: filterWords, refuse: refuseFilter, run: appAction(actToggleFilter)},
 		{id: cmdPrune, label: "Prune old runs and worktrees", short: "prune", action: actPrune, places: places(inWorkspace), cli: literalCLI("dispatch prune"), run: appAction(actPrune)},
 		{id: cmdRefresh, label: "Refresh issues, hosts and runs", short: "retry", action: actRefresh, places: places(inWorkspace), run: appAction(actRefresh)},
 		{id: cmdMessages, label: "Message log", short: "details", action: actMessages, places: places(inWorkspace, inDetail), run: appAction(actMessages)},
@@ -360,24 +358,6 @@ func refuseNeedsYou(t commandTarget) string {
 		return "no agent is waiting"
 	}
 	return ""
-}
-
-func refuseFilter(t commandTarget) string {
-	switch {
-	case t.m.inOverview():
-		return "all projects are shown"
-	case t.m.isIssuesTab(), t.m.hasFocusView():
-		return "only in agents and history"
-	default:
-		return ""
-	}
-}
-
-func filterWords(t commandTarget) (string, string) {
-	if t.m.filterAgentsByProject {
-		return "Show all projects", "all projects"
-	}
-	return "Show this project only", "this project"
 }
 
 func projectIssuesCLI(t commandTarget) string {
