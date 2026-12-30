@@ -210,7 +210,7 @@ func TestOnlyJumpIsOfferedWhenDispatchCannotAnswer(t *testing.T) {
 	cases := map[string]struct {
 		harness, screen, status, note string
 	}{
-		"unverified harness": {"agy", "claude-bash", permissionStatus, "cannot answer permission prompts from agy"},
+		"unverified harness": {"pi", "claude-bash", permissionStatus, "cannot answer permission prompts from pi"},
 		"clipped prompt":     {"claude", "claude-tall", permissionStatus, "does not fit"},
 		"question":           {"claude", "claude-bash", strings.Replace(permissionStatus, "permission", "question", 1), ""},
 	}

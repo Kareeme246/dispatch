@@ -2,10 +2,14 @@ package approval
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
-const maxQuestionLines = 4
+const (
+	maxQuestionLines  = 4
+	maxAgyStatusLines = 4
+)
 
 var (
 	claudeFooter    = regexp.MustCompile(`^ (\S.* · )?esc to cancel( · .*)?$`)
@@ -23,6 +27,14 @@ var (
 	codexOptionRow = regexp.MustCompile(`^ {5,}\S`)
 	codexHeading   = regexp.MustCompile(`^  Would you like to run the following command\?$`)
 	codexClipped   = regexp.MustCompile(`^\s*\[… \d+ lines?\]`)
+
+	agyFooter   = regexp.MustCompile(`^  ↑/↓ Navigate · tab Amend · ctrl\+g edit/expand command$`)
+	agyApprove  = regexp.MustCompile(`^[> ] 1\. Yes, run command$`)
+	agyOption   = regexp.MustCompile(`^[> ] (\d+)\. \S`)
+	agyQuestion = regexp.MustCompile(`^Run this command\?$`)
+	agyHeading  = regexp.MustCompile(`^Requesting permission for:$`)
+	agyRule     = regexp.MustCompile(`^─{20,}$`)
+	agyClipped  = regexp.MustCompile(`^\s*⋯ \(\d+ lines? hidden\)$`)
 )
 
 func parseClaude(lines []string) ([]string, []string, error) {
@@ -93,6 +105,108 @@ func parseCodex(lines []string) ([]string, []string, error) {
 		text = append(text, strings.TrimPrefix(line, "  "))
 	}
 	return text, lines[heading:], nil
+}
+
+func parseAgy(lines []string) ([]string, []string, error) {
+	footer := findAgyFooter(lines)
+	if footer < 0 {
+		return nil, nil, ErrNoPrompt
+	}
+	approve, err := findAgyApprove(lines, footer)
+	if err != nil {
+		return nil, nil, err
+	}
+	question := lastNonBlank(lines[:approve])
+	if question < 0 || !agyQuestion.MatchString(lines[question]) {
+		return nil, nil, ErrNoPrompt
+	}
+	heading, count := -1, 0
+	for i, line := range lines[:question] {
+		if agyHeading.MatchString(line) {
+			heading = i
+			count++
+		}
+	}
+	switch {
+	case count == 0:
+		return nil, nil, ErrClipped
+	case count > 1:
+		return nil, nil, ErrNoPrompt
+	}
+	ruleIdx := lastNonBlank(lines[:heading])
+	if ruleIdx < 0 || !agyRule.MatchString(lines[ruleIdx]) {
+		return nil, nil, ErrClipped
+	}
+	top := ruleIdx
+	if ruleIdx > 0 && lines[ruleIdx-1] == "Command" {
+		top = ruleIdx - 1
+	}
+	text := make([]string, 0, question-heading+1)
+	for _, line := range lines[heading : question+1] {
+		if agyClipped.MatchString(line) {
+			return nil, nil, ErrClipped
+		}
+		text = append(text, line)
+	}
+	return text, lines[top : footer+1], nil
+}
+
+func findAgyApprove(lines []string, footer int) (int, error) {
+	end := lastNonBlank(lines[:footer])
+	if end < 0 {
+		return 0, ErrNoPrompt
+	}
+	start := end
+	for start > 0 && lines[start-1] != "" {
+		start--
+	}
+	approve := -1
+	for i := start; i <= end; i++ {
+		if agyClipped.MatchString(lines[i]) {
+			return 0, ErrClipped
+		}
+		if approve < 0 {
+			if agyApprove.MatchString(lines[i]) {
+				approve = i
+			} else if agyOption.MatchString(lines[i]) {
+				return 0, ErrNoPrompt
+			}
+		}
+	}
+	if approve < 0 || approve == end {
+		return 0, ErrNoPrompt
+	}
+	option := 1
+	for i := approve + 1; i <= end; i++ {
+		line := lines[i]
+		if agyQuestion.MatchString(line) {
+			return 0, ErrNoPrompt
+		}
+		if m := agyOption.FindStringSubmatch(line); m != nil {
+			if m[1] != strconv.Itoa(option+1) {
+				return 0, ErrNoPrompt
+			}
+			option++
+			continue
+		}
+		if option == 1 || option >= 4 || strings.HasPrefix(line, " ") {
+			return 0, ErrNoPrompt
+		}
+	}
+	return approve, nil
+}
+
+func findAgyFooter(lines []string) int {
+	limit := len(lines) - 1 - maxAgyStatusLines
+	if limit < 0 {
+		limit = 0
+	}
+	for i := len(lines) - 1; i >= limit; i-- {
+		if agyFooter.MatchString(lines[i]) {
+			return i
+		}
+	}
+	return -1
 }
 
 func findOptions(lines []string, footer, approve, option, optionRow, clipped *regexp.Regexp) (int, error) {

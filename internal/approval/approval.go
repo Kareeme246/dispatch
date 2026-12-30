@@ -38,6 +38,7 @@ type Profile struct {
 var profiles = map[string]Profile{
 	"claude": {Adapter: "claude", App: "claude-code", Keys: Keys{Approve: []string{"1"}, Deny: []string{"escape"}}, parse: parseClaude},
 	"codex":  {Adapter: "codex", App: "codex", Keys: Keys{Approve: []string{"y"}, Deny: []string{"escape"}}, parse: parseCodex},
+	"agy":    {Adapter: "agy", App: "antigravity", Keys: Keys{Approve: []string{"1"}, Deny: []string{"escape"}}, parse: parseAgy},
 }
 
 func ForAdapter(adapter string) (Profile, bool) {
