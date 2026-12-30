@@ -43,8 +43,7 @@ func (w *dispatchWizard) updateConfirmStep(msg tea.Msg) (done bool, cancelled bo
 			return true, false, w.approve(), nil
 		}
 	case "esc", "q", "h", "left", "backspace":
-		w.stepIdx--
-		w.syncCursorForCurrentStep()
+		w.goBack()
 	case "J", "pgdown", "ctrl+d":
 		w.issueScroll += 4
 	case "K", "pgup", "ctrl+u":

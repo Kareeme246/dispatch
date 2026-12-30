@@ -618,8 +618,7 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 		w.setDefaultFromCursor()
 		return false, false, model.DispatchRequest{}, nil
 	case actWizardFinishDefaults:
-		w.finishWithDefaults()
-		return false, false, model.DispatchRequest{}, nil
+		return false, false, model.DispatchRequest{}, w.finishWithDefaults()
 	}
 
 	switch key {
@@ -630,16 +629,12 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 		return false, false, model.DispatchRequest{}, nil
 	case "esc":
 		if w.stepIdx > 0 {
-			w.stepIdx--
-			w.syncCursorForCurrentStep()
+			w.goBack()
 			return false, false, model.DispatchRequest{}, nil
 		}
 		return false, true, model.DispatchRequest{}, nil
 	case "q", "h", "left", "backspace":
-		if w.stepIdx > 0 {
-			w.stepIdx--
-			w.syncCursorForCurrentStep()
-		}
+		w.goBack()
 		return false, false, model.DispatchRequest{}, nil
 	case "J", "pgdown", "ctrl+d":
 		w.issueScroll += 4
@@ -710,6 +705,14 @@ func (w *dispatchWizard) selectOption(opt wizardOption) (done bool, cancelled bo
 
 	done, cancelled, req, advCmd := w.advance()
 	return done, cancelled, req, tea.Batch(nextCmd, advCmd)
+}
+
+func (w *dispatchWizard) goBack() {
+	if w.stepIdx > 0 {
+		w.defaultNotice = ""
+		w.stepIdx--
+		w.syncCursorForCurrentStep()
+	}
 }
 
 func (w *dispatchWizard) advance() (done bool, cancelled bool, req model.DispatchRequest, cmd tea.Cmd) {

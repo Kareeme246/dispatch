@@ -2,8 +2,10 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
@@ -29,8 +31,8 @@ func (w *dispatchWizard) savedDefaultForStep(step wizardStep) (string, bool) {
 	case stepHarness:
 		return w.cfg.Defaults.Harness, w.cfg.Defaults.Harness != ""
 	case stepModel:
-		if strings.TrimSpace(w.cfg.Defaults.Model) != "" {
-			return w.cfg.Defaults.Model, true
+		if trimmed := strings.TrimSpace(w.cfg.Defaults.Model); trimmed != "" {
+			return trimmed, true
 		}
 		return "", false
 	case stepEffort:
@@ -52,7 +54,21 @@ func (w *dispatchWizard) savedDefaultForStep(step wizardStep) (string, bool) {
 
 func (w *dispatchWizard) isSavedDefault(step wizardStep, value string) bool {
 	saved, ok := w.savedDefaultForStep(step)
-	return ok && saved == value
+	if !ok {
+		return false
+	}
+	if saved == value {
+		return true
+	}
+	if step == stepModel && value == customModelOption {
+		for _, opt := range w.optionsForStep(stepModel) {
+			if opt.Value == saved {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func (w *dispatchWizard) setDefaultFromCursor() {
@@ -65,15 +81,21 @@ func (w *dispatchWizard) setDefaultFromCursor() {
 		return
 	}
 	opt := opts[w.cursor]
+	val := opt.Value
+	label := opt.Label
 	if step == stepModel && opt.Value == customModelOption {
-		w.defaultNotice = "Enter a custom model id first before saving it as default"
-		return
+		custom := strings.TrimSpace(w.customModelInput.Value())
+		if custom == "" {
+			w.defaultNotice = "Enter a custom model id first before saving it as default"
+			return
+		}
+		val = custom
+		label = custom
 	}
 	if w.cfg == nil {
 		w.defaultNotice = "No config loaded to save default"
 		return
 	}
-	val := opt.Value
 	err := w.cfg.Update(func(c *config.Config) {
 		switch step {
 		case stepTask:
@@ -102,7 +124,7 @@ func (w *dispatchWizard) setDefaultFromCursor() {
 		w.defaultNotice = fmt.Sprintf("Failed to save default: %v", err)
 		return
 	}
-	w.defaultNotice = fmt.Sprintf("Default %s set to %s (saved)", w.stepTitle(step), opt.Label)
+	w.defaultNotice = fmt.Sprintf("Default %s set to %s (saved)", w.stepTitle(step), label)
 }
 
 func (w *dispatchWizard) resolveDefaultForStep(step wizardStep) string {
@@ -117,7 +139,7 @@ func (w *dispatchWizard) resolveDefaultForStep(step wizardStep) string {
 	}
 
 	if saved, ok := w.savedDefaultForStep(step); ok {
-		if step == stepModel || len(opts) == 0 || hasOpt(saved) {
+		if step == stepModel || (step != stepHarness && len(opts) == 0) || hasOpt(saved) {
 			return saved
 		}
 	}
@@ -168,9 +190,9 @@ func (w *dispatchWizard) resolveDefaultForStep(step wizardStep) string {
 	}
 }
 
-func (w *dispatchWizard) finishWithDefaults() {
+func (w *dispatchWizard) finishWithDefaults() tea.Cmd {
 	if w.currentStep() == stepIssue || w.currentStep() == stepConfirm {
-		return
+		return nil
 	}
 
 	applyStep := func(step wizardStep) {
@@ -211,17 +233,35 @@ func (w *dispatchWizard) finishWithDefaults() {
 		w.req.ReviewMethod, w.req.MergePolicy = "", ""
 	}
 
+	prevHarness := w.req.Harness
+	var nextCmd tea.Cmd
 	for i := w.stepIdx; i < len(w.steps); i++ {
 		step := w.steps[i]
 		if step == stepContext || step == stepIssue || step == stepConfirm {
 			continue
 		}
 		applyStep(step)
+		if step == stepHarness {
+			if w.req.Harness == "" {
+				w.syncEffortStep()
+				if idx := slices.Index(w.steps, stepHarness); idx >= 0 {
+					w.stepIdx = idx
+				}
+				w.defaultNotice = "No installed harness available"
+				w.syncCursorForCurrentStep()
+				return nil
+			}
+			if w.req.Harness != prevHarness {
+				nextCmd = w.loadModels()
+				prevHarness = w.req.Harness
+			}
+		}
 	}
 	w.syncEffortStep()
 	w.stepIdx = len(w.steps) - 1
 	w.defaultNotice = "Filled remaining steps with defaults"
 	w.syncCursorForCurrentStep()
+	return nextCmd
 }
 
 func (w *dispatchWizard) defaultKeyHints() []string {
