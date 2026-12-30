@@ -310,8 +310,7 @@ func (d *Daemon) applyReply(ref store.ServerRef, epoch string, record model.Run)
 
 func (d *Daemon) mirrorChanged(change store.MirrorChange) {
 	run := change.Run
-	shown := d.shown(run)
-	d.broadcastEvent("run.updated", &shown)
+	d.broadcastEvent("run.updated", &run)
 	if (run.Status != change.Prev.Status || !reflect.DeepEqual(run.Actions, change.Prev.Actions)) && filesSettled(run.Status) {
 		d.queueCopy(run)
 	}

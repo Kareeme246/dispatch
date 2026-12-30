@@ -26,23 +26,29 @@ func (a *app) openURL(ctx context.Context, url string) error {
 	return nil
 }
 
-func (a *app) forwardRun(ctx context.Context, run model.Run, target string, urlOnly bool) (string, func(context.Context) error, error) {
+func (a *app) forwardRun(ctx context.Context, run model.Run, target string, urlOnly bool) (string, string, func(context.Context) error, error) {
 	noHold := func(context.Context) error { return nil }
 	if a.client.Ping(ctx) {
 		res, err := a.client.ForwardRun(ctx, ipc.ForwardRunParams{ID: run.ID, Target: target})
 		if err != nil {
-			return "", noHold, err
+			return "", "", noHold, err
 		}
 		if !urlOnly {
 			err = a.openURL(ctx, res.URL)
 		}
-		return res.URL, noHold, err
+		return res.Target, res.URL, noHold, err
+	}
+	if target == "" {
+		target = strings.TrimSpace(run.RexBlockID)
+	}
+	if target == "" {
+		return "", "", noHold, fmt.Errorf("run %s has no rex block ID and --target was not provided", run.ID)
 	}
 	fwd, err := a.rex.StartForward(ctx, rex.ForwardOptions{RexHost: run.RexHost, SessionID: run.RexSessionID, Target: target, URLOnly: urlOnly})
 	if err != nil {
-		return "", noHold, err
+		return "", "", noHold, err
 	}
-	return fwd.URL, func(ctx context.Context) error {
+	return target, fwd.URL, func(ctx context.Context) error {
 		if !fwd.Alive() {
 			return nil
 		}

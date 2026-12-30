@@ -29,12 +29,25 @@ func newActionState() *actionState {
 	return &actionState{forwards: make(map[forwardKey]*rex.Forward), probes: make(map[probeKey]probeResult)}
 }
 
+func (d *Daemon) activeForwardURL(runID, target string) string {
+	if d.actions == nil {
+		return ""
+	}
+	d.actions.forwardMu.Lock()
+	defer d.actions.forwardMu.Unlock()
+	if existing := d.actions.forwards[forwardKey{runID: runID, target: target}]; existing != nil && existing.Alive() {
+		return existing.URL
+	}
+	return ""
+}
+
 func (d *Daemon) forwardForRun(ctx context.Context, run model.Run, target string, urlOnly bool) (string, error) {
 	key := forwardKey{runID: run.ID, target: target}
 	d.actions.forwardMu.Lock()
-	defer d.actions.forwardMu.Unlock()
 	if existing := d.actions.forwards[key]; existing != nil && existing.Alive() {
-		return existing.URL, nil
+		url := existing.URL
+		d.actions.forwardMu.Unlock()
+		return url, nil
 	}
 	fwd, err := d.rex.StartForward(ctx, rex.ForwardOptions{
 		RexHost:   d.resolveRunRexHost(run),
@@ -43,10 +56,16 @@ func (d *Daemon) forwardForRun(ctx context.Context, run model.Run, target string
 		URLOnly:   urlOnly,
 	})
 	if err != nil {
+		d.actions.forwardMu.Unlock()
 		return "", err
 	}
 	d.actions.forwards[key] = fwd
-	return fwd.URL, nil
+	url := fwd.URL
+	d.actions.forwardMu.Unlock()
+	if d.store != nil && isLoopbackURL(target) {
+		d.broadcastShownRun(run.ID)
+	}
+	return url, nil
 }
 
 func (d *Daemon) pruneRunActions() {

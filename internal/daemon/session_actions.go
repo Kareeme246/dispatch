@@ -36,7 +36,7 @@ func (d *Daemon) dispatchSessionRPC(ctx context.Context, req ipc.Request) (ipc.R
 		if err != nil {
 			return errResponse(err), false
 		}
-		return okResponse(run), false
+		return okResponse(d.shown(run)), false
 
 	case "run.close":
 		var params ipc.CloseRunParams
@@ -47,6 +47,7 @@ func (d *Daemon) dispatchSessionRPC(ctx context.Context, req ipc.Request) (ipc.R
 		if err != nil {
 			return errResponse(err), false
 		}
+		res.Run = d.shown(res.Run)
 		return okResponse(res), false
 
 	case "run.release":
@@ -61,6 +62,7 @@ func (d *Daemon) dispatchSessionRPC(ctx context.Context, req ipc.Request) (ipc.R
 		if err != nil {
 			return errResponse(err), false
 		}
+		res.Run = d.shown(res.Run)
 		return okResponse(res), false
 
 	case "run.review":

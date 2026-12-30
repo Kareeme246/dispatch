@@ -454,19 +454,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			target := strings.TrimSpace(proxyTarget)
-			if target == "" {
-				target = strings.TrimSpace(run.RexBlockID)
-			}
-			if target == "" {
-				return runtimeError(
-					fmt.Errorf("run %s has no rex block ID and --target was not provided", run.ID),
-					fmt.Sprintf("Run 'dispatch run proxy %s --target <port-or-url>' to forward an explicit port or URL", run.ID),
-					fmt.Sprintf("Run 'dispatch run inspect %s' to check run status", run.ID),
-				)
-			}
-
-			url, hold, err := a.forwardRun(ctx, run, target, proxyURLOnly)
+			target, url, hold, err := a.forwardRun(ctx, run, strings.TrimSpace(proxyTarget), proxyURLOnly)
 			if err != nil {
 				return runtimeError(err,
 					fmt.Sprintf("Run 'dispatch run inspect %s' to inspect the run's Rex session", run.ID),
@@ -501,7 +489,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			return errors.Join(a.writeOutput(payload, doc), hold(ctx))
 		},
 	}
-	proxyCmd.Flags().StringVar(&proxyTarget, "target", "", "Port, remote localhost URL, or Rex block ID to forward (default=run's Rex block ID)")
+	proxyCmd.Flags().StringVar(&proxyTarget, "target", "", "Port, remote localhost URL, or Rex block ID to forward (default=run's Lavish board URL when the daemon is running, falling back to its Rex block ID)")
 	proxyCmd.Flags().BoolVar(&proxyURLOnly, "url-only", false, "Print the forwarded local URL without opening a browser")
 
 	resumeCmd := a.newRunResumeCmd()
