@@ -249,30 +249,6 @@ func dispatchVersionSummary(version string, notice *tools.UpdateNotice) string {
 	}
 }
 
-func renderDispatchUpdateDetail(st styles, innerWidth int, info tools.InstallInfo) []string {
-	heading := st.overlaySection.Render(" dispatch update")
-	if info.Reason != "" {
-		heading += st.overlayMuted.Render(truncateText(" · "+info.Reason, maxInt(10, innerWidth-lipgloss.Width(heading))))
-	}
-	lines := []string{"", heading}
-	return append(lines, renderWrappedCommand(st, innerWidth, "run: "+info.UpdateCommand)...)
-}
-
-func renderWrappedCommand(st styles, innerWidth int, command string) []string {
-	width := maxInt(10, innerWidth-2)
-	parts := []string{command}
-	if lipgloss.Width(command) > width {
-		parts = strings.Split(strings.ReplaceAll(command, " | ", "\n| "), "\n")
-	}
-	var lines []string
-	for _, part := range parts {
-		for _, line := range wrapText(part, width) {
-			lines = append(lines, st.overlayAuto.Render(" "+line))
-		}
-	}
-	return lines
-}
-
 func minInt(a, b int) int {
 	if a < b {
 		return a

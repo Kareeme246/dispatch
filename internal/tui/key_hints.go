@@ -57,14 +57,14 @@ func keyHint(key, label string) string {
 	if key == "" {
 		return ""
 	}
-	return key + " " + label
+	return label + " " + key
 }
 
 func (s styles) capFor(text, label string, style lipgloss.Style) string {
 	if text == "" {
 		return ""
 	}
-	return s.keyCap.Render(text) + style.Render(" "+label)
+	return style.Render(label+" ") + s.keyCap.Render(text)
 }
 
 func joinCaps(caps ...string) string {
@@ -238,12 +238,15 @@ func (m *Model) sidebarHints() []string {
 	switch {
 	case m.projectCursor == 0:
 		return []string{keyHint(enter, "add project")}
+	case m.projectCursor == 1:
+		return []string{keyHint(enter, "overview")}
 	case m.projectCursor == m.sidebarAddHostIdx():
 		return []string{keyHint(enter, "add host")}
-	case m.projectCursor <= len(m.projects):
-		t := commandTarget{m: m, project: m.projects[m.projectCursor-1]}
-		return []string{m.hintFor(cmdProjectOpen, t), m.hintFor(cmdProjectInfo, t)}
 	default:
+		if proj, ok := m.sidebarProjectAt(m.projectCursor); ok {
+			t := commandTarget{m: m, project: proj}
+			return []string{m.hintFor(cmdProjectOpen, t), m.hintFor(cmdProjectInfo, t)}
+		}
 		return nil
 	}
 }

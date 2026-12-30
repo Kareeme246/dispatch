@@ -165,7 +165,7 @@ func TestDispatchIssuesListAndCloseFromIssuesTab(t *testing.T) {
 	}
 
 	m.issueCursor = idx
-	if hints := joinHints(m.issueHints()...); !strings.Contains(hints, "x close") {
+	if hints := joinHints(m.issueHints()...); !strings.Contains(hints, "close x") {
 		t.Fatalf("expected a close hint for a dispatch issue, got %q", m.issueHints())
 	}
 	pumpCmd(m, sendKey(m, "x"))

@@ -253,7 +253,7 @@ func TestRunDetailInspectorModal(t *testing.T) {
 	}
 
 	view := viewText(m)
-	for _, want := range []string{"gh#509", "alpha", "feature/gh-509", "ERROR", "worktree setup failed", "checked out cleanly", " u  resume", " v  show"} {
+	for _, want := range []string{"gh#509", "alpha", "feature/gh-509", "ERROR", "worktree setup failed", "checked out cleanly", "resume  u", "show  v"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q in runDetailView view:\n%s", want, view)
 		}
@@ -379,7 +379,7 @@ func TestIssueDetailModalAndDispatchShortcut(t *testing.T) {
 		"keep Agents and Issues on separate tabs",
 		"◉ carol",
 		"pressing d launches",
-		"d dispatch",
+		"dispatch d",
 	} {
 		if !strings.Contains(loadedView, want) {
 			t.Fatalf("expected %q in expanded issueDetailView view:\n%s", want, loadedView)
@@ -427,7 +427,7 @@ func TestInfoShortcutOnProjectAgentAndIssue(t *testing.T) {
 	m.runs[0].RunDir = "/tmp/run-1-dir"
 
 	m.activePane = paneProjects
-	m.projectCursor = 1
+	m.projectCursor = 2
 	sendKey(m, "i")
 	if m.projectInfo == nil {
 		t.Fatalf("expected i on highlighted project to open projectInfoView")
@@ -508,7 +508,7 @@ func TestFocusViewsRenderInWorkspaceTabWithoutMouseCapture(t *testing.T) {
 	if len(lines) != m.height {
 		t.Fatalf("expected exact height %d, got %d:\n%s", m.height, len(lines), view)
 	}
-	top := lines[0]
+	top := lines[1]
 	for _, want := range []string{"projects", "agents", "issues", "Issue gh#42"} {
 		if !strings.Contains(top, want) {
 			t.Fatalf("expected focus view inside the two-column layout with %q on the tab line, got %q", want, top)
@@ -540,7 +540,7 @@ func TestFocusViewsRenderInWorkspaceTabWithoutMouseCapture(t *testing.T) {
 	if m.projectInfo == nil || m.activePane != paneMain {
 		t.Fatalf("expected i on a project to show project info in the workspace pane and focus it")
 	}
-	if !strings.Contains(strings.Split(viewText(m), "\n")[0], "Project alpha") {
+	if !strings.Contains(strings.Split(viewText(m), "\n")[1], "Project alpha") {
 		t.Fatalf("expected project breadcrumb on the tab line")
 	}
 	sendKey(m, "?")

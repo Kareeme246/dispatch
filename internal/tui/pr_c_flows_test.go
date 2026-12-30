@@ -58,7 +58,7 @@ func TestLinearOAuthShowsAuthorizeURLWithCopyAndOpenActions(t *testing.T) {
 		t.Fatalf("expected OAuth client ID in generated URL, got %q", url)
 	}
 	view := viewText(m)
-	for _, want := range []string{"authorize url", "https://linear.app/oauth/authorize?", "code_challenge_method=", "S256", " y  copy url", " ⇧O  open url", "Generated Linear OAuth authorize URL"} {
+	for _, want := range []string{"authorize url", "https://linear.app/oauth/authorize?", "code_challenge_method=", "S256", "copy url  y", "open url  ⇧O", "Generated Linear OAuth authorize URL"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q in connector view:\n%s", want, view)
 		}
@@ -167,7 +167,7 @@ func TestToolsManualURLAndRowZeroLabelMatchEnterAction(t *testing.T) {
 		t.Fatalf("expected Enter to reveal manual URL %q, got %q", manualURL, m.settingsModal.manualURL)
 	}
 	revealed := viewText(m)
-	if !strings.Contains(revealed, manualURL) || !strings.Contains(revealed, " y  copy url   ⇧O  open url") {
+	if !strings.Contains(revealed, manualURL) || !strings.Contains(revealed, "copy url  y   open url  ⇧O") {
 		t.Fatalf("expected full manual URL with copy/open actions:\n%s", revealed)
 	}
 	sendKey(m, "y")
@@ -232,7 +232,7 @@ func TestHostDiscoveryReportsFailureAndRetries(t *testing.T) {
 	}
 	m.Update(cmd())
 	view := viewText(m)
-	if !strings.Contains(view, "discovery failed") || !strings.Contains(view, " r  retry") {
+	if !strings.Contains(view, "discovery failed") || !strings.Contains(view, "retry  r") {
 		t.Fatalf("expected discovery failure and retry hint:\n%s", view)
 	}
 	runner.runFn = func(_ context.Context, _ string, name string, _ ...string) ([]byte, []byte, error) {

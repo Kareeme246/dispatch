@@ -349,7 +349,7 @@ func (m *Model) anywhereEntries() []paletteEntry {
 	if !m.inboxFocused() {
 		ids = append(ids, cmdNeedsYou)
 	}
-	ids = append(ids, cmdFilter, cmdAddProject, cmdAddHost, cmdPrune, cmdRefresh, cmdMessages, cmdSettings, cmdHelp, cmdQuit)
+	ids = append(ids, cmdAddProject, cmdAddHost, cmdPrune, cmdRefresh, cmdMessages, cmdSettings, cmdHelp, cmdQuit)
 	entries := make([]paletteEntry, 0, len(ids))
 	for _, id := range ids {
 		entry := m.commandEntryFor(id, m.app(), "", group)

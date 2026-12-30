@@ -98,12 +98,6 @@ func (m *harnessSettingsModal) renderAboutTab(st styles, innerWidth int) ([]stri
 		body = append(body, renderAboutRow(st, innerWidth, "config", st.overlayMuted.Render(truncateText(configDir, maxInt(10, innerWidth-14)))))
 	}
 	body = append(body, renderAboutRow(st, innerWidth, "repo", st.overlayMuted.Render("https://github.com/"+tools.RepoSlug)))
-	if lipgloss.Width(info.UpdateCommand) <= innerWidth-14 {
-		body = append(body, renderAboutRow(st, innerWidth, "update", st.overlayAuto.Render(info.UpdateCommand)))
-	} else {
-		body = append(body, renderAboutRow(st, innerWidth, "update", ""))
-		body = append(body, renderWrappedCommand(st, innerWidth, info.UpdateCommand)...)
-	}
 
 	return body, "q/e tab", ""
 }

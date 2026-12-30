@@ -199,7 +199,7 @@ func TestIssuePreviewShowsLoadingAndFailureWithRetry(t *testing.T) {
 	runTestCmd(m, cmd)
 	failedView := viewText(m)
 	flat := mainPaneFlat(m)
-	for _, want := range []string{"details failed: rate limited", "r retry"} {
+	for _, want := range []string{"details failed: rate limited", "retry r"} {
 		if !strings.Contains(flat, want) {
 			t.Fatalf("expected %q in preview failure:\n%s", want, failedView)
 		}
@@ -243,7 +243,7 @@ func TestIssueExploreShowsFailureRetryAndProviderStatusNote(t *testing.T) {
 		t.Fatal("expected explore view open")
 	}
 	flat := mainPaneFlat(m)
-	for _, want := range []string{"Detail fetch failed: boom detail", "r retry"} {
+	for _, want := range []string{"Detail fetch failed: boom detail", "retry r"} {
 		if !strings.Contains(flat, want) {
 			t.Fatalf("expected %q in explore failure:\n%s", want, viewText(m))
 		}
@@ -339,7 +339,7 @@ func TestWizardContextShowsDetailLoadingFailureAndUnavailableNote(t *testing.T) 
 	key := issueDetailKey("alpha", "github", "42")
 	m.Update(issueDetailLoadedMsg{key: key, err: errors.New("wizard boom")})
 	failedFlat := contextFlat()
-	if !strings.Contains(failedFlat, "details failed: wizard boom") || !strings.Contains(m.wizardHint(), "r retry details") {
+	if !strings.Contains(failedFlat, "details failed: wizard boom") || !strings.Contains(m.wizardHint(), "retry details r") {
 		t.Fatalf("expected the failure and its retry hint, got %q and %q", failedFlat, m.wizardHint())
 	}
 
@@ -397,7 +397,7 @@ func TestWizardDetailStateIgnoresForeignKeysClearsNilAndGatesRetryHint(t *testin
 	if !m.wizard.canRetryIssueDetails() {
 		t.Fatal("expected retry enabled on stepTask")
 	}
-	if hint := m.wizardHint(); !strings.Contains(hint, "r retry") {
+	if hint := m.wizardHint(); !strings.Contains(hint, "retry details r") {
 		t.Fatalf("expected retry hint on stepTask: %s", hint)
 	}
 

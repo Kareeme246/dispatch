@@ -15,7 +15,7 @@ import (
 
 const (
 	settingsModalWidth   = overlayWidthStandard
-	settingsMinBodyLines = 12
+	settingsMinBodyLines = 20
 )
 
 func (m *harnessSettingsModal) toolsNeedAttention() bool {
@@ -80,6 +80,7 @@ func (m *harnessSettingsModal) renderSettingsOverlay(
 		primaryLabel: primaryLabel,
 		cancelLabel:  cancelLabel,
 		minBodyLines: settingsMinBodyLines,
+		fixedBody:    true,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
 		focusLine:    slices.IndexFunc(body, func(line string) bool { return strings.Contains(line, "▸ ") }),
@@ -267,7 +268,6 @@ func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]stri
 	case m.toolCursor == len(m.tools)+1:
 		primaryLabel = " ↵ replay onboarding "
 	case m.toolCursor == 0:
-		body = append(body, renderDispatchUpdateDetail(st, innerWidth, info)...)
 		switch {
 		case info.CanSelfUpdate:
 			primaryLabel = " ↵ update "

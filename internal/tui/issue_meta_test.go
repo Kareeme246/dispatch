@@ -122,7 +122,7 @@ func TestFooterKeepsHelpKeyNextToUpdatePill(t *testing.T) {
 	m.updateNotice = &tools.UpdateNotice{LatestVersion: "v9.9.9", UpdateAvail: true}
 	for _, width := range []int{80, 160} {
 		footer := xansi.Strip(m.renderFooter(width))
-		if !strings.Contains(footer, "? keys") || !strings.Contains(footer, "v9.9.9") || lipgloss.Width(footer) > width {
+		if !strings.Contains(footer, "keys ?") || !strings.Contains(footer, "v9.9.9") || lipgloss.Width(footer) > width {
 			t.Fatalf("width %d: %q", width, footer)
 		}
 	}

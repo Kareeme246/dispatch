@@ -46,7 +46,7 @@ func TestPaletteStartsWithTheSelectedRunAndGroups(t *testing.T) {
 	openPaletteOn(t, m, "run-work")
 	view := viewText(m)
 	for _, want := range []string{
-		"type a command, issue, agent or project", "esc  close", "OFF-26 · Docker half", "Jump to the agent", "NEEDS YOU",
+		"type a command, issue, agent or project", "close  esc", "OFF-26 · Docker half", "Jump to the agent", "NEEDS YOU",
 		"Answer OFF-17, Lavish review", "ANYWHERE", "New agent without an issue", "cli: dispatch run focus run-work", "more ↓",
 	} {
 		if !strings.Contains(view, want) {

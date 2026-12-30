@@ -152,7 +152,7 @@ func (m *Model) runsPaneListWidth(lay layoutMetrics) int {
 }
 
 func (m *Model) runsViewportRows(lay layoutMetrics) int {
-	return maxInt(1, lay.paneInnerH-2-len(m.resourceErrLines(m.runsPaneListWidth(lay))))
+	return maxInt(1, lay.paneInnerH-3-len(m.resourceErrLines(m.runsPaneListWidth(lay))))
 }
 
 func (m *Model) issuesViewportRows(lay layoutMetrics) int {
@@ -445,7 +445,7 @@ func (m *Model) renderAgentItem(run model.Run, g agentGroup, cols runColumns, wi
 	}
 
 	msg := agentMessage(run, g)
-	if m.inOverview() || !m.filterAgentsByProject {
+	if m.inOverview() {
 		msg = run.Project + " · " + msg
 	}
 	msgStyle := st.rowMuted
@@ -552,7 +552,7 @@ func (m *Model) renderRunsPane(lay layoutMetrics, focused bool, divStyle lipglos
 		if inboxOnly {
 			return m.inboxTitle()
 		}
-		left, _ := m.runsHeader(leftBudget)
+		left := m.runsHeader(leftBudget)
 		if m.isAgentsTab() {
 			room := leftBudget - lipgloss.Width(left)
 			if room > 0 {
@@ -566,7 +566,11 @@ func (m *Model) renderRunsPane(lay layoutMetrics, focused bool, divStyle lipglos
 		listDiv = m.styles.dividerMuted
 	}
 	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
-	lines := []string{clamp.Render(header), listDiv.Render(strings.Repeat("─", width))}
+	hintRow := ""
+	if !inboxOnly {
+		hintRow = m.mainHintRow(width)
+	}
+	lines := []string{hintRow, clamp.Render(header), listDiv.Render(strings.Repeat("─", width))}
 	lines = append(lines, m.resourceErrLines(width)...)
 	rows := maxInt(1, lay.paneInnerH-len(lines))
 	switch {
@@ -629,12 +633,12 @@ func (m *Model) renderHistoryItem(run model.Run, cols runColumns, width int, sel
 	}
 	head := []textSeg{runSourceMark(run, st), {padRight(formatRunIssueBadge(run), cols.badge) + "  ", st.badgeIssue}, {runTitle(run), st.rowNormal}}
 	msg := runMessage(run)
-	if m.inOverview() || !m.filterAgentsByProject {
+	if m.inOverview() {
 		msg = run.Project + " · " + msg
 	}
 	if pending := m.runPendingLabel(run.ID); pending != "" {
 		msg = m.spinner.View() + " " + pending
-		if m.inOverview() || !m.filterAgentsByProject {
+		if m.inOverview() {
 			msg = run.Project + " · " + msg
 		}
 	}

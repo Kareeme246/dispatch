@@ -140,7 +140,7 @@ func TestDetailCapsShowOnlyWhatWorks(t *testing.T) {
 	key := issueDetailKey("alpha", "github", "42")
 	m.issueDetailCache[key] = &model.IssueDetail{Issue: noLink, Body: "Body"}
 	m.openSelectedIssueDetail()
-	if view := viewText(m); strings.Contains(view, " o  ↗") {
+	if view := viewText(m); strings.Contains(view, "↗") && strings.Contains(view, " o ") {
 		t.Fatalf("issue detail shows a link key without a link:\n%s", view)
 	}
 	m.issueDetail = nil
@@ -148,8 +148,8 @@ func TestDetailCapsShowOnlyWhatWorks(t *testing.T) {
 	withLink.URL = "https://github.com/acme/alpha/issues/42"
 	m.issueDetailCache[key] = &model.IssueDetail{Issue: withLink, Body: "Body"}
 	m.openSelectedIssueDetail()
-	if view := viewText(m); !strings.Contains(view, " o  ↗ github.com/acme/alpha/issues/42") {
-		t.Fatalf("issue detail has no key before the link:\n%s", view)
+	if view := viewText(m); !strings.Contains(view, "↗ github.com/acme/alpha/issues/42  o") {
+		t.Fatalf("issue detail has no key after the link:\n%s", view)
 	}
 	m.issueDetail = nil
 
@@ -159,7 +159,7 @@ func TestDetailCapsShowOnlyWhatWorks(t *testing.T) {
 		LastOutputTail: strings.Repeat("output line\n", 20),
 	}, "")
 	_ = viewText(m)
-	if view := viewText(m); !strings.Contains(view, "j/k scroll") {
+	if view := viewText(m); !strings.Contains(view, "scroll j/k") {
 		t.Fatalf("overflowing run detail does not show the scroll keys:\n%s", view)
 	}
 
@@ -169,7 +169,7 @@ func TestDetailCapsShowOnlyWhatWorks(t *testing.T) {
 		Sandbox: model.RunSandbox{Provider: model.SandboxNone},
 	}
 	m.openRunDetail(active, "")
-	if view := viewText(m); !strings.Contains(view, " b  jump   s  suspend   ⇧R  review   x  close") {
+	if view := viewText(m); !strings.Contains(view, "jump  b   suspend  s   review  ⇧R   close  x") {
 		t.Fatalf("active run detail is missing its keys:\n%s", view)
 	}
 	active.RexBlockID = ""

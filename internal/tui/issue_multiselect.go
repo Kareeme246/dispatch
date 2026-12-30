@@ -201,9 +201,6 @@ func (m *Model) issuesHeader(leftBudget int) (header string, capsShown bool) {
 		pill = st.selectionPill.Render(fmt.Sprintf("%d selected", n))
 	}
 	header = joinCaps(tabs+badge, pill)
-	if withCap := joinCaps(m.withTabsCap(tabs)+badge, pill); lipgloss.Width(withCap) <= leftBudget {
-		header = withCap
-	}
 	if pill == "" || m.activePane != paneMain {
 		return header, false
 	}

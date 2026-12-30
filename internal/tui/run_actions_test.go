@@ -119,7 +119,7 @@ func TestSuspendAndCloseHintsAndFlows(t *testing.T) {
 	selectAgentByID(t, m, "run-1")
 
 	view := viewText(m)
-	if !strings.Contains(view, "enter jump · s suspend · x close") {
+	if !strings.Contains(view, "jump enter · suspend s · close x") {
 		t.Fatalf("expected active agent footer hints, got:\n%s", view)
 	}
 
@@ -145,7 +145,7 @@ func TestCloseConfirmModalDiscardSuspendAndCancel(t *testing.T) {
 		t.Fatalf("expected dirty close to open closeConfirmModal")
 	}
 	modalView := viewText(m)
-	for _, want := range []string{"worktree has unsaved work", "uncommitted changes", "↵ close & discard", " s  Suspend and keep the worktree"} {
+	for _, want := range []string{"worktree has unsaved work", "uncommitted changes", "↵ close & discard", "Suspend and keep the worktree  s"} {
 		if !strings.Contains(modalView, want) {
 			t.Fatalf("expected %q in close confirm modal:\n%s", want, modalView)
 		}
@@ -238,7 +238,7 @@ func TestProvisioningRunForceClosesThroughConfirmModal(t *testing.T) {
 	daemon.sessionState().needsForceStatus = model.RunProvisioning
 	daemon.sessionState().keepReason = "still provisioning"
 
-	if !strings.Contains(viewText(m), "x close") {
+	if !strings.Contains(viewText(m), "close x") {
 		t.Fatalf("expected close hint for provisioning run:\n%s", viewText(m))
 	}
 	pumpCmd(m, sendKey(m, "s"))

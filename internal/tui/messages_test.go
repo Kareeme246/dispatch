@@ -26,7 +26,7 @@ func TestMessageLogOutlivesTheToast(t *testing.T) {
 	long := "dispatch failed: daemon rejected request: " + strings.Repeat("harness conflicts with effort ", 12) + "END"
 	m.setToast("Added project dispatch", false)
 	m.setToast(long, true)
-	if view := viewText(m); !strings.Contains(view, "m details") {
+	if view := viewText(m); !strings.Contains(view, "details m") {
 		t.Fatalf("an error toast does not say how to read it:\n%s", view)
 	}
 	m.showToast("", false)
@@ -81,7 +81,7 @@ func TestShortInfoToastHasNoDetailsHint(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
 	m.width = 160
 	m.setToast("Copied", false)
-	if view := viewText(m); strings.Contains(view, "m details") {
+	if view := viewText(m); strings.Contains(view, "details m") {
 		t.Fatalf("a short toast offers details:\n%s", view)
 	}
 }
@@ -117,7 +117,7 @@ func TestRunDetailSendsPermissionsToTheInbox(t *testing.T) {
 	run := permissionRun("run-a", "OFF-21", testPrompt, "h1", time.Minute)
 	m, acts := inboxModel(t, 160, 45, boardRun("run-b", time.Hour), run)
 	m.openRunDetail(run, "")
-	if view := viewText(m); !strings.Contains(view, " ↵  answer") {
+	if view := viewText(m); !strings.Contains(view, "answer  ↵") {
 		t.Fatalf("no answer key:\n%s", view)
 	}
 	pumpCmd(m, sendKey(m, "enter"))

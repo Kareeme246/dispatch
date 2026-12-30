@@ -145,10 +145,9 @@ type Model struct {
 	projectOffset       int
 	selectedProjectName string
 
-	runs                  []model.Run
-	agentCursor           int
-	agentOffset           int
-	filterAgentsByProject bool
+	runs        []model.Run
+	agentCursor int
+	agentOffset int
 
 	hosts        []model.HostMetrics
 	daemonStatus model.DaemonStatus
@@ -278,7 +277,6 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 		width:                 120,
 		height:                36,
 		activePane:            paneProjects,
-		filterAgentsByProject: true,
 		issueProviders:        issueReg.All(),
 		issuesCache:           make(map[string][]model.Issue),
 		issueDetailCache:      make(map[string]*model.IssueDetail),

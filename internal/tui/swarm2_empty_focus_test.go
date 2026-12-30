@@ -27,8 +27,8 @@ func customFilterKeyModel(t *testing.T) *Model {
 	return m
 }
 
-func TestEmptyStatesWrapAndDeriveFilterKey(t *testing.T) {
-	m := customFilterKeyModel(t)
+func TestEmptyStatesWrapCleanly(t *testing.T) {
+	m, _, _, _ := newTestHarnessModel(t)
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	m.activePane = paneMain
 	m.runs = nil
@@ -37,8 +37,8 @@ func TestEmptyStatesWrapAndDeriveFilterKey(t *testing.T) {
 	agentsFlat := mainPaneFlat(m)
 	for _, want := range []string{
 		"No agents running for alpha.",
-		"or start an agent without one. c + new agent",
-		"F show all projects",
+		"or start an agent without one.",
+		"+ new agent",
 	} {
 		if !strings.Contains(agentsFlat, want) {
 			t.Fatalf("expected %q in empty Agents copy, got %q", want, agentsFlat)
@@ -49,7 +49,6 @@ func TestEmptyStatesWrapAndDeriveFilterKey(t *testing.T) {
 	historyFlat := mainPaneFlat(m)
 	for _, want := range []string{
 		"No past runs for alpha.",
-		"F show all projects",
 		"Delivered, failed and cancelled runs land here.",
 	} {
 		if !strings.Contains(historyFlat, want) {
@@ -68,38 +67,27 @@ func TestEmptyStatesWrapAndDeriveFilterKey(t *testing.T) {
 	}
 }
 
-func TestFilterKeyIsGatedAndAdvertisedOnAgentsAndHistory(t *testing.T) {
+func TestFilterKeyIsRemovedAndProjectScopeIsStrict(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	m.activePane = paneMain
 
-	m.mainTab = tabIssues
-	m.filterAgentsByProject = true
-	m.toastText = ""
-	sendKey(m, "f")
-	if !m.filterAgentsByProject {
-		t.Fatal("f must not toggle filter on Issues tab")
-	}
-	if strings.Contains(m.toastText, "Agents filter") {
-		t.Fatalf("f on Issues must not toast about Agents filter: %q", m.toastText)
-	}
-	if strings.Contains(mainPaneFlat(m), "f all projects") {
-		t.Fatalf("Issues header must not advertise filter key:\n%s", mainPaneFlat(m))
-	}
-
 	for _, tab := range []mainTab{tabAgents, tabHistory} {
 		m.mainTab = tab
-		m.filterAgentsByProject = true
-		if !strings.Contains(mainPaneFlat(m), "f all projects") {
-			t.Fatalf("tab %v header should advertise f filter:\n%s", tab, mainPaneFlat(m))
-		}
 		sendKey(m, "f")
-		if m.filterAgentsByProject {
-			t.Fatalf("tab %v: f should toggle filter off", tab)
+		if strings.Contains(mainPaneFlat(m), "all projects") || strings.Contains(mainPaneFlat(m), "this project") {
+			t.Fatalf("tab %v header must not advertise removed filter key:\n%s", tab, mainPaneFlat(m))
 		}
-		if !strings.Contains(m.toastText, "Agents filter: all projects") {
-			t.Fatalf("tab %v: unexpected toast %q", tab, m.toastText)
+	}
+	m.mainTab = tabAgents
+	for _, r := range m.visibleRuns() {
+		if r.Project != "alpha" {
+			t.Fatalf("project view must only show alpha runs, got %s (%s)", r.ID, r.Project)
 		}
+	}
+	m.clearProjectSelection()
+	if len(m.visibleRuns()) != 3 {
+		t.Fatalf("global overview must show all 3 runs, got %d", len(m.visibleRuns()))
 	}
 }
 
@@ -164,7 +152,7 @@ func TestProjectInfoRecomputesCountsAtRenderTime(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	m.activePane = paneProjects
-	m.projectCursor = 1
+	m.projectCursor = 2
 	sendKey(m, "i")
 	if m.projectInfo == nil {
 		t.Fatal("expected project info view")
@@ -252,18 +240,18 @@ func TestEmptyRunsCopyMatchesAllProjectsFilter(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m.activePane = paneMain
 	m.runs = nil
-	m.filterAgentsByProject = false
+	m.clearProjectSelection()
 
 	m.mainTab = tabHistory
 	historyFlat := mainPaneFlat(m)
 	if !strings.Contains(historyFlat, "No past runs yet.") || strings.Contains(historyFlat, "for alpha") {
-		t.Fatalf("all-projects empty History must not claim project scope, got %q", historyFlat)
+		t.Fatalf("global overview empty History must not claim project scope, got %q", historyFlat)
 	}
 
 	m.mainTab = tabAgents
 	agentsFlat := mainPaneFlat(m)
 	if !strings.Contains(agentsFlat, "No agents running.") || strings.Contains(agentsFlat, "for alpha") {
-		t.Fatalf("all-projects empty Agents must not claim project scope, got %q", agentsFlat)
+		t.Fatalf("global overview empty Agents must not claim project scope, got %q", agentsFlat)
 	}
 }
 

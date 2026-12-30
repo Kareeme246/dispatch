@@ -362,13 +362,13 @@ func TestServerKeyHintsAndButtonMatchTheSelectedRow(t *testing.T) {
 			}
 		}
 	}
-	check("older", []string{"u update", "⇧U update all", "y copy command", "j/k move"}, []string{"s set up"})
+	check("older", []string{"u update", "update all ⇧U", "copy command y", "j/k move"}, []string{"s set up"})
 	sendKey(f.m, "j")
-	check("current", []string{"⇧U update all", "y copy command"}, []string{"u update", "s set up"})
+	check("current", []string{"update all ⇧U", "copy command y"}, []string{"u update", "s set up"})
 	sendKey(f.m, "j")
-	check("not set up", []string{"s set up", "⇧U update all", "y copy command"}, []string{"u update"})
+	check("not set up", []string{"s set up", "update all ⇧U", "copy command y"}, []string{"u update"})
 	sendKey(f.m, "j")
-	check("add row", []string{"⇧U update all", "↵ add server"}, []string{"u update", "s set up", "y copy"})
+	check("add row", []string{"update all ⇧U", "↵ add server"}, []string{"u update", "s set up", "copy command y"})
 }
 
 func TestServerCopyKeyCopiesTheMatchingCommand(t *testing.T) {

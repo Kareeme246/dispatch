@@ -30,7 +30,7 @@ func TestTUIUpdateBannerAndSettingsToolsDetail(t *testing.T) {
 	_, _ = m.Update(updateCheckDoneMsg{source: "init", notice: notice})
 
 	mainView := viewText(m)
-	if !strings.Contains(mainView, "↑ v0.4.0 (, settings)") {
+	if !strings.Contains(mainView, "↑ v0.4.0 (settings ,)") {
 		t.Fatalf("expected footer update pill in main view:\n%s", mainView)
 	}
 
@@ -56,13 +56,16 @@ func TestTUIUpdateBannerAndSettingsToolsDetail(t *testing.T) {
 	for _, want := range []string{
 		"(homebrew)",
 		"0.2.0 → v0.4.0 available",
-		"dispatch update",
-		"run: brew upgrade dispatch",
 		"↵ copy command",
 		"c check",
 	} {
 		if !strings.Contains(toolsView, want) {
 			t.Errorf("expected %q in settings tools view:\n%s", want, toolsView)
+		}
+	}
+	for _, gone := range []string{"run: brew upgrade dispatch", "curl"} {
+		if strings.Contains(toolsView, gone) {
+			t.Errorf("expected %q removed from settings tools view:\n%s", gone, toolsView)
 		}
 	}
 
@@ -112,14 +115,14 @@ func TestTUITopRightVersionAndSettingsAboutTab(t *testing.T) {
 	})
 
 	projView := viewText(m)
-	firstLine := strings.Split(projView, "\n")[0]
+	firstLine := strings.Split(projView, "\n")[1]
 	if !strings.Contains(firstLine, "v0.2.0") {
 		t.Fatalf("expected top-right version v0.2.0 on project header line, got:\n%s", firstLine)
 	}
 
 	m.clearProjectSelection()
 	overviewView := viewText(m)
-	overviewFirstLine := strings.Split(overviewView, "\n")[0]
+	overviewFirstLine := strings.Split(overviewView, "\n")[1]
 	if !strings.Contains(overviewFirstLine, "v0.2.0") {
 		t.Fatalf("expected top-right version v0.2.0 on overview header line, got:\n%s", overviewFirstLine)
 	}
@@ -151,11 +154,15 @@ func TestTUITopRightVersionAndSettingsAboutTab(t *testing.T) {
 		"deadbee",
 		"2026-12-22T12:00:00Z",
 		"homebrew",
-		"brew upgrade dispatch",
 		"https://github.com/Kareeme246/dispatch",
 	} {
 		if !strings.Contains(aboutView, want) {
 			t.Errorf("expected %q in settings about view:\n%s", want, aboutView)
+		}
+	}
+	for _, gone := range []string{"brew upgrade dispatch", "curl"} {
+		if strings.Contains(aboutView, gone) {
+			t.Errorf("expected %q removed from settings about view:\n%s", gone, aboutView)
 		}
 	}
 
@@ -236,7 +243,7 @@ func TestTUIUpdatePillFollowsKeyBindings(t *testing.T) {
 	m.updateNotice = &tools.UpdateNotice{LatestVersion: "v0.5.0", UpdateAvail: true}
 	delete(m.keys.bindings[ctxMain], ",")
 	m.keys.bindings[ctxMain]["S"] = actSettings
-	if view := viewText(m); !strings.Contains(view, "↑ v0.5.0 (⇧S settings)") {
+	if view := viewText(m); !strings.Contains(view, "↑ v0.5.0 (settings ⇧S)") {
 		t.Fatalf("expected the rebound key in the pill:\n%s", view)
 	}
 	delete(m.keys.bindings[ctxMain], "S")

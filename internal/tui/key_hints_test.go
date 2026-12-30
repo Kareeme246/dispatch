@@ -33,7 +33,7 @@ func useKeys(t *testing.T, m *Model, text string) {
 func TestCapsStandBeforeTheirLabels(t *testing.T) {
 	m, _ := paletteModel(t, 160, 42)
 	view := viewText(m)
-	for _, want := range []string{" q/e   agents", " f  all projects", " ⇧A  + add project", " n  + add host", " c  + new agent", "NEEDS YOU 1   tab  answer"} {
+	for _, want := range []string{"tabs q/e", "+ add project  ⇧A", "+ add host  n", "+ new agent  c", "NEEDS YOU 1  answer  tab"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -45,14 +45,14 @@ func TestCapsStandBeforeTheirLabels(t *testing.T) {
 		t.Log(view)
 	}
 	m.activePane = paneProjects
-	if strings.Contains(viewText(m), " q/e ") {
+	if strings.Contains(viewText(m), "q/e") {
 		t.Error("q/e does not switch tabs from the sidebar but is shown there")
 	}
 }
 
 func TestBottomLineFollowsTheSelection(t *testing.T) {
 	m, _ := paletteModel(t, 120, 34)
-	const fixed = ", settings · ? keys · ^P commands"
+	const fixed = "settings , · keys ? · commands ^P"
 	check := func(name, selection string) {
 		t.Helper()
 		if line := bottomLine(m); !strings.HasPrefix(line, selection) || !strings.HasSuffix(line, fixed) {
@@ -60,33 +60,35 @@ func TestBottomLineFollowsTheSelection(t *testing.T) {
 		}
 	}
 	selectAgentByID(t, m, "run-work")
-	check("working run", "enter jump · s suspend · x close · i details")
+	check("working run", "jump enter · suspend s · close x · details i")
 	selectAgentByID(t, m, "run-board")
-	check("waiting run", "enter answer · ")
-	m.activePane, m.projectCursor = paneProjects, 1
-	check("project", "enter open · i details")
+	check("waiting run", "answer enter · ")
+	m.activePane, m.projectCursor = paneProjects, 2
+	check("project", "open enter · details i")
+	m.projectCursor = 1
+	check("overview", "overview enter")
 	m.projectCursor = 0
-	check("add project", "enter add project")
+	check("add project", "add project enter")
 
 	issue, _, _, _ := newTestHarnessModel(t)
 	issue.width, issue.height = 120, 34
 	issue.activePane, issue.mainTab = paneMain, tabIssues
 	m = issue
-	check("issue", "enter dispatch · space select · ⇧I read")
+	check("issue", "dispatch enter · select space · read ⇧I")
 }
 
 func TestKeysFollowKeysTomlAndUnboundKeysVanish(t *testing.T) {
 	m, _ := paletteModel(t, 160, 42)
 	selectAgentByID(t, m, "run-work")
-	useKeys(t, m, "[keys.main]\ns = \"no_op\"\nz = \"suspend\"\nf = \"no_op\"\n\"ctrl+p\" = \"no_op\"\n\":\" = \"no_op\"\nA = \"no_op\"\n")
+	useKeys(t, m, "[keys.main]\ns = \"no_op\"\nz = \"suspend\"\n\"ctrl+p\" = \"no_op\"\n\":\" = \"no_op\"\nA = \"no_op\"\n")
 	view := viewText(m)
-	for _, want := range []string{"z suspend", "+ add project"} {
+	for _, want := range []string{"suspend z", "+ add project"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	for _, gone := range []string{"s suspend", "all projects", "commands", "⇧A"} {
-		if strings.Contains(strings.ReplaceAll(view, "z suspend", ""), gone) {
+	for _, gone := range []string{"suspend s", "commands", "⇧A"} {
+		if strings.Contains(strings.ReplaceAll(view, "suspend z", ""), gone) {
 			t.Errorf("%q is shown without a key", gone)
 		}
 	}
@@ -169,7 +171,7 @@ func TestEnterOnAWaitingRunOpensItsCard(t *testing.T) {
 		if !m.inboxFocused() || m.inbox.runID != "run-a" || len(acts.acted) != 0 {
 			t.Fatalf("%d: focused=%v card=%s acted=%v", width, m.inboxFocused(), m.inbox.runID, acts.acted)
 		}
-		if view := viewText(m); !strings.Contains(view, "NEEDS YOU 2   esc  back") || !strings.Contains(view, " a  approve   n  deny") {
+		if view := viewText(m); !strings.Contains(view, "NEEDS YOU 2  back  esc") || !strings.Contains(view, "approve  a   deny  n") {
 			t.Fatalf("%d: the card has no keys:\n%s", width, view)
 		}
 		sendKey(m, "k")
@@ -205,8 +207,8 @@ func TestHeldEnterDoesNotRunTheCardAction(t *testing.T) {
 
 func TestCloseDialogKeepsItsChoicesInShortTerminals(t *testing.T) {
 	for height, wants := range map[int][]string{
-		14: {"b save to a branch · s suspend", "↵ close & discard", "esc cancel"},
-		24: {" b  Save progress to a git branch", " s  Suspend and keep the worktree"},
+		14: {"save to a branch b · suspend s", "↵ close & discard", "esc cancel"},
+		24: {"Save progress to a git branch and close  b", "Suspend and keep the worktree  s"},
 	} {
 		m, _ := paletteModel(t, 60, height)
 		m.closeConfirm = newCloseConfirmModal(m.runs[1], "1 unpushed commit(s)")

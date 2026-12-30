@@ -26,6 +26,7 @@ type overlaySpec struct {
 	primaryLabel string
 	cancelLabel  string
 	minBodyLines int
+	fixedBody    bool
 	boxWidth     int
 	maxHeight    int
 	scroll       *int
@@ -110,9 +111,20 @@ func overlayHintLine(hint string, width int, buttons ...string) string {
 	}
 	var parts []string
 	for _, part := range strings.Split(strings.ReplaceAll(hint, "  ", hintSeparator), hintSeparator) {
-		keys, _, _ := strings.Cut(strings.TrimSpace(part), " ")
-		if !slices.ContainsFunc(strings.Split(keys, "/"), func(key string) bool { return taken[capText(key)] }) {
-			parts = append(parts, strings.TrimSpace(part))
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		first, _, _ := strings.Cut(p, " ")
+		last := first
+		if idx := strings.LastIndex(p, " "); idx >= 0 {
+			last = p[idx+1:]
+		}
+		matches := func(keys string) bool {
+			return slices.ContainsFunc(strings.Split(keys, "/"), func(key string) bool { return taken[capText(key)] })
+		}
+		if !matches(first) && !matches(last) {
+			parts = append(parts, p)
 		}
 	}
 	for len(parts) > 1 && lipgloss.Width(joinHints(parts...)) > width {
@@ -186,8 +198,16 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 	bodyLines := spec.body
 	statusLines := spec.statusLines
 	available := maxInt(minBody, len(bodyLines)+len(statusLines))
+	if spec.fixedBody {
+		available = minBody
+	}
 	if spec.maxHeight > 0 {
-		available = maxInt(1, spec.maxHeight-2-preLines-postLines)
+		room := maxInt(1, spec.maxHeight-2-preLines-postLines)
+		if spec.fixedBody {
+			available = minInt(minBody, room)
+		} else {
+			available = room
+		}
 		if len(statusLines) > 0 && len(statusLines) >= available {
 			if available > 1 {
 				statusLines = statusLines[:available-1]

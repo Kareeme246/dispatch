@@ -103,11 +103,11 @@ func issueByline(issue model.Issue) string {
 }
 
 func issueLink(st styles, url, key string, width int) string {
-	lead := ""
+	trail := ""
 	if key != "" {
-		lead = st.keyCap.Render(capText(key)) + " "
+		trail = " " + st.keyCap.Render(capText(key))
 	}
-	return lead + renderHyperlink(st, url, truncateText("↗ "+shortDisplayURL(url), max(10, width-lipgloss.Width(lead))))
+	return renderHyperlink(st, url, truncateText("↗ "+shortDisplayURL(url), max(10, width-lipgloss.Width(trail)))) + trail
 }
 
 func issueOpenedLines(st styles, issue model.Issue, key string, width int) []string {

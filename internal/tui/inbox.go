@@ -454,7 +454,7 @@ func (m *Model) buildInboxCard(run model.Run, width int, selected, full bool, no
 	add(renderSplitLine(head, []textSeg{{sinceText(run.WaitingSince(), now), st.rowMuted}}, inner, nil))
 
 	meta := m.agentMetaVariants(run)[0]
-	if m.inOverview() || !m.filterAgentsByProject {
+	if m.inOverview() {
 		meta = strings.TrimSuffix(run.Project+" · "+meta, " · ")
 	}
 	add("  " + st.rowMuted.Render(truncateText(meta, inner-2)))
