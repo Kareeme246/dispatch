@@ -166,10 +166,11 @@ func TestPastedMessageKeepsItsLines(t *testing.T) {
 	}
 }
 
-func TestPasteThatCouldActAsKeysIsRefused(t *testing.T) {
+func TestPasteTheBoxCannotKeepIsRefused(t *testing.T) {
 	for paste, want := range map[string]string{
 		"a\tb\x1b[31mc": "control character U+001B",
 		"broken \xff":   "not valid UTF-8",
+		"caf\uFFFD.txt": "use dispatch run send",
 	} {
 		t.Run(want, func(t *testing.T) {
 			m, acts := messageModel(t, 100, 30)

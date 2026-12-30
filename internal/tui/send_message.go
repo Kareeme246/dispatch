@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textarea"
@@ -97,6 +99,10 @@ func (m *Model) updateSendMessage(msg tea.Msg) tea.Cmd {
 		text, err := model.CleanMessagePart(paste.Content)
 		if err != nil {
 			dialog.errText = err.Error()
+			return nil
+		}
+		if strings.ContainsRune(text, utf8.RuneError) {
+			dialog.errText = "cannot paste U+FFFD here; use dispatch run send"
 			return nil
 		}
 		msg = tea.PasteMsg{Content: text}
