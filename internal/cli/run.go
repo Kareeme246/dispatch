@@ -489,7 +489,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			return errors.Join(a.writeOutput(payload, doc), hold(ctx))
 		},
 	}
-	proxyCmd.Flags().StringVar(&proxyTarget, "target", "", "Port, remote localhost URL, or Rex block ID to forward (default=run's Rex block ID)")
+	proxyCmd.Flags().StringVar(&proxyTarget, "target", "", "Port, remote localhost URL, or Rex block ID to forward (default=run's Lavish board URL when the daemon is running, falling back to its Rex block ID)")
 	proxyCmd.Flags().BoolVar(&proxyURLOnly, "url-only", false, "Print the forwarded local URL without opening a browser")
 
 	resumeCmd := a.newRunResumeCmd()

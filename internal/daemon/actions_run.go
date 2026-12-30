@@ -92,7 +92,7 @@ func (d *Daemon) jumpAction(ctx context.Context, runID, viewerBlock string) (ipc
 	if err != nil {
 		return ipc.RunActionResult{}, err
 	}
-	return ipc.RunActionResult{Run: run, Kind: model.ActionJump, Message: "Jumped to the agent's Rex block"}, nil
+	return ipc.RunActionResult{Run: d.shown(run), Kind: model.ActionJump, Message: "Jumped to the agent's Rex block"}, nil
 }
 
 func (d *Daemon) checkAgent(ctx context.Context, rexHost, blockID string) (rex.BlockState, error) {

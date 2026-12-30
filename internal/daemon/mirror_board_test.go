@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/rex"
+	"github.com/Kareeme246/dispatch/internal/store"
 )
 
 func TestMirrorBoardURLShowsForwardedURLPerRun(t *testing.T) {
@@ -184,5 +186,121 @@ while :; do sleep 1; done
 	}
 	if fwdRes.Target != rawA || fwdRes.URL != wantA {
 		t.Fatalf("ForwardRun run-a = %+v, want target=%q url=%q", fwdRes, rawA, wantA)
+	}
+}
+
+func TestJumpActionAndMirrorReplyShowRun(t *testing.T) {
+	binDir := t.TempDir()
+	fakeRex := filepath.Join(binDir, "rex")
+	const rawURL = "http://127.0.0.1:4387/session/a"
+	const wantURL = "http://localhost:60330/session/a"
+	script := `#!/bin/sh
+case "$*" in
+  *" forward "*)
+    echo "` + wantURL + `"
+    trap 'exit 0' TERM INT
+    while :; do sleep 1; done
+    ;;
+  *"client ls --json"*)
+    echo '[{"client_id":"c1"}]'
+    ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(fakeRex, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	_, st, _, d := setupTestEnv(t, nil)
+	d.rex = rex.NewClient(execx.NewOSRunner())
+	defer d.closeForwards()
+
+	makeRun := func(id, owner string) model.Run {
+		r := model.Run{
+			ID:           id,
+			Owner:        owner,
+			AssignedHost: "pro16",
+			RexHost:      "pro16",
+			RexSessionID: "sess-pro16",
+			RexBlockID:   "blk-" + id,
+			Task:         model.TaskDesign,
+			DesignHook:   "lavish-axi",
+			Sandbox:      model.RunSandbox{Provider: "none"},
+			Status:       model.RunWorking,
+			ArtifactDir:  filepath.Join(t.TempDir(), id),
+			Actions: []model.RunAction{
+				{Kind: model.ActionOpenBoard, Label: "open board", Pending: true, URL: rawURL},
+			},
+			CreatedAt: time.Now().UTC(),
+			UpdatedAt: time.Now().UTC(),
+		}
+		if err := os.MkdirAll(r.ArtifactDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(r.ArtifactDir, "board-url.txt"), []byte(rawURL+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := st.CreateRun(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+
+	remote := makeRun("run-jump", "")
+	mirror := makeRun("run-mirror-offline", "pro16")
+	ctx := context.Background()
+
+	if _, err := d.RunAction(ctx, ipc.RunActionParams{ID: remote.ID, Kind: model.ActionOpenBoard}); err != nil {
+		t.Fatalf("open-board: %v", err)
+	}
+	jumpRes, err := d.RunAction(ctx, ipc.RunActionParams{ID: remote.ID, Kind: model.ActionJump})
+	if err != nil {
+		t.Fatalf("jump remote: %v", err)
+	}
+	if act, ok := jumpRes.Run.Action(model.ActionOpenBoard); !ok || act.URL != wantURL {
+		t.Fatalf("jump remote action = %+v, want URL %q", act, wantURL)
+	}
+
+	mirrorJump, err := d.RunAction(ctx, ipc.RunActionParams{ID: mirror.ID, Kind: model.ActionJump})
+	if err != nil {
+		t.Fatalf("jump offline mirror: %v", err)
+	}
+	if mirrorJump.Run.Status != model.RunDisconnected || len(mirrorJump.Run.Actions) != 0 {
+		t.Fatalf("jump offline mirror = status %s actions %+v, want disconnected with no actions", mirrorJump.Run.Status, mirrorJump.Run.Actions)
+	}
+
+	ref := store.ServerRef{Alias: "pro16", RexHost: "pro16"}
+	rawRun, err := json.Marshal(mirror)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := d.mirrorReply(ref, "epoch-stale", rawRun)
+	if !resp.OK {
+		t.Fatalf("mirrorReply direct error: %s", resp.Error)
+	}
+	var gotDirect model.Run
+	if err := json.Unmarshal(resp.Data, &gotDirect); err != nil {
+		t.Fatal(err)
+	}
+	if gotDirect.Status != model.RunDisconnected || len(gotDirect.Actions) != 0 {
+		t.Fatalf("mirrorReply direct = status %s actions %+v, want disconnected with no actions", gotDirect.Status, gotDirect.Actions)
+	}
+
+	rawWrapped, err := json.Marshal(ipc.RunActionResult{Run: mirror, Kind: model.ActionApprove, Message: "ok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrappedResp := d.mirrorReply(ref, "epoch-stale", rawWrapped)
+	if !wrappedResp.OK {
+		t.Fatalf("mirrorReply nested error: %s", wrappedResp.Error)
+	}
+	var gotWrapped ipc.RunActionResult
+	if err := json.Unmarshal(wrappedResp.Data, &gotWrapped); err != nil {
+		t.Fatal(err)
+	}
+	if gotWrapped.Run.Status != model.RunDisconnected || len(gotWrapped.Run.Actions) != 0 {
+		t.Fatalf("mirrorReply nested = status %s actions %+v, want disconnected with no actions", gotWrapped.Run.Status, gotWrapped.Run.Actions)
 	}
 }

@@ -80,6 +80,7 @@ func (d *Daemon) commandDuringHandoff(method string, run model.Run) ipc.Response
 	if err != nil {
 		return errResponse(err)
 	}
+	withdrawn = d.shown(withdrawn)
 	if method == "run.close" {
 		return okResponse(ipc.CloseRunResult{Run: withdrawn})
 	}
@@ -103,6 +104,7 @@ func (d *Daemon) mirrorReply(ref store.ServerRef, epoch string, answer json.RawM
 	if err != nil {
 		return errResponse(err)
 	}
+	mirror = d.shown(mirror)
 	if !nested {
 		return okResponse(mirror)
 	}
@@ -158,7 +160,7 @@ func (d *Daemon) resumeOn(ctx context.Context, sl *serverLink, params ipc.Resume
 	}
 	for i, run := range res.Resumed {
 		if mirror, err := d.applyReply(sl.ref(), epoch, run); err == nil {
-			res.Resumed[i] = mirror
+			res.Resumed[i] = d.shown(mirror)
 		}
 	}
 	return res
