@@ -37,6 +37,8 @@ type persistedState struct {
 	Gone      map[string]GoneRun                        `json:"gone,omitempty"`
 	Servers   map[string]ServerCursor                   `json:"servers,omitempty"`
 
+	IssueCloses []IssueClose `json:"issue_closes,omitempty"`
+
 	upgraded bool
 }
 

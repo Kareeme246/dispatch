@@ -147,7 +147,7 @@ func (d *Daemon) FinishRun(ctx context.Context, params ipc.FinishRunParams) (ipc
 		return ipc.FinishRunResult{Run: run}, uerr
 	}
 	run = updated
-	d.closeDispatchIssues(run, state)
+	d.closeDeliveredIssues(run, state)
 
 	_, _ = d.store.SyncRunArtifacts(run)
 	_ = d.store.AppendEvent(run.RunDir, model.RunEvent{

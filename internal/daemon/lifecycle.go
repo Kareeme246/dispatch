@@ -28,6 +28,7 @@ func (d *Daemon) deliveryLoop(ctx context.Context) {
 	ticker := time.NewTicker(deliveryCheckInterval)
 	defer ticker.Stop()
 	for {
+		d.closeTrackerIssues(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -151,7 +152,7 @@ func (d *Daemon) wrapUpDelivered(ctx context.Context, run model.Run, state deliv
 	closedBlock := closeErr == nil && strings.TrimSpace(run.RexBlockID) != ""
 
 	run = applyPR(run, state)
-	d.closeDispatchIssues(run, state)
+	d.closeDeliveredIssues(run, state)
 	msg += d.returnDeliveredWorktree(ctx, &run, closeErr, state.PRHeadOID)
 	run.PRProblem = ""
 	now := time.Now().UTC()
@@ -388,7 +389,7 @@ func (d *Daemon) retireParkedRun(ctx context.Context, run *model.Run) {
 	run.FinishedAt = &now
 	if state, err := d.checkDelivery(ctx, *run); err == nil && state.Delivered() {
 		*run = applyPR(*run, state)
-		d.closeDispatchIssues(*run, state)
+		d.closeDeliveredIssues(*run, state)
 		run.Status = model.RunFinished
 		run.StatusMsg = "delivered: " + state.Summary()
 		return
