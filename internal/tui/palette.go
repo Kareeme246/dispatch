@@ -247,7 +247,7 @@ func (m *Model) runSubjectEntries(subject paletteSubject) []paletteEntry {
 	if subject.card {
 		ids = append(ids, cmdRunApprove, cmdRunDeny)
 	}
-	for _, id := range []commandID{cmdRunJump, cmdRunSuspend, cmdRunClose, cmdRunDetails, cmdRunResume, cmdRunReview, cmdRunForward, cmdRunPR} {
+	for _, id := range []commandID{cmdRunJump, cmdRunSend, cmdRunSuspend, cmdRunClose, cmdRunDetails, cmdRunResume, cmdRunReview, cmdRunForward, cmdRunPR} {
 		if id != first && (id != cmdRunDetails || m.runDetail == nil) {
 			ids = append(ids, id)
 		}

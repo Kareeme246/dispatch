@@ -17,6 +17,7 @@ const (
 	cmdRunAnswer      commandID = "run.answer"
 	cmdRunBoard       commandID = "run.board"
 	cmdRunJump        commandID = "run.jump"
+	cmdRunSend        commandID = "run.send"
 	cmdRunApprove     commandID = "run.approve"
 	cmdRunDeny        commandID = "run.deny"
 	cmdRunSuspend     commandID = "run.suspend"
@@ -174,6 +175,11 @@ func runCommands() []command {
 				t.m.closeFocusView()
 				return t.m.jumpToRun(t.run)
 			},
+		},
+		{
+			id: cmdRunSend, label: "Send a message to the agent", short: "message", action: actSendMessage, places: places(inAgents, inNeedsYou, inDetail),
+			refuse: refuseSend, cli: func(t commandTarget) string { return runCLI("send")(t) + ` "text"` },
+			run: func(t commandTarget) tea.Cmd { return t.m.openSendMessage(t.run) },
 		},
 		{
 			id: cmdRunApprove, label: "Approve the prompt or design", short: "approve", action: actApprove, places: places(inNeedsYou),

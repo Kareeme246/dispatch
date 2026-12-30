@@ -65,22 +65,26 @@ func (c *Client) buildArgs(rexHost string, args ...string) []string {
 var ambientRexVars = []string{"REX_BLOCK"}
 
 func (c *Client) run(ctx context.Context, rexHost string, args ...string) ([]byte, error) {
+	fullArgs := c.buildArgs(rexHost, args...)
+	return c.runShownAs(ctx, strings.Join(fullArgs, " "), fullArgs)
+}
+
+func (c *Client) runShownAs(ctx context.Context, shown string, args []string) ([]byte, error) {
 	ctx, cancel := withProbeTimeout(ctx, defaultLaunchTimeout)
 	defer cancel()
-	fullArgs := c.buildArgs(rexHost, args...)
 	var stdout, stderr []byte
 	var err error
 	if er, ok := c.runner.(execx.EnvRunner); ok {
-		stdout, stderr, err = er.RunWithoutEnv(ctx, "", ambientRexVars, c.binary, fullArgs...)
+		stdout, stderr, err = er.RunWithoutEnv(ctx, "", ambientRexVars, c.binary, args...)
 	} else {
-		stdout, stderr, err = c.runner.Run(ctx, "", c.binary, fullArgs...)
+		stdout, stderr, err = c.runner.Run(ctx, "", c.binary, args...)
 	}
 	if err != nil {
 		errText := strings.TrimSpace(string(stderr))
 		if errText != "" {
-			return stdout, fmt.Errorf("rex %s failed: %w: %s", strings.Join(fullArgs, " "), err, errText)
+			return stdout, fmt.Errorf("rex %s failed: %w: %s", shown, err, errText)
 		}
-		return stdout, fmt.Errorf("rex %s failed: %w", strings.Join(fullArgs, " "), err)
+		return stdout, fmt.Errorf("rex %s failed: %w", shown, err)
 	}
 	return stdout, nil
 }

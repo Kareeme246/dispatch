@@ -50,6 +50,7 @@ func (c *Client) SubmitText(ctx context.Context, rexHost, blockID, text string) 
 	}
 	actCtx, cancel := withProbeTimeout(ctx, defaultActionTimeout)
 	defer cancel()
-	_, err := c.run(actCtx, rexHost, "send", "--submit", "-b", blockID, text)
+	args := c.buildArgs(rexHost, "send", "--submit", "-b", blockID, "--")
+	_, err := c.runShownAs(actCtx, strings.Join(args, " ")+" TEXT", append(args, text))
 	return err
 }

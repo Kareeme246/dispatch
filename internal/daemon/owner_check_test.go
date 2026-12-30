@@ -46,6 +46,10 @@ func TestRunsOfAServerAreRefusedBeforeAnyCommandRuns(t *testing.T) {
 			_, err := d.RunAction(ctx, ipc.RunActionParams{ID: id, Kind: model.ActionDeny, PromptHash: "x"})
 			return err
 		},
+		"send": func(d *Daemon, id string) error {
+			_, err := d.RunAction(ctx, ipc.RunActionParams{ID: id, Kind: model.ActionSend, Text: "x"})
+			return err
+		},
 		"approve design": func(d *Daemon, id string) error {
 			_, err := d.RunAction(ctx, ipc.RunActionParams{ID: id, Kind: model.ActionApproveDesign})
 			return err

@@ -183,6 +183,7 @@ type Model struct {
 	settingsModal   *harnessSettingsModal
 	closeConfirm    *closeConfirmModal
 	releaseConfirm  *releaseConfirmModal
+	sendMessage     *sendMessageModal
 	pruneModal      *pruneModal
 	messagesOverlay *messagesOverlay
 	palette         *paletteState
@@ -543,6 +544,9 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case runActedMsg:
 		return m.handleRunActedMsg(msg)
+
+	case messageSentMsg:
+		return m.handleMessageSent(msg)
 
 	case copiedMsg:
 		return m.handleCopiedMsg(msg)

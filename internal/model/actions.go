@@ -11,6 +11,7 @@ const (
 	ActionApproveDesign RunActionKind = "approve-design"
 	ActionOpenReview    RunActionKind = "open-review"
 	ActionJump          RunActionKind = "jump"
+	ActionSend          RunActionKind = "send"
 )
 
 const BlockedOnPermission = "permission"

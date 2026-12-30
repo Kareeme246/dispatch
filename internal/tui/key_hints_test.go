@@ -60,7 +60,7 @@ func TestBottomLineFollowsTheSelection(t *testing.T) {
 		}
 	}
 	selectAgentByID(t, m, "run-work")
-	check("working run", "jump enter · suspend s · close x · details i")
+	check("working run", "jump enter · message w · suspend s · close x · details i")
 	selectAgentByID(t, m, "run-board")
 	check("waiting run", "answer enter · ")
 	m.activePane, m.projectCursor = paneProjects, 2
