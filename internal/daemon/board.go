@@ -76,10 +76,6 @@ func lavishSessionKey(boardURL string) string {
 	return key
 }
 
-// classifyLavishSession mirrors lavish-axi's session/delivery-receipt model:
-// ended -> ended (Send & End or agent end); queued feedback or an open
-// delivered user message without done_at -> working; open with no open
-// delivery -> waiting on the user.
 func classifyLavishSession(s lavishSession) lavishReviewState {
 	if s.Status == "ended" {
 		return lavishStateEnded

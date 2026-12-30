@@ -164,7 +164,6 @@ func TestLavishBoardTransitionsOutOfNeedsYou(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Fresh open board -> NEEDS YOU.
 	writeLavishState(t, stateDir, map[string]lavishSession{
 		sessionKey: {Status: "open"},
 	})
@@ -173,7 +172,6 @@ func TestLavishBoardTransitionsOutOfNeedsYou(t *testing.T) {
 		t.Fatalf("expected pending open-board in NEEDS YOU, got status=%s actions=%+v", run.Status, run.Actions)
 	}
 
-	// 2. Case 1a: feedback sent (not ended), still queued before poll consumes -> WORKING.
 	writeLavishState(t, stateDir, map[string]lavishSession{
 		sessionKey: {Status: "feedback", PendingPrompts: 1},
 	})
@@ -182,7 +180,6 @@ func TestLavishBoardTransitionsOutOfNeedsYou(t *testing.T) {
 		t.Fatalf("expected working after sending feedback, got status=%s actions=%+v", run.Status, run.Actions)
 	}
 
-	// 3. Case 1b: poll consumed feedback, agent still working (no done_at yet) -> WORKING.
 	writeLavishState(t, stateDir, map[string]lavishSession{
 		sessionKey: {
 			Status: "open",
@@ -196,7 +193,6 @@ func TestLavishBoardTransitionsOutOfNeedsYou(t *testing.T) {
 		t.Fatalf("expected working while feedback is open, got status=%s actions=%+v", run.Status, run.Actions)
 	}
 
-	// 4. Case 1c: agent replies (done_at stamped) -> back to NEEDS YOU.
 	writeLavishState(t, stateDir, map[string]lavishSession{
 		sessionKey: {
 			Status: "open",
@@ -211,7 +207,6 @@ func TestLavishBoardTransitionsOutOfNeedsYou(t *testing.T) {
 		t.Fatalf("expected NEEDS YOU again after agent reply, got status=%s actions=%+v", run.Status, run.Actions)
 	}
 
-	// 5. Case 2: Send & End -> WORKING (and stays available as non-pending open-board).
 	writeLavishState(t, stateDir, map[string]lavishSession{
 		sessionKey: {
 			Status:  "ended",
@@ -229,7 +224,6 @@ func TestLavishBoardTransitionsOutOfNeedsYou(t *testing.T) {
 		t.Fatalf("expected status working after Send & End, got %s", run.Status)
 	}
 
-	// 6. Agent explicitly reopens board -> back to NEEDS YOU.
 	writeLavishState(t, stateDir, map[string]lavishSession{
 		sessionKey: {
 			Status:            "open",
@@ -409,7 +403,6 @@ func TestLavishBoardStateUsesSandboxStateDir(t *testing.T) {
 	sandboxStateDir := filepath.Join(t.TempDir(), "sandbox-lavish")
 	t.Setenv("LAVISH_AXI_STATE_DIR", "")
 
-	// Host state says waiting, sandbox state says ended -> sandbox run must use sandbox state.
 	writeLavishState(t, filepath.Join(hostHome, ".lavish-axi"), map[string]lavishSession{
 		sessionKey: {Status: "open"},
 	})

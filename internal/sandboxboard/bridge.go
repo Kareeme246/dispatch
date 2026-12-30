@@ -56,11 +56,11 @@ type bridgeResponse struct {
 }
 
 type BridgeConfig struct {
-	Manager       *Manager
-	SandboxHome   string
-	ArtifactDir   string
-	SyncArtifacts func(context.Context) error
-	CopyIn        func(context.Context, map[string]sandbox.File) error
+	Manager        *Manager
+	SandboxHome    string
+	ArtifactDir    string
+	SyncArtifacts  func(context.Context) error
+	CopyIn         func(context.Context, map[string]sandbox.File) error
 	OnBoardURL     func(context.Context, string)
 	OnBoardEnded   func(context.Context)
 	OnBoardChanged func(context.Context)
