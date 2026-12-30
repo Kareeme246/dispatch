@@ -165,8 +165,12 @@ func findAgyApprove(lines []string, footer int) (int, error) {
 		if agyClipped.MatchString(lines[i]) {
 			return 0, ErrClipped
 		}
-		if approve < 0 && agyApprove.MatchString(lines[i]) {
-			approve = i
+		if approve < 0 {
+			if agyApprove.MatchString(lines[i]) {
+				approve = i
+			} else if agyOption.MatchString(lines[i]) {
+				return 0, ErrNoPrompt
+			}
 		}
 	}
 	if approve < 0 || approve == end {
