@@ -127,6 +127,7 @@ dispatch run inspect RUN_ID              # status, PR, worktree, events, artifac
 dispatch run logs RUN_ID                 # structured telemetry
 dispatch run ls                          # live runs
 dispatch run ls --history                # finished, failed and cancelled runs
+dispatch run trace                       # how long and where runs worked, tokens, cost
 ```
 
 `run wait` returns when the run is waiting for someone (`blocked`, `idle`),

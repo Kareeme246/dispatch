@@ -61,22 +61,26 @@ func (r *Registry) CodexHomeRaw(harnessName string) string {
 }
 
 func (r *Registry) CodexHomeLocal(harnessName string) string {
+	return r.StateDir(harnessName, "CODEX_HOME", ".codex")
+}
+
+func (r *Registry) StateDir(harnessName, envName, underHome string) string {
 	homeDir := ""
 	if r != nil {
 		homeDir = r.resolveHomeDir()
 	}
 	if r != nil && r.cfg != nil {
 		if hc, ok := r.Get(strings.TrimSpace(harnessName)); ok {
-			if dir := strings.TrimSpace(hc.Env["CODEX_HOME"]); dir != "" {
+			if dir := strings.TrimSpace(hc.Env[envName]); dir != "" {
 				return expandHomePath(dir, homeDir)
 			}
 		}
 	}
-	if dir := strings.TrimSpace(os.Getenv("CODEX_HOME")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv(envName)); dir != "" {
 		return expandHomePath(dir, homeDir)
 	}
 	if homeDir != "" {
-		return filepath.Join(homeDir, ".codex")
+		return filepath.Join(homeDir, underHome)
 	}
 	return ""
 }

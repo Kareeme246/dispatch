@@ -64,6 +64,7 @@ const (
 	sectionNeedsYou
 	sectionIssues
 	sectionHistory
+	sectionTrace
 	sectionDetail
 )
 
@@ -109,7 +110,7 @@ var (
 )
 
 func init() {
-	commandTable = slices.Concat(moveCommands(), appCommands(), runCommands(), issueCommands())
+	commandTable = slices.Concat(moveCommands(), appCommands(), runCommands(), issueCommands(), traceCommands())
 	commandIndex = make(map[commandID]command, len(commandTable))
 	for _, c := range commandTable {
 		commandIndex[c.id] = c
@@ -324,8 +325,8 @@ func appCommands() []command {
 func moveCommands() []command {
 	return []command{
 		{id: cmdBack, label: "Go back", short: "back", action: actBack, places: places(inWorkspace, inNeedsYou, inDetail)},
-		{id: "move", label: "Move down / up", short: "move", action: actMoveDown, pair: actMoveUp, places: places(inWorkspace)},
-		{id: "ends", label: "Jump to the top / bottom", action: actTop, pair: actBottom, places: places(inWorkspace)},
+		{id: "move", label: "Move down / up", short: "move", action: actMoveDown, pair: actMoveUp, places: places(inWorkspace, inTrace)},
+		{id: "ends", label: "Jump to the top / bottom", action: actTop, pair: actBottom, places: places(inWorkspace, inTrace)},
 		{id: "focus", label: "Move focus into the main pane", action: actFocusList, places: places(inWorkspace)},
 		{id: cmdTabs, label: "Previous / next tab", action: actPrevTab, pair: actNextTab, places: places(inWorkspace)},
 		{id: cmdCards, label: "Next / previous card", short: "cards", action: actMoveDown, pair: actMoveUp, places: places(inNeedsYou)},

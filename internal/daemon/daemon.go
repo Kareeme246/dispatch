@@ -28,6 +28,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/resources"
 	"github.com/Kareeme246/dispatch/internal/rex"
 	"github.com/Kareeme246/dispatch/internal/store"
+	"github.com/Kareeme246/dispatch/internal/usage"
 	"github.com/Kareeme246/dispatch/internal/worktree"
 )
 
@@ -40,6 +41,7 @@ type Daemon struct {
 	worktree  *worktree.Manager
 	delivery  *delivery.Checker
 	harnesses *harness.Registry
+	usage     *usage.Reader
 	issues    *issues.Registry
 	hosts     *hosts.Manager
 	logger    *debuglog.Logger
@@ -101,6 +103,7 @@ func New(cfg *config.Config, st *store.Store, runner execx.Runner) *Daemon {
 		worktree:         wtMgr,
 		delivery:         newDeliveryChecker(cfg, runner, issueReg),
 		harnesses:        harnessReg,
+		usage:            usage.NewReader(harnessReg, runner),
 		issues:           issueReg,
 		hosts:            hostsMgr,
 		logger:           logger,

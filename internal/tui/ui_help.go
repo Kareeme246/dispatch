@@ -90,9 +90,9 @@ func renderHelpOverlay(st styles, km keyMap, keysPath string, maxWidth int, maxH
 	notes := func(width int) []string {
 		var lines []string
 		for _, note := range []string{
-			"dialog keys are fixed; keymap overrides apply to workspace, detail and inbox",
+			"dialog keys are fixed; keymap overrides apply to workspace, detail, inbox and trace",
 			"override " + filepath.Base(keysPath) + " in " + keysDir,
-			"in [keys.main] [keys.detail] [keys.inbox]",
+			"in [keys.main] [keys.detail] [keys.inbox] [keys.trace]",
 			"set an action to \"no_op\" to unbind it",
 			"needs a terminal of at least 60x14",
 			"sidebar ● marks another project with waiting runs",
@@ -113,7 +113,7 @@ func renderHelpOverlay(st styles, km keyMap, keysPath string, maxWidth int, maxH
 	sections := func(width int, list ...commandSection) []string {
 		titles := map[commandSection]string{
 			sectionWorkspace: "workspace", sectionAgents: "agents", sectionNeedsYou: "needs you",
-			sectionIssues: "issues", sectionHistory: "history", sectionDetail: "detail views",
+			sectionIssues: "issues", sectionHistory: "history", sectionTrace: "history trace", sectionDetail: "detail views",
 		}
 		var out []string
 		for _, section := range list {
@@ -132,7 +132,7 @@ func renderHelpOverlay(st styles, km keyMap, keysPath string, maxWidth int, maxH
 
 		left := sections(colWidth, sectionWorkspace, sectionAgents, sectionNeedsYou)
 		right := append(notes(rightWidth), "")
-		right = append(right, sections(rightWidth, sectionIssues, sectionHistory, sectionDetail)...)
+		right = append(right, sections(rightWidth, sectionIssues, sectionHistory, sectionTrace, sectionDetail)...)
 		right = append(right, "")
 		right = append(right, renderHelpSection(st, "dialogs & dispatch", helpDialogRows, keyCol, rightWidth)...)
 
@@ -147,7 +147,7 @@ func renderHelpOverlay(st styles, km keyMap, keysPath string, maxWidth int, maxH
 			body = append(body, overlayPadLine(st, l, colWidth)+st.overlayLine.Render(" │ ")+overlayPadLine(st, r, rightWidth))
 		}
 	} else {
-		body = append(body, sections(innerWidth, sectionWorkspace, sectionAgents, sectionNeedsYou, sectionIssues, sectionHistory, sectionDetail)...)
+		body = append(body, sections(innerWidth, sectionWorkspace, sectionAgents, sectionNeedsYou, sectionIssues, sectionHistory, sectionTrace, sectionDetail)...)
 		body = append(body, "")
 		body = append(body, renderHelpSection(st, "dialogs & dispatch", helpDialogRows, keyCol, innerWidth)...)
 		body = append(body, "")

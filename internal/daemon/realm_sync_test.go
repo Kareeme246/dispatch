@@ -13,6 +13,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/link"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/store"
+	"github.com/Kareeme246/dispatch/internal/usage"
 )
 
 var storeAll = store.RunFilter{}
@@ -273,6 +274,42 @@ func TestFilesFollowTheServer(t *testing.T) {
 		got, _ := os.ReadFile(filepath.Join(mirror.RunDir, "artifacts/plan.md"))
 		return string(got) == "# three"
 	})
+}
+
+func TestTokenCountsFollowTheServerWithoutTheTranscript(t *testing.T) {
+	claudeDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+	f := newRealm(t, 1)
+	mirror, record := f.startOnServer("server1")
+	if record.HarnessSessionID == "" {
+		t.Fatalf("the server run has no session id: %+v", record)
+	}
+	transcript := filepath.Join(claudeDir, "projects", "-work-app", record.HarnessSessionID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"type":"assistant","message":{"id":"m1","content":"private words","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":70}}}` + "\n"
+	if err := os.WriteFile(transcript, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.servers["server1"].setBlock(record, "idle")
+	f.waitStatus(mirror.ID, model.RunIdle)
+	copied := filepath.Join(mirror.RunDir, usage.FileName)
+	eventually(t, "the token counts of the server run", func() bool {
+		_, err := os.Stat(copied)
+		return err == nil
+	})
+	raw, err := os.ReadFile(copied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"input_tokens":10,"output_tokens":5,"cache_read_tokens":70}` + "\n"; string(raw) != want {
+		t.Fatalf("copied %q, want %q", raw, want)
+	}
+	got, ok := f.master.d.usage.Read(context.Background(), f.master.run(mirror.ID))
+	if !ok || got != (usage.Usage{Input: 10, Output: 5, CacheRead: 70}) {
+		t.Fatalf("the master reads %+v (found %v)", got, ok)
+	}
 }
 
 func TestPruneRunsOnServersAndTheMaster(t *testing.T) {

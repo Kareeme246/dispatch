@@ -63,6 +63,8 @@ func (m *Model) paletteSubject() paletteSubject {
 		return paletteSubject{issueUID: issueUID(m.issueDetail.issue)}
 	case m.projectInfo != nil:
 		return paletteSubject{project: m.projectInfo.project.Name}
+	case m.traceOpen():
+		return paletteSubject{runID: m.trace.selected}
 	case m.activePane == paneProjects:
 		if m.projectCursor >= 1 && m.projectCursor <= len(m.projects) {
 			return paletteSubject{project: m.projects[m.projectCursor-1].Name}
@@ -183,7 +185,7 @@ func (m *Model) commandEntryFor(id commandID, t commandTarget, bound, group stri
 }
 
 func (m *Model) commandKey(c command) string {
-	for _, ctx := range []keyContext{ctxDetail, ctxInbox, ctxMain} {
+	for _, ctx := range []keyContext{ctxTrace, ctxDetail, ctxInbox, ctxMain} {
 		if !m.commandWorksIn(c, ctx) {
 			continue
 		}
@@ -345,6 +347,9 @@ func (m *Model) anywhereEntries() []paletteEntry {
 		if tab != m.currentTab() || m.activePane != paneMain || m.hasFocusView() {
 			ids = append(ids, tabs[tab])
 		}
+	}
+	if m.activePane == paneMain && m.isHistoryTab() && m.trace == nil {
+		ids = append(ids, cmdTrace)
 	}
 	if !m.inboxFocused() {
 		ids = append(ids, cmdNeedsYou)

@@ -94,8 +94,12 @@ func flowCaps(caps []string, width int) []string {
 }
 
 func (m *Model) resolveKey(key string) (keyContext, keyAction) {
-	if m.hasFocusView() {
-		if action := m.keys.action(ctxDetail, key); action != "" && m.detailHandles(action) {
+	if m.hasFocusView() || m.traceOpen() {
+		if m.traceOpen() {
+			if action := m.keys.action(ctxTrace, key); action != "" {
+				return ctxTrace, action
+			}
+		} else if action := m.keys.action(ctxDetail, key); action != "" && m.detailHandles(action) {
 			return ctxDetail, action
 		}
 		switch action := m.keys.action(ctxMain, key); action {
@@ -116,7 +120,7 @@ func (m *Model) liveKey(action keyAction) string {
 	if m.hasDialog() || action == "" {
 		return ""
 	}
-	for _, ctx := range []keyContext{ctxDetail, ctxInbox, ctxMain} {
+	for _, ctx := range []keyContext{ctxTrace, ctxDetail, ctxInbox, ctxMain} {
 		for _, key := range m.keys.keysFor(ctx, action) {
 			if gotCtx, got := m.resolveKey(key); gotCtx == ctx && got == action {
 				return key
@@ -180,6 +184,8 @@ func (m *Model) enterCommand(run model.Run) commandID {
 	act, pending := run.PendingAction()
 	_, board := boardAction(run)
 	switch {
+	case m.traceOpen():
+		return cmdRunDetails
 	case m.runDetail != nil && board, m.inboxFocused() && board:
 		return cmdRunBoard
 	case m.runDetail != nil && pending && act.Kind != model.ActionJump:
@@ -283,6 +289,8 @@ func (m *Model) inboxHints() []string {
 
 func (m *Model) selectionHints() []string {
 	switch {
+	case m.traceOpen():
+		return m.traceHints()
 	case m.hasFocusView():
 		return m.detailHints()
 	case m.activePane == paneProjects:
