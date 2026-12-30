@@ -40,15 +40,19 @@ func setRunActions(run *model.Run, out runProbeOutcome, now time.Time) bool {
 	return true
 }
 
-func (d *Daemon) probeActions(ctx context.Context, run model.Run, rexHost string, state rex.BlockState) (string, []model.RunAction) {
+func (d *Daemon) probeActions(ctx context.Context, run model.Run, rexHost string, state rex.BlockState) (string, lavishReviewState, []model.RunAction) {
 	var actions []model.RunAction
 	boardURL := ""
+	boardState := lavishStateUnknown
 	summaryReady := false
 	if isLavishDesignRun(run) || run.Sandboxed() {
 		boardURL = d.detectLavishBoardURL(ctx, run)
 	}
 	if boardURL != "" || run.Task == model.TaskDesignImplement {
 		summaryReady = designSummaryReady(run)
+	}
+	if boardURL != "" {
+		boardState = d.lavishBoardState(run, boardURL)
 	}
 
 	note := ""
@@ -67,7 +71,8 @@ func (d *Daemon) probeActions(ctx context.Context, run model.Run, rexHost string
 		actions = append(actions, model.RunAction{Kind: model.ActionApproveDesign, Label: "approve design", Pending: true})
 	}
 	if boardURL != "" {
-		actions = append(actions, model.RunAction{Kind: model.ActionOpenBoard, Label: "open board", Pending: !summaryReady, URL: boardURL})
+		pending := !summaryReady && !boardStateNotWaiting(boardState)
+		actions = append(actions, model.RunAction{Kind: model.ActionOpenBoard, Label: "open board", Pending: pending, URL: boardURL})
 	}
 	if review, ok := d.reviewAction(ctx, run, rexHost); ok {
 		actions = append(actions, review)
@@ -75,7 +80,7 @@ func (d *Daemon) probeActions(ctx context.Context, run model.Run, rexHost string
 	if state.Status == model.RunBlocked || state.Status == model.RunIdle {
 		actions = append(actions, model.RunAction{Kind: model.ActionJump, Label: "jump", Pending: true, Note: note})
 	}
-	return boardURL, actions
+	return boardURL, boardState, actions
 }
 
 func (d *Daemon) readPermissionPrompt(ctx context.Context, run model.Run, rexHost string, state rex.BlockState) (approval.Prompt, approval.Profile, error) {

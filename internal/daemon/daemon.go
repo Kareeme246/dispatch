@@ -64,6 +64,7 @@ type Daemon struct {
 	unreachableCount map[string]int
 	provisioning     map[string]bool
 	openedBoards     map[string]bool
+	lavishCache      lavishStateCache
 	actions          *actionState
 	recovery         *recoveryState
 	links            *linkSet
