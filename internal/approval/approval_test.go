@@ -34,10 +34,13 @@ func TestReadCapturedPrompts(t *testing.T) {
 		"claude-edit":    "Edit file\nlab-output.txt\n\n1 -a\n1 +b\n\nDo you want to make this edit to lab-output.txt?",
 		"claude-narrow":  "Bash command\nList tmp\n\nls -la /tmp | head\n\nDo you want to proceed?",
 		"codex-exec":     "Would you like to run the following command?\n\nEnvironment: local\n\nReason: Check that example.com responds?\n\n$ curl -sI https://example.com",
+		"agy-bash":       "Requesting permission for:\n   curl -sI https://example.com\n\nRun this command?",
+		"agy-write-bash": "Requesting permission for:\n   printf '# Notes\\n\\nhello from the lab\\n' > notes.md && cat notes.md\n\nRun this command?",
 		"claude-long":    "",
 		"claude-wrapped": "",
 		"claude-spoof":   "",
 		"codex-spoof":    "",
+		"agy-spoof":      "",
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := profileFor(t, name).Read(fixture(t, name), "@1")
@@ -59,6 +62,7 @@ func TestReadKeepsTheWholeCommand(t *testing.T) {
 		"claude-long":  {"touch lab-0.txt", "touch lab-13.txt"},
 		"claude-spoof": {"echo start", "esc to cancel", "rm -rf ./nothing"},
 		"codex-spoof":  {"$ echo start", "Press enter to confirm", "rm -rf ./nothing"},
+		"agy-spoof":    {"echo start", "Run this command?", "edit/expand command", "rm -rf ./nothing"},
 	} {
 		got, err := profileFor(t, name).Read(fixture(t, name), "@1")
 		if err != nil {
@@ -73,7 +77,7 @@ func TestReadKeepsTheWholeCommand(t *testing.T) {
 }
 
 func TestReadRefusesClippedPrompts(t *testing.T) {
-	for _, name := range []string{"claude-tall", "claude-narrow-tall", "codex-tall"} {
+	for _, name := range []string{"claude-tall", "claude-narrow-tall", "codex-tall", "agy-tall"} {
 		if got, err := profileFor(t, name).Read(fixture(t, name), "@1"); !errors.Is(err, ErrClipped) {
 			t.Errorf("%s: got %q, %v; want ErrClipped", name, got.Text, err)
 		}
@@ -81,7 +85,7 @@ func TestReadRefusesClippedPrompts(t *testing.T) {
 }
 
 func TestReadRefusesScreensWithoutAPrompt(t *testing.T) {
-	claude, codex := fixture(t, "claude-bash"), fixture(t, "codex-exec")
+	claude, codex, agy := fixture(t, "claude-bash"), fixture(t, "codex-exec"), fixture(t, "agy-bash")
 	for name, screen := range map[string]string{
 		"claude-empty":           "",
 		"claude-answered":        claude + "\n❯ \n",
@@ -91,6 +95,12 @@ func TestReadRefusesScreensWithoutAPrompt(t *testing.T) {
 		"codex-answered":         codex + "\n› Ask Codex to do anything\n",
 		"codex-duplicateheading": strings.Replace(codex, "  $ curl", "  Would you like to run the following command?\n  $ curl", 1),
 		"codex-otherfirst":       strings.Replace(codex, "1. Yes, proceed (y)", "1. Yes, for this session (a)", 1),
+		"agy-answered":           agy + "\n╭─ ● READY\n╰─ ctx ░ 4.0%\n> \n╰─ ready\n╭─ idle\n╰─ done\n",
+		"agy-nofooter":           strings.Replace(agy, "ctrl+g edit/expand command", "", 1),
+		"agy-otherfirst":         strings.Replace(agy, "> 1. Yes, run command", "> 1. Yes, and always allow", 1),
+		"agy-otherquestion":      strings.Replace(agy, "Run this command?", "Which one?", 1),
+		"agy-duplicateheading":   strings.Replace(agy, "   curl -sI", "Requesting permission for:\n   curl -sI", 1),
+		"agy-norule":             strings.Replace(agy, strings.Repeat("─", 80), "", 1),
 	} {
 		if got, err := profileFor(t, name).Read(screen, "@1"); err == nil {
 			t.Errorf("%s: read %q", name, got.Text)
@@ -134,7 +144,7 @@ func TestSanitize(t *testing.T) {
 }
 
 func TestOnlyVerifiedHarnessesHaveProfiles(t *testing.T) {
-	for _, adapter := range []string{"agy", "pi", "opencode", ""} {
+	for _, adapter := range []string{"pi", "opencode", ""} {
 		if _, ok := ForAdapter(adapter); ok {
 			t.Errorf("%q has approval keys without a captured prompt", adapter)
 		}
