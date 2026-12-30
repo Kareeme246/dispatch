@@ -75,7 +75,7 @@ func (d *Daemon) RunAction(ctx context.Context, params ipc.RunActionParams) (ipc
 	if err != nil {
 		return ipc.RunActionResult{}, err
 	}
-	res.Run = run
+	res.Run = d.shown(run)
 	res.Kind = params.Kind
 	return res, nil
 }

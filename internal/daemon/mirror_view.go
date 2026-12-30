@@ -12,7 +12,7 @@ import (
 
 func (d *Daemon) shown(run model.Run) model.Run {
 	if !run.IsMirror() || run.Handoff != "" || !run.Status.IsLive() {
-		return run
+		return d.shownBoardURL(run)
 	}
 	status := link.Status{State: link.Offline}
 	if sl := d.serverLink(run.Owner); sl != nil {
@@ -21,7 +21,7 @@ func (d *Daemon) shown(run model.Run) model.Run {
 	var away string
 	switch status.State {
 	case link.Ready, link.Connecting:
-		return run
+		return d.shownBoardURL(run)
 	case link.NeedsUpdate:
 		away = run.Owner + " needs an update"
 	default:
@@ -88,6 +88,39 @@ func syncedBoardURL(run model.Run) string {
 	return ""
 }
 
+func (d *Daemon) shownBoardURL(run model.Run) model.Run {
+	if d.actions == nil || len(run.Actions) == 0 {
+		return run
+	}
+	var actions []model.RunAction
+	for i, action := range run.Actions {
+		if action.Kind != model.ActionOpenBoard || !isLoopbackURL(action.URL) {
+			continue
+		}
+		fwdURL := d.activeForwardURL(run.ID, action.URL)
+		if fwdURL == "" || fwdURL == action.URL {
+			continue
+		}
+		if actions == nil {
+			actions = append([]model.RunAction(nil), run.Actions...)
+		}
+		actions[i].URL = fwdURL
+	}
+	if actions != nil {
+		run.Actions = actions
+	}
+	return run
+}
+
+func (d *Daemon) broadcastShownRun(runID string) {
+	fresh, err := d.store.GetRun(runID)
+	if err != nil {
+		return
+	}
+	shown := d.shown(fresh)
+	d.broadcastEvent("run.updated", &shown)
+}
+
 func (d *Daemon) openMirrorBoard(run model.Run, url string) {
 	d.links.mu.Lock()
 	ctx := d.links.ctx
@@ -103,8 +136,11 @@ func (d *Daemon) openMirrorBoard(run model.Run, url string) {
 	go func() {
 		entry := debuglog.Entry{Level: "info", Component: "lavish", RunID: run.ID, Host: run.AssignedHost, Action: "lavish.board_opened", Details: map[string]any{"board_url": url}}
 		if isLoopbackURL(url) {
-			if _, err := d.forwardForRun(ctx, run, url, false); err != nil {
+			fwdURL, err := d.forwardForRun(ctx, run, url, false)
+			if err != nil {
 				entry.Level, entry.Error = "warn", err.Error()
+			} else if fwdURL != "" {
+				entry.Details["forwarded_url"] = fwdURL
 			}
 		}
 		d.logger.Log(entry)
