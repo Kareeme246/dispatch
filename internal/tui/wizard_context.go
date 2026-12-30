@@ -43,8 +43,7 @@ func (w *dispatchWizard) updateContextStep(msg tea.Msg) (done bool, cancelled bo
 			w.req.Context = w.typedContext()
 			return w.advance()
 		case "esc":
-			w.stepIdx--
-			w.syncCursorForCurrentStep()
+			w.goBack()
 			return false, false, model.DispatchRequest{}, nil
 		case "pgdown":
 			w.issueScroll += 4

@@ -162,6 +162,16 @@ type UIConfig struct {
 	IssueMetaStyle string `yaml:"issue_meta_style,omitempty" json:"issue_meta_style,omitempty"`
 }
 
+type DispatchDefaultsConfig struct {
+	Task       model.TaskType     `yaml:"task,omitempty" json:"task,omitempty"`
+	Harness    string             `yaml:"harness,omitempty" json:"harness,omitempty"`
+	Model      string             `yaml:"model,omitempty" json:"model,omitempty"`
+	Effort     string             `yaml:"effort,omitempty" json:"effort,omitempty"`
+	Subagents  model.SubagentTier `yaml:"subagents,omitempty" json:"subagents,omitempty"`
+	TargetHost string             `yaml:"target_host,omitempty" json:"target_host,omitempty"`
+	Priority   model.Priority     `yaml:"priority,omitempty" json:"priority,omitempty"`
+}
+
 type Config struct {
 	BaseDir             string                     `yaml:"-" json:"base_dir"`
 	AppVersion          string                     `yaml:"-" json:"-"`
@@ -182,6 +192,7 @@ type Config struct {
 	UI                  UIConfig                   `yaml:"ui,omitempty" json:"ui,omitempty"`
 	Connectors          map[string]ConnectorConfig `yaml:"connectors,omitempty" json:"connectors,omitempty"`
 	Sandbox             SandboxConfig              `yaml:"sandbox,omitempty" json:"sandbox,omitzero"`
+	Defaults            DispatchDefaultsConfig     `yaml:"defaults,omitempty" json:"defaults,omitzero"`
 }
 
 func DefaultBaseDir() string {
@@ -391,6 +402,27 @@ func mergeConfig(dst, src *Config) {
 	}
 	if len(src.Hosts) > 0 {
 		dst.Hosts = src.Hosts
+	}
+	if src.Defaults.Task != "" {
+		dst.Defaults.Task = src.Defaults.Task
+	}
+	if src.Defaults.Harness != "" {
+		dst.Defaults.Harness = src.Defaults.Harness
+	}
+	if src.Defaults.Model != "" {
+		dst.Defaults.Model = src.Defaults.Model
+	}
+	if src.Defaults.Effort != "" {
+		dst.Defaults.Effort = src.Defaults.Effort
+	}
+	if src.Defaults.Subagents != "" {
+		dst.Defaults.Subagents = src.Defaults.Subagents
+	}
+	if src.Defaults.TargetHost != "" {
+		dst.Defaults.TargetHost = src.Defaults.TargetHost
+	}
+	if src.Defaults.Priority != "" {
+		dst.Defaults.Priority = src.Defaults.Priority
 	}
 	for k, v := range src.Harnesses {
 		existing := dst.Harnesses[k]

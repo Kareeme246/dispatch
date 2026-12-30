@@ -65,6 +65,7 @@ func (w *dispatchWizard) stepHint(mainWidth int) string {
 	if showContext {
 		hints = append(hints, "J/K scroll issue")
 	}
+	hints = append(hints, w.defaultKeyHints()...)
 	if w.resolvedURL() != "" {
 		hints = append(hints, "o open link")
 	}
@@ -167,6 +168,9 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 	if w.submitErr != "" {
 		active = append(active, "   "+st.errorLine.Render(truncateText(w.submitErr, maxInt(10, width-3))))
 	}
+	if w.defaultNotice != "" {
+		active = append(active, "   "+st.rowMuted.Render(truncateText(w.defaultNotice, maxInt(10, width-3))))
+	}
 
 	upcomingCount := maxInt(0, len(w.steps)-w.stepIdx-1)
 	if curStep == stepIssue {
@@ -223,6 +227,9 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 		for i := offset; i < end; i++ {
 			opt := opts[i]
 			line := opt.Label
+			if w.isSavedDefault(curStep, opt.Value) {
+				line += " (default)"
+			}
 			if opt.Description != "" {
 				candidate := line + " · " + opt.Description
 				if lipgloss.Width(candidate) <= width-6 {

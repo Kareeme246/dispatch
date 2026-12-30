@@ -52,10 +52,12 @@ type wizardModelsLoadedMsg struct {
 }
 
 type dispatchWizard struct {
-	cfg        *config.Config
-	harnesses  []harness.HarnessInfo
-	hosts      []model.HostMetrics
-	harnessReg *harness.Registry
+	cfg           *config.Config
+	keys          keyMap
+	defaultNotice string
+	harnesses     []harness.HarnessInfo
+	hosts         []model.HostMetrics
+	harnessReg    *harness.Registry
 
 	steps   []wizardStep
 	stepIdx int
@@ -130,6 +132,17 @@ func newMultiDispatchWizard(
 		Priority:   model.PriorityNormal,
 		Subagents:  model.SubagentsNone,
 	}
+	if cfg != nil {
+		if cfg.Defaults.TargetHost != "" {
+			req.TargetHost = cfg.Defaults.TargetHost
+		}
+		if cfg.Defaults.Priority != "" {
+			req.Priority = cfg.Defaults.Priority
+		}
+		if cfg.Defaults.Subagents != "" {
+			req.Subagents = cfg.Defaults.Subagents
+		}
+	}
 	if len(selected) > 1 {
 		runIssues := make([]model.RunIssue, 0, len(selected))
 		for _, it := range selected {
@@ -145,6 +158,7 @@ func newMultiDispatchWizard(
 
 	w := &dispatchWizard{
 		cfg:               cfg,
+		keys:              defaultKeyMap(),
 		harnesses:         harnesses,
 		hosts:             hosts,
 		harnessReg:        harnessReg,
@@ -448,6 +462,9 @@ func (w *dispatchWizard) syncCursorForCurrentStep() {
 	switch step {
 	case stepTask:
 		desired = string(w.req.Task)
+		if desired == "" && w.cfg != nil {
+			desired = string(w.cfg.Defaults.Task)
+		}
 	case stepDesignHook:
 		desired = w.req.DesignHook
 		if desired == "" && w.cfg != nil {
@@ -455,6 +472,9 @@ func (w *dispatchWizard) syncCursorForCurrentStep() {
 		}
 	case stepHarness:
 		desired = w.req.Harness
+		if desired == "" && w.cfg != nil {
+			desired = w.cfg.Defaults.Harness
+		}
 		if desired == "" {
 			for _, h := range w.harnesses {
 				if h.Enabled && h.Installed {
@@ -465,6 +485,9 @@ func (w *dispatchWizard) syncCursorForCurrentStep() {
 		}
 	case stepModel:
 		desired = strings.TrimSpace(w.req.Model)
+		if desired == "" {
+			desired, _ = w.savedDefaultForStep(stepModel)
+		}
 		if desired == "" {
 			w.cursor = 0
 			return
@@ -480,15 +503,27 @@ func (w *dispatchWizard) syncCursorForCurrentStep() {
 		return
 	case stepEffort:
 		desired = w.req.Effort
+		if desired == "" && w.cfg != nil {
+			desired = w.cfg.Defaults.Effort
+		}
 		if desired == "" {
 			desired = "high"
 		}
 	case stepSubagents:
 		desired = string(w.req.Subagents)
+		if desired == "" && w.cfg != nil {
+			desired = string(w.cfg.Defaults.Subagents)
+		}
 	case stepTargetHost:
 		desired = w.req.TargetHost
+		if desired == "" && w.cfg != nil {
+			desired = w.cfg.Defaults.TargetHost
+		}
 	case stepPriority:
 		desired = string(w.req.Priority)
+		if desired == "" && w.cfg != nil {
+			desired = string(w.cfg.Defaults.Priority)
+		}
 	case stepReview, stepMerge:
 		desired = w.desiredDelivery(step)
 	}
@@ -578,6 +613,14 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 		return false, false, model.DispatchRequest{}, nil
 	}
 
+	switch w.keys.action(ctxWizard, key) {
+	case actWizardSetDefault:
+		w.setDefaultFromCursor()
+		return false, false, model.DispatchRequest{}, nil
+	case actWizardFinishDefaults:
+		return false, false, model.DispatchRequest{}, w.finishWithDefaults()
+	}
+
 	switch key {
 	case "x":
 		if w.cancelRequested() {
@@ -586,16 +629,12 @@ func (w *dispatchWizard) update(msg tea.Msg) (done bool, cancelled bool, req mod
 		return false, false, model.DispatchRequest{}, nil
 	case "esc":
 		if w.stepIdx > 0 {
-			w.stepIdx--
-			w.syncCursorForCurrentStep()
+			w.goBack()
 			return false, false, model.DispatchRequest{}, nil
 		}
 		return false, true, model.DispatchRequest{}, nil
 	case "q", "h", "left", "backspace":
-		if w.stepIdx > 0 {
-			w.stepIdx--
-			w.syncCursorForCurrentStep()
-		}
+		w.goBack()
 		return false, false, model.DispatchRequest{}, nil
 	case "J", "pgdown", "ctrl+d":
 		w.issueScroll += 4
@@ -668,7 +707,16 @@ func (w *dispatchWizard) selectOption(opt wizardOption) (done bool, cancelled bo
 	return done, cancelled, req, tea.Batch(nextCmd, advCmd)
 }
 
+func (w *dispatchWizard) goBack() {
+	if w.stepIdx > 0 {
+		w.defaultNotice = ""
+		w.stepIdx--
+		w.syncCursorForCurrentStep()
+	}
+}
+
 func (w *dispatchWizard) advance() (done bool, cancelled bool, req model.DispatchRequest, cmd tea.Cmd) {
+	w.defaultNotice = ""
 	w.stepIdx = minInt(w.stepIdx+1, len(w.steps)-1)
 	w.syncCursorForCurrentStep()
 	if w.currentStep() == stepContext {

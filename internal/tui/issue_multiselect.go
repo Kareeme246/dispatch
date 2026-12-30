@@ -135,6 +135,7 @@ func (m *Model) openDispatchWizardForIssues(selected []model.Issue) tea.Cmd {
 	m.closeFocusView()
 	m.activePane = paneMain
 	m.wizard = newMultiDispatchWizard(m.cfg, proj, selected, m.harnesses, m.hosts, m.harnessReg)
+	m.wizard.keys = m.keys
 
 	cmds := make([]tea.Cmd, 0, len(selected))
 	for _, issue := range selected {

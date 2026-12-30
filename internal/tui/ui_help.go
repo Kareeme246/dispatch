@@ -90,9 +90,9 @@ func renderHelpOverlay(st styles, km keyMap, keysPath string, maxWidth int, maxH
 	notes := func(width int) []string {
 		var lines []string
 		for _, note := range []string{
-			"dialog keys are fixed; keymap overrides apply to workspace, detail, inbox and trace",
+			"dialog keys are fixed; keymap overrides apply to workspace, detail, inbox, trace and wizard",
 			"override " + filepath.Base(keysPath) + " in " + keysDir,
-			"in [keys.main] [keys.detail] [keys.inbox] [keys.trace]",
+			"in [keys.main] [keys.detail] [keys.inbox] [keys.trace] [keys.wizard]",
 			"set an action to \"no_op\" to unbind it",
 			"needs a terminal of at least 60x14",
 			"sidebar ● marks another project with waiting runs",

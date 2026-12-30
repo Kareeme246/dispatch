@@ -16,55 +16,58 @@ const (
 	ctxMain   keyContext = "main"
 	ctxDetail keyContext = "detail"
 	ctxInbox  keyContext = "inbox"
+	ctxWizard keyContext = "wizard"
 )
 
 type keyAction string
 
 const (
-	actNoOp         keyAction = "no_op"
-	actQuit         keyAction = "quit"
-	actHelp         keyAction = "help"
-	actRefresh      keyAction = "refresh"
-	actSettings     keyAction = "settings"
-	actAddHost      keyAction = "add_host"
-	actPrevTab      keyAction = "prev_tab"
-	actNextTab      keyAction = "next_tab"
-	actMoveDown     keyAction = "move_down"
-	actMoveUp       keyAction = "move_up"
-	actTop          keyAction = "top"
-	actBottom       keyAction = "bottom"
-	actOpen         keyAction = "open"
-	actSelectIssue  keyAction = "select_issue"
-	actCreateIssue  keyAction = "create_issue"
-	actExploreIssue keyAction = "explore_issue"
-	actOpenBrowser  keyAction = "open_browser"
-	actInfo         keyAction = "info"
-	actDispatch     keyAction = "dispatch"
-	actNewAgent     keyAction = "new_agent"
-	actJumpToBlock  keyAction = "jump_to_block"
-	actSuspend      keyAction = "suspend"
-	actResume       keyAction = "resume"
-	actProxy        keyAction = "proxy"
-	actStartReview  keyAction = "start_review"
-	actClose        keyAction = "close"
-	actPrune        keyAction = "prune"
-	actToggleDebug  keyAction = "toggle_debug"
-	actBack         keyAction = "back"
-	actFocusList    keyAction = "focus_list"
-	actScrollDown   keyAction = "scroll_down"
-	actScrollUp     keyAction = "scroll_up"
-	actPageDown     keyAction = "page_down"
-	actPageUp       keyAction = "page_up"
-	actScrollTop    keyAction = "scroll_top"
-	actScrollBottom keyAction = "scroll_bottom"
-	actMessages     keyAction = "messages"
-	actInbox        keyAction = "inbox"
-	actFocusInbox   keyAction = "focus_inbox"
-	actApprove      keyAction = "approve"
-	actDeny         keyAction = "deny"
-	actCopyError    keyAction = "copy_error"
-	actPalette      keyAction = "palette"
-	actAddProject   keyAction = "add_project"
+	actNoOp                 keyAction = "no_op"
+	actQuit                 keyAction = "quit"
+	actHelp                 keyAction = "help"
+	actRefresh              keyAction = "refresh"
+	actSettings             keyAction = "settings"
+	actAddHost              keyAction = "add_host"
+	actPrevTab              keyAction = "prev_tab"
+	actNextTab              keyAction = "next_tab"
+	actMoveDown             keyAction = "move_down"
+	actMoveUp               keyAction = "move_up"
+	actTop                  keyAction = "top"
+	actBottom               keyAction = "bottom"
+	actOpen                 keyAction = "open"
+	actSelectIssue          keyAction = "select_issue"
+	actCreateIssue          keyAction = "create_issue"
+	actExploreIssue         keyAction = "explore_issue"
+	actOpenBrowser          keyAction = "open_browser"
+	actInfo                 keyAction = "info"
+	actDispatch             keyAction = "dispatch"
+	actNewAgent             keyAction = "new_agent"
+	actJumpToBlock          keyAction = "jump_to_block"
+	actSuspend              keyAction = "suspend"
+	actResume               keyAction = "resume"
+	actProxy                keyAction = "proxy"
+	actStartReview          keyAction = "start_review"
+	actClose                keyAction = "close"
+	actPrune                keyAction = "prune"
+	actToggleDebug          keyAction = "toggle_debug"
+	actBack                 keyAction = "back"
+	actFocusList            keyAction = "focus_list"
+	actScrollDown           keyAction = "scroll_down"
+	actScrollUp             keyAction = "scroll_up"
+	actPageDown             keyAction = "page_down"
+	actPageUp               keyAction = "page_up"
+	actScrollTop            keyAction = "scroll_top"
+	actScrollBottom         keyAction = "scroll_bottom"
+	actMessages             keyAction = "messages"
+	actInbox                keyAction = "inbox"
+	actFocusInbox           keyAction = "focus_inbox"
+	actApprove              keyAction = "approve"
+	actDeny                 keyAction = "deny"
+	actCopyError            keyAction = "copy_error"
+	actPalette              keyAction = "palette"
+	actAddProject           keyAction = "add_project"
+	actWizardSetDefault     keyAction = "wizard_set_default"
+	actWizardFinishDefaults keyAction = "wizard_finish_defaults"
 )
 
 var defaultKeyBindings = map[keyContext]map[string]keyAction{
@@ -149,6 +152,10 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"i": actInfo, "u": actResume, "x": actClose,
 		":": actPalette, "ctrl+p": actPalette,
 	},
+	ctxWizard: {
+		"s": actWizardSetDefault,
+		"f": actWizardFinishDefaults,
+	},
 }
 
 type keyMap struct {
@@ -188,7 +195,7 @@ func loadKeyMap(path string) (keyMap, []string) {
 		ctx := keyContext(ctxName)
 		known, ok := km.bindings[ctx]
 		if !ok {
-			warnings = append(warnings, fmt.Sprintf("%s: unknown section [keys.%s] (use [keys.main], [keys.detail] or [keys.inbox])", path, ctxName))
+			warnings = append(warnings, fmt.Sprintf("%s: unknown section [keys.%s] (use [keys.main], [keys.detail], [keys.inbox] or [keys.wizard])", path, ctxName))
 			continue
 		}
 		for key, actionName := range binds {
@@ -212,6 +219,9 @@ func loadKeyMap(path string) (keyMap, []string) {
 }
 
 func actionAllowed(ctx keyContext, action keyAction) bool {
+	if ctx == ctxWizard {
+		return action == actWizardSetDefault || action == actWizardFinishDefaults
+	}
 	for _, c := range commandTable {
 		if !c.hasAction(action) {
 			continue
