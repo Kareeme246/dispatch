@@ -1,0 +1,112 @@
+---
+title: CLI Commands
+description: Every dispatch command.
+section: reference
+---
+
+import { TablePanel } from "../../../components/docs";
+
+Add `--help` to any command for its flags and examples.
+
+## Runs
+
+<TablePanel>
+
+| `dispatch run` | Does |
+| --- | --- |
+| `start` | Start a run for an issue. See [flags](/dispatch/docs/automate/cli#start-a-run). |
+| `ls` | List live runs, or ended ones with `--history` |
+| `inspect` | Show a run's details, events, and artifacts |
+| `logs` | Show a run's debug log |
+| `trace` | Show when and where runs worked |
+| `wait` | Wait until a run needs you or ends |
+| `actions` | List what agents are waiting for |
+| `act` | Answer an agent |
+| `focus` | Go to the agent's terminal |
+| `proxy` | Open a run's board or web server here |
+| `shell` | Open a shell in a stopped run's sandbox |
+| `review` | Start a review in a split pane |
+| `suspend` | Stop the agent and keep its worktree |
+| `resume` | Resume a run, or several with `--interrupted` or `--all` |
+| `release` | Close the agent and track its open pull request |
+| `finish` | Check that a run is merged and clean, then close it |
+| `close` | Close a run and return its worktree |
+| `cancel` | Cancel a queued or active run |
+| `cleanup` | Return a run's worktree |
+
+</TablePanel>
+
+<TablePanel>
+
+| Command | Does |
+| --- | --- |
+| `queue ls` | List queued runs |
+| `queue reprioritize` | Change a queued run's `--priority` |
+| `artifact ls` | List files that runs produced |
+| `artifact open` | Open a run's artifact |
+| `prune` | Preview old runs and worktrees to delete. `--yes` deletes them. |
+
+</TablePanel>
+
+## Projects and issues
+
+<TablePanel>
+
+| Command | Does |
+| --- | --- |
+| `project add` `ls` `inspect` `remove` | Manage projects |
+| `project set` | Set a project's `--source` or `--sandbox` |
+| `issue ls` `view` `create` | Read and create issues |
+| `issue close` `reopen` | Close or reopen a Dispatch issue |
+| `connector ls` | Show which issue sources are ready |
+| `connector add` `remove` | Manage your own connectors |
+| `connector auth` | Manage Linear credentials |
+
+</TablePanel>
+
+## Machines
+
+<TablePanel>
+
+| Command | Does |
+| --- | --- |
+| `host ls` `register` `remove` | Manage known machines |
+| `host sync` | Import machines from Rex |
+| `server ls` | Show each server's link, version, slots, and queue |
+| `server setup` `update` `remove` | Manage servers |
+| `sandbox setup` | Build images and set credentials |
+| `sandbox check` `test` | Find problems, or try a sandbox |
+
+</TablePanel>
+
+## System
+
+<TablePanel>
+
+| Command | Does |
+| --- | --- |
+| `status` | Print the dashboard |
+| `doctor` | Check tools and agents, on every machine with `--all` |
+| `config show` `set` | Read or change settings |
+| `harness ls` `add` `toggle` | Manage agents and profiles |
+| `tools ls` `install` `update` | Manage companion tools |
+| `skill setup` `status` `show` `remove` | Manage the [agent skill](/dispatch/docs/automate/agent-skill) |
+| `daemon start` `stop` `status` `logs` | Manage the background daemon |
+| `update` | Update Dispatch, or only look with `--check` |
+| `version` | Print the version |
+| `tui` | Open the TUI |
+
+</TablePanel>
+
+## Global flags
+
+<TablePanel>
+
+| Flag | Does |
+| --- | --- |
+| `--json` | Print JSON instead of TOON |
+| `--headless` | Print the dashboard instead of opening the TUI |
+| `--tui` | Open the TUI |
+| `--base-dir` | Use another directory instead of `~/.dispatch` |
+
+</TablePanel>

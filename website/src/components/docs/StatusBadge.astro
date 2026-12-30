@@ -1,0 +1,70 @@
+---
+export type RunStatus =
+  | "queued"
+  | "provisioning"
+  | "working"
+  | "blocked"
+  | "idle"
+  | "disconnected"
+  | "parked"
+  | "awaiting-merge"
+  | "finished"
+  | "failed"
+  | "cancelled";
+
+interface Props {
+  status: RunStatus;
+}
+
+const { status } = Astro.props;
+---
+
+<span class:list={["dp-status", `is-${status}`]}>{status}</span>
+
+<style>
+  .dp-status {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.12rem 0.52rem;
+    border-radius: 999px;
+    font-family: var(--dp-docs-mono);
+    font-size: 0.75rem;
+    line-height: 1.35;
+    white-space: nowrap;
+    background: var(--dp-docs-wash);
+    color: var(--dp-docs-soft);
+  }
+
+  .dp-status.is-working {
+    background: var(--dp-docs-green-soft);
+    color: var(--dp-docs-green);
+  }
+
+  .dp-status.is-blocked,
+  .dp-status.is-disconnected {
+    background: var(--dp-docs-yellow-soft);
+    color: var(--dp-docs-yellow);
+  }
+
+  .dp-status.is-finished {
+    background: var(--dp-docs-accent-soft);
+    color: var(--dp-docs-accent);
+  }
+
+  .dp-status.is-failed {
+    background: var(--dp-docs-red-soft);
+    color: var(--dp-docs-red);
+  }
+
+  .dp-status.is-awaiting-merge,
+  .dp-status.is-provisioning {
+    background: var(--dp-docs-mauve-soft);
+    color: var(--dp-docs-mauve);
+  }
+
+  .dp-status.is-parked,
+  .dp-status.is-idle {
+    background: var(--dp-docs-teal-soft);
+    color: var(--dp-docs-teal);
+  }
+</style>

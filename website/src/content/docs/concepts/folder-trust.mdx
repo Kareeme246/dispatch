@@ -1,0 +1,27 @@
+---
+title: Folder Trust
+description: How Dispatch trusts worktrees so agents start without a prompt.
+section: concepts
+---
+
+import { TablePanel } from "../../../components/docs";
+
+Agents ask whether you trust a folder the first time they open it, which would leave a run waiting. Dispatch trusts the run's worktree before each start and resume. Permission prompts are unchanged.
+
+<TablePanel>
+
+| Agent | How |
+| --- | --- |
+| **Claude Code** | An entry in the profile's `.claude.json`. If the repo commits its own allow rules, Claude still asks until you trust the main checkout. |
+| **Antigravity** | An entry in `~/.gemini/antigravity-cli/settings.json` |
+| **Codex** | `-c projects={...}`, for that session only |
+| **Pi** | `--approve`, for that session only |
+| **OpenCode** | Not needed |
+
+</TablePanel>
+
+## Safety checks
+
+Dispatch trusts a path only if it is a linked worktree of the project's repository, is not your home directory or a parent of it, and you have not marked the project untrusted. Otherwise the agent starts without trust, and `dispatch run inspect RUN_ID` says why.
+
+[Sandboxed](/dispatch/docs/sandboxes/overview) runs keep trust inside the sandbox and never touch your agent settings.

@@ -1,0 +1,54 @@
+---
+title: Agent Skill
+description: Teach your coding agents to dispatch and follow runs.
+section: automate
+---
+
+import { TablePanel, Terminal } from "../../../components/docs";
+
+The Dispatch skill lets a coding agent start runs, check on them, and answer them for you.
+
+<TablePanel>
+
+| You ask | The agent runs |
+| --- | --- |
+| "Run issue 42 on worker1." | `dispatch run start --issue github:42 --host worker1` |
+| "What are my agents waiting on?" | `dispatch run actions` |
+| "Tell me when that run is done." | `dispatch run wait RUN_ID --until done` |
+| "Resume everything after the reboot." | `dispatch run resume --interrupted` |
+
+</TablePanel>
+
+## Set up
+
+<Terminal
+  lines={[
+    "$ dispatch skill setup",
+    "Claude Code",
+    "  skill  installed    ~/.claude/skills/dispatch",
+    "  hook   installed    ~/.claude/settings.json",
+    "",
+    "Codex, OpenCode, Pi, Antigravity CLI",
+    "  skill  installed    ~/.agents/skills/dispatch",
+    "  hook   installed    ~/.codex/hooks.json",
+    "  hook   installed    ~/.gemini/config/hooks.json",
+  ]}
+/>
+
+The install script already does this. Run it again after you add a new agent.
+
+- **Skill**: tells the agent to run `dispatch skill show`, which prints the guide from the installed binary. Updating Dispatch updates the guide.
+- **Hook**: gives new sessions a list of your hosts, projects, and live runs. OpenCode and Pi have no hook.
+
+Without the CLI, `npx skills add Kareeme246/dispatch` installs the skill alone.
+
+## Check or remove
+
+<Terminal
+  lines={[
+    "$ dispatch skill status",
+    "$ dispatch skill remove",
+  ]}
+/>
+
+If an agent does not see your hosts or runs, start a new session. Hooks only run at session start. `remove` leaves your other skills and settings alone.

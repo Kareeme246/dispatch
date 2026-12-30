@@ -1,0 +1,59 @@
+---
+title: Writing Docs
+description: How to add and check a page on this site.
+section: reference
+---
+
+import { StatusBadge, TablePanel, Terminal } from "../../../components/docs";
+
+These docs live in `website/` and use Astro Starlight.
+
+## Add a page
+
+<Terminal
+  lines={[
+    "$ cd website",
+    "$ pnpm install",
+    "$ pnpm new:doc concepts my-topic \"My Topic\"",
+    "$ pnpm dev",
+  ]}
+/>
+
+1. Write the page in `src/content/docs/concepts/my-topic.mdx`.
+2. Add `"concepts/my-topic"` to its section in `src/config/navigation.ts`. This sets its place in the sidebar.
+3. Run `pnpm run check`. It checks types, links, anchors, and navigation, and CI runs it too.
+
+## Frontmatter
+
+```yaml
+title: My Topic
+description: One sentence for search results.
+section: concepts   # the page's folder, or getting-started
+status: beta        # optional: beta or experimental
+```
+
+## Components
+
+Import these from `src/components/docs`.
+
+<TablePanel>
+
+| Component | Use for |
+| --- | --- |
+| `<Terminal>` | Commands. Start a command with `$ ` and a comment with `#`. Only commands are copied. |
+| `<TablePanel>` | Around every table |
+| `<Callout>` | One thing the reader must not miss: `note`, `tip`, `warning`, or `danger` |
+| `<Tabs>` `<TabItem>` | Alternatives, such as install methods |
+| `<StatusBadge>` | A run status, such as <StatusBadge status="working" /> |
+| `<kbd>` | A key, such as <kbd>Ctrl+P</kbd> |
+
+</TablePanel>
+
+Use fenced code blocks for config files. Each page is also published as Markdown for agents, so a new component needs a rule in `src/lib/markdown.ts`.
+
+## Style
+
+- Lead with the command or table. Explain only what it does not show.
+- Use short sentences and plain words.
+- Say each thing on one page and link to it from others.
+- Take colors from `src/styles/tokens.css`.

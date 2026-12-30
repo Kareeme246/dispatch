@@ -1,0 +1,75 @@
+---
+title: Issue Sources
+description: Use issues from GitHub, Linear, Dispatch itself, or your own tracker.
+section: guide
+---
+
+import { TablePanel, Terminal } from "../../../components/docs";
+
+Every issue is written as `source:id`, so the same number in two trackers never collides.
+
+<TablePanel>
+
+| Source | Example | Setup |
+| --- | --- | --- |
+| **GitHub** | `github:42` | None for projects with a GitHub remote. Needs `gh-axi`. |
+| **Linear** | `linear:ENG-42` | [Add a key and a team](#set-up-linear). |
+| **Dispatch** | `dispatch:D-1` | None. Dispatch keeps these issues itself. |
+| **Your own** | `jira:PROJ-12` | [Write a connector](/dispatch/docs/automate/connectors). |
+
+</TablePanel>
+
+`dispatch connector ls` shows which sources are ready.
+
+## Dispatch issues
+
+<Terminal
+  lines={[
+    "$ dispatch issue ls --project app",
+    "$ dispatch run start --project app --issue linear:ENG-42",
+    "",
+    "# Several issues in one run",
+    "$ dispatch run start --project app --issue linear:ENG-42,github:12",
+    "",
+    "# No issue yet: this creates a Dispatch issue and runs it",
+    "$ dispatch run start --project app --title \"Bump lipgloss\"",
+  ]}
+/>
+
+In the TUI, select issues with <kbd>Space</kbd> and press <kbd>d</kbd>, or press <kbd>c</kbd> to start without an issue. A Dispatch issue closes when its pull request merges.
+
+## Create issues
+
+<Terminal
+  lines={[
+    "$ dispatch issue create --project app --source linear \\",
+    "    --title \"Add search\" --priority high",
+    "",
+    "# List the fields a source accepts",
+    "$ dispatch issue create --project app --source linear --schema",
+  ]}
+/>
+
+In the TUI, <kbd>N</kbd> opens the issue editor, with fields for the source you pick:
+
+<TablePanel>
+
+| Key | Does |
+| --- | --- |
+| <kbd>Ctrl+S</kbd> | Create |
+| <kbd>Ctrl+D</kbd> | Create and dispatch |
+| <kbd>Ctrl+R</kbd> | Reload the source's fields |
+| <kbd>Esc</kbd> | Close and keep the draft |
+
+</TablePanel>
+
+## Set up Linear
+
+<Terminal
+  lines={[
+    "$ export LINEAR_API_KEY=lin_api_...",
+    "$ dispatch project set app --source linear=ENG",
+  ]}
+/>
+
+You can also save the key in Settings (<kbd>,</kbd>) → **connectors**. `ENG` is the Linear team for this project.

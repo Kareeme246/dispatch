@@ -1,0 +1,52 @@
+---
+title: What is Dispatch
+description: Dispatch runs coding agents on your own machines and servers, from issue to merged pull request.
+section: getting-started
+---
+
+import { TablePanel, Terminal } from "../../components/docs";
+
+**Dispatch** is a terminal UI, daemon, and CLI for running coding agents on this machine and your own servers. Pick an issue, an agent, and a host. Dispatch handles the rest, and servers keep working while your laptop sleeps.
+
+<Terminal
+  lines={[
+    "$ dispatch",
+    "$ dispatch run start --project app --issue github:42 --host auto",
+  ]}
+/>
+
+New here? Start with [Installation](/dispatch/docs/installation).
+
+## What it handles
+
+<TablePanel>
+
+| Stage | What Dispatch does |
+| --- | --- |
+| **Queue** | Limits runs per host and sends `auto` runs to the host with the most headroom. |
+| **Workspace** | Leases a clean git worktree, or starts a [sandbox](/dispatch/docs/sandboxes/overview). |
+| **Agent** | Launches it in a [Rex](https://www.superlogical.com/rex) terminal with the issue and [context](/dispatch/docs/concepts/agent-context), then follows its status. |
+| **Attention** | Collects permission prompts, design approvals, and reviews in one **Needs you** list. |
+| **Delivery** | Tracks the pull request, then closes the session and returns the worktree once it merges. |
+
+</TablePanel>
+
+## Supported agents
+
+<TablePanel>
+
+| Agent | Approvals | Tokens | Cost | Sandbox |
+| --- | --- | --- | --- | --- |
+| **Claude Code** | Yes | Yes | Yes | Yes |
+| **Codex** | Yes | Yes | No | Yes |
+| **Antigravity** | No | No | No | Yes |
+| **OpenCode** | No | Yes | Yes | No |
+| **Pi** | No | Yes | Yes | No |
+
+</TablePanel>
+
+**Approvals** means you can answer its permission prompts from Dispatch. Each agent can have several named profiles, such as separate work and personal accounts.
+
+## Master and servers
+
+The machine you work on is the **master**: it holds your projects, issues, and queue. Any other macOS or Linux machine can join as a **server** and run agents for it. See [Remote Servers](/dispatch/docs/servers/setup).

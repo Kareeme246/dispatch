@@ -1,0 +1,108 @@
+---
+title: Sandbox Internals
+description: How sandboxes are built, checked, and cleaned up, for people working on Dispatch.
+section: sandboxes
+---
+
+import { TablePanel } from "../../../components/docs";
+
+This page is for people working on Dispatch. To use sandboxes, see [Sandboxes](/dispatch/docs/sandboxes/overview).
+
+## Rules
+
+1. **Fail closed.** A run that needs a sandbox never starts without one.
+2. The agent cannot read host files, use host logins, or run code on the host.
+3. A failed check names the machine, the reason, and the fix.
+4. With `provider: none`, nothing changes.
+
+## Settings
+
+- `provider` is copied to `run.sandbox.provider` when the run is created and never changes after that.
+- Every other setting comes from the machine that runs the agent.
+- The daemon reads the settings from disk for each new run, and refuses the run if they are unreadable or unknown.
+- A server with its own `provider` set refuses runs without a sandbox (`sandbox_required`).
+
+## Checkout
+
+Dispatch clones the repository inside the sandbox to `$HOME/dispatch/repo`. A host worktree is never mounted: an agent could plant git config or hooks that the host runs later.
+
+## Providers
+
+`internal/sandbox` drives each provider through its CLI, behind one `Provider` interface.
+
+<TablePanel>
+
+| | Docker | OpenShell | Tart |
+| --- | --- | --- | --- |
+| **Create** | `sbx create` | `openshell sandbox create` | `tart clone`, `tart set` |
+| **Keep alive** | `sbx run -d` | `sleep infinity` | `tart run --net-softnet` |
+| **Run a command** | `sbx exec` | `openshell sandbox exec` | `tart exec` |
+| **Isolation** | MicroVM | Landlock and seccomp | macOS VM and Softnet |
+
+</TablePanel>
+
+- **Names**: `dsp-<home hash>-<run hash>`, to fit OpenShell's 19 characters.
+- **Files out**: `tar` over exec. Flat regular files only, at most 200 files, 20 MB each, 200 MB in total.
+- **SSH**: `SSH_AUTH_SOCK` is removed from every call.
+
+## Start
+
+1. Save the provider and name on the run first, so retries stay on this machine.
+2. Restart the sandbox, so nothing from an earlier start is running.
+3. Clone to a temporary directory, rename it, and switch to the run's branch.
+4. Copy in the prompts, scripts, git identity, global agent instructions, and first-run settings.
+5. Open the terminal with a `launch.sh` that works once, for this start only.
+
+Only listed environment variables get in: terminal and locale basics, `DISPATCH_*`, and the agent's `env`. An `env` entry that looks like a secret, account, or proxy setting fails the check instead of being dropped silently.
+
+## Credentials
+
+- **Docker and OpenShell** add credentials to approved requests on the host. The sandbox only sees placeholders.
+- **Tart** reads them from the Keychain (`dispatch-tart-*`) and sends them over stdin to a `0600` file that is deleted on stop.
+
+## Closing off the host
+
+Dispatch refuses to start unless these hold:
+
+<TablePanel>
+
+| Provider | Requires |
+| --- | --- |
+| **Docker** | Browser, clipboard, and SSH agent sharing off; network policy not open and without host access |
+| **OpenShell** | `landlock.compatibility: hard_requirement` and `enforcement: enforce` |
+| **Tart** | Root-owned SUID `softnet` |
+
+</TablePanel>
+
+Docker and OpenShell only allow the agent's API, GitHub, the npm, PyPI, Go, and crates.io registries, and `allow_hosts`. Local and private addresses are refused. Blocked hosts go to `sandbox-blocked.txt`.
+
+## Lavish boards
+
+Boards run inside the sandbox and are served through a proxy on the host, bound to `127.0.0.1` and the Tailscale address if there is one. The proxy checks Host and Origin, blocks `/share` and `/shutdown`, and sets a CSP that stops artifacts from sending data out.
+
+## Checks
+
+Results are cached for 1 minute, and each command gets 10 seconds. They cover the platform, tool version and sign-in, host access, images, credentials, agent support, and the repository's remote.
+
+## Stop and clean up
+
+- A run that is not active has its sandbox stopped, after a last file sync.
+- Resume restarts it. If it was deleted, Dispatch rebuilds it from the pushed branch.
+- Uncommitted or unpushed work keeps the sandbox. `--save-progress` is refused, because the branch would vanish with it.
+- At startup and every hour, Dispatch deletes discarded sandboxes, and unknown ones with its prefix after an hour.
+
+## Failures
+
+<TablePanel>
+
+| Event | Result |
+| --- | --- |
+| Tool missing or signed out | The host is skipped. The run waits and shows the fix. |
+| Check fails during start | Retried on the same machine, then `failed`. |
+| Create or clone fails | The sandbox is removed and the name kept for the retry. |
+| Daemon stops during start | The next start continues with the saved name. |
+| Terminal closed or agent crashed | The sandbox stops and the run is `parked`. |
+| Sandbox deleted outside Dispatch | Resume rebuilds it, or explains that the work is gone. |
+| `provider` changed | Existing runs keep theirs. |
+
+</TablePanel>

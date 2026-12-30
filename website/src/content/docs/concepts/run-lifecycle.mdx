@@ -1,0 +1,76 @@
+---
+title: Run Lifecycle
+description: What each run status means, how runs get a host, and how they finish.
+section: concepts
+---
+
+import { StatusBadge, TablePanel, Terminal } from "../../../components/docs";
+
+## Statuses
+
+<TablePanel>
+
+| Status | Meaning |
+| --- | --- |
+| <StatusBadge status="queued" /> | Waiting for a free slot on a host. |
+| <StatusBadge status="provisioning" /> | Preparing the worktree or sandbox and opening a terminal. |
+| <StatusBadge status="working" /> | The agent is working. |
+| <StatusBadge status="blocked" /> | Waiting for you: a permission prompt, design, or review. |
+| <StatusBadge status="idle" /> | The agent finished its turn. |
+| <StatusBadge status="disconnected" /> | The server or Rex is unreachable. The run carries on and reconnects by itself. After 5 minutes without Rex it asks for attention and frees its slot. |
+| <StatusBadge status="parked" /> | The agent stopped early: suspended, crashed, or closed. The worktree is kept so you can resume. |
+| <StatusBadge status="awaiting-merge" /> | You released the agent while its pull request is open. The slot is free and the worktree is kept. |
+| <StatusBadge status="finished" /> | The pull request merged, the issue closed, or the agent reported it done. |
+| <StatusBadge status="failed" /> | It could not run, and there is nothing to resume. |
+| <StatusBadge status="cancelled" /> | Cancelled, or closed before delivery. |
+
+</TablePanel>
+
+## How runs get a host
+
+Highest priority goes first, then the oldest.
+
+- **A named host**: the run waits for that host and never moves. A connected server queues it itself, so it starts even if your laptop is asleep.
+- **`auto`**: the run goes to the host with the most free CPU, memory, and slots. Busy or offline hosts, and hosts without the agent, are skipped.
+
+Each host takes 3 runs at a time by default. Runs waiting for you still hold their slot; suspend one to free it.
+
+<Terminal
+  lines={[
+    "# This machine",
+    "$ dispatch config set scheduler.max_concurrent_per_host 4",
+    "",
+    "# A server",
+    "$ dispatch config set scheduler.host_limits.worker1 6",
+  ]}
+/>
+
+## How runs finish
+
+When the pull request merges, Dispatch closes the terminal, returns the worktree, and moves the run to **History**. A worktree with uncommitted or unpushed work is kept, and the run says why.
+
+Who merges depends on `--merge`:
+
+- **`yolo`**: the agent merges, then runs `dispatch run finish --wait`, which confirms that CI passed and the worktree is clean.
+- **`human`**: the agent stops at the open pull request. To free its slot while you review, use `dispatch run release RUN_ID`. If comments come in, `dispatch run resume RUN_ID` picks it up again.
+
+## Stop, resume, and clean up
+
+<Terminal
+  lines={[
+    "$ dispatch run suspend RUN_ID",
+    "$ dispatch run resume RUN_ID",
+    "",
+    "# Resume everything that crashed or was cut off",
+    "$ dispatch run resume --interrupted",
+    "",
+    "# Close early, saving unpushed work to a dispatch/saved/... branch",
+    "$ dispatch run close RUN_ID --save-progress",
+    "",
+    "# Preview what can be deleted, then delete it",
+    "$ dispatch prune",
+    "$ dispatch prune --yes",
+  ]}
+/>
+
+Resume continues the same agent session in the same worktree.

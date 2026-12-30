@@ -1,0 +1,76 @@
+---
+title: CLI Automation
+description: Start, wait for, and answer runs from scripts.
+section: automate
+---
+
+import { TablePanel, Terminal } from "../../../components/docs";
+
+Everything the TUI does is also a command. Output is TOON, a compact table format for people and agents. Add `--json` for scripts, or `--fields` to pick columns. All commands are in the [CLI reference](/dispatch/docs/reference/cli).
+
+## Start a run
+
+<Terminal
+  lines={[
+    "$ dispatch run start \\",
+    "    --project app \\",
+    "    --issue github:42 \\",
+    "    --harness claude \\",
+    "    --host auto \\",
+    "    --merge human",
+  ]}
+/>
+
+<TablePanel>
+
+| Flag | Values |
+| --- | --- |
+| `--issue` | `source:id`; repeat or separate with commas for several |
+| `--title` `--body` | Create a Dispatch issue instead of using `--issue` |
+| `--task` | `implement` (default), `design`, `design+implement` |
+| `--harness` | Agent or profile, such as `claude-work` |
+| `--model` `--effort` | Override the agent's defaults |
+| `--subagents` | `0` (default), `2-5`, `5-10`, `10+` |
+| `--host` | Host name or `auto` (default) |
+| `--priority` | `critical`, `high`, `normal` (default), `low` |
+| `--context` | Extra instructions for the agent |
+| `--design-hook` `--review` `--merge` | See [hooks](/dispatch/docs/concepts/agent-context#hooks) |
+| `--idempotency-key` | Safe retries: the same key returns the same run |
+| `--force` | Allow a second run for the same issue and task |
+
+</TablePanel>
+
+## Wait for it
+
+<Terminal
+  lines={[
+    "# Until it needs you or ends",
+    "$ dispatch run wait RUN_ID",
+    "",
+    "# Until it ends",
+    "$ dispatch run wait RUN_ID --until done --timeout 2h",
+  ]}
+/>
+
+## Answer it
+
+<Terminal
+  lines={[
+    "$ dispatch run actions",
+    "$ dispatch run act RUN_ID approve --prompt HASH",
+  ]}
+/>
+
+`run actions` lists what agents are waiting for, with the command that answers each one.
+
+<TablePanel>
+
+| Action | Does |
+| --- | --- |
+| `approve` `deny` | Answer a permission prompt. Refused if the prompt no longer matches `--prompt`. |
+| `approve-design` | Let the agent start implementing. |
+| `open-board` | Open its Lavish board, also from a server or sandbox. |
+| `open-review` | Open its review. |
+| `jump` | Focus its terminal. |
+
+</TablePanel>

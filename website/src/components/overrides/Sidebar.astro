@@ -1,0 +1,274 @@
+---
+import Search from "@astrojs/starlight/components/Search.astro";
+import { APP_URL, DOCS_BASE, REPO_URL } from "../../config/navigation";
+
+const { sidebar, headings } = Astro.locals.starlightRoute;
+const pageHeadings = headings.filter((h) => h.depth === 2);
+
+type SidebarEntry = (typeof sidebar)[number];
+type LinkEntry = Extract<SidebarEntry, { type: "link" }>;
+type GroupEntry = Extract<SidebarEntry, { type: "group" }>;
+
+function isLink(entry: SidebarEntry): entry is LinkEntry {
+  return entry.type === "link";
+}
+
+function isGroup(entry: SidebarEntry): entry is GroupEntry {
+  return entry.type === "group";
+}
+
+const topLinks: LinkEntry[] = [];
+const groups: GroupEntry[] = [];
+
+for (const entry of sidebar) {
+  if (isLink(entry)) {
+    topLinks.push(entry);
+  } else if (isGroup(entry)) {
+    groups.push(entry);
+  }
+}
+---
+
+<div class="dp-sidebar">
+  <div class="dp-sidebar-search">
+    <Search />
+  </div>
+
+  <nav class="dp-sidebar-nav" aria-label="Documentation">
+    {
+      topLinks.length > 0 && (
+        <div class="dp-sidebar-section">
+          <ul class="dp-sidebar-list">
+            {topLinks.map((link) => (
+              <li>
+                <a
+                  href={link.href}
+                  aria-current={link.isCurrent ? "page" : undefined}
+                  class:list={["dp-sidebar-link", { "is-current": link.isCurrent }]}
+                >
+                  {link.label}
+                </a>
+                {link.isCurrent && pageHeadings.length > 0 && (
+                  <ul class="dp-branch-tree" aria-label="On this page">
+                    {pageHeadings.map((h) => (
+                      <li class="dp-branch">
+                        <a href={`#${h.slug}`} class="dp-branch-link" data-heading-link={h.slug}>
+                          {h.text}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )
+    }
+
+    {
+      groups.map((group) => (
+        <div class="dp-sidebar-section">
+          <h2 class="dp-sidebar-heading">{group.label}</h2>
+          <ul class="dp-sidebar-list">
+            {group.entries.filter(isLink).map((link) => (
+              <li>
+                <a
+                  href={link.href}
+                  aria-current={link.isCurrent ? "page" : undefined}
+                  class:list={["dp-sidebar-link", { "is-current": link.isCurrent }]}
+                >
+                  {link.label}
+                </a>
+                {link.isCurrent && pageHeadings.length > 0 && (
+                  <ul class="dp-branch-tree" aria-label="On this page">
+                    {pageHeadings.map((h) => (
+                      <li class="dp-branch">
+                        <a href={`#${h.slug}`} class="dp-branch-link" data-heading-link={h.slug}>
+                          {h.text}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))
+    }
+  </nav>
+
+  <div class="dp-sidebar-footer">
+    <a href={APP_URL}>dispatch overview</a>
+    <a href={`${DOCS_BASE}/llms.txt`}>llms.txt</a>
+    <a href={REPO_URL} target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+  </div>
+</div>
+
+<script>
+  const branchLinks = Array.from(
+    document.querySelectorAll<HTMLAnchorElement>("[data-heading-link]"),
+  );
+  if (branchLinks.length > 0 && "IntersectionObserver" in window) {
+    const targets = branchLinks
+      .map((a) => {
+        const slug = a.dataset.headingLink;
+        return slug ? { link: a, el: document.getElementById(slug) } : null;
+      })
+      .filter((item): item is { link: HTMLAnchorElement; el: HTMLElement } =>
+        Boolean(item?.el),
+      );
+
+    const setActive = (slug: string) => {
+      for (const a of branchLinks) {
+        a.classList.toggle("is-active", a.dataset.headingLink === slug);
+      }
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible[0]?.target.id) {
+          setActive(visible[0].target.id);
+        }
+      },
+      { rootMargin: "-15% 0px -70% 0px" },
+    );
+
+    for (const item of targets) {
+      observer.observe(item.el);
+    }
+  }
+</script>
+
+<style>
+  .dp-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    padding: 0.75rem 0.4rem 2.5rem;
+    font-size: 0.875rem;
+    line-height: 1.3;
+  }
+
+  .dp-sidebar-search {
+    padding-bottom: 0.25rem;
+  }
+
+  .dp-sidebar-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 1.55rem;
+  }
+
+  .dp-sidebar-heading {
+    margin: 0 0 0.55rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--dp-docs-muted);
+    letter-spacing: -0.01em;
+  }
+
+  .dp-sidebar-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .dp-sidebar-link {
+    display: block;
+    padding: 0.28rem 0;
+    color: var(--dp-docs-soft);
+    text-decoration: none;
+    transition: color 100ms ease;
+  }
+
+  .dp-sidebar-link:hover {
+    color: var(--dp-docs-ink);
+  }
+
+  .dp-sidebar-link.is-current {
+    color: var(--dp-docs-ink);
+    font-weight: 600;
+  }
+
+  /* Rex-style inline tree branch connectors for active page h2 headings */
+  .dp-branch-tree {
+    list-style: none;
+    margin: 0.15rem 0 0.4rem;
+    padding: 0;
+    font-size: 0.8125rem;
+    line-height: 1.35;
+  }
+
+  .dp-branch {
+    position: relative;
+    padding-left: 1.35em;
+  }
+
+  .dp-branch::before,
+  .dp-branch::after {
+    content: "";
+    position: absolute;
+    left: 0.3em;
+    border: 0 solid var(--dp-docs-faint);
+    pointer-events: none;
+  }
+
+  .dp-branch::before {
+    border-left-width: 1px;
+    top: 0;
+    bottom: 0;
+  }
+
+  .dp-branch:last-child::before {
+    height: 0.92em;
+    bottom: auto;
+  }
+
+  .dp-branch::after {
+    border-top-width: 1px;
+    width: 0.58em;
+    top: 0.92em;
+  }
+
+  .dp-branch-link {
+    display: block;
+    padding: 0.28em 0;
+    color: var(--dp-docs-muted);
+    text-decoration: none;
+    transition: color 100ms ease;
+  }
+
+  .dp-branch-link:hover,
+  .dp-branch-link.is-active {
+    color: var(--dp-docs-ink);
+  }
+
+  .dp-branch-link.is-active {
+    color: var(--dp-docs-accent);
+  }
+
+  .dp-sidebar-footer {
+    margin-top: 0.75rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--dp-docs-rule);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem 0.9rem;
+    font-size: 0.78rem;
+  }
+
+  .dp-sidebar-footer a {
+    color: var(--dp-docs-muted);
+    text-decoration: none;
+    transition: color 100ms ease;
+  }
+
+  .dp-sidebar-footer a:hover {
+    color: var(--dp-docs-ink);
+  }
+</style>

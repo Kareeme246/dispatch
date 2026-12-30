@@ -1,0 +1,67 @@
+---
+title: Trace & Usage
+description: See when and where agents worked, and what they used.
+section: guide
+---
+
+import { TablePanel, Terminal } from "../../../components/docs";
+
+The trace is a timeline of your runs: when each agent worked, when it waited, and on which machine. Press <kbd>t</kbd> on the **History** tab, or use the CLI:
+
+<Terminal
+  lines={[
+    "$ dispatch run trace",
+    "$ dispatch run trace --json",
+  ]}
+/>
+
+## Read the timeline
+
+<TablePanel>
+
+| Mark | Meaning |
+| --- | --- |
+| Solid bar | Working, colored by outcome |
+| Thin line | Waiting for you |
+| Dashes | Machine unreachable |
+| Dots | Queued |
+| Gap | Suspended |
+| `╱ +15h` | A quiet stretch, skipped |
+| `≤` | Upper bound: the run has no status log |
+
+</TablePanel>
+
+## Keys
+
+<TablePanel>
+
+| Key | Does | Action in `[keys.trace]` |
+| --- | --- | --- |
+| <kbd>h</kbd> <kbd>l</kbd> | Earlier / later | `trace_earlier` `trace_later` |
+| <kbd>+</kbd> <kbd>-</kbd> | Shorter / longer range | `trace_shorter` `trace_longer` |
+| <kbd>Tab</kbd> | Group by machine, issue, or agent | `trace_group` |
+| <kbd>Enter</kbd> | Run details | `open` |
+| <kbd>t</kbd> | Back to the list | `trace` |
+
+</TablePanel>
+
+## Tokens and cost
+
+Dispatch reads these from each agent's own session files and never estimates. `≥` means some runs had no figures.
+
+<TablePanel>
+
+| Agent | Tokens | Cost | Read from |
+| --- | --- | --- | --- |
+| **Claude Code** | Yes | After the session ends | `~/.claude/projects` |
+| **Codex** | Yes | No | `~/.codex/sessions` |
+| **Pi** | Yes | Yes | `~/.pi/agent/sessions` |
+| **OpenCode** | Yes | Yes | `~/.local/share/opencode/opencode.db` (needs `sqlite3`) |
+| **Antigravity** | No | No | |
+
+</TablePanel>
+
+- Token counts leave out cache reads, which have their own line.
+- Cost is the API price, not what a subscription charges you.
+- Servers send only the totals, never transcripts.
+- Sandboxed runs have no figures.

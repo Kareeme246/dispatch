@@ -1,0 +1,150 @@
+---
+title: TUI & Keybindings
+description: Every Dispatch key, and how to change them in keys.toml.
+section: guide
+---
+
+import { Callout, TablePanel } from "../../../components/docs";
+
+Run `dispatch` to open the TUI. It shows the keys that work on the selected row, <kbd>?</kbd> lists them all, and <kbd>Ctrl+P</kbd> searches every command.
+
+## Main screen
+
+The last column is the action name to use in [`keys.toml`](#customize-keys).
+
+<TablePanel>
+
+| Key | Does | Action |
+| --- | --- | --- |
+| <kbd>q</kbd> <kbd>e</kbd> | Previous / next tab: Agents, Issues, History | `prev_tab` `next_tab` |
+| <kbd>j</kbd> <kbd>k</kbd> | Move down / up | `move_down` `move_up` |
+| <kbd>g</kbd> <kbd>G</kbd> | Go to top / bottom | `top` `bottom` |
+| <kbd>h</kbd> <kbd>l</kbd> | Focus projects / list | `back` `focus_list` |
+| <kbd>Enter</kbd> | Open the selection | `open` |
+| <kbd>i</kbd> | Show details | `info` |
+| <kbd>Ctrl+P</kbd> <kbd>:</kbd> | Command palette | `palette` |
+| <kbd>!</kbd> <kbd>Tab</kbd> | Go to **Needs you** | `inbox` `focus_inbox` |
+| <kbd>,</kbd> | Settings | `settings` |
+| <kbd>m</kbd> | Message log | `messages` |
+| <kbd>r</kbd> | Refresh | `refresh` |
+| <kbd>U</kbd> | Update Dispatch | `update_dispatch` |
+| <kbd>A</kbd> <kbd>n</kbd> | Add a project / host | `add_project` `add_host` |
+| <kbd>P</kbd> | Prune old runs and worktrees | `prune` |
+| <kbd>?</kbd> | All keys | `help` |
+| <kbd>Ctrl+C</kbd> | Quit | `quit` |
+
+</TablePanel>
+
+Arrow keys work wherever <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> do.
+
+### Agents
+
+<TablePanel>
+
+| Key | Does | Action |
+| --- | --- | --- |
+| <kbd>c</kbd> | New agent without an issue | `new_agent` |
+| <kbd>b</kbd> | Jump to the agent's terminal | `jump_to_block` |
+| <kbd>s</kbd> <kbd>u</kbd> | Suspend / resume | `suspend` `resume` |
+| <kbd>R</kbd> | Review in a split pane | `start_review` |
+| <kbd>p</kbd> | Open its board or server here | `proxy` |
+| <kbd>x</kbd> | Close the run | `close` |
+
+</TablePanel>
+
+### Issues
+
+<TablePanel>
+
+| Key | Does | Action |
+| --- | --- | --- |
+| <kbd>d</kbd> | Dispatch | `dispatch` |
+| <kbd>Space</kbd> | Select several to dispatch together | `select_issue` |
+| <kbd>N</kbd> | New issue | `create_issue` |
+| <kbd>I</kbd> | Read the full issue | `explore_issue` |
+| <kbd>o</kbd> | Open in the browser | `open_browser` |
+
+</TablePanel>
+
+On **History**, <kbd>t</kbd> (`trace`) opens the [trace](/dispatch/docs/guide/trace).
+
+## Needs you
+
+Everything waiting for you: permission prompts, designs, boards, reviews, and crashed runs. A `●` marks projects with waiting runs.
+
+<TablePanel>
+
+| Key | Does | Action |
+| --- | --- | --- |
+| <kbd>a</kbd> | Approve the prompt or design | `approve` |
+| <kbd>n</kbd> | Deny the prompt | `deny` |
+| <kbd>Enter</kbd> | Open the board or review; never approves | `open` |
+| <kbd>b</kbd> | Jump to the agent's terminal | `jump_to_block` |
+| <kbd>J</kbd> <kbd>K</kbd> | Scroll the card | `scroll_down` `scroll_up` |
+| <kbd>Esc</kbd> | Back to the list | `back` |
+
+</TablePanel>
+
+<Callout type="note" title="Approvals are checked">
+  Dispatch re-reads the terminal before it answers. If the prompt changed, it sends nothing. This works for Claude Code and Codex.
+</Callout>
+
+## Run and issue details
+
+<TablePanel>
+
+| Key | Does | Action |
+| --- | --- | --- |
+| <kbd>j</kbd> <kbd>k</kbd> | Scroll | `scroll_down` `scroll_up` |
+| <kbd>Ctrl+D</kbd> <kbd>Ctrl+U</kbd> | Page down / up | `page_down` `page_up` |
+| <kbd>g</kbd> <kbd>G</kbd> | Go to top / bottom | `scroll_top` `scroll_bottom` |
+| <kbd>o</kbd> | Open the pull request or issue | `open_browser` |
+| <kbd>y</kbd> | Copy the error | `copy_error` |
+| <kbd>v</kbd> | Show debug details | `toggle_debug` |
+
+</TablePanel>
+
+The agent keys <kbd>b</kbd> <kbd>s</kbd> <kbd>u</kbd> <kbd>R</kbd> <kbd>x</kbd> work here too.
+
+## Dispatch wizard
+
+<TablePanel>
+
+| Key | Does | Action |
+| --- | --- | --- |
+| <kbd>s</kbd> | Save the highlighted option as the default | `wizard_set_default` |
+| <kbd>f</kbd> | Fill the remaining steps with defaults | `wizard_finish_defaults` |
+| <kbd>Enter</kbd> <kbd>y</kbd> | Start the run, on the confirm step | Fixed |
+| <kbd>Esc</kbd> | Close and keep the draft | Fixed |
+
+</TablePanel>
+
+## Customize keys
+
+Put your changes in `~/.dispatch/keys.toml`. You only list what differs from the defaults, and the hints in the TUI follow.
+
+```toml
+# "key" = "action"
+[keys.main]
+"ctrl+k" = "palette"   # add a second key for the palette
+P = "no_op"            # turn a key off
+
+# Move an action to another key: bind the new one, turn off the old one.
+[keys.inbox]
+y = "approve"
+a = "no_op"
+```
+
+<TablePanel>
+
+| Section | Applies to |
+| --- | --- |
+| `[keys.main]` | Main screen |
+| `[keys.inbox]` | **Needs you** |
+| `[keys.detail]` | Run and issue details |
+| `[keys.trace]` | [Trace](/dispatch/docs/guide/trace) |
+| `[keys.wizard]` | Dispatch wizard |
+
+</TablePanel>
+
+Uppercase letters mean Shift, so `P` is Shift+P. Name other keys `enter`, `space`, `tab`, `esc`, `up`, `pgdown`, or `ctrl+k`. Keys in dialogs and text fields are fixed.

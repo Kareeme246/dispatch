@@ -1,0 +1,253 @@
+/*
+ * Editorial layer over Starlight.
+ *
+ * Starlight's own styles live in cascade layers and this file does not, so plain rules here always win and
+ * `!important` is never needed. Prefer setting a Starlight token in tokens.css over overriding a property:
+ * several features, such as heading anchors, derive their geometry from those tokens.
+ */
+
+html {
+  background: var(--dp-docs-paper);
+  color: var(--dp-docs-ink);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--dp-docs-accent-soft);
+  color: var(--dp-docs-ink);
+}
+
+/* Layout: one centered reading column. */
+.content-panel {
+  padding-block: 0.75rem;
+}
+
+.content-panel + .content-panel {
+  border-top: none;
+  padding-bottom: 1.75rem;
+}
+
+@media (min-width: 50rem) {
+  .sidebar-pane {
+    border-inline-end: 1px solid var(--dp-docs-rule);
+    background: var(--dp-docs-paper);
+  }
+
+  .main-frame {
+    padding-top: calc(var(--dp-docs-nav-height) + 1.5rem);
+  }
+}
+
+header.header {
+  border-bottom: 1px solid var(--dp-docs-rule);
+  background: var(--dp-docs-glass);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  padding-inline: 1.25rem;
+}
+
+/* Prose */
+.sl-markdown-content {
+  color: var(--dp-docs-soft);
+  font-size: 0.96875rem;
+  line-height: 1.68;
+  letter-spacing: -0.004em;
+  text-wrap: pretty;
+}
+
+/* Sizes come from the --sl-text-h* tokens. Setting them here would push the anchor icon onto the heading text. */
+.sl-markdown-content .sl-heading-wrapper {
+  letter-spacing: -0.016em;
+}
+
+.sl-markdown-content .sl-heading-wrapper > :first-child {
+  font-weight: 600;
+  color: var(--dp-docs-ink);
+}
+
+.sl-markdown-content * + .sl-heading-wrapper.level-h2 {
+  margin-top: 2.5rem;
+}
+
+.sl-markdown-content * + .sl-heading-wrapper.level-h3 {
+  margin-top: 1.75rem;
+}
+
+.sl-markdown-content .sl-anchor-link {
+  color: var(--dp-docs-muted);
+}
+
+.sl-markdown-content .sl-anchor-link:hover {
+  color: var(--dp-docs-accent);
+}
+
+.sl-markdown-content strong {
+  color: var(--dp-docs-ink);
+  font-weight: 600;
+}
+
+.sl-markdown-content a:not(.sl-anchor-link, [role="tab"]) {
+  color: var(--dp-docs-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--dp-docs-muted);
+  text-underline-offset: 0.2em;
+  transition: text-decoration-color 120ms ease, color 120ms ease;
+}
+
+.sl-markdown-content a:not(.sl-anchor-link, [role="tab"]):hover {
+  text-decoration-color: var(--dp-docs-accent);
+  color: var(--dp-docs-accent);
+}
+
+/* Browsers break lines after hyphens, which would split `--json` in two. */
+.sl-markdown-content :not(pre) > code {
+  font-family: var(--dp-docs-mono);
+  font-size: 0.84em;
+  padding: 0.14rem 0.38rem;
+  border-radius: 0.32rem;
+  background: var(--dp-docs-wash);
+  border: 1px solid var(--dp-docs-rule);
+  color: var(--dp-docs-ink);
+  white-space: nowrap;
+}
+
+/* Table cells are narrow, so code moves to its own line first and wraps only when it still does not fit. */
+.sl-markdown-content td > code {
+  display: inline-block;
+  max-width: 100%;
+  padding-block: 0;
+  white-space: normal;
+}
+
+.sl-markdown-content kbd {
+  display: inline-block;
+  /* Starlight treats adjacent <kbd> elements as blocks and spaces them apart. */
+  margin-top: 0;
+  min-width: 1.65em;
+  padding: 0 0.42em;
+  border: 1px solid var(--dp-docs-rule);
+  border-bottom-width: 2px;
+  border-radius: 0.34rem;
+  background: var(--dp-docs-surface-raised);
+  color: var(--dp-docs-ink);
+  font-family: var(--dp-docs-mono);
+  font-size: 0.8em;
+  line-height: 1.5;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* Tables */
+.sl-markdown-content table {
+  display: table;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--dp-docs-surface);
+  border: 1px solid var(--dp-docs-rule);
+  border-radius: var(--dp-docs-radius);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  margin-block: 1.25rem;
+}
+
+.sl-markdown-content :is(th, td) {
+  padding: 0.6rem 0.9rem;
+  text-align: start;
+  vertical-align: top;
+  background: transparent;
+  border: none;
+}
+
+.sl-markdown-content th {
+  font-weight: 500;
+  font-size: 0.8125rem;
+  color: var(--dp-docs-muted);
+}
+
+.sl-markdown-content td {
+  color: var(--dp-docs-soft);
+  border-top: 1px solid var(--dp-docs-rule);
+}
+
+@media (min-width: 50rem) {
+  .sl-markdown-content td:first-child {
+    white-space: nowrap;
+  }
+}
+
+.sl-markdown-content td:first-child > code {
+  white-space: nowrap;
+}
+
+/* Tabs */
+.sl-markdown-content [role="tablist"] {
+  border-bottom: 1px solid var(--dp-docs-rule);
+}
+
+.sl-markdown-content [role="tab"] {
+  padding: 0.35rem 0.9rem;
+  font-size: 0.875rem;
+  box-shadow: none;
+}
+
+.sl-markdown-content [role="tab"]:hover {
+  color: var(--dp-docs-ink);
+}
+
+.sl-markdown-content [role="tab"][aria-selected="true"] {
+  box-shadow: 0 1px 0 var(--dp-docs-accent);
+}
+
+/* Fenced code */
+.sl-markdown-content .expressive-code {
+  margin-block: 1.25rem;
+}
+
+/* Footer */
+.pagination-links a {
+  border-radius: var(--dp-docs-radius);
+  border: 1px solid var(--dp-docs-rule);
+  background: var(--dp-docs-surface);
+  box-shadow: none;
+  padding: 0.75rem 1rem;
+  font-size: 0.8125rem;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.pagination-links a:hover {
+  border-color: var(--dp-docs-accent);
+  background: var(--dp-docs-surface-raised);
+}
+
+.pagination-links .link-title {
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+/* Search */
+site-search button[data-open-modal] {
+  width: 100%;
+  max-width: none;
+  height: auto;
+  border-radius: 999px;
+  border: 1px solid var(--dp-docs-rule);
+  background: var(--dp-docs-surface);
+  color: var(--dp-docs-muted);
+  font-size: 0.84rem;
+  padding: 0.42rem 0.78rem;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
+site-search button[data-open-modal]:hover {
+  border-color: var(--dp-docs-accent);
+  color: var(--dp-docs-ink);
+}
+
+site-search dialog {
+  border-radius: 1rem;
+  border: 1px solid var(--dp-docs-rule);
+  background: var(--dp-docs-surface);
+}

@@ -1,0 +1,214 @@
+---
+import ThemeSelect from "@astrojs/starlight/components/ThemeSelect.astro";
+import { APP_URL, DOCS_BASE, TOP_NAV_LINKS } from "../../config/navigation";
+
+const currentPath = Astro.url.pathname.replace(/\/+$/, "") || DOCS_BASE;
+---
+
+<div class="dp-header">
+  <div class="dp-header-left">
+    <a class="dp-back" href={APP_URL} aria-label="Back to dispatch overview">
+      <svg class="dp-chevron" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M10 3.5 5.5 8l4.5 4.5"></path>
+      </svg>
+      <svg class="dp-mark" viewBox="0 0 64 64" aria-hidden="true">
+        <circle cx="32" cy="32" r="21"></circle>
+        <rect x="25" y="25" width="14" height="14" rx="3.5"></rect>
+      </svg>
+    </a>
+    <a class="dp-brand" href={DOCS_BASE}>
+      <span class="dp-brand-name">dispatch</span>
+      <span class="dp-brand-tag">docs</span>
+    </a>
+  </div>
+
+  <div class="dp-header-right">
+    <nav class="dp-nav" aria-label="Primary">
+      {
+        TOP_NAV_LINKS.map((item) => {
+          const isExternal = item.external === true;
+          const isActive =
+            !isExternal &&
+            (item.href === DOCS_BASE
+              ? currentPath === DOCS_BASE ||
+                (currentPath.startsWith(`${DOCS_BASE}/`) &&
+                  !currentPath.startsWith(`${DOCS_BASE}/reference/cli`))
+              : currentPath.startsWith(item.matchPrefix));
+          return (
+            <a
+              class:list={["dp-nav-link", { "is-active": isActive }]}
+              href={item.href}
+              aria-current={isActive ? "location" : undefined}
+              target={isExternal ? "_blank" : undefined}
+              rel={isExternal ? "noopener noreferrer" : undefined}
+            >
+              {item.label}
+              {isExternal && (
+                <span class="dp-ext" aria-hidden="true">
+                  ↗
+                </span>
+              )}
+            </a>
+          );
+        })
+      }
+    </nav>
+
+    <div class="dp-theme-wrap">
+      <ThemeSelect />
+    </div>
+
+    <a class="dp-cta" href={`${DOCS_BASE}/installation`}>Install</a>
+  </div>
+</div>
+
+<style>
+  .dp-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    width: 100%;
+    height: 100%;
+  }
+
+  .dp-header-left {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+  }
+
+  .dp-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.28rem 0.45rem 0.28rem 0.25rem;
+    border-radius: 999px;
+    color: var(--dp-docs-muted);
+    text-decoration: none;
+    transition: color 140ms ease, background-color 140ms ease;
+  }
+
+  .dp-back:hover {
+    color: var(--dp-docs-ink);
+    background: var(--dp-docs-wash);
+  }
+
+  .dp-chevron,
+  .dp-mark {
+    fill: none;
+    stroke: currentColor;
+  }
+
+  .dp-chevron {
+    width: 13px;
+    height: 13px;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .dp-mark {
+    width: 18px;
+    height: 18px;
+    stroke-width: 8;
+  }
+
+  .dp-mark rect {
+    fill: var(--dp-docs-studio-dot);
+    stroke: none;
+  }
+
+  .dp-brand {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.42rem;
+    color: var(--dp-docs-ink);
+    text-decoration: none;
+    letter-spacing: -0.025em;
+  }
+
+  .dp-brand-name {
+    font-weight: 650;
+    font-size: 1.05rem;
+  }
+
+  .dp-brand-tag {
+    font-family: var(--dp-docs-mono);
+    font-size: 0.75rem;
+    color: var(--dp-docs-muted);
+  }
+
+  .dp-header-right {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+  }
+
+  .dp-nav {
+    display: flex;
+    align-items: center;
+    gap: 1.15rem;
+    font-size: 0.875rem;
+  }
+
+  .dp-nav-link {
+    color: var(--dp-docs-soft);
+    text-decoration: none;
+    transition: color 120ms ease;
+    white-space: nowrap;
+  }
+
+  .dp-nav-link:hover,
+  .dp-nav-link.is-active {
+    color: var(--dp-docs-ink);
+  }
+
+  .dp-ext {
+    margin-left: 0.14rem;
+    font-size: 0.78em;
+    color: var(--dp-docs-muted);
+  }
+
+  .dp-theme-wrap {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .dp-theme-wrap :global(select) {
+    width: auto;
+    font-size: 0.8rem;
+    color: var(--dp-docs-soft);
+    background: transparent;
+  }
+
+  .dp-cta {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.34rem 0.9rem;
+    border-radius: 999px;
+    background: var(--dp-docs-ink);
+    color: var(--dp-docs-paper);
+    font-size: 0.84rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: opacity 140ms ease;
+    white-space: nowrap;
+  }
+
+  .dp-cta:hover {
+    opacity: 0.84;
+  }
+
+  @media (max-width: 49.99rem) {
+    .dp-nav,
+    .dp-cta {
+      display: none;
+    }
+
+    .dp-header {
+      padding-right: 2.5rem;
+    }
+  }
+</style>

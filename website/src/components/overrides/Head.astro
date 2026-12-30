@@ -1,0 +1,13 @@
+---
+import Default from "@astrojs/starlight/components/Head.astro";
+import { DOCS_BASE, markdownUrl } from "../../config/navigation";
+
+const { id } = Astro.locals.starlightRoute;
+const mdHref = markdownUrl(id);
+---
+
+<Default><slot /></Default>
+<link rel="alternate" type="text/markdown" href={mdHref} />
+<link rel="describedby" type="text/markdown" href={`${DOCS_BASE}/llms.txt`} />
+<meta name="theme-color" content="#f6f5f0" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#14151a" media="(prefers-color-scheme: dark)" />

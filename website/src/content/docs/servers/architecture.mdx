@@ -1,0 +1,147 @@
+---
+title: Architecture
+description: How the master and servers share runs, for people working on Dispatch.
+section: servers
+---
+
+import { TablePanel } from "../../../components/docs";
+
+This page is for people working on Dispatch. To use servers, see [Remote Servers](/dispatch/docs/servers/setup).
+
+One **master** decides what runs where. Any number of **servers** run, track, finish, and clean up what they were given, whether or not the master is awake.
+
+## Roles
+
+Both run the same binary and daemon. `role: master` (default) or `role: server` picks one.
+
+<TablePanel>
+
+| Responsibility | Master | Server |
+| --- | --- | --- |
+| Projects, issues, credentials | Yes | No |
+| Global queue and host choice | Yes | No |
+| Worktree, terminal, status, PR, cleanup | Runs it owns | Runs it owns |
+| Slot limit, agents, accounts | Its own | Its own |
+| Shows | All runs | Its own runs |
+
+</TablePanel>
+
+Remote agents always go through a server. Worktree, trust, polling, and cleanup code is local-only.
+
+## Ownership rules
+
+1. Every run has one owner. Only the owner changes it or touches its worktree and terminal.
+2. The master's copy of a server's run is a **mirror**. The store refuses `UpdateRun` and `DeleteRuns` on mirrors; only `ApplyMirror` and the hand-off helpers write them.
+3. Daemon methods check ownership before any outside action.
+4. Owner loops (scheduler, polling, delivery, reconcile, prune) only see owned runs. Views and duplicate checks see all.
+5. Ownership moves at most once, from master to server, before the run starts.
+6. The CLI falls back to an in-process daemon only for the master's own runs.
+
+## Data model
+
+<TablePanel>
+
+| Field on `Run` | Meaning |
+| --- | --- |
+| `master_id` | The master that created the run |
+| `owner` | Empty when owned here, else the server's alias (a mirror) |
+| `handoff` | Empty, `sending`, or `withdrawing` |
+| `handoff_epoch` | The server epoch the hand-off, and later `rev`, belongs to |
+| `handoff_recover` | The server lost its state while `sending`; re-submit with `recover_existing` |
+| `rev` | The owner's store revision at the last change |
+| `repo`, `hook_prompts` | Frozen when the run is created |
+| `observed_closed` | Issues the master reported closed |
+
+</TablePanel>
+
+<TablePanel>
+
+| State file | Meaning |
+| --- | --- |
+| `epoch` | Random per state file, so a lost file is noticed |
+| `rev` | Goes up with every run write |
+| `servers` | The `(epoch, rev)` read so far, per server |
+| `gone` | Pruned or withdrawn runs, kept 30 days |
+
+</TablePanel>
+
+`~/.dispatch/master_id` is a separate file, so it survives losing the state file.
+
+## Hand-off
+
+A run stays in the master's queue until its server is `ready`. A named server gets it at once, even when full. An `auto` run is sent with `require_slot: true`.
+
+1. The master saves `owner`, `handoff=sending`, and the epoch, then calls `server.submit`.
+2. The server checks and saves the run in one transaction. Submitting again is safe.
+3. The master acts on the answer:
+
+<TablePanel>
+
+| Answer | Master |
+| --- | --- |
+| Accepted | Clears `handoff`. |
+| `no_slot`, `no_harness` | Clears `owner`; the run returns to the queue. |
+| `conflict`, `withdrawn` | Fails the run. |
+| `epoch_mismatch` | Lists the server's runs. If this one is missing, re-submits with `recover_existing`, so the server adopts a live agent or worktree. |
+| None | Stays `sending` and retries. Never sends it elsewhere. |
+
+</TablePanel>
+
+Cancelling while `sending` sets `withdrawing` and repeats `server.withdraw` until answered. Other commands return a retryable error during a hand-off.
+
+## Sync
+
+The master long-polls `server.changes {epoch, since, wait_ms}` and applies each run with `ApplyMirror`, which ignores an old `rev`. It saves its position afterwards, so nothing is lost. If the epoch changed, the server sends a full list, and mirrors missing from it become `failed`.
+
+Files sync through `run.files` (names, sizes, hashes) and `run.file` (256 KB chunks, up to 20 MB per file). This happens when a run needs you or ends, and before `run logs`, `run inspect`, and `artifact`.
+
+## Commands
+
+<TablePanel>
+
+| Handled by | Commands |
+| --- | --- |
+| **Server** | `close`, `cancel`, `suspend`, `resume`, `release`, `finish`, `review`, `cleanup`, `reprioritize`, `approve`, `deny`, `approve-design`, sandbox boards |
+| **Master** | `focus`, `jump`, `open-board`, `open-review`, `forward` |
+
+</TablePanel>
+
+Servers check GitHub with their own `gh`. The master checks Linear, Dispatch issues, and connectors, and reports closed ones with `server.observe`.
+
+## Connection
+
+One `rex -S <server> forward` per server links a local socket in `~/.dispatch/s/` to the server's socket, inside a Rex session named `dispatch`. If that session is closed, the master recreates it.
+
+- **States**: `connecting`, `ready`, `offline`, `needs-update`.
+- **Pull only**: servers never call the master. After waking, it reconnects and catches up in one call.
+- **Access**: Rex login, a `0600` socket, and a matching `master_id`.
+
+## Token counts
+
+`internal/usage` reads each agent's session files on the machine that ran it, by `harness_session_id`. Servers write totals to `usage.json`, which syncs like any other file.
+
+<TablePanel>
+
+| Agent | Source |
+| --- | --- |
+| Claude Code | The session's `cost-state`, or a sum per message while it is open, with sub-agents |
+| Codex | The latest `thread_token_usage` or `total_token_usage`, minus cached input |
+| Pi | A sum over all session entries |
+| OpenCode | Session and child session rows |
+
+</TablePanel>
+
+## Failures
+
+<TablePanel>
+
+| Event | Result |
+| --- | --- |
+| Master sleeps | Servers carry on. The master catches up when it wakes. |
+| Server offline | Its runs show `disconnected` and never move. |
+| Server reboots | Its service restarts and recovers interrupted runs. |
+| `server.submit` reply lost | The master repeats it. Only one run is created. |
+| Server loses its state file | It rebuilds from run manifests under a new epoch. |
+| Master loses its state file | It restores all mirrors from the servers. |
+
+</TablePanel>

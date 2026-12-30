@@ -1,0 +1,182 @@
+---
+title: Custom Connectors
+description: Connect Jira, GitLab, or any issue tracker with a small executable.
+section: automate
+---
+
+import { TablePanel, Terminal } from "../../../components/docs";
+
+A connector is an executable, in any language, that lets Dispatch read and create issues in your tracker.
+
+<Terminal
+  lines={[
+    "$ dispatch connector add jira \\",
+    "    --command /usr/local/bin/dispatch-connector-jira \\",
+    "    --pass-env JIRA_TOKEN",
+    "$ dispatch daemon stop",
+    "$ dispatch project set app --source jira=PROJ",
+    "$ dispatch run start --project app --issue jira:PROJ-12",
+  ]}
+/>
+
+`daemon stop` makes the daemon load the new connector when it next starts. `dispatch connector ls` checks that it works.
+
+For a working example, see [`connector.sh`](https://github.com/Kareeme246/dispatch/blob/main/internal/issues/testdata/connector.sh).
+
+## Protocol
+
+Dispatch runs your command once per operation, with the operation as the last argument:
+
+```text
+<command> [args...] <operation>
+```
+
+It sends one JSON object on stdin and expects one on stdout. Log to stderr. To report a problem, return `{"error": "message"}` or exit non-zero.
+
+```json
+{
+  "protocol": 1,
+  "operation": "list",
+  "project": {
+    "name": "app",
+    "scope": "PROJ",
+    "repo": "acme/app",
+    "git_host": "github.com",
+    "remote_url": "git@github.com:acme/app.git"
+  },
+  "state": "open",
+  "limit": 30
+}
+```
+
+<TablePanel>
+
+| Operation | Gets | Returns |
+| --- | --- | --- |
+| `describe` | | `protocol`, `name`, `display_name`, `capabilities` |
+| `list` | `project`, `state`, `limit` | `{"issues": [Issue]}` |
+| `get` | `project`, `id` | `{"issue": IssueDetail}` |
+| `state` | `project`, `id` | `{"closed": true}` |
+| `scope` | `scope` | `{"scope": "PROJ"}`, or an error if it is not valid |
+| `create_schema` | `project` | [Fields](#create-issues) for new issues |
+| `create` | `project`, `issue` | `{"issue": IssueDetail}` |
+
+</TablePanel>
+
+`describe`, `list`, and `get` are required. List what you support in `capabilities`:
+
+```json
+{
+  "protocol": 1,
+  "name": "jira",
+  "display_name": "Jira",
+  "capabilities": ["list", "get", "state"]
+}
+```
+
+With `state`, a run also finishes when its issue closes and no pull request is open.
+
+### Issue
+
+```json
+{
+  "id": "PROJ-12",
+  "title": "Retry failed webhooks",
+  "state": "In Progress",
+  "author": "ana",
+  "created": "2d ago",
+  "labels": ["bug"],
+  "url": "https://acme.example/PROJ-12"
+}
+```
+
+<TablePanel>
+
+| Optional field | Value |
+| --- | --- |
+| `assignee` | Name |
+| `priority` | `1` (urgent) to `4` (low) |
+| `priority_label` | Your tracker's name for it |
+| `state_type` | `triage`, `backlog`, `unstarted`, `started`, `completed`, `canceled`, `open`, `closed` |
+| `label_colors` | Label name to 6-digit hex |
+
+</TablePanel>
+
+`IssueDetail` adds `type`, `body` (Markdown), and `comments`, each with `author`, `created`, and `body`.
+
+## Create issues
+
+Add `create` to `capabilities` to create issues from the CLI and TUI. The `issue` you get has `title`, `body`, `labels`, `priority`, `assignees`, and `fields`.
+
+To ask for more fields, add `create_schema` and return them:
+
+```json
+{
+  "schema_version": 1,
+  "fields": [
+    {
+      "key": "severity",
+      "label": "Severity",
+      "type": "select",
+      "required": true,
+      "default": "normal",
+      "options": [
+        { "value": "critical", "label": "Critical" },
+        { "value": "normal", "label": "Normal" }
+      ]
+    },
+    {
+      "key": "component",
+      "label": "Component",
+      "type": "text",
+      "placeholder": "api, web"
+    }
+  ]
+}
+```
+
+<TablePanel>
+
+| `type` | Input | CLI |
+| --- | --- | --- |
+| `text` | One line | `--field key=value` |
+| `multiline` | Several lines | `--field key=value` |
+| `select` | One of `options` | `--field key=value` |
+| `multi_select` | Several of `options` | `--field key=a,b` |
+| `labels` | Labels, with `options` as hints | `--label` |
+
+</TablePanel>
+
+Keys start with a letter and use lowercase letters, digits, `_`, and `-`. At most 32 fields, with 100 options each.
+
+## Configure
+
+`connector add` writes this to `~/.dispatch/config.yaml`:
+
+```yaml
+connectors:
+  jira:
+    command: /usr/local/bin/dispatch-connector-jira
+    args: [--site, acme]
+    pass_env: [JIRA_TOKEN]
+    env:
+      JIRA_PROJECT_FIELD: customfield_10010
+    timeout: 30s
+```
+
+## Security model
+
+Dispatch does not trust connector input or output.
+
+<TablePanel>
+
+| Area | Rule |
+| --- | --- |
+| **Running** | No shell. Absolute paths only, and never a world-writable file. |
+| **Environment** | Only basics such as `PATH` and `HOME`, plus your `pass_env` and `env`. Other secrets are not passed. |
+| **Limits** | 30 seconds by default, 8 MiB of stdout, 64 KiB of stderr |
+| **Output** | IDs and URLs are validated. Terminal escapes and control characters are removed. |
+| **New issues** | Title 512 bytes, body 256 KiB, 50 labels, 20 assignees |
+| **Prompts** | Issue text is marked as untrusted. The agent is told not to let it change permissions, credentials, or delivery rules. |
+
+</TablePanel>

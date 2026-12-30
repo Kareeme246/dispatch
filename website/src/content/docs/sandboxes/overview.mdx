@@ -1,0 +1,106 @@
+---
+title: Sandboxes
+description: Run agents in an isolated container or VM instead of directly on your machine.
+section: sandboxes
+---
+
+import { Callout, TabItem, TablePanel, Tabs, Terminal } from "../../../components/docs";
+
+By default, agents run on your machine with your files and logins. In a sandbox, they see only a fresh clone of the repository.
+
+## Set up
+
+<Tabs syncKey="sandbox-provider">
+  <TabItem label="OpenShell">
+    <Terminal
+      lines={[
+        "$ dispatch sandbox setup openshell",
+        "$ dispatch sandbox test --provider openshell",
+        "$ dispatch config set sandbox.provider openshell",
+      ]}
+    />
+    Linux containers with [NVIDIA OpenShell](https://docs.nvidia.com/openshell).
+  </TabItem>
+  <TabItem label="Docker">
+    <Terminal
+      lines={[
+        "$ dispatch sandbox setup docker",
+        "$ dispatch sandbox test --provider docker",
+        "$ dispatch config set sandbox.provider docker",
+      ]}
+    />
+    Linux microVMs with [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`).
+  </TabItem>
+  <TabItem label="Tart">
+    <Terminal
+      lines={[
+        "$ dispatch sandbox setup tart",
+        "$ dispatch sandbox test --provider tart",
+        "$ dispatch project set ios-app --sandbox tart",
+      ]}
+    />
+    macOS VMs with [Tart](https://tart.run) on Apple Silicon, for macOS and iOS builds. At most 2 run at once per Mac.
+  </TabItem>
+</Tabs>
+
+`config set` applies to every new run. `project set` picks a provider for one project, but cannot turn sandboxing off.
+
+For a server, add `--host worker1` to `sandbox setup`. Each machine has its own sandbox tool, credentials, and limits.
+
+## What changes
+
+- **Only pushed work is there.** The repository is cloned from GitHub, and dependencies install on each run.
+- **Permission prompts are off.** The sandbox is the boundary.
+- **No fallback.** If a sandbox cannot start, the run waits or fails. It never runs without one.
+- **Not available**: OpenCode, Pi, repositories outside github.com, split reviews, port forwards, and `--save-progress`.
+
+<Callout type="warning" title="Use a fine-grained GitHub token">
+  A sandbox protects your machine and network, but an agent can still push to GitHub with whatever your token allows. Limit the token to the repositories you dispatch to.
+</Callout>
+
+## Credentials
+
+`sandbox setup` asks for what is missing.
+
+<TablePanel>
+
+| Service | OpenShell | Docker | Tart |
+| --- | --- | --- | --- |
+| **GitHub** | Token or `gh` login | Token or `gh` login | Token or `gh` login |
+| **Claude Code** | API key or `claude setup-token` | API key or `/login` | API key or `claude setup-token` |
+| **Codex** | API key | API key or ChatGPT login | API key |
+| **Antigravity** | Gemini API key | Gemini API key | Gemini API key |
+
+</TablePanel>
+
+With OpenShell and Docker, the real values never enter the sandbox. Tart keeps them in the macOS Keychain and puts them in a file in the VM that is deleted on stop.
+
+<Terminal
+  lines={[
+    "# Enter credentials again",
+    "$ dispatch sandbox setup docker --replace-credentials",
+    "",
+    "# Update the agents in the images",
+    "$ dispatch sandbox setup docker --rebuild-images",
+  ]}
+/>
+
+## Troubleshoot
+
+<Terminal
+  lines={[
+    "# Every check, with the command that fixes it",
+    "$ dispatch sandbox check",
+    "",
+    "# A shell in the sandbox of a stopped run",
+    "$ dispatch run shell RUN_ID",
+    "",
+    "# Includes the hosts the sandbox blocked",
+    "$ dispatch run inspect RUN_ID",
+    "",
+    "# Discard a sandbox kept for its unpushed work",
+    "$ dispatch run close RUN_ID --force",
+  ]}
+/>
+
+To allow a blocked host or change memory and CPUs, see [`sandbox` settings](/dispatch/docs/reference/config#sandbox). [Internals](/dispatch/docs/sandboxes/internals) covers the design.

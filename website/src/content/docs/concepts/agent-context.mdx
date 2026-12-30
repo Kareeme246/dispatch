@@ -1,0 +1,86 @@
+---
+title: Agent Context & Hooks
+description: What every agent is told, and how to change its design, review, and merge steps.
+section: concepts
+---
+
+import { TablePanel, Terminal } from "../../../components/docs";
+
+Every agent starts knowing its task, branch, and delivery rules.
+
+<TablePanel>
+
+| Layer | Contains |
+| --- | --- |
+| **Environment** | `$DISPATCH_*` [variables](#environment-variables) and your profile's own, such as `CLAUDE_CONFIG_DIR` |
+| **System prompt** | The tools it may use, its sub-agent budget, its hooks, and your `--context` |
+| **Task prompt** | The issue title, body, and comments, marked as untrusted |
+
+</TablePanel>
+
+Prompts, events, and artifacts are kept in `~/.dispatch/runs/<project>/<run-id>/`.
+
+## Hooks
+
+Hooks decide how a run is designed, reviewed, and merged.
+
+<TablePanel>
+
+| Flag | Value | Meaning |
+| --- | --- | --- |
+| `--design-hook` | `lavish-axi` (default) | Interactive HTML board |
+| | `native-plan` | Plan in the agent's session |
+| `--review` | `adversarial` (default) | `no-mistakes` review pipeline |
+| | `self` | The agent reviews its own diff |
+| `--merge` | `yolo` (default) | The agent merges once review and CI pass |
+| | `human` | The pull request stays open for you |
+
+</TablePanel>
+
+Change the defaults in Settings (<kbd>,</kbd>) → **workflow**, or with the CLI:
+
+<Terminal
+  lines={[
+    "$ dispatch config set hooks.default_merge human",
+  ]}
+/>
+
+### Custom hooks
+
+Add your own under `hooks.design` or `hooks.review` in `~/.dispatch/config.yaml`:
+
+```yaml
+hooks:
+  review:
+    - name: security-audit
+      label: Security audit
+      prompt: Audit auth, input validation, and secret handling in the diff before opening a PR.
+```
+
+Then use it with `--review security-audit`. A run keeps the prompt it started with, even if you edit it later.
+
+### Review in a split pane
+
+`--split-review`, or `hooks.split_review_block: true` for every run, opens adversarial reviews beside the agent's terminal. For a run that is already going, press <kbd>R</kbd> or use `dispatch run review RUN_ID`.
+
+## Environment variables
+
+<TablePanel>
+
+| Variable | Contains |
+| --- | --- |
+| `$DISPATCH_RUN_ID` | Run ID |
+| `$DISPATCH_PROJECT` | Project name |
+| `$DISPATCH_REPO` | Repository |
+| `$DISPATCH_BRANCH` | Branch |
+| `$DISPATCH_TASK` | Task type |
+| `$DISPATCH_ISSUES` | Issues |
+| `$DISPATCH_ARTIFACT_DIR` | Where to save files for you |
+| `$DISPATCH_DESIGN_HOOK` | Design hook |
+| `$DISPATCH_REVIEW_HOOK` | Review hook |
+| `$DISPATCH_MERGE_POLICY` | Merge policy |
+| `$DISPATCH_FINISH_SCRIPT` | Script that closes out a merged run |
+| `$DISPATCH_HARNESS_SESSION_ID` | The agent's session ID, when known |
+| `$DISPATCH_SPLIT_REVIEW_BLOCK` | Set when split reviews are on |
+
+</TablePanel>

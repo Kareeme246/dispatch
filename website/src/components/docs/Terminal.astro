@@ -1,0 +1,199 @@
+---
+interface Props {
+  /** `$ ` marks a command, `#` a comment, anything else is output. End a command with `\\` to continue it on the next line. */
+  lines: readonly string[];
+  title?: string;
+}
+
+interface ParsedLine {
+  kind: "command" | "continuation" | "comment" | "output";
+  text: string;
+}
+
+const { lines, title } = Astro.props;
+
+const parsed: ParsedLine[] = [];
+for (const line of lines) {
+  const previous = parsed.at(-1);
+  const continues =
+    (previous?.kind === "command" || previous?.kind === "continuation") && previous.text.endsWith("\\");
+  if (continues) {
+    parsed.push({ kind: "continuation", text: line });
+  } else if (line.startsWith("$ ")) {
+    parsed.push({ kind: "command", text: line.slice(2) });
+  } else {
+    parsed.push({ kind: line.startsWith("#") ? "comment" : "output", text: line });
+  }
+}
+
+const copyPayload = parsed
+  .filter((line) => line.kind === "command" || line.kind === "continuation")
+  .map((line) => line.text)
+  .join("\n");
+
+// Whitespace inside <pre> is rendered, so each line carries its own newline and the markup below stays on one line.
+const rendered = parsed.map((line, i) => ({ ...line, text: i < parsed.length - 1 ? `${line.text}\n` : line.text }));
+---
+
+<div class="dp-terminal not-content" data-dp-terminal>
+  {
+    title && (
+      <div class="dp-terminal-head">
+        <span>{title}</span>
+      </div>
+    )
+  }
+  <div class="dp-terminal-body">
+    <pre><code>{rendered.map((line) => <span class={`dp-line is-${line.kind}`}>{line.text}</span>)}</code></pre>
+    {
+      copyPayload && (
+        <button
+          type="button"
+          class="dp-copy-btn"
+          aria-label="Copy command"
+          data-copy-text={copyPayload}
+        >
+          <svg
+            class="dp-copy-idle"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="5.5" y="5.5" width="8" height="8" rx="1.8" />
+            <path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1" />
+          </svg>
+          <svg
+            class="dp-copy-done"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3.5 8.5l3 3 6-7" />
+          </svg>
+        </button>
+      )
+    }
+  </div>
+</div>
+
+<script>
+  for (const btn of document.querySelectorAll<HTMLButtonElement>(
+    "[data-dp-terminal] .dp-copy-btn",
+  )) {
+    if (btn.dataset.wired) continue;
+    btn.dataset.wired = "1";
+    btn.addEventListener("click", async () => {
+      const text = btn.dataset.copyText ?? "";
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.setAttribute("data-copied", "true");
+        setTimeout(() => btn.removeAttribute("data-copied"), 1500);
+      } catch {
+        // Clipboard unavailable
+      }
+    });
+  }
+</script>
+
+<style>
+  .dp-terminal {
+    margin-block: 1.25rem;
+    background: var(--dp-docs-surface);
+    border: 1px solid var(--dp-docs-rule);
+    border-radius: var(--dp-docs-radius);
+    overflow: hidden;
+  }
+
+  .dp-terminal-head {
+    padding: 0.45rem 0.95rem;
+    border-bottom: 1px solid var(--dp-docs-rule);
+    font-family: var(--dp-docs-mono);
+    font-size: 0.75rem;
+    color: var(--dp-docs-muted);
+  }
+
+  .dp-terminal-body {
+    position: relative;
+  }
+
+  .dp-terminal pre {
+    margin: 0;
+    padding: 0.9rem 2.75rem 0.9rem 1.05rem;
+    overflow-x: auto;
+    font-family: var(--dp-docs-mono);
+    font-size: 0.84rem;
+    line-height: 1.6;
+    background: transparent;
+    border: none;
+  }
+
+  .dp-terminal code {
+    font-family: inherit;
+    background: none;
+    border: none;
+    padding: 0;
+  }
+
+  .dp-line {
+    color: var(--dp-docs-muted);
+  }
+
+  .dp-line.is-command,
+  .dp-line.is-continuation {
+    color: var(--dp-docs-ink);
+  }
+
+  .dp-line.is-command::before {
+    content: "$ ";
+    color: var(--dp-docs-muted);
+  }
+
+  .dp-line.is-comment {
+    font-style: italic;
+  }
+
+  .dp-copy-btn {
+    position: absolute;
+    top: 0.55rem;
+    right: 0.55rem;
+    width: 1.85rem;
+    height: 1.85rem;
+    display: grid;
+    place-items: center;
+    border-radius: 999px;
+    border: 1px solid var(--dp-docs-rule);
+    background: var(--dp-docs-paper);
+    color: var(--dp-docs-muted);
+    cursor: pointer;
+    transition: color 120ms ease, border-color 120ms ease;
+  }
+
+  .dp-copy-btn:hover {
+    color: var(--dp-docs-ink);
+    border-color: var(--dp-docs-accent);
+  }
+
+  .dp-copy-btn svg {
+    width: 0.95rem;
+    height: 0.95rem;
+  }
+
+  .dp-copy-done,
+  .dp-copy-btn[data-copied] .dp-copy-idle {
+    display: none;
+  }
+
+  .dp-copy-btn[data-copied] .dp-copy-done {
+    display: block;
+    color: var(--dp-docs-green);
+  }
+</style>

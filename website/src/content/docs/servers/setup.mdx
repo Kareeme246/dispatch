@@ -1,0 +1,65 @@
+---
+title: Remote Servers
+description: Run agents on another macOS or Linux machine that keeps working while your laptop sleeps.
+section: servers
+---
+
+import { TablePanel, Terminal } from "../../../components/docs";
+
+A **server** is another machine that runs agents for your **master**, the machine you work on. Once it has a run, it starts it, follows the pull request, and cleans up by itself.
+
+## Set up a server
+
+The server needs `git`, [Rex](https://www.superlogical.com/rex), `treehouse`, `gh` (signed in), and at least one coding agent.
+
+<Terminal
+  lines={[
+    "$ dispatch host register worker1 ssh://worker1.local \\",
+    "    --setup-rex --add-monitor",
+    "$ dispatch server setup worker1",
+    "$ dispatch server ls",
+  ]}
+/>
+
+Setup checks the machine first and changes nothing if something is missing. It is safe to interrupt and run again. It opens no ports and copies no credentials: the master connects through Rex.
+
+In the TUI, go to Settings (<kbd>,</kbd>) → **workflow** → **remote servers**.
+
+- **macOS**: turn on automatic login for a Mac without a screen. The service starts at login.
+- **Linux**: setup asks systemd to keep the service running after logout, and tells you if that was refused.
+
+## Update, limit, or remove
+
+<Terminal
+  lines={[
+    "# After you update Dispatch here; agents keep running",
+    "$ dispatch server update --all",
+    "",
+    "# Runs at a time: default 3, 0 takes no new runs",
+    "$ dispatch config set scheduler.host_limits.worker1 6",
+    "",
+    "$ dispatch server remove worker1",
+  ]}
+/>
+
+Servers never update by themselves. One that shows `needs-update` finishes its runs but takes no new ones.
+
+## When a server is offline
+
+<TablePanel>
+
+| What | Happens |
+| --- | --- |
+| Its runs | Show as `disconnected` and keep going. They never start twice. |
+| Commands on them | Fail and change nothing. |
+| Logs and artifacts | Stay readable if already copied. |
+| New `auto` runs | Go to other hosts. |
+| New runs for that server | Wait on the master. |
+
+</TablePanel>
+
+If the machine is gone for good, `dispatch server remove worker1 --force` cancels its runs.
+
+While the **master** is away, servers still finish runs whose pull request merges. A run that ends by closing a Linear issue waits for the master, which holds the Linear key.
+
+[Architecture](/dispatch/docs/servers/architecture) explains how this works.

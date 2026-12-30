@@ -1,0 +1,76 @@
+---
+title: Installation
+description: Install, set up, and update Dispatch on macOS or Linux.
+section: getting-started
+---
+
+import { TabItem, TablePanel, Tabs, Terminal } from "../../components/docs";
+
+Dispatch runs on macOS and Linux, on Intel and ARM.
+
+## Install
+
+<Tabs syncKey="install-method">
+  <TabItem label="Shell script">
+    <Terminal
+      lines={[
+        "$ curl -fsSL https://raw.githubusercontent.com/Kareeme246/dispatch/main/install.sh | sh",
+      ]}
+    />
+    Installs to `~/.local/bin` and adds the [agent skill](/dispatch/docs/automate/agent-skill) to your coding agents. Set `DISPATCH_INSTALL_DIR` to change the location, or `DISPATCH_SKIP_AGENT_SETUP=1` to skip the skill.
+  </TabItem>
+  <TabItem label="Go">
+    <Terminal
+      lines={[
+        "$ go install github.com/Kareeme246/dispatch/cmd/dispatch@latest",
+      ]}
+    />
+  </TabItem>
+  <TabItem label="From source">
+    <Terminal
+      lines={[
+        "$ git clone https://github.com/Kareeme246/dispatch.git",
+        "$ cd dispatch",
+        "$ make dev",
+      ]}
+    />
+    Builds to `~/.local/bin/dispatch` and restarts the local daemon.
+  </TabItem>
+</Tabs>
+
+## First launch
+
+<Terminal
+  lines={[
+    "$ dispatch",
+    "$ dispatch doctor --all",
+  ]}
+/>
+
+The first launch walks you through companion tools, agents, sandboxes, servers, and projects. To run it again, choose **replay onboarding** in Settings (<kbd>,</kbd>) → **workflow**. `dispatch doctor --all` checks that every machine is ready.
+
+The TUI needs a terminal of at least 60×14.
+
+## Update
+
+<Terminal
+  lines={[
+    "$ dispatch update --check",
+    "$ dispatch update",
+  ]}
+/>
+
+Or press <kbd>U</kbd> in the TUI. The version in the top-right corner shows `↑` when a release is available.
+
+<TablePanel>
+
+| Installed with | `dispatch update` |
+| --- | --- |
+| Shell script | Replaces the binary in place. |
+| `go install` | Installs the latest release into the same directory. |
+| Homebrew | Prints `brew upgrade dispatch`. |
+| Anything else | Prints the command to run. |
+
+</TablePanel>
+
+Dispatch checks for releases once a day. To stop that, run `dispatch config set updates.check false`.
