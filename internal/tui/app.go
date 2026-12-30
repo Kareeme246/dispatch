@@ -220,7 +220,7 @@ type Model struct {
 func Run(cfg *config.Config, st *store.Store, runner execx.Runner, client *ipc.Client) error {
 	m := NewModel(cfg, st, runner, client)
 	defer m.close()
-	p := tea.NewProgram(m)
+	p := tea.NewProgram(m, m.programOptions(os.Stdin)...)
 	_, err := p.Run()
 	if note := m.servers.unfinished(); note != "" {
 		fmt.Fprintln(os.Stderr, note)
