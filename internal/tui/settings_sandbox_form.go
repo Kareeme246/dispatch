@@ -243,6 +243,7 @@ func (m *harnessSettingsModal) viewServers(st styles, boxWidth, innerWidth, maxH
 		cancelLabel:  page.cancel,
 		minBodyLines: settingsMinBodyLines,
 		fixedBody:    true,
+		fullHeight:   m.fullHeight,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
 		focusLine:    onboardingFocusLine(page.body),

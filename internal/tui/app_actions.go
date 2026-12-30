@@ -506,12 +506,11 @@ func (m *Model) openProject(name string) tea.Cmd {
 }
 
 func (m *Model) resumeSelectedRun() tea.Cmd {
-	runs := m.visibleRuns()
-	if len(runs) == 0 || m.agentCursor < 0 || m.agentCursor >= len(runs) {
-		m.setToast("No agent run selected", true)
+	run, ok := m.selectedRunForAction()
+	if !ok {
 		return nil
 	}
-	return m.resumeRun(runs[m.agentCursor])
+	return m.resumeRun(run)
 }
 
 func resumeUnavailableMessage(run model.Run) string {

@@ -622,18 +622,19 @@ func (m *Model) renderInbox(width, rows int) []string {
 	return m.layoutInbox(width, rows).lines
 }
 
-func (m *Model) joinInbox(lines []string, width, inboxW int) {
+func (m *Model) joinInbox(lines []string, width, inboxW, headRows int) {
 	st := m.styles
 	bar, div := st.dividerMuted, st.dividerMuted
 	if m.inboxFocused() {
 		div = st.dividerActive
 	}
 	title := renderTopRightHeader(st, m.inboxTitle(), inboxW, m.version, m.updateAvailable())
-	right := append([]string{"", title, div.Render(strings.Repeat("─", inboxW))}, m.renderInbox(inboxW, len(lines)-3)...)
+	head := []string{"", title, div.Render(strings.Repeat("─", inboxW))}
+	right := slices.Concat(head[len(head)-headRows:], m.renderInbox(inboxW, len(lines)-headRows))
 	for i := range lines {
 		pad := strings.Repeat(" ", maxInt(0, width-lipgloss.Width(lines[i])))
 		sep, cell := bar.Render(" │ "), ""
-		if i == 2 {
+		if i == headRows-1 {
 			sep = bar.Render("─┼─")
 		}
 		if i < len(right) {

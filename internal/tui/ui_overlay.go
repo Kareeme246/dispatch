@@ -30,6 +30,7 @@ type overlaySpec struct {
 	cancelLabel  string
 	minBodyLines int
 	fixedBody    bool
+	fullHeight   bool
 	boxWidth     int
 	maxHeight    int
 	scroll       *int
@@ -306,7 +307,11 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 	}
 
 	short := spec.maxHeight > 0 && spec.maxHeight < shortBelowHeight
-	if spec.fixedBody && boxWidth < stackedBelowWidth && spec.maxHeight > 0 {
+	keepRows := 1
+	if short {
+		keepRows = 2
+	}
+	if spec.fullHeight && spec.maxHeight > 0 {
 		minBody = spec.maxHeight
 	}
 	focusLine := spec.focusLine
@@ -342,13 +347,7 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 		} else {
 			available = room
 		}
-		if len(statusLines) > 0 && len(statusLines) >= available {
-			if available > 1 {
-				statusLines = statusLines[:available-1]
-			} else {
-				statusLines = nil
-			}
-		}
+		statusLines = statusLines[:minInt(len(statusLines), maxInt(0, available-keepRows))]
 	}
 	bodyAvailable := maxInt(1, available-len(statusLines))
 	padTarget := minInt(minBody-len(statusLines), bodyAvailable)
@@ -358,11 +357,11 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 
 	visibleBody := bodyAvailable
 	showIndicator := false
-	if len(bodyLines) > bodyAvailable && bodyAvailable > 1 {
+	if len(bodyLines) > bodyAvailable && bodyAvailable > keepRows {
 		visibleBody = bodyAvailable - 1
 		showIndicator = true
 	}
-	scroll := maxInt(0, minInt(focusLine+2-visibleBody, len(bodyLines)-visibleBody))
+	scroll := maxInt(0, minInt(focusLine+minInt(0, 2-visibleBody), len(bodyLines)-visibleBody))
 	if spec.scroll != nil {
 		maxScroll := maxInt(0, len(bodyLines)-visibleBody)
 		scroll = maxInt(0, minInt(*spec.scroll, maxScroll))

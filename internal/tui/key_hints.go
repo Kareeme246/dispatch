@@ -283,7 +283,8 @@ func (m *Model) inboxHints() []string {
 	width, rows := m.inboxArea()
 	if m.layoutInbox(width, rows).maxScroll > 0 {
 		hints = append(hints, m.hintFor(cmdScroll, m.app()))
-		if run, ok := m.inboxRun(); ok {
+		lay := m.computeLayout()
+		if run, ok := m.inboxRun(); ok && (lay.stacked || lay.height < shortBelowHeight) {
 			hints = append(hints, m.hintFor(cmdRunApprove, m.forRun(run)), m.hintFor(cmdRunDeny, m.forRun(run)))
 		}
 	}

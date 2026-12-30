@@ -590,7 +590,7 @@ func (m *Model) renderRunsPane(lay layoutMetrics, focused bool, divStyle lipglos
 	}
 	lines = lines[:lay.paneInnerH]
 	if inboxW > 0 {
-		m.joinInbox(lines, width, inboxW)
+		m.joinInbox(lines, width, inboxW, lay.headRows)
 	}
 	content := strings.Join(lines, "\n")
 	return lipgloss.NewStyle().Padding(0, paneGutter).Width(lay.mainOuterW).MaxWidth(lay.mainOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)

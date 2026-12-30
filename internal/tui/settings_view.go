@@ -80,6 +80,7 @@ func (m *harnessSettingsModal) renderSettingsOverlay(
 		cancelLabel:  cancelLabel,
 		minBodyLines: settingsMinBodyLines,
 		fixedBody:    true,
+		fullHeight:   m.fullHeight,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
 		focusLine:    overlayFocusLine(body),
@@ -187,6 +188,7 @@ func (m *harnessSettingsModal) settingsStatusLines(st styles, innerWidth int, sp
 
 func (m *harnessSettingsModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame string) string {
 	boxWidth, innerWidth := resolveOverlayWidths(settingsModalWidth, maxWidth)
+	m.fullHeight = maxWidth < stackedBelowWidth
 
 	if m.adding {
 		return m.viewAddHarnessForm(st, boxWidth, innerWidth, maxHeight, spinnerFrame)

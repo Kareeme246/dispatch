@@ -204,9 +204,8 @@ func (m *Model) openURLCmd(url string) tea.Cmd {
 }
 
 func (m *Model) proxySelectedRun() tea.Cmd {
-	run, ok := m.selectedRun()
+	run, ok := m.selectedRunForAction()
 	if !ok {
-		m.setToast("No agent run selected", true)
 		return nil
 	}
 	return m.forwardRun(run)

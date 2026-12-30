@@ -11,6 +11,8 @@ import (
 	"github.com/Kareeme246/dispatch/internal/tools"
 )
 
+const updatePillHintRoom = 26
+
 type updateCheckDoneMsg struct {
 	source string
 	notice *tools.UpdateNotice
@@ -173,13 +175,19 @@ func (m *Model) renderFooter(width int) string {
 	bar := renderFooterBar(m.styles, avail, line, m.toastText, m.toastErr, m.toastCLI, m.hintFor(cmdMessages, m.app()))
 	if m.toastText == "" && m.updateNotice != nil && m.updateNotice.UpdateAvail {
 		line.settings = ""
-		bar = joinFooterPill(m.styles, avail, line, m.styles.selectionPill, m.updatePillLabel(), "", false)
+		bar = joinFooterPill(m.styles, avail, line, m.styles.selectionPill, m.updatePillLabel(avail), "", false)
 	}
 	return lipgloss.NewStyle().MaxWidth(width).MaxHeight(1).Render(" " + bar)
 }
 
-func (m *Model) updatePillLabel() string {
+func (m *Model) updatePillLabel(width int) string {
 	label := "↑ " + m.updateNotice.LatestVersion
+	if m.computeLayout().stacked {
+		if width-lipgloss.Width(m.styles.selectionPill.Render(label)) < updatePillHintRoom {
+			return "↑"
+		}
+		return label
+	}
 	if m.updateNotice.CanSelfUpdate {
 		if hint := m.hintFor(cmdUpdateDispatch, m.app()); hint != "" {
 			label += " · " + hint
