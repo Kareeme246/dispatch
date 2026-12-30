@@ -23,6 +23,10 @@ func (m *Model) updateAvailable() bool {
 }
 
 func (m *Model) triggerQuickDispatchUpdate() tea.Cmd {
+	if m.updatingDispatch {
+		m.setToast("Dispatch update already in progress...", false)
+		return nil
+	}
 	if !m.updateAvailable() {
 		if m.toolMgr == nil {
 			m.setToast("Tool manager unavailable", true)
@@ -32,18 +36,19 @@ func (m *Model) triggerQuickDispatchUpdate() tea.Cmd {
 		return checkUpdateCmd("main", m.toolMgr, m.cfg.UpdateCheckPath(), m.version, true)
 	}
 	if !m.updateNotice.CanSelfUpdate {
-		m.openSettings()
+		cmd := m.openSettings()
 		if m.settingsModal != nil {
 			m.settingsModal.tab = settingsTabTools
 			m.settingsModal.toolCursor = 0
 		}
-		return nil
+		return cmd
 	}
 	if m.toolMgr == nil {
 		m.setToast("Tool manager unavailable", true)
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), requestTimeoutTool)
+	m.updatingDispatch = true
 	m.setToast("Updating dispatch...", false)
 	return func() tea.Msg {
 		defer cancel()
@@ -121,10 +126,20 @@ func (m *Model) handleUpdateCheckDone(msg updateCheckDoneMsg) (tea.Model, tea.Cm
 				m.setToast("Could not check latest dispatch release", true)
 			case installed:
 				m.setToast(fmt.Sprintf("dispatch %s is installed - restart to use it", m.installedUpdate), false)
-			case notice.UpdateAvail && notice.CanSelfUpdate:
-				m.setToast(fmt.Sprintf("Update available: %s — press %s to update", notice.LatestVersion, keyText(m.keys.first(ctxMain, actUpdateDispatch))), false)
+			case notice.UpdateAvail && notice.CanSelfUpdate && !tools.IsDevVersion(m.version):
+				if k := keyText(m.keys.first(ctxMain, actUpdateDispatch)); k != "" {
+					m.setToast(fmt.Sprintf("Update available: %s — press %s to update", notice.LatestVersion, k), false)
+				} else {
+					m.setToast(fmt.Sprintf("Update available: %s", notice.LatestVersion), false)
+				}
 			case notice.UpdateAvail:
-				m.setToast(fmt.Sprintf("Update available: %s — open settings (%s) to update", notice.LatestVersion, keyText(m.keys.first(ctxMain, actSettings))), false)
+				if k := keyText(m.keys.first(ctxMain, actSettings)); k != "" {
+					m.setToast(fmt.Sprintf("Update available: %s — open settings (%s) to update", notice.LatestVersion, k), false)
+				} else {
+					m.setToast(fmt.Sprintf("Update available: %s — open settings to update", notice.LatestVersion), false)
+				}
+			case !tools.IsComparableVersion(notice.CurrentVersion):
+				m.setToast(fmt.Sprintf("Latest release is %s - this build has no release version", notice.LatestVersion), false)
 			default:
 				m.setToast(fmt.Sprintf("dispatch is up to date (%s)", notice.LatestVersion), false)
 			}

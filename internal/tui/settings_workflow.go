@@ -10,6 +10,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/tools"
 )
 
 const settingsTabWorkflow settingsTab = settingsTabConnectors + 1
@@ -52,7 +53,14 @@ func (m *harnessSettingsModal) dispatchSettingsTab(keyMsg tea.KeyMsg) (bool, boo
 			return false, false, false, checkUpdateCmdWithContext(ctx, "settings", seq, m.toolMgr, m.dispatchCachePath(), m.dispatchVersion(), true, nil), true
 		case "u", "enter":
 			if !m.dispatchUpdateAvailable() {
-				m.statusMsg = "dispatch is up to date"
+				switch {
+				case m.updateNotice == nil:
+					m.statusMsg = "Check for updates first - press c to check"
+				case !tools.IsComparableVersion(m.dispatchVersion()):
+					m.statusMsg = fmt.Sprintf("Latest release is %s - this build has no release version", m.updateNotice.LatestVersion)
+				default:
+					m.statusMsg = fmt.Sprintf("dispatch is up to date (latest release %s)", m.updateNotice.LatestVersion)
+				}
 				return false, false, false, nil, true
 			}
 			info := m.dispatchInstallInfo()
