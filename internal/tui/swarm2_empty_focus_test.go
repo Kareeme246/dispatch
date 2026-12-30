@@ -74,19 +74,40 @@ func TestFilterKeyIsRemovedAndProjectScopeIsStrict(t *testing.T) {
 	}
 }
 
-func TestDoneGroupTitleNamesFailedRuns(t *testing.T) {
+func TestFailedRunsHaveTheirOwnRedGroup(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	finished := time.Now().Add(-time.Hour)
-	m.runs = []model.Run{{
+	done := model.Run{
 		ID: "run-done", Project: "alpha", Source: "github", IssueID: "7",
-		IssueTitle: "Done run", Status: model.RunFinished, StatusMsg: "delivered",
-		FinishedAt: &finished,
-	}}
+		IssueTitle: "Done run", Status: model.RunFinished, StatusMsg: "delivered", FinishedAt: &finished,
+	}
+	failed := model.Run{
+		ID: "run-failed", Project: "alpha", Source: "github", IssueID: "8",
+		IssueTitle: "Broken run", Status: model.RunFailed, StatusMsg: "clone failed", FinishedAt: &finished,
+	}
+	m.runs = []model.Run{done, failed}
 	m.activePane = paneMain
 	m.mainTab = tabAgents
-	if view := viewText(m); !strings.Contains(view, "DONE / FAILED · last 24h") {
-		t.Fatalf("expected renamed DONE group title:\n%s", view)
+	view := viewText(m)
+	last := -1
+	for _, want := range []string{"FAILED · last 24h 1", "Broken run", "clone failed", "DONE · last 24h 1", "Done run"} {
+		at := strings.Index(view, want)
+		if at <= last {
+			t.Fatalf("%q is missing or out of order:\n%s", want, view)
+		}
+		last = at
+	}
+	if strings.Contains(view, "ago") {
+		t.Fatalf("the age is shown twice:\n%s", view)
+	}
+	red := m.styles.errorLine.GetForeground()
+	if got := m.styles.groupStyle(groupFailed).GetForeground(); got != red || got == m.styles.groupStyle(groupDone).GetForeground() {
+		t.Fatalf("the failed group is %v, want %v", got, red)
+	}
+	m.runs = []model.Run{done}
+	if view := viewText(m); strings.Contains(view, "FAILED") {
+		t.Fatalf("an empty failed group is shown:\n%s", view)
 	}
 }
 

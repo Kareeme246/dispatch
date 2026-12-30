@@ -185,17 +185,21 @@ func runMessage(run model.Run) string {
 	if run.WasInterrupted() {
 		return formatInterruptedRunMessage(run)
 	}
-	msg := strings.TrimSpace(run.StatusMsg)
-	if run.Status == model.RunFailed && strings.TrimSpace(run.ErrorMsg) != "" {
-		msg = strings.TrimSpace(run.ErrorMsg)
-	}
-	if msg == "" {
-		msg = run.Status.Label()
-	}
+	msg := runReason(run)
 	if run.Status.IsTerminal() {
 		msg += " · " + relativeAge(runEndedAt(run), time.Now())
 	}
 	return msg
+}
+
+func runReason(run model.Run) string {
+	if reason := strings.TrimSpace(run.ErrorMsg); reason != "" && run.Status == model.RunFailed {
+		return reason
+	}
+	if msg := strings.TrimSpace(run.StatusMsg); msg != "" {
+		return msg
+	}
+	return run.Status.Label()
 }
 
 func relativeAge(t time.Time, now time.Time) string {

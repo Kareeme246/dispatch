@@ -209,8 +209,8 @@ func TestDoneAndFailedRunsStayForADay(t *testing.T) {
 		}
 		return strings.Join(out, " ")
 	}
-	if ids(groupDone) != "ok failed-gone" || ids(groupNeedsYou) != "failed-kept" {
-		t.Fatalf("done %q, needs you %q", ids(groupDone), ids(groupNeedsYou))
+	if ids(groupDone) != "ok" || ids(groupFailed) != "failed-gone" || ids(groupNeedsYou) != "failed-kept" {
+		t.Fatalf("done %q, failed %q, needs you %q", ids(groupDone), ids(groupFailed), ids(groupNeedsYou))
 	}
 }
 
