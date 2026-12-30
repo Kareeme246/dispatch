@@ -272,7 +272,7 @@ func newRealmWith(t *testing.T, prepare func(*machine), slots ...int) *realm {
 	}
 	f.startMaster()
 	if _, err := f.master.st.UpsertProject(model.Project{
-		Name: "app", LocalPath: "/repo/app", Owner: "acme", Repo: "app", GitHost: "github.com",
+		Name: "app", LocalPath: "/repo/app", RemoteURL: "git@github.com:acme/app.git", Owner: "acme", Repo: "app", GitHost: "github.com",
 		HostPaths: map[string]string{"server1": "/srv/app"},
 	}); err != nil {
 		t.Fatal(err)
