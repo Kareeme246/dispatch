@@ -271,6 +271,7 @@ func newTestHarnessModel(t *testing.T) (*Model, *fakeDaemon, *fakeRunner, *store
 	reg := issues.NewRegistry(gh)
 
 	m := newModelWithDeps(cfg, st, runner, daemon, reg)
+	m.servers.launcher = &fakeLauncher{}
 	m.harnessReg.SetHomeDir(tmpDir)
 	m.harnesses = m.harnessReg.DetectLocal(context.Background())
 	m.width = 120

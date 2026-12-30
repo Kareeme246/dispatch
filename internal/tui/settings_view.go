@@ -19,7 +19,7 @@ const (
 )
 
 func (m *harnessSettingsModal) toolsNeedAttention() bool {
-	if m.dispatchUpdateAvailable() {
+	if m.dispatchUpdateAvailable() || m.servers.behind() > 0 {
 		return true
 	}
 	for _, t := range m.tools {
@@ -41,7 +41,7 @@ func (m *harnessSettingsModal) settingsTabItems() []tabItem {
 		case settingsTabConnectors:
 			return "connectors", false
 		case settingsTabWorkflow:
-			return "workflow", false
+			return "workflow", m.servers.behind() > 0
 		case settingsTabAbout:
 			return "about", false
 		default:
@@ -254,6 +254,9 @@ func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]stri
 		st.overlaySubtitle.Render(truncateText(" manage dispatch updates and companion cli tools", innerWidth)),
 		"",
 		renderDispatchToolRow(st, innerWidth, m.toolCursor == 0, m.dispatchVersion(), info, m.updateNotice),
+	}
+	if behind := m.servers.behindSummary(len(m.servers.remotes())); behind != "" {
+		body = append(body, st.overlayWarn.Render(" "+truncateText("remote servers · "+behind+" · manage in workflow", maxInt(10, innerWidth-2))))
 	}
 	for i, t := range m.tools {
 		body = append(body, renderToolCheckRow(st, t, innerWidth, m.toolCursor == i+1))

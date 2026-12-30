@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Kareeme246/dispatch/internal/config"
@@ -37,22 +36,9 @@ func (m *harnessSettingsModal) openServersSubView() {
 	}
 	m.workflow.serversOpen = true
 	m.workflow.serverCursor = 0
+	m.servers.reload()
 	m.statusMsg = ""
 	m.errText = ""
-}
-
-func (m *harnessSettingsModal) configuredRemoteHosts() []config.HostConfig {
-	if m.cfg == nil {
-		return nil
-	}
-	out := make([]config.HostConfig, 0, len(m.cfg.Hosts))
-	for _, h := range m.cfg.Hosts {
-		if strings.TrimSpace(h.Alias) == "" || strings.EqualFold(h.Alias, "local") {
-			continue
-		}
-		out = append(out, h)
-	}
-	return out
 }
 
 func (m *harnessSettingsModal) handleSandboxFormChecked(msg sandboxFormCheckedMsg) (bool, tea.Cmd) {
@@ -214,92 +200,71 @@ func (m *harnessSettingsModal) updateSettingsServersSubView(msg tea.Msg) (bool, 
 	if !ok {
 		return false, false, false, nil
 	}
-	remotes := m.configuredRemoteHosts()
+	key := keyMsg.String()
+	remotes := m.servers.remotes()
 	rows := len(remotes) + 1
-	if m.workflow.serverCursor >= rows {
-		m.workflow.serverCursor = maxInt(0, rows-1)
-	}
+	m.workflow.serverCursor = maxInt(0, minInt(m.workflow.serverCursor, rows-1))
 	m.errText = ""
-	if handleListNavKey(keyMsg.String(), &m.workflow.serverCursor, rows) {
+	if handled, cmd := m.servers.handleKey(key, m.workflow.serverCursor, m.copyText); handled {
+		return false, false, false, cmd
+	}
+	if handleListNavKey(key, &m.workflow.serverCursor, rows) {
 		return false, false, false, nil
 	}
-	switch keyMsg.String() {
+	switch key {
 	case "esc":
 		m.workflow.serversOpen = false
-		return false, false, false, nil
-	case "y":
-		if m.workflow.serverCursor >= 0 && m.workflow.serverCursor < len(remotes) {
-			cmdStr := "dispatch server setup " + remotes[m.workflow.serverCursor].Alias
-			m.statusMsg = "Copied: " + cmdStr
-			return false, false, false, m.copyCommand(cmdStr)
-		}
-		m.statusMsg = "Select a configured server to copy its setup command"
-		return false, false, false, nil
 	case "enter":
 		if m.workflow.serverCursor == len(remotes) {
 			m.workflow.serversOpen = false
 			m.workflow.openAddHost = true
 			return true, false, false, nil
 		}
-		if m.workflow.serverCursor >= 0 && m.workflow.serverCursor < len(remotes) {
-			cmdStr := "dispatch server setup " + remotes[m.workflow.serverCursor].Alias
-			m.statusMsg = "Copied: " + cmdStr
-			return false, false, false, m.copyCommand(cmdStr)
-		}
 	}
 	return false, false, false, nil
 }
 
-func (m *harnessSettingsModal) viewWorkflowSubView(st styles, boxWidth, innerWidth, maxHeight int, spinnerFrame string) string {
-	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	if m.workflow.sandboxFormOpen {
-		body := m.workflow.sandboxForm.renderLines(st, innerWidth, "edit sandbox provider, memory, cpus, Tart macOS VM limits, and allowed hosts")
-		statusLines = append(statusLines, m.workflow.sandboxForm.statusLines(st, innerWidth)...)
-		hint := m.workflow.sandboxForm.hint()
-		primary := " ctrl+s save "
-		cancel := " esc back "
-		if m.busy {
-			primary = ""
-			cancel = " esc cancel "
-			hint = ""
-		}
-		return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, hint, primary, cancel)
-	}
+func (m *harnessSettingsModal) viewServers(st styles, boxWidth, innerWidth, maxHeight int, spinnerFrame string) string {
+	page := m.servers.page(st, serverPageInput{
+		cursor:     m.workflow.serverCursor,
+		innerWidth: innerWidth,
+		maxHeight:  maxHeight,
+		spinner:    spinnerFrame,
+		choices:    []serverChoice{{addServerChoice, " ↵ add server "}},
+		back:       " esc back ",
+	})
+	return renderOverlayFrame(st, overlaySpec{
+		title:        "settings",
+		tabs:         m.settingsTabItems(),
+		body:         page.body,
+		statusLines:  page.status,
+		hint:         page.hint,
+		primaryLabel: page.primary,
+		cancelLabel:  page.cancel,
+		minBodyLines: page.minBody,
+		boxWidth:     boxWidth,
+		maxHeight:    maxHeight,
+		focusLine:    onboardingFocusLine(page.body),
+		scroll:       page.scroll,
+	})
+}
 
-	remotes := m.configuredRemoteHosts()
-	body := []string{
-		st.overlaySection.Render(" remote rex servers"),
-		st.overlaySubtitle.Render(truncateText(" manage remote Mac and Linux dispatch servers connected via Rex forwarding", innerWidth)),
-		"",
+func (m *harnessSettingsModal) viewWorkflowSubView(st styles, boxWidth, innerWidth, maxHeight int, spinnerFrame string) string {
+	if !m.workflow.sandboxFormOpen {
+		return m.viewServers(st, boxWidth, innerWidth, maxHeight, spinnerFrame)
 	}
-	if len(remotes) == 0 {
-		body = append(body, st.overlayMuted.Render("   no remote servers configured yet"))
-	} else {
-		for i, h := range remotes {
-			meta := truncateText(remoteHostSummary(h), maxInt(10, innerWidth-24))
-			body = append(body, renderOverlayCheckRow(
-				st,
-				innerWidth,
-				checkEnabledState,
-				truncateText(h.Alias, 14),
-				14,
-				meta,
-				st.overlayMuted.Render(meta),
-				i == m.workflow.serverCursor,
-			))
-		}
+	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
+	body := m.workflow.sandboxForm.renderLines(st, innerWidth, "edit sandbox provider, memory, cpus, Tart macOS VM limits, and allowed hosts")
+	statusLines = append(statusLines, m.workflow.sandboxForm.statusLines(st, innerWidth)...)
+	hint := m.workflow.sandboxForm.hint()
+	primary := " ctrl+s save "
+	cancel := " esc back "
+	if m.busy {
+		primary = ""
+		cancel = " esc cancel "
+		hint = ""
 	}
-	body = append(body,
-		"",
-		renderOverlayChoiceRow(st, innerWidth, "+ add remote rex server (guided picker or manual address)", m.workflow.serverCursor == len(remotes)),
-		"",
-		st.overlayMuted.Render(truncateText(" tip: run `dispatch server setup <alias>` to install/start the remote daemon over Rex", innerWidth)),
-	)
-	primary := " ↵ add server "
-	if m.workflow.serverCursor >= 0 && m.workflow.serverCursor < len(remotes) {
-		primary = " ↵ copy setup "
-	}
-	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, "j/k move", primary, " esc back ")
+	return m.renderSettingsOverlay(st, boxWidth, maxHeight, body, statusLines, hint, primary, cancel)
 }
 
 func (m *harnessSettingsModal) takeOpenAddHost() bool {
@@ -327,19 +292,23 @@ func (m *harnessSettingsModal) renderSandboxFormRow(st styles, innerWidth int, s
 }
 
 func (m *harnessSettingsModal) renderServersRow(st styles, innerWidth int, selected bool) string {
-	remotes := m.configuredRemoteHosts()
+	remotes := m.servers.remotes()
 	state := checkDisabledState
-	desc := "· none configured · add a remote Rex server"
+	desc := "none configured · add a remote Rex server"
 	if len(remotes) == 1 {
 		state = checkEnabledState
-		desc = "· 1 server (" + remotes[0].Alias + ")"
+		desc = "1 server (" + remotes[0].Alias + ")"
 	} else if len(remotes) > 1 {
 		state = checkEnabledState
-		desc = fmt.Sprintf("· %d servers configured", len(remotes))
+		desc = fmt.Sprintf("%d servers configured", len(remotes))
+	}
+	style := st.overlayMuted
+	if behind := m.servers.behindSummary(len(remotes)); behind != "" {
+		state, style, desc = checkWarnState, st.overlayWarn, behind
 	}
 	label := "remote servers"
-	desc = truncateText(desc, maxInt(8, innerWidth-len(label)-10))
-	return renderOverlayCheckRow(st, innerWidth, state, label, len(label), desc, st.overlayMuted.Render(desc), selected)
+	desc = truncateText("· "+desc, maxInt(8, innerWidth-len(label)-10))
+	return renderOverlayCheckRow(st, innerWidth, state, label, len(label), desc, style.Render(desc), selected)
 }
 
 func renderReplayOnboardingRow(st styles, innerWidth int, selected bool) string {
