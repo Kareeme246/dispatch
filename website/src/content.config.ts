@@ -19,9 +19,7 @@ export const collections = {
             "reference",
           ])
           .default("getting-started"),
-        order: z.number().int().min(1).default(1),
         status: z.enum(["stable", "beta", "experimental"]).default("stable"),
-        cliCommand: z.string().optional(),
       }),
     }),
   }),

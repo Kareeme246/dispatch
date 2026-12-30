@@ -95,6 +95,13 @@ for (const file of htmlFiles) {
     }
   }
 
+  // Whitespace inside a terminal's <pre> would show up as blank lines and indentation
+  for (const [, code] of html.matchAll(/<div class="dp-terminal[\s\S]*?<pre[^>]*><code[^>]*>([\s\S]*?)<\/code>/g)) {
+    if (/^\s|<\/span>\s+<span|\s$/.test(code)) {
+      errors.push(`${rel}: stray whitespace in a <Terminal> block`);
+    }
+  }
+
   // Check internal hrefs under /dispatch/docs
   for (const match of html.matchAll(/\bhref="([^"]+)"/g)) {
     const href = match[1];

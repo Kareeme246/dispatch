@@ -69,7 +69,6 @@ export const SECTIONS: readonly SectionDefinition[] = [
     items: [
       "reference/cli",
       "reference/config",
-      "reference/keys",
       "reference/authoring-docs",
     ],
   },

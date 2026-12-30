@@ -43,31 +43,25 @@ if (existsSync(target)) {
   process.exit(1);
 }
 
-const importPath = dir ? "../../components/docs" : "../components/docs";
+const importPath = dir ? "../../../components/docs" : "../../components/docs";
 
 const template = `---
-title: ${title}
-description: One-sentence summary of ${title.toLowerCase()} for search and social cards.
+title: ${JSON.stringify(title)}
+description: One-sentence summary for search and social cards.
 section: ${section}
-order: 10
 ---
 
-import { Callout, TablePanel, Terminal } from "${importPath}";
+import { Terminal } from "${importPath}";
 
-Introduce ${title} in one concise paragraph.
+Say what this page helps the reader do, in one sentence.
 
-## Overview
+## First task
 
 <Terminal
   lines={[
     "$ dispatch status",
-    "projects: 1  runs: 0  hosts: local (free)",
   ]}
 />
-
-<Callout type="note" title="Next steps">
-  Register \`${relSlug}\` in \`src/config/navigation.ts\` and run \`pnpm check\`.
-</Callout>
 `;
 
 mkdirSync(dirname(target), { recursive: true });

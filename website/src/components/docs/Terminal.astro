@@ -1,43 +1,38 @@
 ---
 interface Props {
-  command?: string;
-  lines?: string[];
+  /** `$ ` marks a command, `#` a comment, anything else is output. End a command with `\\` to continue it on the next line. */
+  lines: readonly string[];
   title?: string;
 }
 
-const { command, lines, title } = Astro.props;
-
-const rawLines = lines
-  ? lines
-  : command
-    ? command.split("\n")
-    : [];
-
 interface ParsedLine {
-  kind: "command" | "output" | "comment" | "blank";
+  kind: "command" | "continuation" | "comment" | "output";
   text: string;
 }
 
-const parsed: ParsedLine[] = rawLines.map((line) => {
-  if (line.trim() === "") {
-    return { kind: "blank", text: "" };
+const { lines, title } = Astro.props;
+
+const parsed: ParsedLine[] = [];
+for (const line of lines) {
+  const previous = parsed.at(-1);
+  const continues =
+    (previous?.kind === "command" || previous?.kind === "continuation") && previous.text.endsWith("\\");
+  if (continues) {
+    parsed.push({ kind: "continuation", text: line });
+  } else if (line.startsWith("$ ")) {
+    parsed.push({ kind: "command", text: line.slice(2) });
+  } else {
+    parsed.push({ kind: line.startsWith("#") ? "comment" : "output", text: line });
   }
-  if (line.startsWith("$ ")) {
-    return { kind: "command", text: line.slice(2) };
-  }
-  if (line.startsWith("#")) {
-    return { kind: "comment", text: line };
-  }
-  if (command && !lines) {
-    return { kind: "command", text: line };
-  }
-  return { kind: "output", text: line };
-});
+}
 
 const copyPayload = parsed
-  .filter((item) => item.kind === "command")
-  .map((item) => item.text)
+  .filter((line) => line.kind === "command" || line.kind === "continuation")
+  .map((line) => line.text)
   .join("\n");
+
+// Whitespace inside <pre> is rendered, so each line carries its own newline and the markup below stays on one line.
+const rendered = parsed.map((line, i) => ({ ...line, text: i < parsed.length - 1 ? `${line.text}\n` : line.text }));
 ---
 
 <div class="dp-terminal not-content" data-dp-terminal>
@@ -49,16 +44,7 @@ const copyPayload = parsed
     )
   }
   <div class="dp-terminal-body">
-    <pre><code>{parsed.map((item, i) => (
-      <>
-        {item.kind === "command" && (
-          <><span class="dp-prompt">$ </span><span class="dp-cmd">{item.text}</span></>
-        )}
-        {item.kind === "output" && <span class="dp-out">{item.text}</span>}
-        {item.kind === "comment" && <span class="dp-comment">{item.text}</span>}
-        {i < parsed.length - 1 ? "\n" : ""}
-      </>
-    ))}</code></pre>
+    <pre><code>{rendered.map((line) => <span class={`dp-line is-${line.kind}`}>{line.text}</span>)}</code></pre>
     {
       copyPayload && (
         <button
@@ -157,21 +143,21 @@ const copyPayload = parsed
     padding: 0;
   }
 
-  .dp-prompt {
+  .dp-line {
     color: var(--dp-docs-muted);
-    user-select: none;
   }
 
-  .dp-cmd {
+  .dp-line.is-command,
+  .dp-line.is-continuation {
     color: var(--dp-docs-ink);
   }
 
-  .dp-out {
+  .dp-line.is-command::before {
+    content: "$ ";
     color: var(--dp-docs-muted);
   }
 
-  .dp-comment {
-    color: var(--dp-docs-muted);
+  .dp-line.is-comment {
     font-style: italic;
   }
 

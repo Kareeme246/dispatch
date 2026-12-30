@@ -30,7 +30,7 @@ const mdHref = markdownUrl(id);
         </span>
       )
     }
-    <span>{entry.data.title}</span>
+    <span data-pagefind-meta="title">{entry.data.title}</span>
   </h1>
 
   <div class="dp-page-meta">
@@ -48,16 +48,14 @@ const mdHref = markdownUrl(id);
 <style>
   .dp-page-head {
     display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
+    align-items: flex-start;
     justify-content: space-between;
-    gap: 0.75rem 1.25rem;
-    padding-bottom: 0.65rem;
+    gap: 1.25rem;
   }
 
   .dp-page-title {
     margin: 0;
-    font-size: 1.75rem;
+    font-size: var(--sl-text-h1);
     line-height: 1.18;
     letter-spacing: -0.025em;
     font-weight: 650;
@@ -83,6 +81,9 @@ const mdHref = markdownUrl(id);
     align-items: center;
     gap: 0.5rem;
     flex-shrink: 0;
+    /* Matches the first line of the title, so the pill stays centered on it when the title wraps. */
+    height: calc(var(--sl-text-h1) * 1.18);
+    margin-top: 0;
   }
 
   .dp-status-chip {

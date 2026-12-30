@@ -38,9 +38,14 @@
   /* Starlight token bridge */
   --sl-font: var(--dp-docs-sans);
   --sl-font-mono: var(--dp-docs-mono);
+  --sl-text-h1: 1.75rem;
+  --sl-text-h2: 1.25rem;
+  --sl-text-h3: 1.0625rem;
+  --sl-text-h4: 0.96875rem;
+  --sl-line-height-headings: 1.3;
   --sl-nav-height: var(--dp-docs-nav-height);
   --sl-sidebar-width: 15.5rem;
-  --sl-content-width: 46rem;
+  --sl-content-width: var(--dp-docs-measure);
   --sl-color-bg: var(--dp-docs-paper);
   --sl-color-bg-nav: var(--dp-docs-glass);
   --sl-color-bg-sidebar: var(--dp-docs-paper);

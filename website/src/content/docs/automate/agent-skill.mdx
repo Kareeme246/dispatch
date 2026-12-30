@@ -1,33 +1,25 @@
 ---
 title: Agent Skill
-description: Teach Claude Code, Codex, Antigravity CLI, OpenCode, and Pi to dispatch issues, monitor runs, and check server health via dispatch skill setup.
+description: Teach your coding agents to dispatch and follow runs.
 section: automate
-order: 2
 ---
 
-import { Callout, TablePanel, Terminal } from "../../../components/docs";
+import { TablePanel, Terminal } from "../../../components/docs";
 
-Dispatch ships with a built-in agent skill and session-start hook so your coding agents can dispatch issues onto local or remote hosts, monitor progress, inspect logs, and follow up on runs without manually digging through `--help`.
-
-Even without the skill, an agent can discover the [`dispatch` CLI](/dispatch/docs/automate/cli) on its own — but installing the skill keeps it far faster, more accurate, and aligned with your installed version of Dispatch.
-
-## What agents can do
+The Dispatch skill lets a coding agent start runs, check on them, and answer them for you.
 
 <TablePanel>
 
-| You ask | The agent |
+| You ask | The agent runs |
 | --- | --- |
-| "Run issue 42 on `worker1`." | Resolves `github:42`, checks `worker1` headroom, and starts the run with `dispatch run start`. |
-| "Dispatch `ENG-12` and `ENG-13` together with human review." | Starts one multi-issue run with `--issue linear:ENG-12,linear:ENG-13 --merge human`. |
-| "Check what my agents are waiting on." | Runs `dispatch run actions` and summarizes pending prompts, design boards, or review gates. |
-| "Wait until that run needs me or finishes." | Blocks cleanly with `dispatch run wait RUN_ID` and reports the exact status change. |
-| "Resume all interrupted runs after reboot." | Checks parked runs and runs `dispatch run resume --interrupted` once you confirm. |
+| "Run issue 42 on worker1." | `dispatch run start --issue github:42 --host worker1` |
+| "What are my agents waiting on?" | `dispatch run actions` |
+| "Tell me when that run is done." | `dispatch run wait RUN_ID --until done` |
+| "Resume everything after the reboot." | `dispatch run resume --interrupted` |
 
 </TablePanel>
 
-## Agent setup
-
-Run `dispatch skill setup` to detect every supported coding agent on your machine and install both the skill and session-start hook. It is idempotent and safe to re-run whenever you install a new agent.
+## Set up
 
 <Terminal
   lines={[
@@ -43,43 +35,20 @@ Run `dispatch skill setup` to detect every supported coding agent on your machin
   ]}
 />
 
-The shell installer (`install.sh`) runs `dispatch skill setup` automatically unless `DISPATCH_SKIP_AGENT_SETUP=1` is set.
+The install script already does this. Run it again after you add a new agent.
 
-Setup installs two pieces:
+- **Skill**: tells the agent to run `dispatch skill show`, which prints the guide from the installed binary. Updating Dispatch updates the guide.
+- **Hook**: gives new sessions a list of your hosts, projects, and live runs. OpenCode and Pi have no hook.
 
-- **Skill (`SKILL.md`)**: a thin stub placed in `~/.claude/skills/dispatch` and `~/.agents/skills/dispatch` that instructs the agent to run `dispatch skill show`. Because the full guide is embedded inside the `dispatch` binary, updating Dispatch automatically updates what agents know without re-running setup.
-- **Session-start hook**: runs `dispatch skill context` when a session starts, informing the agent which hosts, registered projects, and live runs exist so it spends zero turns orienting itself.
+Without the CLI, `npx skills add Kareeme246/dispatch` installs the skill alone.
 
-<Callout type="note" title="Without the CLI">
-  You can also install the skill stub directly from the repository with `npx skills add Kareeme246/dispatch`.
-</Callout>
-
-## Supported agents
-
-<TablePanel>
-
-| Agent | Skill location | Session-start hook |
-| --- | --- | --- |
-| **Claude Code** | `~/.claude/skills/dispatch` | `~/.claude/settings.json` |
-| **Codex** | `~/.agents/skills/dispatch` | `~/.codex/hooks.json` |
-| **Antigravity CLI** | `~/.agents/skills/dispatch` | `~/.gemini/config/hooks.json` |
-| **OpenCode** | `~/.agents/skills/dispatch` | Not supported |
-| **Pi** | `~/.agents/skills/dispatch` | Not supported |
-
-</TablePanel>
-
-Any other agent capable of executing shell commands can read the full guide directly by running `dispatch skill show`.
-
-## Removing & debugging
+## Check or remove
 
 <Terminal
   lines={[
     "$ dispatch skill status",
-    "$ dispatch skill show",
     "$ dispatch skill remove",
   ]}
 />
 
-- `dispatch skill status` reports whether the skill and hook are installed and current for every detected agent without modifying files.
-- `dispatch skill remove` cleanly removes only Dispatch's own skill stub and hook entries, leaving every other skill and settings key untouched.
-- If an agent doesn't appear to see your hosts or runs, start a fresh session (hooks execute on session start) and verify `dispatch skill status`.
+If an agent does not see your hosts or runs, start a new session. Hooks only run at session start. `remove` leaves your other skills and settings alone.

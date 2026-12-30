@@ -1,233 +1,112 @@
 ---
 title: CLI Commands
-description: Complete reference for every top-level dispatch subcommand, global flag, and automation primitive.
+description: Every dispatch command.
 section: reference
-order: 1
-cliCommand: dispatch
 ---
 
-import { ApiDisclosure, TablePanel, Terminal } from "../../../components/docs";
+import { TablePanel } from "../../../components/docs";
 
-Every `dispatch` command prints TOON by default and supports global flags `--json`, `--headless`, and `--base-dir <path>`.
+Add `--help` to any command for its flags and examples.
 
-## Runs & queue
+## Runs
 
-<ApiDisclosure
-  title="dispatch run"
-  summary="Start, inspect, wait, resume, release, close, and act on agent runs"
-  tags={[{ label: "master", tone: "master" }, { label: "--json", tone: "json" }]}
-  open={true}
->
+<TablePanel>
 
-<Terminal
-  lines={[
-    "$ dispatch run start --project app --issue github:42 --host auto",
-    "$ dispatch run ls [--history] [--fields id,status,host]",
-    "$ dispatch run wait RUN_ID [--until done] [--timeout 2h]",
-    "$ dispatch run inspect RUN_ID",
-    "$ dispatch run logs RUN_ID",
-    "$ dispatch run trace",
-    "$ dispatch run actions [RUN_ID]",
-    "$ dispatch run act RUN_ID <approve|deny|approve-design|open-board|open-review|jump>",
-    "$ dispatch run suspend RUN_ID",
-    "$ dispatch run resume [RUN_ID|--interrupted|--all]",
-    "$ dispatch run release RUN_ID",
-    "$ dispatch run close RUN_ID [--force|--save-progress]",
-    "$ dispatch run cleanup RUN_ID [--save-progress]",
-    "$ dispatch run review [RUN_ID] [--intent TEXT] [--yes]",
-    "$ dispatch run finish [RUN_ID] [--wait]",
-    "$ dispatch run cancel RUN_ID",
-    "$ dispatch run focus RUN_ID",
-    "$ dispatch run proxy RUN_ID",
-    "$ dispatch run shell RUN_ID",
-  ]}
-/>
+| `dispatch run` | Does |
+| --- | --- |
+| `start` | Start a run for an issue. See [flags](/dispatch/docs/automate/cli#start-a-run). |
+| `ls` | List live runs, or ended ones with `--history` |
+| `inspect` | Show a run's details, events, and artifacts |
+| `logs` | Show a run's debug log |
+| `trace` | Show when and where runs worked |
+| `wait` | Wait until a run needs you or ends |
+| `actions` | List what agents are waiting for |
+| `act` | Answer an agent |
+| `focus` | Go to the agent's terminal |
+| `proxy` | Open a run's board or web server here |
+| `shell` | Open a shell in a stopped run's sandbox |
+| `review` | Start a review in a split pane |
+| `suspend` | Stop the agent and keep its worktree |
+| `resume` | Resume a run, or several with `--interrupted` or `--all` |
+| `release` | Close the agent and track its open pull request |
+| `finish` | Check that a run is merged and clean, then close it |
+| `close` | Close a run and return its worktree |
+| `cancel` | Cancel a queued or active run |
+| `cleanup` | Return a run's worktree |
 
-</ApiDisclosure>
+</TablePanel>
 
-<ApiDisclosure
-  title="dispatch queue"
-  summary="Inspect queued runs and adjust scheduling priority"
-  tags={[{ label: "master", tone: "master" }, { label: "--json", tone: "json" }]}
->
+<TablePanel>
 
-<Terminal
-  lines={[
-    "$ dispatch queue ls",
-    "$ dispatch queue reprioritize RUN_ID --priority high",
-  ]}
-/>
+| Command | Does |
+| --- | --- |
+| `queue ls` | List queued runs |
+| `queue reprioritize` | Change a queued run's `--priority` |
+| `artifact ls` | List files that runs produced |
+| `artifact open` | Open a run's artifact |
+| `prune` | Preview old runs and worktrees to delete. `--yes` deletes them. |
 
-</ApiDisclosure>
+</TablePanel>
 
-<ApiDisclosure
-  title="dispatch prune"
-  summary="Dry-run or remove old runs, safe worktrees, treehouse pools, and daemon logs"
-  tags={[{ label: "--yes", tone: "flag" }, { label: "--save-progress", tone: "flag" }]}
->
+## Projects and issues
 
-<Terminal
-  lines={[
-    "$ dispatch prune",
-    "$ dispatch prune --yes --older-than 7d --save-progress --prune-orphans",
-  ]}
-/>
+<TablePanel>
 
-</ApiDisclosure>
+| Command | Does |
+| --- | --- |
+| `project add` `ls` `inspect` `remove` | Manage projects |
+| `project set` | Set a project's `--source` or `--sandbox` |
+| `issue ls` `view` `create` | Read and create issues |
+| `issue close` `reopen` | Close or reopen a Dispatch issue |
+| `connector ls` | Show which issue sources are ready |
+| `connector add` `remove` | Manage your own connectors |
+| `connector auth` | Manage Linear credentials |
 
-## Projects, issues & connectors
+</TablePanel>
 
-<ApiDisclosure
-  title="dispatch project"
-  summary="Register repositories and configure per-project issue sources and sandboxes"
-  tags={[{ label: "master", tone: "master" }]}
->
+## Machines
 
-<Terminal
-  lines={[
-    "$ dispatch project ls",
-    "$ dispatch project add /path/to/repo",
-    "$ dispatch project set app --source linear=ENG",
-    "$ dispatch project set app --sandbox tart",
-  ]}
-/>
+<TablePanel>
 
-</ApiDisclosure>
+| Command | Does |
+| --- | --- |
+| `host ls` `register` `remove` | Manage known machines |
+| `host sync` | Import machines from Rex |
+| `server ls` | Show each server's link, version, slots, and queue |
+| `server setup` `update` `remove` | Manage servers |
+| `sandbox setup` | Build images and set credentials |
+| `sandbox check` `test` | Find problems, or try a sandbox |
 
-<ApiDisclosure
-  title="dispatch issue"
-  summary="List, view, create, close, and reopen issues across all configured sources"
-  tags={[{ label: "--schema", tone: "flag" }, { label: "--json", tone: "json" }]}
->
+</TablePanel>
 
-<Terminal
-  lines={[
-    "$ dispatch issue ls --project app",
-    "$ dispatch issue view github:42 --project app",
-    "$ dispatch issue create --project app --source linear --title \"Add search\" --priority high",
-    "$ dispatch issue create --project app --source linear --schema",
-    "$ dispatch issue close dispatch:D-1 --project app",
-  ]}
-/>
+## System
 
-</ApiDisclosure>
+<TablePanel>
 
-<ApiDisclosure
-  title="dispatch connector"
-  summary="Register, inspect, and remove external issue source connectors"
-  tags={[{ label: "protocol v1", tone: "config" }]}
->
+| Command | Does |
+| --- | --- |
+| `status` | Print the dashboard |
+| `doctor` | Check tools and agents, on every machine with `--all` |
+| `config show` `set` | Read or change settings |
+| `harness ls` `add` `toggle` | Manage agents and profiles |
+| `tools ls` `install` `update` | Manage companion tools |
+| `skill setup` `status` `show` `remove` | Manage the [agent skill](/dispatch/docs/automate/agent-skill) |
+| `daemon start` `stop` `status` `logs` | Manage the background daemon |
+| `update` | Update Dispatch, or only look with `--check` |
+| `version` | Print the version |
+| `tui` | Open the TUI |
 
-<Terminal
-  lines={[
-    "$ dispatch connector ls",
-    "$ dispatch connector add jira --command /usr/local/bin/dispatch-connector-jira --pass-env JIRA_TOKEN",
-    "$ dispatch connector remove jira",
-  ]}
-/>
-
-</ApiDisclosure>
-
-## Hosts, servers & sandboxes
-
-<ApiDisclosure
-  title="dispatch host"
-  summary="Register and inspect machines reachable over SSH and Rex"
-  tags={[{ label: "--setup-rex", tone: "flag" }]}
->
-
-<Terminal
-  lines={[
-    "$ dispatch host ls",
-    "$ dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor",
-  ]}
-/>
-
-</ApiDisclosure>
-
-<ApiDisclosure
-  title="dispatch server"
-  summary="Install, monitor, update, and remove autonomous remote Dispatch servers"
-  tags={[{ label: "master", tone: "master" }]}
->
-
-<Terminal
-  lines={[
-    "$ dispatch server ls",
-    "$ dispatch server setup worker1",
-    "$ dispatch server update --all",
-    "$ dispatch server remove worker1 [--force]",
-  ]}
-/>
-
-</ApiDisclosure>
-
-<ApiDisclosure
-  title="dispatch sandbox"
-  summary="Set up, check, and test OpenShell, Docker (sbx), and Tart sandboxes"
-  tags={[{ label: "--host", tone: "flag" }, { label: "--rebuild-images", tone: "flag" }]}
->
-
-<Terminal
-  lines={[
-    "$ dispatch sandbox setup <openshell|docker|tart> [--host worker1]",
-    "$ dispatch sandbox check",
-    "$ dispatch sandbox test [--harness claude]",
-  ]}
-/>
-
-</ApiDisclosure>
-
-## System, config, skills & diagnostics
-
-<ApiDisclosure
-  title="dispatch config / harness / tools / artifact"
-  summary="Inspect and update config.yaml, harnesses, companion tools, and run artifacts"
-  tags={[{ label: "config", tone: "config" }]}
->
-
-<Terminal
-  lines={[
-    "$ dispatch config show",
-    "$ dispatch config set hooks.default_merge human",
-    "$ dispatch harness ls",
-    "$ dispatch tools ls",
-    "$ dispatch artifact open RUN_ID <file> [--lavish]",
-  ]}
-/>
-
-</ApiDisclosure>
-
-<ApiDisclosure
-  title="dispatch daemon / status / doctor / skill / update / tui / version"
-  summary="Manage the local daemon, check readiness, manage agent skills, and update dispatch"
-  tags={[{ label: "--all", tone: "flag" }]}
->
-
-<Terminal
-  lines={[
-    "$ dispatch status",
-    "$ dispatch daemon status",
-    "$ dispatch daemon stop",
-    "$ dispatch doctor --all",
-    "$ dispatch skill setup | status | show | remove",
-    "$ dispatch update [--check]",
-    "$ dispatch tui",
-    "$ dispatch version",
-  ]}
-/>
-
-</ApiDisclosure>
+</TablePanel>
 
 ## Global flags
 
 <TablePanel>
 
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--json` | `false` | Output raw JSON instead of TOON. |
-| `--headless` | `false` | Print the text AXI dashboard instead of launching the interactive TUI. |
-| `--base-dir <path>` | `~/.dispatch` (or `$DISPATCH_HOME`) | Override the Dispatch state and configuration directory. |
-| `--tui` | `false` | Explicitly launch the interactive TUI. |
+| Flag | Does |
+| --- | --- |
+| `--json` | Print JSON instead of TOON |
+| `--headless` | Print the dashboard instead of opening the TUI |
+| `--tui` | Open the TUI |
+| `--base-dir` | Use another directory instead of `~/.dispatch` |
 
 </TablePanel>

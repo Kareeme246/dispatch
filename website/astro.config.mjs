@@ -17,10 +17,12 @@ export default defineConfig({
     starlight({
       title: "dispatch",
       description:
-        "Documentation for dispatch — controlled orchestration for coding agents on your own machines.",
+        "Documentation for dispatch - controlled orchestration for coding agents on your own machines.",
       favicon: "/favicon.svg",
       disable404Route: false,
       pagefind: true,
+      // The page outline lives in Sidebar.astro, under the active page.
+      tableOfContents: false,
       editLink: {
         baseUrl: `${REPO_URL}/edit/main/website/`,
       },
@@ -57,7 +59,6 @@ export default defineConfig({
         Header: "./src/components/overrides/Header.astro",
         Sidebar: "./src/components/overrides/Sidebar.astro",
         PageTitle: "./src/components/overrides/PageTitle.astro",
-        PageSidebar: "./src/components/overrides/PageSidebar.astro",
       },
     }),
     sitemap(),

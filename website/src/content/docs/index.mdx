@@ -1,51 +1,52 @@
 ---
 title: What is Dispatch
-description: Dispatch runs coding agents on your own machines and remote servers, taking each issue from queue to merged pull request.
+description: Dispatch runs coding agents on your own machines and servers, from issue to merged pull request.
 section: getting-started
-order: 1
 ---
 
-import { Callout, TablePanel, Terminal } from "../../components/docs";
+import { TablePanel, Terminal } from "../../components/docs";
 
-**Dispatch** is a terminal UI, background daemon, and CLI for running AI coding agents on this machine and on your own servers. It handles dispatching, queueing, worktree isolation, permissions, design approvals, pull request tracking, and cleanup from one place — and servers keep working while your laptop sleeps.
+**Dispatch** is a terminal UI, daemon, and CLI for running coding agents on this machine and your own servers. Pick an issue, an agent, and a host. Dispatch handles the rest, and servers keep working while your laptop sleeps.
 
-## How Dispatch works
+<Terminal
+  lines={[
+    "$ dispatch",
+    "$ dispatch run start --project app --issue github:42 --host auto",
+  ]}
+/>
 
-You pick an issue (from GitHub, Linear, a custom connector, or a quick description), choose the agent harness, machine, design workflow, review pipeline, and merge policy, and Dispatch manages the entire run lifecycle:
+New here? Start with [Installation](/dispatch/docs/installation).
+
+## What it handles
 
 <TablePanel>
 
-| Stage | What Dispatch manages |
+| Stage | What Dispatch does |
 | --- | --- |
-| **Queue & placement** | Enforces per-host slot limits and routes `auto` runs to the host with the most CPU, memory, and slot headroom. |
-| **Workspace isolation** | Leases a clean git worktree via `treehouse`, or boots an isolated Docker, OpenShell, or Tart macOS VM sandbox. |
-| **Terminal & telemetry** | Launches the agent in a managed [Rex](https://www.superlogical.com/rex) terminal and watches live status, prompts, and events. |
-| **Context & hooks** | Injects `$DISPATCH_*` environment variables, workflow contracts (`lavish-axi`, `no-mistakes`, `gh-axi`), and a clean issue prompt. |
-| **Delivery & cleanup** | Tracks PR checks and merges, closes finished sessions, returns clean worktrees, and archives history + traces. |
+| **Queue** | Limits runs per host and sends `auto` runs to the host with the most headroom. |
+| **Workspace** | Leases a clean git worktree, or starts a [sandbox](/dispatch/docs/sandboxes/overview). |
+| **Agent** | Launches it in a [Rex](https://www.superlogical.com/rex) terminal with the issue and [context](/dispatch/docs/concepts/agent-context), then follows its status. |
+| **Attention** | Collects permission prompts, design approvals, and reviews in one **Needs you** list. |
+| **Delivery** | Tracks the pull request, then closes the session and returns the worktree once it merges. |
 
 </TablePanel>
 
 ## Supported agents
 
-Dispatch works with the major CLI coding agents out of the box, including named profiles (such as separate work and personal accounts):
+<TablePanel>
 
-- **Claude Code** (`claude`) — full permission approvals, session resume, token & cost traces, sandboxes, and session-start skill hooks.
-- **Codex** (`codex`) — command approvals, session resume, token traces, sandboxes, and session-start skill hooks.
-- **Antigravity CLI** (`agy`) — folder trust automation, sandboxes, and session-start skill hooks.
-- **OpenCode** (`opencode`) and **Pi** (`pi`) — worktree dispatch, session resume, and token/cost traces.
+| Agent | Approvals | Tokens | Cost | Sandbox |
+| --- | --- | --- | --- | --- |
+| **Claude Code** | Yes | Yes | Yes | Yes |
+| **Codex** | Yes | Yes | No | Yes |
+| **Antigravity** | No | No | No | Yes |
+| **OpenCode** | No | Yes | Yes | No |
+| **Pi** | No | Yes | Yes | No |
 
-## One master, many servers
+</TablePanel>
 
-The machine you work on is the **master**. It holds your projects, issue sources, connectors, and global queue. Any other macOS or Linux machine running Rex can join as a **server** with its own dispatch daemon — once handed a run, it starts, tracks, finishes, and cleans it up autonomously even while the master sleeps or disconnects.
+**Approvals** means you can answer its permission prompts from Dispatch. Each agent can have several named profiles, such as separate work and personal accounts.
 
-<Terminal
-  lines={[
-    "$ dispatch",
-    "$ dispatch doctor --all",
-    "$ dispatch run start --project app --issue github:42 --host auto",
-  ]}
-/>
+## Master and servers
 
-<Callout type="tip" title="Start in two minutes">
-  Head to [Installation & Quick Start](/dispatch/docs/installation) to install `dispatch`, run the guided 5-step onboarding, and dispatch your first agent.
-</Callout>
+The machine you work on is the **master**: it holds your projects, issues, and queue. Any other macOS or Linux machine can join as a **server** and run agents for it. See [Remote Servers](/dispatch/docs/servers/setup).

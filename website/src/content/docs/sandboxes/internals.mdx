@@ -1,127 +1,108 @@
 ---
 title: Sandbox Internals
-description: Provider interface, fail-closed checks, credential injection, strict-CSP Lavish proxy, image builds, and recovery behavior.
+description: How sandboxes are built, checked, and cleaned up, for people working on Dispatch.
 section: sandboxes
-order: 2
 ---
 
 import { TablePanel } from "../../../components/docs";
 
-One global setting starts every agent inside a sandbox: Docker Sandboxes (`sbx`), NVIDIA OpenShell (`openshell`), Tart macOS VMs (`tart`), or `none`. Individual projects can override their provider (`dispatch project set <name> --sandbox tart`) without ever disabling a globally enabled sandbox. Everything below runs on the machine that owns the run (see [Architecture & Sync](/dispatch/docs/servers/architecture)).
+This page is for people working on Dispatch. To use sandboxes, see [Sandboxes](/dispatch/docs/sandboxes/overview).
 
-## Goals
+## Rules
 
-1. One global setting (default `none`); zero behavior change when left off.
-2. **Fail closed**: a run requiring a sandbox never starts without it on any machine.
-3. The agent cannot read host files, use host logins directly, or execute code on the host.
-4. Failed readiness checks surface the exact machine, reason, and fix command before placement where possible.
-5. Status, questions, approvals, resume, artifacts, and cleanup behave identically to normal runs.
+1. **Fail closed.** A run that needs a sandbox never starts without one.
+2. The agent cannot read host files, use host logins, or run code on the host.
+3. A failed check names the machine, the reason, and the fix.
+4. With `provider: none`, nothing changes.
 
-Not supported in the current version: mounting extra host files, `opencode` and `pi` harnesses, non-`github.com` repos, cloud sandboxes, Kubernetes, or GPU passthrough.
+## Settings
 
-## Setting semantics
+- `provider` is copied to `run.sandbox.provider` when the run is created and never changes after that.
+- Every other setting comes from the machine that runs the agent.
+- The daemon reads the settings from disk for each new run, and refuses the run if they are unreadable or unknown.
+- A server with its own `provider` set refuses runs without a sandbox (`sandbox_required`).
 
-```yaml
-sandbox:
-  provider: docker        # none (default) | docker | openshell | tart
-  memory: 8g              # per sandbox
-  cpus: 4
-  max_vms: 1              # Tart macOS VM cap per host (1..2; default 1 on master, 2 on server)
-  tart_base_image: ghcr.io/cirruslabs/macos-sequoia-xcode:latest
-  allow_hosts: [registry.example.com]
-```
+## Checkout
 
-- `provider` is copied to `run.sandbox.provider` at run creation and never mutates on existing runs.
-- The daemon reads `sandbox` from disk for every new run and refuses the run if the file is unreadable or the value is unknown.
-- `provider` is a closed enum; every switch defaults to an error.
-- On servers, the run specifies `provider`, while `memory`, `cpus`, `max_vms`, `tart_base_image`, `allow_hosts`, and `image` come strictly from the server's own config. A server with a non-`none` `sandbox.provider` refuses unsandboxed runs (`sandbox_required`).
+Dispatch clones the repository inside the sandbox to `$HOME/dispatch/repo`. A host worktree is never mounted: an agent could plant git config or hooks that the host runs later.
 
-## Checkout inside the sandbox
+## Providers
 
-Sandboxed runs have no host worktree. Dispatch creates an empty sandbox, clones `https://github.com/<owner>/<repo>.git` with `--filter=blob:none`, checks out the run branch, and launches the agent at `$HOME/dispatch/repo`.
-
-Mounting a host worktree was explicitly rejected: an agent could write `.git/config`, hooks, or submodules later executed by host git, and Linux build artifacts would pollute the host worktree pool.
-
-## Provider interface
-
-Package `internal/sandbox` drives all three providers through their CLIs:
-
-```go
-type Provider interface {
-	Check(ctx, agent) []CheckResult
-	Restart(ctx, Spec) error
-	Exec(ctx, name, stdin, argv) (stdout, exitCode, error)
-	Stream(ctx, name, argv) (Stream, error)
-	CopyOut(ctx, name, from, to, limits) (refused, error)
-	TerminalCommand(name, argv) ([]string, error)
-	Stop(ctx, name) error
-	Remove(ctx, name) error
-	List(ctx) ([]Info, error)
-	Blocked(ctx, name) (hosts, error)
-}
-```
+`internal/sandbox` drives each provider through its CLI, behind one `Provider` interface.
 
 <TablePanel>
 
-| Operation | Docker (`sbx`) | OpenShell | Tart |
+| | Docker | OpenShell | Tart |
 | --- | --- | --- | --- |
-| **Create** | `sbx create --name N -t IMAGE --skills=off --static-mcp none -m 8g --cpus 4 AGENT` | `openshell sandbox create --name N --from IMAGE --detach --policy F --provider ... --memory 8Gi --cpu 4 -- sleep infinity` | `tart clone TEMPLATE N` & `tart set N --cpu 4 --memory 8192` |
-| **Keep alive** | `sbx run -d --name N` | `sleep infinity` | `tart run --no-graphics --net-softnet N` |
-| **Exec** | `sbx exec -i N ...` | `openshell sandbox exec -n N --no-tty --no-login-shell -- ...` | `tart exec [-i] N ...` (gRPC guest agent) |
-| **Terminal** | `sbx exec -it N ...` | `openshell sandbox exec -n N --tty --no-login-shell -- ...` | `tart exec -it N ...` |
-| **Isolation** | MicroVM | Container with Landlock + seccomp (or gateway VM) | Apple `Virtualization.framework` VM + Softnet |
+| **Create** | `sbx create` | `openshell sandbox create` | `tart clone`, `tart set` |
+| **Keep alive** | `sbx run -d` | `sleep infinity` | `tart run --net-softnet` |
+| **Run a command** | `sbx exec` | `openshell sandbox exec` | `tart exec` |
+| **Isolation** | MicroVM | Landlock and seccomp | macOS VM and Softnet |
 
 </TablePanel>
 
-- **Naming**: `dsp-<6-char home hash>-<8-char run hash>` (base32 SHA-256, fitting OpenShell's 19-char limit).
-- **No SSH agent leakage**: every invocation strips `SSH_AUTH_SOCK`.
-- **File transfer**: `tar` over `Exec` (`≤ 2 MB` inbound; outbound strictly enforces flat regular files, no leading dots/control chars, case-insensitive uniqueness, `≤ 200` files, `≤ 20 MB` each, `≤ 200 MB` total, synced in-place to preserve directory inodes for file watchers).
+- **Names**: `dsp-<home hash>-<run hash>`, to fit OpenShell's 19 characters.
+- **Files out**: `tar` over exec. Flat regular files only, at most 200 files, 20 MB each, 200 MB in total.
+- **SSH**: `SSH_AUTH_SOCK` is removed from every call.
 
-## Starting a run
+## Start
 
-1. Save `run.sandbox = {provider, name}` before creating anything (pins retries to this machine).
-2. Mark `run.sandbox.running` and `Restart` the sandbox so any prior process is terminated before launch.
-3. Clone into a temp dir and rename into `$HOME/dispatch/repo`, then create/switch to the run branch.
-4. Copy in prompts, `finish.sh`, `launch.sh`, global git `user.name`/`user.email`, global agent instruction file (`≤ 256 KB`), and first-run onboarding/trust state (never `.credentials.json` beside `CLAUDE_CODE_OAUTH_TOKEN`; Codex HTTP-only provider under OpenShell; Antigravity `modelProvider: "gemini"` with telemetry consent unticked).
-5. Save `run.sandbox.launched` and open the Rex tab with `TerminalCommand(sh launch.sh START_ID)`. `launch.sh` runs only once for the matching `START_ID` and is deleted before stop.
+1. Save the provider and name on the run first, so retries stay on this machine.
+2. Restart the sandbox, so nothing from an earlier start is running.
+3. Clone to a temporary directory, rename it, and switch to the run's branch.
+4. Copy in the prompts, scripts, git identity, global agent instructions, and first-run settings.
+5. Open the terminal with a `launch.sh` that works once, for this start only.
 
-Only an explicit environment allow-list enters the sandbox (`TERM`, `COLORTERM`, `TERM_PROGRAM`, `LANG=C.UTF-8`, `DISPATCH_*`, and non-secret harness `env`). Pane variables like `OSC7577_TOKEN` are never passed, and harness `env` entries matching secret/account/proxy patterns (`*_TOKEN`, `*_KEY`, `*_SECRET`, `*_PROXY`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, etc.) fail readiness checks rather than being silently dropped.
+Only listed environment variables get in: terminal and locale basics, `DISPATCH_*`, and the agent's `env`. An `env` entry that looks like a secret, account, or proxy setting fails the check instead of being dropped silently.
 
-## Credentials & host access closure
+## Credentials
 
-- **Docker & OpenShell**: real values remain on the host; approved outbound requests receive injected auth headers while the sandbox sees only placeholders. OpenShell profiles exclude `mcp-proxy.anthropic.com` and deny GitHub endpoints that establish persistent access (SSH/deploy keys, webhooks, runners).
-- **Tart**: `dispatch sandbox setup tart` stores scoped credentials in macOS Keychain (`dispatch-tart-*`) via `security -i` stdin and injects them on `Restart` via `tart exec -i` into a `0600` `$HOME/dispatch/run/tart-env.sh` deleted on stop.
-- **Host access checks**:
-  - Docker refuses start if `browser.enabled`, `claude.chrome`, `clipboard.*`, or `ssh.agentForwardingEnabled` are on, or if the network policy is Open or allows host access.
-  - OpenShell requires `landlock.compatibility: hard_requirement` and `enforcement: enforce`.
-  - Tart requires root-owned SUID `softnet` and `--net-softnet`.
-- **Sandboxed Lavish boards**: Dispatch injects a `lavish-axi` shim (`$HOME/dispatch/run/bin`) and runs a bidirectional `Exec` stdio bridge (`lavish-bridge.py`) to an isolated loopback `lavish-axi` server behind a Go HTTP/WebSocket reverse proxy bound on `127.0.0.1` and (when active) the host's Tailscale IPv4. The proxy enforces Host/Origin checks, blocks `/share` and `/shutdown`, tightens iframe sandboxing (`allow-scripts allow-forms`), and serves `/artifact/*` and exports with a zero-exfiltration CSP (`connect-src 'none'`, `form-action 'none'`, `frame-src 'none'`, `object-src 'none'`, `base-uri 'none'`).
+- **Docker and OpenShell** add credentials to approved requests on the host. The sandbox only sees placeholders.
+- **Tart** reads them from the Keychain (`dispatch-tart-*`) and sends them over stdin to a `0600` file that is deleted on stop.
 
-## Readiness checks, images & network
+## Closing off the host
 
-Readiness checks run in the owning daemon's environment with a 10 s command timeout and 1-minute cache, checking platform, tool version (`tart >= 2.20.0`), sign-in, gateway health, compute driver, virtualization, closed host access, current image/template hash, GitHub credential, agent credential, harness support, and `github.com` remote.
+Dispatch refuses to start unless these hold:
 
-Allowed egress destinations for OpenShell and Docker cover the agent API, GitHub (`github.com`, `api.github.com`, `codeload`, `objects`, `raw.githubusercontent.com`), npm/PyPI/Go/crates.io registries, and validated public `allow_hosts` entries (localhost and private IPs are rejected). Blocked hosts are recorded in `sandbox-blocked.txt` and surfaced by `dispatch run inspect`.
+<TablePanel>
 
-## Running, finishing & orphan cleanup
+| Provider | Requires |
+| --- | --- |
+| **Docker** | Browser, clipboard, and SSH agent sharing off; network policy not open and without host access |
+| **OpenShell** | `landlock.compatibility: hard_requirement` and `enforcement: enforce` |
+| **Tart** | Root-owned SUID `softnet` |
 
-- **Single stop invariant**: any owned run that is not active, has `running` set, and has no active operation or `run shell` is automatically stopped after syncing artifacts one final time.
-- **Resume**: restarts the sandbox and invokes the harness's native resume using the stored session ID. If the sandbox was manually deleted, resume recreates it from the pushed branch on GitHub.
-- **Checks before removal**: clean/dirty inspection runs inside the sandbox; uncommitted or unpushed changes keep the sandbox (`sandbox kept (uncommitted changes)`). `--save-progress` is refused because a local branch would vanish with the sandbox; use `dispatch run shell` or `--force`.
-- **Orphans**: at startup and hourly, Dispatch deletes sandboxes marked `discard` and unreferenced sandboxes matching this home's prefix older than one hour (listed by `dispatch prune`).
+</TablePanel>
 
-## Failure matrix
+Docker and OpenShell only allow the agent's API, GitHub, the npm, PyPI, Go, and crates.io registries, and `allow_hosts`. Local and private addresses are refused. Blocked hosts go to `sandbox-blocked.txt`.
+
+## Lavish boards
+
+Boards run inside the sandbox and are served through a proxy on the host, bound to `127.0.0.1` and the Tailscale address if there is one. The proxy checks Host and Origin, blocks `/share` and `/shutdown`, and sets a CSP that stops artifacts from sending data out.
+
+## Checks
+
+Results are cached for 1 minute, and each command gets 10 seconds. They cover the platform, tool version and sign-in, host access, images, credentials, agent support, and the repository's remote.
+
+## Stop and clean up
+
+- A run that is not active has its sandbox stopped, after a last file sync.
+- Resume restarts it. If it was deleted, Dispatch rebuilds it from the pushed branch.
+- Uncommitted or unpushed work keeps the sandbox. `--save-progress` is refused, because the branch would vanish with it.
+- At startup and every hour, Dispatch deletes discarded sandboxes, and unknown ones with its prefix after an hour.
+
+## Failures
 
 <TablePanel>
 
 | Event | Result |
 | --- | --- |
-| Tool missing, signed out, or stopped before placement | Host skipped; run waits in queue with exact reason and fix command. |
-| Failure during start | Retried on the same machine, then `failed` with the check error; never starts unsandboxed. |
-| Create or clone fails | Sandbox removed, name preserved so retries stay pinned, tool error surfaced. |
-| Daemon stops mid-start | Sandbox name is already saved; next start restarts it cleanly and continues. |
-| Tab closed, harness crashed, or tool restarted | Sandbox stopped, run `parked`; `dispatch run resume` continues inside it. |
-| Sandbox deleted externally | Resume rebuilds from the pushed GitHub branch, or fails explaining work is gone. |
-| `sandbox.provider` changed while runs exist | Active and parked runs keep the provider recorded at creation. |
+| Tool missing or signed out | The host is skipped. The run waits and shows the fix. |
+| Check fails during start | Retried on the same machine, then `failed`. |
+| Create or clone fails | The sandbox is removed and the name kept for the retry. |
+| Daemon stops during start | The next start continues with the saved name. |
+| Terminal closed or agent crashed | The sandbox stops and the run is `parked`. |
+| Sandbox deleted outside Dispatch | Resume rebuilds it, or explains that the work is gone. |
+| `provider` changed | Existing runs keep theirs. |
 
 </TablePanel>

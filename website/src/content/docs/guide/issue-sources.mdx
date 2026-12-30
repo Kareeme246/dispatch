@@ -1,72 +1,75 @@
 ---
 title: Issue Sources
-description: Read, create, and multi-select issues across GitHub, Linear, native dispatch issues, and external connectors.
+description: Use issues from GitHub, Linear, Dispatch itself, or your own tracker.
 section: guide
-order: 2
 ---
 
-import { Callout, KeyCombo, TablePanel, Terminal } from "../../../components/docs";
+import { TablePanel, Terminal } from "../../../components/docs";
 
-Dispatch unifies issues from **GitHub**, **Linear**, **native Dispatch issues**, and any **external connector** behind a single qualified identifier format: `source:id`.
-
-## Naming convention
-
-Every issue is addressed explicitly with its source prefix so identical numbers across trackers never collide:
+Every issue is written as `source:id`, so the same number in two trackers never collides.
 
 <TablePanel>
 
-| Source | Example ID | Setup |
+| Source | Example | Setup |
 | --- | --- | --- |
-| `github` | `github:42` | Automatic for projects with a GitHub remote (`gh-axi` in `PATH`). |
-| `linear` | `linear:ENG-42` | Set `LINEAR_API_KEY` (or `linear.api_key` in `config.yaml`) and assign a team with `dispatch project set <proj> --source linear=ENG`. |
-| `dispatch` | `dispatch:D-1` | Built in — local issues managed by Dispatch itself with no external tracker required. |
-| External | `jira:PROJ-12` | Register any executable speaking the [connector protocol](/dispatch/docs/automate/connectors). |
+| **GitHub** | `github:42` | None for projects with a GitHub remote. Needs `gh-axi`. |
+| **Linear** | `linear:ENG-42` | [Add a key and a team](#set-up-linear). |
+| **Dispatch** | `dispatch:D-1` | None. Dispatch keeps these issues itself. |
+| **Your own** | `jira:PROJ-12` | [Write a connector](/dispatch/docs/automate/connectors). |
 
 </TablePanel>
 
-## Listing, creating & multi-issue dispatch
+`dispatch connector ls` shows which sources are ready.
+
+## Dispatch issues
 
 <Terminal
   lines={[
-    "$ dispatch project set my-repo --source linear=ENG",
-    "$ dispatch issue ls --project my-repo",
-    "$ dispatch issue create --project my-repo --source linear --title \"Add search\" --priority high",
-    "$ dispatch issue create --project my-repo --source linear --schema",
-    "$ dispatch run start --project my-repo --issue linear:ENG-42 --issue linear:ENG-43",
-    "$ dispatch run start --project my-repo --issue linear:ENG-42,github:12",
+    "$ dispatch issue ls --project app",
+    "$ dispatch run start --project app --issue linear:ENG-42",
+    "",
+    "# Several issues in one run",
+    "$ dispatch run start --project app --issue linear:ENG-42,github:12",
+    "",
+    "# No issue yet: this creates a Dispatch issue and runs it",
+    "$ dispatch run start --project app --title \"Bump lipgloss\"",
   ]}
 />
 
-In the TUI **Issues** tab:
+In the TUI, select issues with <kbd>Space</kbd> and press <kbd>d</kbd>, or press <kbd>c</kbd> to start without an issue. A Dispatch issue closes when its pull request merges.
 
-- Press <KeyCombo keys={["Space"]} /> to select multiple issues (<KeyCombo keys={["Esc"]} /> clears selection), then <KeyCombo keys={["d"]} /> or <KeyCombo keys={["Enter"]} /> to dispatch them together into a single run.
-- Press <KeyCombo keys={["Shift", "I"]} /> to view the full issue description and comments.
-- Press <KeyCombo keys={["Shift", "N"]} /> to open the built-in issue editor with source tabs, markdown body editing, and dynamic source-specific fields (GitHub labels/assignees/milestone/type, Linear priority/labels/assignee, or custom connector schema fields).
-  - <KeyCombo keys={["Ctrl", "S"]} /> creates the issue.
-  - <KeyCombo keys={["Ctrl", "D"]} /> creates and dispatches immediately.
-  - <KeyCombo keys={["Ctrl", "R"]} /> retries loading dynamic fields if they failed.
-  - Closing with <KeyCombo keys={["Esc"]} /> auto-saves the draft per project and source.
-
-## Native Dispatch issues (`dispatch:D-*`)
-
-When work has no GitHub or Linear issue yet, describe it directly and Dispatch creates a tracked `D-` issue automatically:
+## Create issues
 
 <Terminal
   lines={[
-    "$ dispatch run start --project my-repo --title \"Bump lipgloss\" --body \"Fix sidebar widths\"",
-    "$ dispatch issue create --project my-repo --source dispatch --title \"Audit logging\"",
-    "$ dispatch issue close dispatch:D-1 --project my-repo",
+    "$ dispatch issue create --project app --source linear \\",
+    "    --title \"Add search\" --priority high",
+    "",
+    "# List the fields a source accepts",
+    "$ dispatch issue create --project app --source linear --schema",
   ]}
 />
 
-Dispatch issues appear alongside GitHub and Linear issues, can be combined with them in multi-issue runs, follow the same PR delivery lifecycle, and close automatically when their PR merges.
+In the TUI, <kbd>N</kbd> opens the issue editor, with fields for the source you pick:
 
-## Linear credentials & issue metadata style
+<TablePanel>
 
-Open Settings (<KeyCombo keys={[","]} />) → **connectors** and select **Linear** to store an API key or OAuth client ID (pressing `o` generates a PKCE authorize URL; pressing `x` twice clears stored credentials).
+| Key | Does |
+| --- | --- |
+| <kbd>Ctrl+S</kbd> | Create |
+| <kbd>Ctrl+D</kbd> | Create and dispatch |
+| <kbd>Ctrl+R</kbd> | Reload the source's fields |
+| <kbd>Esc</kbd> | Close and keep the draft |
 
-Issue rows render state, priority, and labels as filled badges by default. Switch to colored text in Settings → **workflow** or set `ui.issue_meta_style: label` in `config.yaml`.
+</TablePanel>
 
-<Callout type="tip" title="Need Jira, GitLab, or an internal tracker?">
-  Read [Custom Issue Connectors](/dispatch/docs/automate/connectors) to plug in any tracker using Protocol version 1.
-</Callout>
+## Set up Linear
+
+<Terminal
+  lines={[
+    "$ export LINEAR_API_KEY=lin_api_...",
+    "$ dispatch project set app --source linear=ENG",
+  ]}
+/>
+
+You can also save the key in Settings (<kbd>,</kbd>) → **connectors**. `ENG` is the Linear team for this project.

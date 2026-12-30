@@ -1,85 +1,59 @@
 ---
-title: Authoring Docs
-description: Standardized workflow, frontmatter schema, MDX component catalog, and validation gates for extending Dispatch docs without one-off workarounds.
+title: Writing Docs
+description: How to add and check a page on this site.
 section: reference
-order: 4
 ---
 
-import { ApiDisclosure, Callout, KeyCombo, StatusBadge, TabItem, Tabs, TablePanel, Terminal } from "../../../components/docs";
+import { StatusBadge, TablePanel, Terminal } from "../../../components/docs";
 
-Dispatch documentation lives in `website/` inside the `dispatch` repository and is built with **Astro + Starlight**. Everything — navigation, styling tokens, components, raw Markdown alternates, and CI checks — follows a single formalized contract so adding pages never requires one-off overrides.
+These docs live in `website/` and use Astro Starlight.
 
-## Three-step contributor workflow
-
-1. **Scaffold a schema-valid page** in the right section folder:
+## Add a page
 
 <Terminal
   lines={[
     "$ cd website",
+    "$ pnpm install",
     "$ pnpm new:doc concepts my-topic \"My Topic\"",
+    "$ pnpm dev",
   ]}
 />
 
-2. **Register the slug** in `website/src/config/navigation.ts` under its section's `items` array.
-3. **Run the full validation gate** before opening a PR:
+1. Write the page in `src/content/docs/concepts/my-topic.mdx`.
+2. Add `"concepts/my-topic"` to its section in `src/config/navigation.ts`. This sets its place in the sidebar.
+3. Run `pnpm run check`. It checks types, links, anchors, and navigation, and CI runs it too.
 
-<Terminal
-  lines={[
-    "$ pnpm run check",
-    "astro check ...",
-    "astro build ...",
-    "validate-docs: ok (19 HTML pages, 19 content docs, llms.txt & .md alternates verified)",
-  ]}
-/>
-
-## Frontmatter schema
-
-`website/src/content.config.ts` extends Starlight's `docsSchema` with strictly validated fields:
+## Frontmatter
 
 ```yaml
----
 title: My Topic
-description: One-sentence summary for search results and social cards.
-section: concepts       # getting-started | concepts | guide | servers | sandboxes | automate | reference
-order: 4                # integer ordering within section
-status: stable          # optional: stable (default) | beta | experimental
-cliCommand: dispatch    # optional: primary CLI command covered
----
+description: One sentence for search results.
+section: concepts   # the page's folder, or getting-started
+status: beta        # optional: beta or experimental
 ```
 
-Missing or invalid frontmatter fails `pnpm typecheck` and `pnpm build` immediately.
+## Components
 
-## Standard MDX component catalog
-
-Import standardized components from the single barrel `src/components/docs`:
+Import these from `src/components/docs`.
 
 <TablePanel>
 
-| Component | Purpose |
+| Component | Use for |
 | --- | --- |
-| `<Terminal>` | Renders `$ command` prompt lines and dimmed output with a copy button that copies only runnable commands. |
-| `<TablePanel>` | Wraps Markdown tables in squircle panels with gentle wide-viewport expansion. |
-| `<Callout>` | Editorial note, tip, warning, and danger blocks styled with Kanagawa semantic accents. |
-| `<Tabs>` / `<TabItem>` | Synced multi-option panels (`syncKey` persisted across pages). |
-| `<KeyCombo>` | Crisp keycaps matching Dispatch TUI hints (e.g. <KeyCombo keys={["Ctrl", "P"]} />). |
-| `<ApiDisclosure>` | Collapsible reference disclosures with typed pill tags (`flag`, `config`, `env`, `master`, `json`). |
-| `<StatusBadge>` | Semantic run lifecycle pills such as <StatusBadge status="working" />, <StatusBadge status="blocked" />, <StatusBadge status="parked" />, and <StatusBadge status="finished" />. |
+| `<Terminal>` | Commands. Start a command with `$ ` and a comment with `#`. Only commands are copied. |
+| `<TablePanel>` | Around every table |
+| `<Callout>` | One thing the reader must not miss: `note`, `tip`, `warning`, or `danger` |
+| `<Tabs>` `<TabItem>` | Alternatives, such as install methods |
+| `<StatusBadge>` | A run status, such as <StatusBadge status="working" /> |
+| `<kbd>` | A key, such as <kbd>Ctrl+P</kbd> |
 
 </TablePanel>
 
-## Design token discipline
+Use fenced code blocks for config files. Each page is also published as Markdown for agents, so a new component needs a rule in `src/lib/markdown.ts`.
 
-All visual tokens live in `website/src/styles/tokens.css` (`--dp-docs-*`), automatically bridging into Starlight's `--sl-*` variables for both Dark and Warm Paper Light modes.
+## Style
 
-- Never hardcode hex or RGB values inside `.mdx` pages or components.
-- Never add page-specific layout hacks; use the standardized components above or extend `src/components/docs/` cleanly.
-
-## Automated checks & agent-friendly outputs
-
-- **Markdown alternates**: every page automatically emits `/dispatch/docs/<slug>.md` with `<link rel="alternate" type="text/markdown">` in `<head>`, plus a complete `/dispatch/docs/llms.txt` index.
-- **Post-build validator (`scripts/validate-docs.mjs`)**: verifies that every content file is listed in `src/config/navigation.ts`, every internal `/dispatch/docs` link and `#anchor` resolves in `dist/`, every page declares a valid `.md` alternate, and `llms.txt` is generated.
-- **Deployment**: `.github/workflows/docs.yml` runs `pnpm check` on pull requests touching `website/` and publishes `dist/` to GitHub Pages under `/dispatch/docs/` on `main`, which `offlinestudios.net/dispatch/docs` serves transparently.
-
-<Callout type="tip" title="Preview locally">
-  Run `pnpm dev` inside `website/` and open `http://localhost:4321/dispatch/docs` to test light/dark mode, sidebar heading trees, and Pagefind search.
-</Callout>
+- Lead with the command or table. Explain only what it does not show.
+- Use short sentences and plain words.
+- Say each thing on one page and link to it from others.
+- Take colors from `src/styles/tokens.css`.

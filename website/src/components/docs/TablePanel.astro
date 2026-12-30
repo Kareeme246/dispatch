@@ -1,12 +1,4 @@
----
-interface Props {
-  wide?: boolean;
-}
-
-const { wide = true } = Astro.props;
----
-
-<div class:list={["dp-table-panel", { "is-wide": wide }]}>
+<div class="dp-table-panel">
   <slot />
 </div>
 
@@ -14,10 +6,14 @@ const { wide = true } = Astro.props;
   .dp-table-panel {
     margin-block: 1.25rem;
     overflow-x: auto;
+    border: 1px solid var(--dp-docs-rule);
     border-radius: var(--dp-docs-radius);
+    background: var(--dp-docs-surface);
   }
 
   .dp-table-panel :global(table) {
     margin-block: 0;
+    border: none;
+    border-radius: 0;
   }
 </style>

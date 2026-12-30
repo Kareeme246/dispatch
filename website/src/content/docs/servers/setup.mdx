@@ -1,79 +1,65 @@
 ---
-title: Remote Servers Setup
-description: Turn any macOS or Linux machine into an autonomous Dispatch server over Rex with zero open ports or copied credentials.
+title: Remote Servers
+description: Run agents on another macOS or Linux machine that keeps working while your laptop sleeps.
 section: servers
-order: 1
 ---
 
-import { Callout, TablePanel, Terminal } from "../../../components/docs";
+import { TablePanel, Terminal } from "../../../components/docs";
 
-The machine you work on is the **master**. A **server** is another macOS or Linux machine (Intel or ARM) running its own dispatch daemon. Once the master hands a run to a server, that server runs the agent, watches its pull request, and cleans up autonomously — even while your laptop sleeps or goes offline.
+A **server** is another machine that runs agents for your **master**, the machine you work on. Once it has a run, it starts it, follows the pull request, and cleans up by itself.
 
-## Prerequisites
+## Set up a server
 
-Each remote server needs:
-
-- `git`
-- [Rex](https://www.superlogical.com/rex), reachable from the master (`rex -S <host> whoami`)
-- `treehouse`
-- `gh` (signed in to GitHub)
-- At least one supported coding agent harness
-
-No network port is opened and no credentials are copied from the master — the master talks to the server strictly over a Rex Unix-socket forward.
-
-## Register and set up a server
+The server needs `git`, [Rex](https://www.superlogical.com/rex), `treehouse`, `gh` (signed in), and at least one coding agent.
 
 <Terminal
   lines={[
-    "$ dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor",
+    "$ dispatch host register worker1 ssh://worker1.local \\",
+    "    --setup-rex --add-monitor",
     "$ dispatch server setup worker1",
     "$ dispatch server ls",
   ]}
 />
 
-In the TUI, onboarding and Settings (`,` → **workflow** → **remote servers**) show each server's live version, slots, and link state, and let you add hosts, set up a `not set up` host (`s`), update one (`u`) or all (`U`), or copy the CLI command (`y`).
+Setup checks the machine first and changes nothing if something is missing. It is safe to interrupt and run again. It opens no ports and copies no credentials: the master connects through Rex.
 
-`dispatch server setup`:
+In the TUI, go to Settings (<kbd>,</kbd>) → **workflow** → **remote servers**.
 
-1. Verifies every prerequisite before changing anything on the remote host.
-2. Uploads the matching `dispatch` release binary into `~/.local/bin` via `rex cp`.
-3. Installs and starts the background service (`launchd` user agent on macOS, `systemd` user unit on Linux).
-4. Hands over any older runs left on that host so they can be resumed or cleaned up.
+- **macOS**: turn on automatic login for a Mac without a screen. The service starts at login.
+- **Linux**: setup asks systemd to keep the service running after logout, and tells you if that was refused.
 
-Setup is idempotent and safe to re-run or interrupt with `Ctrl+C` (the first `Ctrl+C` cleans up gracefully; a second quits immediately).
-
-<Callout type="warning" title="Headless login notes">
-  On macOS, `launchd` user agents start when the user logs in — enable automatic login on headless Macs. On Linux, setup requests systemd lingering so the service survives logout and reports if the host refused it.
-</Callout>
-
-## Updating, slot limits & removal
+## Update, limit, or remove
 
 <Terminal
   lines={[
+    "# After you update Dispatch here; agents keep running",
     "$ dispatch server update --all",
+    "",
+    "# Runs at a time: default 3, 0 takes no new runs",
     "$ dispatch config set scheduler.host_limits.worker1 6",
+    "",
     "$ dispatch server remove worker1",
   ]}
 />
 
-- **Protocol updates**: a server running another protocol version shows `needs-update`. It finishes active runs and accepts nothing new until updated. Agents live inside Rex and keep running across updates.
-- **No silent auto-updates**: Settings → **tools** and Settings → **workflow** flag behind servers, and the TUI refuses to downgrade a server running a newer release.
-- **Slot limits**: defaults to 3 concurrent runs (`0` accepts no new runs; `default` resets to 3). Servers enforce their own limit even while the master is away.
+Servers never update by themselves. One that shows `needs-update` finishes its runs but takes no new ones.
 
 ## When a server is offline
 
 <TablePanel>
 
-| Behavior | What happens while offline |
+| What | Happens |
 | --- | --- |
-| Live runs | Shown as `disconnected` with their last known state. They keep running on the server and are never restarted elsewhere. |
-| Mutating commands | Fail with `worker1 is offline; try again when it is back` without altering state. |
-| Logs & artifacts | Copies already synced to the master remain readable offline. |
-| Queue placement | New `auto` runs route to other ready hosts; runs explicitly naming `worker1` wait on the master. |
-| Decommissioned host | Run `dispatch server remove worker1 --force` to cancel its runs on the master. |
+| Its runs | Show as `disconnected` and keep going. They never start twice. |
+| Commands on them | Fail and change nothing. |
+| Logs and artifacts | Stay readable if already copied. |
+| New `auto` runs | Go to other hosts. |
+| New runs for that server | Wait on the master. |
 
 </TablePanel>
 
-While the master sleeps, servers finish runs whose PRs merge. A run that closes via a Linear issue with no PR waits until the master reconnects, because only the master holds Linear credentials.
+If the machine is gone for good, `dispatch server remove worker1 --force` cancels its runs.
 
-For the full ownership, hand-off, epoch, and sync protocol, read [Architecture & Sync](/dispatch/docs/servers/architecture).
+While the **master** is away, servers still finish runs whose pull request merges. A run that ends by closing a Linear issue waits for the master, which holds the Linear key.
+
+[Architecture](/dispatch/docs/servers/architecture) explains how this works.

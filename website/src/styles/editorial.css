@@ -1,4 +1,10 @@
-/* Rex-inspired calm editorial layout + Dispatch typography over Starlight */
+/*
+ * Editorial layer over Starlight.
+ *
+ * Starlight's own styles live in cascade layers and this file does not, so plain rules here always win and
+ * `!important` is never needed. Prefer setting a Starlight token in tokens.css over overriding a property:
+ * several features, such as heading anchors, derive their geometry from those tokens.
+ */
 
 html {
   background: var(--dp-docs-paper);
@@ -13,49 +19,36 @@ html {
   color: var(--dp-docs-ink);
 }
 
-/* Remove Starlight right-hand TOC column so the centered editorial reading column breathes */
-.right-sidebar-container,
-.right-sidebar,
-starlight-toc,
-mobile-starlight-toc {
-  display: none !important;
-}
-
-.main-pane {
-  width: 100% !important;
-}
-
+/* Layout: one centered reading column. */
 .content-panel {
-  border-top: none !important;
-  padding-block: 0.75rem 1.75rem !important;
+  padding-block: 0.75rem;
 }
 
-.sl-container {
-  max-width: var(--dp-docs-measure) !important;
-  margin-inline: auto !important;
+.content-panel + .content-panel {
+  border-top: none;
+  padding-bottom: 1.75rem;
 }
 
 @media (min-width: 50rem) {
   .sidebar-pane {
-    border-inline-end: 1px solid var(--dp-docs-rule) !important;
-    background: var(--dp-docs-paper) !important;
+    border-inline-end: 1px solid var(--dp-docs-rule);
+    background: var(--dp-docs-paper);
   }
 
   .main-frame {
-    padding-top: calc(var(--dp-docs-nav-height) + 1.5rem) !important;
+    padding-top: calc(var(--dp-docs-nav-height) + 1.5rem);
   }
 }
 
-/* Header bar */
 header.header {
-  border-bottom: 1px solid var(--dp-docs-rule) !important;
-  background: var(--dp-docs-glass) !important;
+  border-bottom: 1px solid var(--dp-docs-rule);
+  background: var(--dp-docs-glass);
   backdrop-filter: blur(18px) saturate(1.3);
   -webkit-backdrop-filter: blur(18px) saturate(1.3);
-  padding-inline: 1.25rem !important;
+  padding-inline: 1.25rem;
 }
 
-/* Editorial prose rhythm */
+/* Prose */
 .sl-markdown-content {
   color: var(--dp-docs-soft);
   font-size: 0.96875rem;
@@ -64,30 +57,30 @@ header.header {
   text-wrap: pretty;
 }
 
-.sl-markdown-content h2 {
-  margin-top: 2.6rem !important;
-  margin-bottom: 0.85rem !important;
-  font-size: 1.1875rem !important;
-  font-weight: 600 !important;
-  letter-spacing: -0.018em;
-  line-height: 1.3;
+/* Sizes come from the --sl-text-h* tokens. Setting them here would push the anchor icon onto the heading text. */
+.sl-markdown-content .sl-heading-wrapper {
+  letter-spacing: -0.016em;
+}
+
+.sl-markdown-content .sl-heading-wrapper > :first-child {
+  font-weight: 600;
   color: var(--dp-docs-ink);
 }
 
-.sl-markdown-content h3 {
-  margin-top: 1.85rem !important;
-  margin-bottom: 0.65rem !important;
-  font-size: 1rem !important;
-  font-weight: 600 !important;
-  letter-spacing: -0.012em;
-  color: var(--dp-docs-ink);
+.sl-markdown-content * + .sl-heading-wrapper.level-h2 {
+  margin-top: 2.5rem;
 }
 
-.sl-markdown-content h4 {
-  margin-top: 1.4rem !important;
-  font-size: 0.9375rem !important;
-  font-weight: 600 !important;
-  color: var(--dp-docs-ink);
+.sl-markdown-content * + .sl-heading-wrapper.level-h3 {
+  margin-top: 1.75rem;
+}
+
+.sl-markdown-content .sl-anchor-link {
+  color: var(--dp-docs-muted);
+}
+
+.sl-markdown-content .sl-anchor-link:hover {
+  color: var(--dp-docs-accent);
 }
 
 .sl-markdown-content strong {
@@ -95,7 +88,7 @@ header.header {
   font-weight: 600;
 }
 
-.sl-markdown-content a:not(.dp-no-underline) {
+.sl-markdown-content a:not(.sl-anchor-link, [role="tab"]) {
   color: var(--dp-docs-ink);
   text-decoration: underline;
   text-decoration-color: var(--dp-docs-muted);
@@ -103,11 +96,12 @@ header.header {
   transition: text-decoration-color 120ms ease, color 120ms ease;
 }
 
-.sl-markdown-content a:not(.dp-no-underline):hover {
+.sl-markdown-content a:not(.sl-anchor-link, [role="tab"]):hover {
   text-decoration-color: var(--dp-docs-accent);
   color: var(--dp-docs-accent);
 }
 
+/* Browsers break lines after hyphens, which would split `--json` in two. */
 .sl-markdown-content :not(pre) > code {
   font-family: var(--dp-docs-mono);
   font-size: 0.84em;
@@ -116,15 +110,36 @@ header.header {
   background: var(--dp-docs-wash);
   border: 1px solid var(--dp-docs-rule);
   color: var(--dp-docs-ink);
+  white-space: nowrap;
 }
 
-.sl-markdown-content blockquote {
-  border-inline-start: 2px solid var(--dp-docs-accent);
-  padding-inline-start: 1rem;
-  color: var(--dp-docs-soft);
+/* Table cells are narrow, so code moves to its own line first and wraps only when it still does not fit. */
+.sl-markdown-content td > code {
+  display: inline-block;
+  max-width: 100%;
+  padding-block: 0;
+  white-space: normal;
 }
 
-/* Squircle Markdown Tables (Rex .table-panel style) */
+.sl-markdown-content kbd {
+  display: inline-block;
+  /* Starlight treats adjacent <kbd> elements as blocks and spaces them apart. */
+  margin-top: 0;
+  min-width: 1.65em;
+  padding: 0 0.42em;
+  border: 1px solid var(--dp-docs-rule);
+  border-bottom-width: 2px;
+  border-radius: 0.34rem;
+  background: var(--dp-docs-surface-raised);
+  color: var(--dp-docs-ink);
+  font-family: var(--dp-docs-mono);
+  font-size: 0.8em;
+  line-height: 1.5;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* Tables */
 .sl-markdown-content table {
   display: table;
   width: 100%;
@@ -133,119 +148,106 @@ header.header {
   background: var(--dp-docs-surface);
   border: 1px solid var(--dp-docs-rule);
   border-radius: var(--dp-docs-radius);
-  overflow: hidden;
   font-size: 0.875rem;
-  line-height: 1.5;
+  line-height: 1.55;
   margin-block: 1.25rem;
+}
+
+.sl-markdown-content :is(th, td) {
+  padding: 0.6rem 0.9rem;
+  text-align: start;
+  vertical-align: top;
+  background: transparent;
+  border: none;
 }
 
 .sl-markdown-content th {
   font-weight: 500;
   font-size: 0.8125rem;
   color: var(--dp-docs-muted);
-  text-align: left;
-  padding: 0.65rem 0.9rem;
-  border-bottom: 1px solid var(--dp-docs-rule);
-  background: transparent;
 }
 
 .sl-markdown-content td {
-  padding: 0.65rem 0.9rem;
-  vertical-align: top;
   color: var(--dp-docs-soft);
   border-top: 1px solid var(--dp-docs-rule);
 }
 
-.sl-markdown-content tbody tr:first-child td {
-  border-top: none;
-}
-
-.sl-markdown-content td:first-child code {
-  white-space: nowrap;
-}
-
-/* Wide-viewport table breathing room */
-@media (min-width: 74rem) {
-  .dp-table-panel {
-    width: max-content;
-    min-width: 100%;
-    max-width: min(calc(100% + 7rem), calc(100vw - 20rem));
+@media (min-width: 50rem) {
+  .sl-markdown-content td:first-child {
+    white-space: nowrap;
   }
 }
 
-/* Expressive Code panels match our squircle surface */
+.sl-markdown-content td:first-child > code {
+  white-space: nowrap;
+}
+
+/* Tabs */
+.sl-markdown-content [role="tablist"] {
+  border-bottom: 1px solid var(--dp-docs-rule);
+}
+
+.sl-markdown-content [role="tab"] {
+  padding: 0.35rem 0.9rem;
+  font-size: 0.875rem;
+  box-shadow: none;
+}
+
+.sl-markdown-content [role="tab"]:hover {
+  color: var(--dp-docs-ink);
+}
+
+.sl-markdown-content [role="tab"][aria-selected="true"] {
+  box-shadow: 0 1px 0 var(--dp-docs-accent);
+}
+
+/* Fenced code */
 .sl-markdown-content .expressive-code {
   margin-block: 1.25rem;
 }
 
-.sl-markdown-content .expressive-code .frame {
+/* Footer */
+.pagination-links a {
   border-radius: var(--dp-docs-radius);
   border: 1px solid var(--dp-docs-rule);
-  overflow: hidden;
-}
-
-.sl-markdown-content .expressive-code pre {
-  background: var(--dp-docs-surface) !important;
-  border: none !important;
-}
-
-/* Footer pagination cards */
-.pagination-links a {
-  border-radius: var(--dp-docs-radius) !important;
-  border: 1px solid var(--dp-docs-rule) !important;
-  background: var(--dp-docs-surface) !important;
-  box-shadow: none !important;
-  padding: 0.85rem 1.05rem !important;
+  background: var(--dp-docs-surface);
+  box-shadow: none;
+  padding: 0.75rem 1rem;
+  font-size: 0.8125rem;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .pagination-links a:hover {
-  border-color: var(--dp-docs-accent) !important;
-  background: var(--dp-docs-surface-raised) !important;
+  border-color: var(--dp-docs-accent);
+  background: var(--dp-docs-surface-raised);
 }
 
-/* Subtle meta footer (Edit link / last updated) */
-footer.meta {
-  border-top: 1px solid var(--dp-docs-rule);
-  margin-top: 2.5rem;
-  padding-top: 1.25rem;
-  font-size: 0.8125rem;
-  color: var(--dp-docs-muted);
+.pagination-links .link-title {
+  font-size: 1rem;
+  font-weight: 500;
 }
 
-/* Search modal polish */
+/* Search */
 site-search button[data-open-modal] {
-  width: 100% !important;
-  max-width: none !important;
-  border-radius: 999px !important;
-  border: 1px solid var(--dp-docs-rule) !important;
-  background: var(--dp-docs-surface) !important;
-  color: var(--dp-docs-muted) !important;
-  font-size: 0.84rem !important;
-  padding: 0.42rem 0.78rem !important;
-  height: auto !important;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  border-radius: 999px;
+  border: 1px solid var(--dp-docs-rule);
+  background: var(--dp-docs-surface);
+  color: var(--dp-docs-muted);
+  font-size: 0.84rem;
+  padding: 0.42rem 0.78rem;
   transition: border-color 120ms ease, color 120ms ease;
 }
 
 site-search button[data-open-modal]:hover {
-  border-color: var(--dp-docs-accent) !important;
-  color: var(--dp-docs-ink) !important;
+  border-color: var(--dp-docs-accent);
+  color: var(--dp-docs-ink);
 }
 
 site-search dialog {
-  border-radius: 1rem !important;
-  border: 1px solid var(--dp-docs-rule) !important;
-  background: var(--dp-docs-surface) !important;
-}
-
-/* Prevent horizontal overflow in nested blocks */
-.sl-markdown-content > * {
-  min-width: 0;
-}
-
-@media (max-width: 49.99rem) {
-  .sl-markdown-content table {
-    display: block;
-    overflow-x: auto;
-  }
+  border-radius: 1rem;
+  border: 1px solid var(--dp-docs-rule);
+  background: var(--dp-docs-surface);
 }

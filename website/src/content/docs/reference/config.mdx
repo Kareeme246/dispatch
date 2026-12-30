@@ -1,101 +1,156 @@
 ---
-title: Configuration (config.yaml)
-description: Complete schema reference for ~/.dispatch/config.yaml covering scheduler, recovery, hosts, harnesses, hooks, sandboxes, and defaults.
+title: config.yaml
+description: Every setting in ~/.dispatch/config.yaml.
 section: reference
-order: 2
 ---
 
-import { Callout, TablePanel } from "../../../components/docs";
+import { TablePanel, Terminal } from "../../../components/docs";
 
-Dispatch stores configuration in `~/.dispatch/config.yaml` (or `$DISPATCH_HOME/config.yaml`) with file mode `0600`. Use `dispatch config show` and `dispatch config set <key> <value>` rather than editing state files manually.
+Settings live in `~/.dispatch/config.yaml`. Edit the file, use Settings (<kbd>,</kbd>) in the TUI, or set common ones with the CLI:
 
-## Full structure
+<Terminal
+  lines={[
+    "$ dispatch config show",
+    "$ dispatch config set hooks.default_merge human",
+  ]}
+/>
+
+## Example
 
 ```yaml
-role: master
 theme: kanagawa
 
-updates:
-  check: true
-
 scheduler:
-  poll_interval: 15s
-  status_poll_interval: 3s
-  max_concurrent_per_host: 3
-  allow_busy_for_critical: true
+  max_concurrent_per_host: 4
   host_limits:
     worker1: 6
-  thresholds:
-    max_cpu_pct: 80
-    max_mem_pct: 85
-    disallowed_verdicts: [saturated, unreachable]
-
-recovery:
-  disconnect_timeout: 5m
-  wake_grace: 15s
 
 hooks:
-  default_design: lavish-axi
   default_review: adversarial
   default_merge: human
-  split_review_block: false
-
-sandbox:
-  provider: none
-  memory: 8g
-  cpus: 4
-  max_vms: 1
-  tart_base_image: ghcr.io/cirruslabs/macos-sequoia-xcode:latest
-  allow_hosts: []
-
-ui:
-  issue_meta_style: badge
 
 defaults:
-  task: implement
   harness: claude
   model: opus
-  effort: high
-  subagents: 2-5
   target_host: auto
-  priority: normal
+
+harnesses:
+  claude-work:
+    adapter: claude
+    env:
+      CLAUDE_CONFIG_DIR: ~/.claude-work
 ```
 
-## Section reference
+## General
 
 <TablePanel>
 
-| Key | Type & default | Description |
+| Key | Default | Meaning |
 | --- | --- | --- |
-| `role` | `master` \| `server` (`master`) | Whether this daemon schedules globally (`master`) or runs handed-off runs (`server`). |
-| `max_runs` | integer (`3`) | Server-side slot limit (`0` takes no new runs). |
-| `theme` | string (`kanagawa`) | Built-in `kanagawa` or a Ghostty theme file name in your themes directory. |
-| `updates.check` | boolean (`true`) | Enables 24-hour background release checks. Overridden by `DISPATCH_NO_UPDATE_CHECK=1`. |
-| `scheduler.poll_interval` | duration (`15s`) | Queue scheduling interval. |
-| `scheduler.status_poll_interval` | duration (`3s`) | Live agent status polling interval. |
-| `scheduler.max_concurrent_per_host` | integer (`3`) | Default slot cap on the local machine. |
-| `scheduler.host_limits.<alias>` | integer (`3`) | Per-server concurrency cap forwarded to the remote server. |
-| `recovery.disconnect_timeout` | duration (`5m`) | Time a `disconnected` run waits before requesting attention and freeing its slot. |
-| `recovery.wake_grace` | duration (`15s`) | Delay after laptop wake before checking server links. |
-| `hooks.default_design` | string | Default design hook (`lavish-axi`, `native-plan`, or custom name). |
-| `hooks.default_review` | string | Default review hook (`adversarial`, `self`, or custom name). |
-| `hooks.default_merge` | `yolo` \| `human` | Default PR merge policy. |
-| `hooks.split_review_block` | boolean (`false`) | Launches adversarial review in a right split-screen Rex pane by default. |
-| `harnesses.<name>` | object | `adapter`, `binary`, `default_model`, `models`, `efforts`, `extra_args`, `env`, `approval` (`approve`, `deny`, `disabled`), `disabled`. |
-| `linear` | object | `api_key`, `api_url`, `oauth_client_id`, `oauth_redirect_uri` (also reads `LINEAR_API_KEY` and `LINEAR_OAUTH_CLIENT_ID`). |
-| `connectors.<name>` | object | `command` (absolute path), `args`, `pass_env`, `env`, `timeout` (default `30s`). |
-| `sandbox.provider` | `none` \| `docker` \| `openshell` \| `tart` | Global sandbox runtime (`none` by default). |
-| `sandbox.memory` | size (`8g`) | Memory per sandbox (e.g. `8g` or `4096m`). |
-| `sandbox.cpus` | integer (`4`) | vCPUs allocated per sandbox. |
-| `sandbox.max_vms` | `1` \| `2` | Tart macOS VM cap per host (default `1` on master, `2` on server; Apple `Virtualization.framework` limit is `2`). |
-| `sandbox.tart_base_image` | image ref | Base OCI image cloned for Tart macOS templates. |
-| `sandbox.allow_hosts` | string[] | Additional public hostnames allowed through OpenShell/Docker egress policies. |
-| `sandbox.image.<agent>` | map | Override built sandbox image per agent (`claude`, `codex`, `agy`). |
-| `ui.issue_meta_style` | `badge` \| `label` (`badge`) | Render issue state, priority, and labels as filled pills or colored text. |
-| `defaults.*` | object | Wizard defaults saved via `s` (`task`, `harness`, `model`, `effort`, `subagents`, `target_host`, `priority`). |
+| `role` | `master` | `master` or `server` |
+| `max_runs` | `3` | On a server: runs at a time. `0` takes no new runs. |
+| `theme` | `kanagawa` | `kanagawa`, or a Ghostty theme file name |
+| `updates.check` | `true` | Look for new releases once a day |
+| `ui.issue_meta_style` | `badge` | Issue labels as `badge` or plain `label` |
 
 </TablePanel>
 
-<Callout type="note" title="Environment overrides">
-  `DISPATCH_HOME` relocates `~/.dispatch`, `DISPATCH_NO_UPDATE_CHECK=1` disables release checks, and `LINEAR_API_KEY` / `LINEAR_OAUTH_CLIENT_ID` provide Linear credentials without storing them on disk.
-</Callout>
+## Scheduler
+
+<TablePanel>
+
+| Key in `scheduler` | Default | Meaning |
+| --- | --- | --- |
+| `max_concurrent_per_host` | `3` | Runs at a time on this machine |
+| `host_limits.<name>` | `3` | Runs at a time on a server |
+| `poll_interval` | `15s` | How often to check the queue |
+| `status_poll_interval` | `3s` | How often to check agents |
+| `thresholds.max_cpu_pct` | `80` | A host above this is busy |
+| `thresholds.max_mem_pct` | `85` | A host above this is busy |
+| `allow_busy_for_critical` | `true` | Let `critical` runs use busy hosts |
+
+</TablePanel>
+
+<TablePanel>
+
+| Key in `recovery` | Default | Meaning |
+| --- | --- | --- |
+| `disconnect_timeout` | `5m` | When a `disconnected` run asks for attention and frees its slot |
+| `wake_grace` | `15s` | Wait after waking before checking servers |
+
+</TablePanel>
+
+## Hooks and defaults
+
+[Hooks](/dispatch/docs/concepts/agent-context#hooks) explains the values.
+
+<TablePanel>
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `hooks.default_design` | `lavish-axi` | `lavish-axi`, `native-plan`, or your own |
+| `hooks.default_review` | `adversarial` | `adversarial`, `self`, or your own |
+| `hooks.default_merge` | `yolo` | `yolo` or `human` |
+| `hooks.split_review_block` | `false` | Open reviews in a split pane |
+| `hooks.design` `hooks.review` | | Your own hooks |
+| `defaults.*` | | Wizard defaults: `task`, `harness`, `model`, `effort`, `subagents`, `target_host`, `priority` |
+
+</TablePanel>
+
+## Harnesses
+
+A harness is an agent, or a named profile of one.
+
+<TablePanel>
+
+| Key in `harnesses.<name>` | Meaning |
+| --- | --- |
+| `adapter` | The agent it runs, such as `claude` |
+| `binary` `extra_args` `env` | How to start it |
+| `default_model` `models` `efforts` | What the wizard offers |
+| `approval` | Keys that `approve` and `deny` a prompt, or `disabled` |
+| `disabled` | Hide it |
+
+</TablePanel>
+
+## Sandbox
+
+Read on the machine that runs the agent.
+
+<TablePanel>
+
+| Key in `sandbox` | Default | Meaning |
+| --- | --- | --- |
+| `provider` | `none` | `none`, `openshell`, `docker`, or `tart` |
+| `memory` | `8g` | Per sandbox |
+| `cpus` | `4` | Per sandbox |
+| `allow_hosts` | | More hosts that OpenShell and Docker may reach |
+| `image.<agent>` | | Your own image for `claude`, `codex`, or `agy` |
+| `max_vms` | `1` | Tart VMs at a time, up to 2. Default `2` on a server. |
+| `tart_base_image` | | The image Tart templates start from |
+
+</TablePanel>
+
+## Issue sources
+
+<TablePanel>
+
+| Key | Meaning |
+| --- | --- |
+| `linear.api_key` | Linear API key |
+| `linear.oauth_client_id` | Linear OAuth client |
+| `connectors.<name>` | [Connector](/dispatch/docs/automate/connectors#configure) settings |
+
+</TablePanel>
+
+## Environment variables
+
+<TablePanel>
+
+| Variable | Meaning |
+| --- | --- |
+| `DISPATCH_HOME` | Use another directory instead of `~/.dispatch` |
+| `DISPATCH_NO_UPDATE_CHECK=1` | Do not look for new releases |
+| `LINEAR_API_KEY` `LINEAR_OAUTH_CLIENT_ID` | Linear credentials, without saving them |
+
+</TablePanel>

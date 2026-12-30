@@ -1,13 +1,12 @@
 ---
-title: Installation & Quick Start
-description: Install dispatch via shell script or Go, run the guided setup, and keep dispatch updated without shadowing binaries.
+title: Installation
+description: Install, set up, and update Dispatch on macOS or Linux.
 section: getting-started
-order: 2
 ---
 
-import { Callout, KeyCombo, TabItem, Tabs, Terminal } from "../../components/docs";
+import { TabItem, TablePanel, Tabs, Terminal } from "../../components/docs";
 
-Install `dispatch` on macOS or Linux (Apple Silicon, Intel, and ARM64 are supported).
+Dispatch runs on macOS and Linux, on Intel and ARM.
 
 ## Install
 
@@ -18,9 +17,9 @@ Install `dispatch` on macOS or Linux (Apple Silicon, Intel, and ARM64 are suppor
         "$ curl -fsSL https://raw.githubusercontent.com/Kareeme246/dispatch/main/install.sh | sh",
       ]}
     />
-    The installer downloads the verified release archive, places `dispatch` in `~/.local/bin` (or `DISPATCH_INSTALL_DIR`), and runs `dispatch skill setup` so your installed coding agents learn how to use Dispatch. Set `DISPATCH_SKIP_AGENT_SETUP=1` to skip agent setup.
+    Installs to `~/.local/bin` and adds the [agent skill](/dispatch/docs/automate/agent-skill) to your coding agents. Set `DISPATCH_INSTALL_DIR` to change the location, or `DISPATCH_SKIP_AGENT_SETUP=1` to skip the skill.
   </TabItem>
-  <TabItem label="Go install">
+  <TabItem label="Go">
     <Terminal
       lines={[
         "$ go install github.com/Kareeme246/dispatch/cmd/dispatch@latest",
@@ -35,13 +34,11 @@ Install `dispatch` on macOS or Linux (Apple Silicon, Intel, and ARM64 are suppor
         "$ make dev",
       ]}
     />
-    `make dev` compiles your working tree to `~/.local/bin/dispatch` and restarts the local daemon. Development builds append `-dirty` to `dispatch version` when uncommitted changes are present.
+    Builds to `~/.local/bin/dispatch` and restarts the local daemon.
   </TabItem>
 </Tabs>
 
-## First launch & onboarding
-
-The TUI requires a terminal of at least **60×14** columns and rows. Smaller terminals display a centered `terminal too small` notice until resized.
+## First launch
 
 <Terminal
   lines={[
@@ -50,17 +47,11 @@ The TUI requires a terminal of at least **60×14** columns and rows. Smaller ter
   ]}
 />
 
-On first launch (before onboarding is completed and with no projects registered), `dispatch` opens a **5-step guided setup walkthrough** covering:
+The first launch walks you through companion tools, agents, sandboxes, servers, and projects. To run it again, choose **replay onboarding** in Settings (<kbd>,</kbd>) → **workflow**. `dispatch doctor --all` checks that every machine is ready.
 
-1. Companion tools and live design boards (`lavish-axi`)
-2. Coding agent harnesses and named profiles
-3. Sandboxed agent runtimes (`openshell`, `docker`, or `tart`)
-4. Remote [Rex](https://www.superlogical.com/rex) servers
-5. Local git repositories to register as projects
+The TUI needs a terminal of at least 60×14.
 
-Re-run onboarding at any time with existing settings preserved via **replay onboarding** in Settings (<KeyCombo keys={[","]} />) → **workflow** or **tools**, or press <KeyCombo keys={["o"]} /> on the project, harnesses, tools, or workflow tabs.
-
-## Updating
+## Update
 
 <Terminal
   lines={[
@@ -69,21 +60,17 @@ Re-run onboarding at any time with existing settings preserved via **replay onbo
   ]}
 />
 
-Dispatch shows its current version in the top-right corner of the TUI (with full build metadata in Settings → **about**) and checks for newer releases in the background every 24 hours (cached in `~/.dispatch/update-check.json`).
+Or press <kbd>U</kbd> in the TUI. The version in the top-right corner shows `↑` when a release is available.
 
-Dispatch detects how the running binary was installed so updates never shadow an existing binary:
+<TablePanel>
 
-- **Shell script (`install.sh`)**: replaces the binary in its existing install directory using the verified release archive, or prints the exact command when the directory is not writable.
-- **Go install (`go install`)**: installs the latest release into the running binary's directory when `go` is on `PATH`.
-- **Homebrew**: never overwrites Cellar files; reports the available version and prints `brew upgrade dispatch`.
-- **Source checkouts / `go run` / renamed binaries**: prints the update command and modifies nothing.
+| Installed with | `dispatch update` |
+| --- | --- |
+| Shell script | Replaces the binary in place. |
+| `go install` | Installs the latest release into the same directory. |
+| Homebrew | Prints `brew upgrade dispatch`. |
+| Anything else | Prints the command to run. |
 
-<Callout type="note" title="Disabling background update checks">
-  Set `DISPATCH_NO_UPDATE_CHECK=1` in your environment or run `dispatch config set updates.check false`. Development builds never show unsolicited update notices.
-</Callout>
+</TablePanel>
 
-## Next steps
-
-- Learn how runs move from queue to merged PR in [Run Lifecycle](/dispatch/docs/concepts/run-lifecycle).
-- Connect remote worker machines in [Remote Servers Setup](/dispatch/docs/servers/setup).
-- Configure GitHub, Linear, or external trackers in [Issue Sources](/dispatch/docs/guide/issue-sources).
+Dispatch checks for releases once a day. To stop that, run `dispatch config set updates.check false`.

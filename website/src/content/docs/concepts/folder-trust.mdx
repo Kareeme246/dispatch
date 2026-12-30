@@ -1,38 +1,27 @@
 ---
 title: Folder Trust
-description: How Dispatch automatically trusts leased git worktrees for each agent harness without altering permission prompts or sandboxing.
+description: How Dispatch trusts worktrees so agents start without a prompt.
 section: concepts
-order: 3
 ---
 
-import { Callout, TablePanel } from "../../../components/docs";
+import { TablePanel } from "../../../components/docs";
 
-Coding agents prompt you to trust a directory the first time they open a new path, which would stall an autonomous dispatched run before it even reads the issue. Before every non-sandboxed start and resume, Dispatch validates the leased worktree and pre-trusts it for the chosen harness on the machine running the agent.
-
-## How each harness is trusted
+Agents ask whether you trust a folder the first time they open it, which would leave a run waiting. Dispatch trusts the run's worktree before each start and resume. Permission prompts are unchanged.
 
 <TablePanel>
 
-| Agent | Mechanism | Notes |
-| --- | --- | --- |
-| **Claude Code** | Writes an entry for the worktree in the active profile's `.claude.json`. | If the repo commits its own allow rules or extra directories, Claude still prompts until you trust the main checkout. |
-| **Antigravity CLI** | Adds the worktree path to `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`. | Scoped to the exact linked worktree path. |
-| **Codex** | Passes `-c projects={...}` on the command line. | Applies to that session only; modifies no global config. |
-| **Pi** | Passes `--approve` on the command line. | Applies to that session only. |
-| **OpenCode** | No action needed. | OpenCode has no folder trust prompt. |
+| Agent | How |
+| --- | --- |
+| **Claude Code** | An entry in the profile's `.claude.json`. If the repo commits its own allow rules, Claude still asks until you trust the main checkout. |
+| **Antigravity** | An entry in `~/.gemini/antigravity-cli/settings.json` |
+| **Codex** | `-c projects={...}`, for that session only |
+| **Pi** | `--approve`, for that session only |
+| **OpenCode** | Not needed |
 
 </TablePanel>
 
 ## Safety checks
 
-Dispatch refuses to write a trust entry unless all of the following hold:
+Dispatch trusts a path only if it is a linked worktree of the project's repository, is not your home directory or a parent of it, and you have not marked the project untrusted. Otherwise the agent starts without trust, and `dispatch run inspect RUN_ID` says why.
 
-1. The path resolves cleanly to a **linked git worktree** of the registered project's repository.
-2. The path is **never** your home directory or a parent of it.
-3. The project has not been marked untrusted.
-
-If any check fails, the agent launches normally without pre-trusting the directory, and `dispatch run inspect <run-id>` records the reason.
-
-<Callout type="note" title="Sandboxed runs">
-  Sandboxed agents run against a fresh clone inside the sandbox with zero host mounts. Dispatch writes first-run trust state inside the sandbox container or VM and never touches host agent configuration files. See [Sandbox Internals](/dispatch/docs/sandboxes/internals).
-</Callout>
+[Sandboxed](/dispatch/docs/sandboxes/overview) runs keep trust inside the sandbox and never touch your agent settings.
