@@ -41,7 +41,7 @@ func RenderTaskPromptMulti(run model.Run, details []*model.IssueDetail) string {
 		fmt.Fprintf(&b, "- Project: `%s`\n", project)
 	}
 	for i, entry := range entries {
-		src := firstNonEmpty(entry.issue.Source, detailSource(entry.detail), model.SourceGitHub)
+		src := firstNonEmpty(entry.issue.Source, detailSource(entry.detail))
 		id := firstNonEmpty(entry.issue.ID, detailID(entry.detail))
 		ref := model.IssueRef(src, id)
 		title := firstNonEmpty(detailTitle(entry.detail), entry.issue.Title)
@@ -69,7 +69,7 @@ func RenderTaskPromptMulti(run model.Run, details []*model.IssueDetail) string {
 	}
 
 	for i, entry := range entries {
-		src := firstNonEmpty(entry.issue.Source, detailSource(entry.detail), model.SourceGitHub)
+		src := firstNonEmpty(entry.issue.Source, detailSource(entry.detail))
 		id := firstNonEmpty(entry.issue.ID, detailID(entry.detail))
 		ref := model.IssueRef(src, id)
 		title := firstNonEmpty(detailTitle(entry.detail), entry.issue.Title)

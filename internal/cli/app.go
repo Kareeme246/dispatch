@@ -358,7 +358,7 @@ func (a *app) newRootCmd() *cobra.Command {
 			"dispatch status",
 			"dispatch --headless",
 			"dispatch project add /path/to/repo",
-			"dispatch run start --project app --issue 42 --harness claude",
+			"dispatch run start --project app --issue github:42 --harness claude",
 		}, "\n"),
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {

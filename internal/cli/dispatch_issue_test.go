@@ -34,12 +34,12 @@ func TestRunStartWithTitleCreatesADispatchIssue(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "D-1") || !strings.Contains(out, "Bump lipgloss") {
 		t.Fatalf("expected issue ls to show D-1 (%d): %s", code, out)
 	}
-	code, out, _ = runCLI(t, baseDir, runner, nil, "issue", "view", "D-1", "--project", "demo-app")
+	code, out, _ = runCLI(t, baseDir, runner, nil, "issue", "view", "dispatch:D-1", "--project", "demo-app")
 	if code != 0 || !strings.Contains(out, "Fix the sidebar widths.") {
 		t.Fatalf("expected issue view to show the body (%d): %s", code, out)
 	}
 
-	code, out, _ = runCLI(t, baseDir, runner, nil, "issue", "close", "d-1", "--project", "demo-app")
+	code, out, _ = runCLI(t, baseDir, runner, nil, "issue", "close", "dispatch:d-1", "--project", "demo-app")
 	if code != 0 || !strings.Contains(out, "closed") {
 		t.Fatalf("issue close failed (%d): %s", code, out)
 	}
@@ -47,7 +47,7 @@ func TestRunStartWithTitleCreatesADispatchIssue(t *testing.T) {
 	if code != 0 || strings.Contains(out, "D-1") {
 		t.Fatalf("expected the closed issue out of the open list (%d): %s", code, out)
 	}
-	code, out, _ = runCLI(t, baseDir, runner, nil, "issue", "reopen", "D-1", "--project", "demo-app", "--json")
+	code, out, _ = runCLI(t, baseDir, runner, nil, "issue", "reopen", "dispatch:D-1", "--project", "demo-app", "--json")
 	if code != 0 || !strings.Contains(out, `"state": "open"`) {
 		t.Fatalf("issue reopen failed (%d): %s", code, out)
 	}
@@ -56,12 +56,13 @@ func TestRunStartWithTitleCreatesADispatchIssue(t *testing.T) {
 func TestRunStartNewIssueValidation(t *testing.T) {
 	baseDir, runner := setupSourcesProject(t, "")
 	cases := map[string][]string{
-		"body without title": {"--body", "only a body"},
-		"body with issue":    {"--issue", "42", "--body", "x"},
-		"other source":       {"--title", "x", "--source", "github"},
-		"body and body file": {"--title", "x", "--body", "a", "--body-file", "b"},
-		"no issue nor title": {},
-		"missing body file":  {"--title", "x", "--body-file", filepath.Join(t.TempDir(), "missing")},
+		"body without title":   {"--body", "only a body"},
+		"body with issue":      {"--issue", "github:42", "--body", "x"},
+		"issue without source": {"--issue", "42"},
+		"list without source":  {"--issue", "github:42,ENG-7"},
+		"body and body file":   {"--title", "x", "--body", "a", "--body-file", "b"},
+		"no issue nor title":   {},
+		"missing body file":    {"--title", "x", "--body-file", filepath.Join(t.TempDir(), "missing")},
 	}
 	for name, extra := range cases {
 		args := append([]string{"run", "start", "--project", "demo-app", "--harness", "claude", "--no-daemon"}, extra...)
@@ -69,7 +70,7 @@ func TestRunStartNewIssueValidation(t *testing.T) {
 			t.Fatalf("%s: expected failure, got: %s %s", name, out, errOut)
 		}
 	}
-	if code, out, _ := runCLI(t, baseDir, runner, nil, "issue", "close", "42", "--project", "demo-app"); code == 0 || !strings.Contains(out, "not a dispatch issue") {
+	if code, out, _ := runCLI(t, baseDir, runner, nil, "issue", "close", "github:42", "--project", "demo-app"); code == 0 || !strings.Contains(out, "not a dispatch issue") {
 		t.Fatalf("expected closing a GitHub issue to be refused (%d): %s", code, out)
 	}
 	if code, out, _ := runCLI(t, baseDir, runner, nil, "project", "set", "demo-app", "--source", "dispatch=x"); code == 0 {
@@ -95,8 +96,8 @@ func TestDispatchIssuesJoinCreateAndMultiIssueDispatch(t *testing.T) {
 	}
 
 	cases := map[string][]model.RunIssue{
-		"D-1,d-2":               {{Source: "dispatch", ID: "D-1"}, {Source: "dispatch", ID: "D-2"}},
-		"dispatch:D-2,github:7": {{Source: "dispatch", ID: "D-2"}, {Source: "github", ID: "7"}},
+		"dispatch:D-1,dispatch:d-2": {{Source: "dispatch", ID: "D-1"}, {Source: "dispatch", ID: "D-2"}},
+		"dispatch:D-2,github:7":     {{Source: "dispatch", ID: "D-2"}, {Source: "github", ID: "7"}},
 	}
 	for list, want := range cases {
 		code, out, _ := runCLI(t, baseDir, runner, nil, append(start, "--issue", list)...)

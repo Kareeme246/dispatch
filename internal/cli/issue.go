@@ -17,7 +17,7 @@ func (a *app) newIssueCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "issue",
 		Short:   "Browse and create project issues, and close or reopen dispatch issues",
-		Example: "dispatch issue ls --project app\ndispatch issue view 42 --project app\ndispatch issue create --project app --title \"Fix bug\"\ndispatch issue close D-3 --project app",
+		Example: "dispatch issue ls --project app\ndispatch issue view github:42 --project app\ndispatch issue create --project app --title \"Fix bug\"\ndispatch issue close dispatch:D-3 --project app",
 		Args:    groupArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.renderHelp(cmd)
@@ -168,8 +168,8 @@ func (a *app) newIssueCmd() *cobra.Command {
 			if len(allIssues) > 0 {
 				first := allIssues[0]
 				hints = append(hints,
-					fmt.Sprintf("Run 'dispatch issue view %s --project %s --source %s' to inspect an issue", first.ID, proj.Name, first.Source),
-					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --source %s --harness claude' to dispatch an agent", proj.Name, first.ID, first.Source),
+					fmt.Sprintf("Run 'dispatch issue view %s --project %s' to inspect an issue", model.IssueSpec(first.Source, first.ID), proj.Name),
+					fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --harness claude' to dispatch an agent", proj.Name, model.IssueSpec(first.Source, first.ID)),
 				)
 			} else {
 				hints = append(hints,
@@ -191,15 +191,14 @@ func (a *app) newIssueCmd() *cobra.Command {
 
 	var (
 		viewProject string
-		viewSource  string
 	)
 	viewCmd := &cobra.Command{
-		Use:     "view <id>",
+		Use:     "view <source>:<id>",
 		Short:   "View full details and comments for an issue",
-		Example: "dispatch issue view 42 --project app\ndispatch issue view ENG-123 --project app\ndispatch issue view 42 --project app --source github --json",
-		Args: exactArgs(1, "missing required argument <id>",
-			"Run 'dispatch issue ls --project <name>' to find issue IDs",
-			"Run 'dispatch issue view <id> --project <name>' to inspect an issue",
+		Example: "dispatch issue view github:42 --project app\ndispatch issue view linear:ENG-123 --project app --json",
+		Args: exactArgs(1, "missing required argument <source>:<id>",
+			"Run 'dispatch issue ls --project <name>' to find an issue's source and ID",
+			"Run 'dispatch issue view <source>:<id> --project <name>' to inspect an issue",
 		),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.initRuntime(); err != nil {
@@ -226,14 +225,13 @@ func (a *app) newIssueCmd() *cobra.Command {
 				return runtimeError(err, "Run 'dispatch project ls' to list registered projects")
 			}
 
-			prov, err := a.resolveIssueSource(proj, viewSource, args[0],
-				fmt.Sprintf("Run 'dispatch issue view %s --project %s --source %%s'", args[0], proj.Name))
+			prov, item, err := a.lookupIssue(proj.Name, args[0])
 			if err != nil {
 				return err
 			}
 			source := prov.Name()
 
-			detail, err := prov.Get(ctx, proj, args[0])
+			detail, err := prov.Get(ctx, proj, item.ID)
 			if err != nil {
 				return runtimeError(err,
 					fmt.Sprintf("Run 'dispatch issue ls --project %s --source %s' to verify the issue ID", proj.Name, source),
@@ -274,15 +272,15 @@ func (a *app) newIssueCmd() *cobra.Command {
 			if len(commentRows) > 0 {
 				doc.Table("comments", []string{"author", "created", "body"}, commentRows)
 			}
+			spec := model.IssueSpec(detail.Source, detail.ID)
 			doc.Help(
-				fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --source %s --harness claude' to dispatch an agent", proj.Name, detail.ID, detail.Source),
-				fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --task design --design-hook lavish-axi --harness claude' to start a design run", proj.Name, detail.ID),
+				fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --harness claude' to dispatch an agent", proj.Name, spec),
+				fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --task design --design-hook lavish-axi --harness claude' to start a design run", proj.Name, spec),
 			)
 			return a.writeDoc(doc)
 		},
 	}
 	viewCmd.Flags().StringVar(&viewProject, "project", "", "Registered project name (required)")
-	viewCmd.Flags().StringVar(&viewSource, "source", "", "Issue source such as github or linear (default: inferred from the ID)")
 
 	cmd.AddCommand(lsCmd, viewCmd, a.newIssueCreateCmd(), a.newIssueStateCmd(model.IssueStateClosed), a.newIssueStateCmd(model.IssueStateOpen))
 	return cmd
@@ -290,17 +288,17 @@ func (a *app) newIssueCmd() *cobra.Command {
 
 func (a *app) newIssueStateCmd(state string) *cobra.Command {
 	verb, done := "close", "closed"
-	short := "Close a dispatch issue (one kept by dispatch itself, like D-3)"
+	short := "Close a dispatch issue (one kept by dispatch itself, like dispatch:D-3)"
 	if state == model.IssueStateOpen {
 		verb, done = "reopen", "reopened"
 		short = "Reopen a closed dispatch issue"
 	}
 	var project string
 	c := &cobra.Command{
-		Use:     verb + " <id>",
+		Use:     verb + " dispatch:<id>",
 		Short:   short,
-		Example: fmt.Sprintf("dispatch issue %s D-3 --project app", verb),
-		Args: exactArgs(1, "missing required argument <id>",
+		Example: fmt.Sprintf("dispatch issue %s dispatch:D-3 --project app", verb),
+		Args: exactArgs(1, "missing required argument dispatch:<id>",
 			"Run 'dispatch issue ls --project <name> --source dispatch --state all' to find dispatch issue IDs",
 		),
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -320,16 +318,19 @@ func (a *app) newIssueStateCmd(state string) *cobra.Command {
 				}
 				return runtimeError(err, "Run 'dispatch project ls' to list registered projects")
 			}
-			id := strings.TrimSpace(args[0])
-			if p, ok := a.issues.Get(model.SourceDispatch); !ok || !p.MatchesID(id) {
-				return usageError(fmt.Sprintf("%q is not a dispatch issue ID (like D-3); close issues from other sources in their own tracker", id),
+			_, item, err := a.lookupIssue(project, args[0])
+			if err != nil {
+				return err
+			}
+			if item.Source != model.SourceDispatch {
+				return usageError(fmt.Sprintf("%s is not a dispatch issue; %s it in its own tracker", item.Spec(), verb),
 					fmt.Sprintf("Run 'dispatch issue ls --project %s --source dispatch --state all' to list dispatch issues", project),
 				)
 			}
-			issue, err := a.store.SetIssueState(project, id, state)
+			issue, err := a.store.SetIssueState(project, item.ID, state)
 			if err != nil {
 				if errors.Is(err, store.ErrNotFound) {
-					return runtimeError(fmt.Errorf("dispatch issue %s not found in project %q", store.CanonicalIssueID(id), project),
+					return runtimeError(fmt.Errorf("dispatch issue %s not found in project %q", store.CanonicalIssueID(item.ID), project),
 						fmt.Sprintf("Run 'dispatch issue ls --project %s --source dispatch --state all' to list dispatch issues", project),
 					)
 				}
@@ -338,9 +339,9 @@ func (a *app) newIssueStateCmd(state string) *cobra.Command {
 			if a.jsonOut {
 				return a.writeJSON(issue)
 			}
-			hint := fmt.Sprintf("Run 'dispatch issue reopen %s --project %s' to reopen it", issue.ID, project)
+			hint := fmt.Sprintf("Run 'dispatch issue reopen %s --project %s' to reopen it", item.Spec(), project)
 			if state == model.IssueStateOpen {
-				hint = fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --harness claude' to dispatch an agent", project, issue.ID)
+				hint = fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --harness claude' to dispatch an agent", project, item.Spec())
 			}
 			doc := axi.NewDoc().KV("result", "dispatch issue "+issue.ID+" "+done).Object("issue", [][2]any{
 				{"id", issue.ID},

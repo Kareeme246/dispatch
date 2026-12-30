@@ -208,3 +208,19 @@ func TestReportedFinishWithoutMergeKeepsDispatchIssueOpen(t *testing.T) {
 		t.Fatalf("expected a finished design-style run to leave its issue open for follow-up work, got status=%s issue=%s", got.Status, issue.State)
 	}
 }
+
+func TestDispatchRunRefusesAnIssueWithoutASource(t *testing.T) {
+	_, st, _, d := setupTestEnv(t, func(string, string, []string) ([]byte, []byte, error) { return nil, nil, nil })
+	for name, req := range map[string]model.DispatchRequest{
+		"single": {Project: "dispatch", IssueID: "42", Harness: "claude"},
+		"list":   {Project: "dispatch", Harness: "claude", Issues: []model.RunIssue{{Source: "github", ID: "7"}, {ID: "ENG-7"}}},
+	} {
+		if _, err := d.DispatchRun(context.Background(), req); !errors.Is(err, model.ErrIssueSourceMissing) {
+			t.Errorf("%s: expected a missing source error, got %v", name, err)
+		}
+	}
+	runs, err := st.ListRuns(store.RunFilter{})
+	if err != nil || len(runs) != 0 {
+		t.Fatalf("expected no run to be stored, got %d err=%v", len(runs), err)
+	}
+}

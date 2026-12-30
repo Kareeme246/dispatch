@@ -105,7 +105,7 @@ func (a *app) newProjectCmd() *cobra.Command {
 
 			doc := projectDetailDoc(saved, append(notes,
 				fmt.Sprintf("Run 'dispatch issue ls --project %s' to browse issues", saved.Name),
-				fmt.Sprintf("Run 'dispatch run start --project %s --issue <id> --harness claude' to start a run", saved.Name),
+				fmt.Sprintf("Run 'dispatch run start --project %s --issue <source>:<id> --harness claude' to start a run", saved.Name),
 			)...)
 			return a.writeOutput(saved, doc)
 		},

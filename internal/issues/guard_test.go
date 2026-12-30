@@ -74,7 +74,4 @@ func TestGitHubRejectsFlagLikeIssueIDs(t *testing.T) {
 	if len(runner.calls) != 0 {
 		t.Fatalf("expected no gh-axi calls for invalid IDs, got %v", runner.calls)
 	}
-	if !gh.MatchesID("#12") || gh.MatchesID("ENG-12") {
-		t.Fatal("expected GitHub to match issue numbers only")
-	}
 }

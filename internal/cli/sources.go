@@ -160,25 +160,6 @@ func (a *app) skippedSources(proj model.Project) []string {
 	return notes
 }
 
-func (a *app) resolveIssueSource(proj model.Project, source, id, retry string) (issues.Provider, error) {
-	prov, err := a.issues.Resolve(proj, source, id)
-	switch {
-	case errors.Is(err, issues.ErrUnknownSource):
-		return nil, usageError(err.Error(), "Run 'dispatch connector ls' to list issue sources")
-	case err != nil:
-		return nil, usageError(err.Error(),
-			fmt.Sprintf(retry, "<source>"),
-			fmt.Sprintf("Run 'dispatch project inspect %s' to see its issue sources", proj.Name),
-		)
-	}
-	if !prov.Available() {
-		return nil, runtimeError(fmt.Errorf("issue source %q unavailable: %s", prov.Name(), prov.StatusNote()),
-			"Run 'dispatch connector ls' to check issue sources",
-		)
-	}
-	return prov, nil
-}
-
 func (a *app) newConnectorCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "connector",

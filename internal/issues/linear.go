@@ -203,10 +203,6 @@ func (l *LinearProvider) Enabled(project model.Project) bool {
 	return team != "" || proj != ""
 }
 
-func (l *LinearProvider) MatchesID(id string) bool {
-	return linearIdentifier.MatchString(strings.TrimSpace(id))
-}
-
 func (l *LinearProvider) ValidateScope(ctx context.Context, scope string) (string, error) {
 	s := strings.TrimSpace(scope)
 	if s == "" {

@@ -24,9 +24,6 @@ func (s *stubIssueProvider) DisplayName() string          { return s.name }
 func (s *stubIssueProvider) Available() bool              { return s.available }
 func (s *stubIssueProvider) StatusNote() string           { return "ok" }
 func (s *stubIssueProvider) Enabled(_ model.Project) bool { return true }
-func (s *stubIssueProvider) MatchesID(id string) bool {
-	return strings.HasPrefix(strings.ToUpper(id), "OFF-")
-}
 func (s *stubIssueProvider) ValidateScope(_ context.Context, scope string) (string, error) {
 	return scope, nil
 }
@@ -172,7 +169,7 @@ func TestDaemonMultiIssueDispatchPromptsBranchWindowAndEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read system_prompt.md: %v", err)
 	}
-	if !strings.Contains(string(sysPromptBytes), "OFF-19, OFF-20, #42") {
+	if !strings.Contains(string(sysPromptBytes), "linear:OFF-19, linear:OFF-20, github:42") {
 		t.Fatalf("system_prompt.md missing multi-issue summary:\n%s", string(sysPromptBytes))
 	}
 	if !strings.Contains(string(sysPromptBytes), "dispatch run review") {
@@ -199,8 +196,8 @@ func TestDaemonMultiIssueDispatchPromptsBranchWindowAndEnv(t *testing.T) {
 		t.Fatalf("get project: %v", err)
 	}
 	env := d.buildRunDispatchEnv(run, proj, run.ArtifactDir, branch, "")
-	if env["DISPATCH_ISSUES"] != "OFF-19,OFF-20,#42" {
-		t.Fatalf("DISPATCH_ISSUES = %q, want OFF-19,OFF-20,#42", env["DISPATCH_ISSUES"])
+	if env["DISPATCH_ISSUES"] != "linear:OFF-19,linear:OFF-20,github:42" {
+		t.Fatalf("DISPATCH_ISSUES = %q, want linear:OFF-19,linear:OFF-20,github:42", env["DISPATCH_ISSUES"])
 	}
 	if env["DISPATCH_SPLIT_REVIEW_BLOCK"] != "1" {
 		t.Fatalf("DISPATCH_SPLIT_REVIEW_BLOCK = %q, want 1", env["DISPATCH_SPLIT_REVIEW_BLOCK"])
@@ -213,7 +210,7 @@ func TestDaemonMultiIssueDispatchPromptsBranchWindowAndEnv(t *testing.T) {
 		t.Fatalf("expected run-unique rex window name, got %q", openedWindowName)
 	}
 	joinedCmd := strings.Join(openedCmd, " ")
-	if !strings.Contains(joinedCmd, "DISPATCH_ISSUES='OFF-19,OFF-20,#42'") {
+	if !strings.Contains(joinedCmd, "DISPATCH_ISSUES='linear:OFF-19,linear:OFF-20,github:42'") {
 		t.Fatalf("expected DISPATCH_ISSUES in harness launch command, got: %s", joinedCmd)
 	}
 }

@@ -55,10 +55,6 @@ func (g *guardedProvider) StatusNote() string { return SanitizeLine(g.inner.Stat
 
 func (g *guardedProvider) Enabled(project model.Project) bool { return g.inner.Enabled(project) }
 
-func (g *guardedProvider) MatchesID(id string) bool {
-	return model.ValidIssueID(id) && g.inner.MatchesID(strings.TrimSpace(id))
-}
-
 func (g *guardedProvider) List(ctx context.Context, project model.Project, state string, limit int) ([]model.Issue, error) {
 	items, err := g.inner.List(ctx, project, state, limit)
 	if err != nil {

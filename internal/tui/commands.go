@@ -370,11 +370,8 @@ func projectIssuesCLI(t commandTarget) string {
 
 func issueCLI(verb string) func(t commandTarget) string {
 	return func(t commandTarget) string {
-		parts := []string{"dispatch issue", verb, cliQuote(t.issue.ID), "--project", cliQuote(t.project.Name)}
-		if verb == "view" && t.issue.Source != "" {
-			parts = append(parts, "--source", cliQuote(t.issue.Source))
-		}
-		return strings.Join(parts, " ")
+		spec := model.IssueSpec(t.issue.Source, t.issue.ID)
+		return strings.Join([]string{"dispatch issue", verb, cliQuote(spec), "--project", cliQuote(t.project.Name)}, " ")
 	}
 }
 

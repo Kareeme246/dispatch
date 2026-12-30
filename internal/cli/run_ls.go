@@ -118,7 +118,7 @@ func (a *app) newRunLsCmd() *cobra.Command {
 				hints = append(hints, "Run 'dispatch run ls' to list live runs")
 			default:
 				hints = append(hints,
-					"Run 'dispatch run start --project <name> --issue <id> --host <alias|auto>' to start a run",
+					"Run 'dispatch run start --project <name> --issue <source>:<id> --host <alias|auto>' to start a run",
 					"Run 'dispatch run ls --history' to list finished, failed and cancelled runs",
 				)
 			}

@@ -75,6 +75,7 @@ func TestDaemonRexRestartRecoveryAndResumeRun(t *testing.T) {
 	ctx := context.Background()
 	run, err := d.DispatchRun(ctx, model.DispatchRequest{
 		Project: "dispatch",
+		Source:  "github",
 		IssueID: "77",
 		Harness: "claude",
 	})
@@ -222,6 +223,7 @@ func TestDaemonCrashDurableProvisioningAndStartupReconciliation(t *testing.T) {
 	ctx := context.Background()
 	cpRun, err := d.DispatchRun(ctx, model.DispatchRequest{
 		Project: "dispatch",
+		Source:  "github",
 		IssueID: "400",
 		Harness: "claude",
 	})

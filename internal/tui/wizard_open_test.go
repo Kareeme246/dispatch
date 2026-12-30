@@ -178,7 +178,7 @@ func TestDispatchIssuesListAndCloseFromIssuesTab(t *testing.T) {
 			t.Fatalf("expected the closed issue to leave the open list")
 		}
 	}
-	if !strings.Contains(m.toastCLI, "dispatch issue close D-1 --project alpha") {
+	if !strings.Contains(m.toastCLI, "dispatch issue close dispatch:D-1 --project alpha") {
 		t.Fatalf("expected the CLI equivalent in the toast, got %q", m.toastCLI)
 	}
 }

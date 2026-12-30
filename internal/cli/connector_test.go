@@ -87,16 +87,16 @@ func TestLinearIssuesFromTheCLI(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "ENG-12,linear,Todo,Fix login,ana") {
 		t.Fatalf("expected Linear issues (%d):\n%s", code, out)
 	}
-	if !strings.Contains(out, "dispatch issue view ENG-12 --project demo-app --source linear") {
+	if !strings.Contains(out, "dispatch issue view linear:ENG-12 --project demo-app") {
 		t.Fatalf("expected a hint that names the Linear source:\n%s", out)
 	}
 
-	code, out, _ = runCLI(t, baseDir, runner, nil, "issue", "view", "ENG-12", "--project", "demo-app")
+	code, out, _ = runCLI(t, baseDir, runner, nil, "issue", "view", "linear:ENG-12", "--project", "demo-app")
 	if code != 0 || !strings.Contains(out, "source: linear") || !strings.Contains(out, "Login fails on Safari") || !strings.Contains(out, "Repro attached") {
-		t.Fatalf("expected the source to be inferred from the ID (%d):\n%s", code, out)
+		t.Fatalf("expected the Linear issue (%d):\n%s", code, out)
 	}
 
-	code, out, _ = runCLI(t, baseDir, runner, nil, "run", "start", "--project", "demo-app", "--issue", "ENG-12", "--harness", "claude", "--no-daemon", "--json")
+	code, out, _ = runCLI(t, baseDir, runner, nil, "run", "start", "--project", "demo-app", "--issue", "linear:ENG-12", "--harness", "claude", "--no-daemon", "--json")
 	if code != 0 {
 		t.Fatalf("run start failed (%d): %s", code, out)
 	}
@@ -178,8 +178,8 @@ func TestExternalConnectorLifecycleFromTheCLI(t *testing.T) {
 	if code != 0 || json.Unmarshal([]byte(out), &listed) != nil || len(listed) != 3 || listed[0].Title != "Red title" || listed[0].Source != "tracker" {
 		t.Fatalf("expected sanitized tracker issues (%d):\n%s", code, out)
 	}
-	if code, out, _ = runCLI(t, baseDir, runner, nil, "issue", "view", "T-1", "--project", "demo-app"); code != 0 || !strings.Contains(out, "source: tracker") {
-		t.Fatalf("expected T-1 to resolve to the tracker connector (%d):\n%s", code, out)
+	if code, out, _ = runCLI(t, baseDir, runner, nil, "issue", "view", "tracker:T-1", "--project", "demo-app"); code != 0 || !strings.Contains(out, "source: tracker") {
+		t.Fatalf("expected the tracker issue (%d):\n%s", code, out)
 	}
 
 	if code, out, _ = runCLI(t, baseDir, runner, nil, "connector", "remove", "tracker"); code != 0 {

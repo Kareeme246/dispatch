@@ -21,7 +21,7 @@ func TestRunKeepsItsRepoAndHooksWhenProjectAndConfigChange(t *testing.T) {
 	})
 	cfg.Hooks.Design = []config.HookConfig{{Name: "sketch", Label: "Sketch", Prompt: "draw it as chosen"}}
 	run, err := d.DispatchRun(context.Background(), model.DispatchRequest{
-		Project: "dispatch", IssueID: "7", Harness: "claude", Task: model.TaskDesignImplement, DesignHook: "sketch",
+		Project: "dispatch", Source: "github", IssueID: "7", Harness: "claude", Task: model.TaskDesignImplement, DesignHook: "sketch",
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -5,68 +5,46 @@ import (
 	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/axi"
+	"github.com/Kareeme246/dispatch/internal/issues"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
-type cliIssueSpec struct {
-	source string
-	id     string
-}
-
-func parseStartIssueSpecs(rawFlags []string, defaultSource string) ([]cliIssueSpec, error) {
-	defaultSrc := strings.ToLower(strings.TrimSpace(defaultSource))
-	specs := make([]cliIssueSpec, 0, len(rawFlags))
-	for _, raw := range rawFlags {
-		for _, part := range strings.Split(raw, ",") {
-			tok := strings.TrimSpace(part)
-			if tok == "" {
-				continue
-			}
-			src := defaultSrc
-			id := tok
-			if prefix, rest, hasColon := strings.Cut(tok, ":"); hasColon {
-				src = strings.ToLower(strings.TrimSpace(prefix))
-				id = strings.TrimSpace(rest)
-				if src == "" || id == "" {
-					return nil, usageError(
-						fmt.Sprintf("invalid --issue %q (expected <id> or <source>:<id>)", tok),
-						"Run 'dispatch run start --project <name> --issue linear:OFF-19 --issue github:42 --harness claude'",
-					)
-				}
-			}
-			if !model.ValidIssueID(id) {
-				return nil, usageError(
-					fmt.Sprintf("invalid --issue %q", tok),
-					"Run 'dispatch issue ls --project <name>' to browse valid issue IDs",
-				)
-			}
-			specs = append(specs, cliIssueSpec{source: src, id: id})
-		}
-	}
-	return specs, nil
-}
-
-func (a *app) resolveStartIssues(proj model.Project, rawFlags []string, defaultSource string) ([]model.RunIssue, error) {
-	specs, err := parseStartIssueSpecs(rawFlags, defaultSource)
+func (a *app) lookupIssue(projectName, spec string) (issues.Provider, model.RunIssue, error) {
+	item, err := model.ParseIssueSpec(spec)
 	if err != nil {
-		return nil, err
+		return nil, item, usageError(err.Error(),
+			fmt.Sprintf("Write every issue as <source>:<id>, such as github:42 (sources: %s)", strings.Join(a.issues.Names(), ", ")),
+			fmt.Sprintf("Run 'dispatch issue ls --project %s' to see each issue's source and ID", projectName),
+		)
 	}
-	if len(specs) == 0 {
-		return nil, missingIssueError(proj.Name)
+	prov, err := a.issues.Lookup(item.Source)
+	if err != nil {
+		return nil, item, usageError(err.Error(), "Run 'dispatch connector ls' to list issue sources")
 	}
-	resolved := make([]model.RunIssue, 0, len(specs))
-	for _, spec := range specs {
-		prov, rerr := a.resolveIssueSource(proj, spec.source, spec.id,
-			fmt.Sprintf("Run 'dispatch run start --project %s --issue %s --source %%s --harness claude'", proj.Name, spec.id))
-		if rerr != nil {
-			return nil, rerr
+	if !prov.Available() {
+		return nil, item, runtimeError(fmt.Errorf("issue source %q unavailable: %s", prov.Name(), prov.StatusNote()),
+			"Run 'dispatch connector ls' to check issue sources",
+		)
+	}
+	return prov, item, nil
+}
+
+func (a *app) lookupStartIssues(projectName string, rawFlags []string) ([]model.RunIssue, error) {
+	var items []model.RunIssue
+	for _, spec := range strings.Split(strings.Join(rawFlags, ","), ",") {
+		if strings.TrimSpace(spec) == "" {
+			continue
 		}
-		resolved = append(resolved, model.RunIssue{
-			Source: prov.Name(),
-			ID:     model.NormalizeIssueID(spec.id),
-		})
+		_, item, err := a.lookupIssue(projectName, spec)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
 	}
-	return model.DeduplicateRunIssues(resolved), nil
+	if len(items) == 0 {
+		return nil, missingIssueError(projectName)
+	}
+	return model.DeduplicateRunIssues(items), nil
 }
 
 func runIssueColumn(r model.Run) string {
