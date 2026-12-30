@@ -146,7 +146,7 @@ func (a *app) setupServer(ctx context.Context, name string) error {
 		doc.List("warnings", report.Warnings)
 	}
 	doc.Help(
-		fmt.Sprintf("Run 'dispatch run start --project <name> --issue <id> --host %s' to run an agent there", hc.Alias),
+		fmt.Sprintf("Run 'dispatch run start --project <name> --issue <source>:<id> --host %s' to run an agent there", hc.Alias),
 		fmt.Sprintf("Run 'dispatch config set scheduler.host_limits.%s 5' to change how many runs it takes", hc.Alias),
 	)
 	return a.writeOutput(payload, doc)

@@ -64,6 +64,11 @@ func (m *Model) mainHintRow(width int) string {
 	if tabsKey := m.livePair(actPrevTab, actNextTab); tabsKey != "" {
 		hints = append(hints, keyHint(tabsKey, "tabs"))
 	}
+	if m.traceOpen() {
+		hints = append(hints, m.hintFor(cmdTraceList, m.app()))
+	} else if m.isHistoryTab() {
+		hints = append(hints, m.hintFor(cmdTrace, m.app()))
+	}
 	return m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText(joinHints(hints...), width))
 }
 

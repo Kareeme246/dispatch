@@ -654,7 +654,7 @@ func TestEndToEndWorkflow(t *testing.T) {
 		&started,
 		"run", "start",
 		"--project", "demo-app",
-		"--issue", "42",
+		"--issue", "github:42",
 		"--task", "design+implement",
 		"--design-hook", "lavish-axi",
 		"--harness", "claude-work",

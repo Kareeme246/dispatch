@@ -31,18 +31,18 @@ dispatch project ls          # registered repositories (the --project names)
 dispatch host ls             # hosts: alias, link, verdict (free/busy/saturated), active runs
 dispatch server ls           # servers: link (ready/offline/needs-update), version, slots, queue
 dispatch issue ls --project app
-dispatch issue view 42 --project app
-dispatch issue view ENG-12 --project app   # a Linear issue
+dispatch issue view github:42 --project app
+dispatch issue view linear:ENG-12 --project app   # a Linear issue
 dispatch issue create --project app --source linear --title "Fix login" --priority high
 dispatch issue create --project app --source linear --schema   # inspect source-specific fields
 dispatch connector ls        # issue sources (github, linear, external) and whether they are ready
 ```
 
-Issue IDs pick their source: `42` is a GitHub issue, `ENG-12` is a Linear
-issue and `D-3` is a dispatch issue (one kept by dispatch itself, see below).
-Pass `--source NAME` when an ID could belong to more than one source. A project
-uses Linear once it has a team: `dispatch project set app --source linear=ENG`
-(ask the user first).
+Write every issue as `source:id`: `github:42`, `linear:ENG-12`, or `dispatch:D-3`
+for an issue kept by dispatch itself (see below). An ID without its source is
+refused. When the user names only an ID, find its source with `dispatch issue ls`,
+and ask if more than one source has it. A project uses Linear once it has a team:
+`dispatch project set app --source linear=ENG` (ask the user first).
 
 Dispatch works on registered projects. If the repository is missing, register
 it with `dispatch project add /path/to/repo` (ask the user first).
@@ -56,12 +56,13 @@ Start and manage runs on the master; a server refuses `run start`.
 ## Dispatch a run
 
 ```sh
-dispatch run start --project app --issue 42 --host worker1
-dispatch run start --project app --issue ENG-12 --issue ENG-13 --host worker1
+dispatch run start --project app --issue github:42 --host worker1
+dispatch run start --project app --issue linear:ENG-12 --issue linear:ENG-13 --host worker1
 dispatch run start --project app --issue linear:ENG-12,github:42 --host auto
 ```
 
-- `--issue`: repeat `--issue`, pass a comma-separated list, or prefix entries with `source:id` (for example `linear:ENG-12,github:42`) to dispatch multiple related issues together to one agent run.
+- `--issue`: the issue as `source:id`. Repeat the flag or pass a comma-separated
+  list (`linear:ENG-12,github:42`) to give several related issues to one run.
 - `--host`: a host alias from `dispatch host ls`, or `auto` (the default) to
   pick the host with the most headroom. Use the host the user named.
 - `--task`: `implement` (default), `design`, or `design+implement`.
@@ -89,11 +90,11 @@ dispatch run start --project app --title "Bump lipgloss" --body "Fix sidebar wid
 
 `--body-file PATH` (or `-` for stdin) reads a longer description. A dispatch
 issue then behaves like any other: it shows in `dispatch issue ls`, can be
-dispatched again with `--issue D-1` or in a list (`--issue D-1,github:42`), and
-closes when its run's PR merges. `dispatch issue create --project app --source
-dispatch --title "..."` files one without starting a run, and
-`dispatch issue close D-1 --project app` or `dispatch issue reopen` changes its
-state by hand.
+dispatched again with `--issue dispatch:D-1` or in a list
+(`--issue dispatch:D-1,github:42`), and closes when its run's PR merges.
+`dispatch issue create --project app --source dispatch --title "..."` files one
+without starting a run, and `dispatch issue close dispatch:D-1 --project app` or
+`dispatch issue reopen` changes its state by hand.
 
 Dispatch refuses a second live run for the same issue and task and returns the
 existing one. Pass `--force` only when the user wants a parallel attempt.
@@ -127,6 +128,7 @@ dispatch run inspect RUN_ID              # status, PR, worktree, events, artifac
 dispatch run logs RUN_ID                 # structured telemetry
 dispatch run ls                          # live runs
 dispatch run ls --history                # finished, failed and cancelled runs
+dispatch run trace                       # how long and where runs worked, tokens, cost
 ```
 
 `run wait` returns when the run is waiting for someone (`blocked`, `idle`),

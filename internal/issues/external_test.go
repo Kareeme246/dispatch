@@ -234,53 +234,20 @@ func TestDefaultRegistryLoadsConfiguredConnectors(t *testing.T) {
 	}
 }
 
-func TestResolvePicksTheSourceFromTheID(t *testing.T) {
-	t.Setenv(config.LinearAPIKeyEnv, "")
-	tracker, _ := newFixture(t, "tracker", config.ConnectorConfig{})
-	twin, _ := newFixture(t, "twin", config.ConnectorConfig{})
+func TestLookupTakesOnlyANamedSource(t *testing.T) {
+	tracker, capture := newFixture(t, "tracker", config.ConnectorConfig{})
 	reg := NewRegistry(NewGitHubProvider(&fakeRunner{}), NewLinearProvider(nil), tracker)
-	proj := trackerProject.WithSource(model.SourceLinear, "ENG").WithSource("tracker", "T")
-	if _, err := reg.Resolve(trackerProject.WithSource(model.SourceLinear, "ENG"), "", "T-12"); !errors.Is(err, ErrAmbiguousID) {
-		t.Errorf("expected T-12 to be ambiguous when no scope prefixes it, got %v", err)
-	}
-
-	for id, want := range map[string]string{"42": "github", "#42": "github", "ENG-7": "linear", "eng-7": "linear", "T-12": "tracker"} {
-		p, err := reg.Resolve(proj, "", id)
-		if err != nil || p.Name() != want {
-			t.Errorf("Resolve(%q) = %v, %v; want %s", id, p, err, want)
+	for source, want := range map[string]string{"github": "github", "Linear": "linear", "tracker": "tracker"} {
+		if p, err := reg.Lookup(source); err != nil || p.Name() != want {
+			t.Errorf("Lookup(%q) = %v, %v; want %s", source, p, err, want)
 		}
 	}
-	if p, err := reg.Resolve(proj, "Linear", "42"); err != nil || p.Name() != "linear" {
-		t.Errorf("expected an explicit source to win, got %v %v", p, err)
-	}
-	if _, err := reg.Resolve(proj, "jira", "1"); !errors.Is(err, ErrUnknownSource) {
-		t.Errorf("expected an unknown source error, got %v", err)
-	}
-	if _, err := reg.Resolve(proj, "", "--help"); !errors.Is(err, ErrUnresolvedID) {
-		t.Errorf("expected a flag-like ID to match nothing, got %v", err)
-	}
-
-	both := NewRegistry(tracker, twin)
-	twinProj := trackerProject.WithSource("twin", "")
-	if _, err := both.Resolve(twinProj, "", "T-1"); !errors.Is(err, ErrAmbiguousID) {
-		t.Errorf("expected an ambiguous ID error, got %v", err)
-	}
-	if p, err := both.Resolve(trackerProject, "", "T-1"); err != nil || p.Name() != "tracker" {
-		t.Errorf("expected the project's enabled source to break the tie, got %v %v", p, err)
-	}
-}
-
-func TestResolveOnlyProbesUnusedConnectorsAsAFallback(t *testing.T) {
-	unused, capture := newFixture(t, "jira", config.ConnectorConfig{})
-	reg := NewRegistry(NewGitHubProvider(&fakeRunner{}), unused)
-	ghOnly := model.Project{Name: "app", Owner: "acme", Repo: "app", GitHost: "github.com"}
-	if p, err := reg.Resolve(ghOnly, "", "42"); err != nil || p.Name() != model.SourceGitHub {
-		t.Fatalf("expected 42 to resolve to github, got %v %v", p, err)
+	for _, source := range []string{"", "jira", "42"} {
+		if _, err := reg.Lookup(source); !errors.Is(err, ErrUnknownSource) {
+			t.Errorf("Lookup(%q): expected an unknown source error, got %v", source, err)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(capture, "describe.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected a connector the project does not use to stay unstarted, got %v", err)
-	}
-	if p, err := reg.Resolve(ghOnly, "", "T-7"); err != nil || p.Name() != "jira" {
-		t.Fatalf("expected an ID no enabled source recognizes to fall back to other connectors, got %v %v", p, err)
+		t.Errorf("expected a lookup to run no connector, got %v", err)
 	}
 }

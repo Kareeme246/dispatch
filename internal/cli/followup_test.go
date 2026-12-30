@@ -27,12 +27,12 @@ func TestLinearIDsAreCanonicalizedForDuplicateRuns(t *testing.T) {
 		}
 		return run
 	}
-	first := start("eng-12")
-	second := start("ENG-12")
+	first := start("linear:eng-12")
+	second := start("linear:ENG-12")
 	if first.IssueID != "ENG-12" || second.ID != first.ID {
 		t.Fatalf("expected eng-12 and ENG-12 to be one run with the canonical ID, got %+v and %+v", first, second)
 	}
-	hashed := start("#7")
+	hashed := start("github:#7")
 	if hashed.Source != "github" || hashed.IssueID != "7" {
 		t.Fatalf("expected a leading # to be dropped from GitHub IDs, got %+v", hashed)
 	}
@@ -74,17 +74,24 @@ func TestUnreadySourcesAreReportedNotSkippedSilently(t *testing.T) {
 	}
 }
 
-func TestAmbiguousIDHintDoesNotSuggestGitHub(t *testing.T) {
-	fixture, err := filepath.Abs(filepath.Join("..", "issues", "testdata", "connector.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	baseDir, runner := setupSourcesProject(t, "connectors:\n  tracker:\n    command: "+fixture+"\n")
-	if code, out, _ := runCLI(t, baseDir, runner, nil, "project", "set", "demo-app", "--source", "linear=ENG", "--source", "tracker=PROJ"); code != 0 {
+func TestIssueWithoutASourceIsRefused(t *testing.T) {
+	baseDir, runner := setupSourcesProject(t, "")
+	if code, out, _ := runCLI(t, baseDir, runner, nil, "project", "set", "demo-app", "--source", "linear=ENG"); code != 0 {
 		t.Fatalf("project set failed (%d): %s", code, out)
 	}
-	code, out, _ := runCLI(t, baseDir, runner, nil, "issue", "view", "T-12", "--project", "demo-app")
-	if code == 0 || !strings.Contains(out, "more than one source") || !strings.Contains(out, "--source <source>") || strings.Contains(out, "--source github") {
-		t.Fatalf("expected an ambiguity error with a generic --source hint (%d):\n%s", code, out)
+	for _, id := range []string{"42", "#42", "ENG-12", "D-1"} {
+		for _, args := range [][]string{
+			{"run", "start", "--project", "demo-app", "--harness", "claude", "--no-daemon", "--issue", id},
+			{"issue", "view", id, "--project", "demo-app"},
+			{"issue", "close", id, "--project", "demo-app"},
+		} {
+			code, out, _ := runCLI(t, baseDir, runner, nil, args...)
+			if code != 2 || !strings.Contains(out, "issue has no source") || !strings.Contains(out, "<source>:<id>, such as github:42") {
+				t.Errorf("%v: expected a usage error that shows source:id (%d):\n%s", args, code, out)
+			}
+		}
+	}
+	if code, out, _ := runCLI(t, baseDir, runner, nil, "run", "ls", "--history"); code != 0 || strings.Contains(out, "ENG-12") {
+		t.Fatalf("expected no run to be queued (%d):\n%s", code, out)
 	}
 }

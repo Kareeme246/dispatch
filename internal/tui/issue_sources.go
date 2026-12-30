@@ -112,11 +112,7 @@ const (
 )
 
 func formatIssueSourceTag(source string) string {
-	src := strings.ToLower(strings.TrimSpace(source))
-	if src == "" {
-		src = model.SourceGitHub
-	}
-	return "(" + src + ")"
+	return "(" + model.NormalizeIssueSource(source) + ")"
 }
 
 func (m *Model) alignedIssueBadge(issue model.Issue) string {

@@ -22,7 +22,7 @@ type resolvedDispatchIssue struct {
 	prov  issues.Provider
 }
 
-func (d *Daemon) resolveDispatchIssues(project model.Project, req *model.DispatchRequest) ([]resolvedDispatchIssue, error) {
+func (d *Daemon) resolveDispatchIssues(req *model.DispatchRequest) ([]resolvedDispatchIssue, error) {
 	items := model.NormalizeDispatchIssues(*req)
 	if len(items) == 0 {
 		return nil, fmt.Errorf("issue_id is required (or new_issue with a title to create a dispatch issue)")
@@ -34,7 +34,10 @@ func (d *Daemon) resolveDispatchIssues(project model.Project, req *model.Dispatc
 		if !model.ValidIssueID(item.ID) {
 			return nil, fmt.Errorf("invalid issue_id %q", issues.SanitizeLine(item.ID))
 		}
-		prov, err := d.issues.Resolve(project, item.Source, item.ID)
+		if item.Source == "" {
+			return nil, fmt.Errorf("%w: %q", model.ErrIssueSourceMissing, item.ID)
+		}
+		prov, err := d.issues.Lookup(item.Source)
 		if err != nil {
 			return nil, err
 		}
@@ -195,7 +198,7 @@ func (d *Daemon) fetchRunIssueDetails(ctx context.Context, project model.Project
 				Project: project.Name,
 			},
 		}
-		prov, err := d.issues.Resolve(project, ri.Source, ri.ID)
+		prov, err := d.issues.Lookup(ri.Source)
 		if err != nil || !prov.Available() {
 			details = append(details, fallback)
 			continue

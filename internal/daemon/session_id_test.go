@@ -57,6 +57,7 @@ func TestDispatchAssignsDeterministicSessionIDAndResumesExactID(t *testing.T) {
 	ctx := context.Background()
 	run, err := d.DispatchRun(ctx, model.DispatchRequest{
 		Project: "dispatch",
+		Source:  "github",
 		IssueID: "99",
 		Harness: "claude",
 	})

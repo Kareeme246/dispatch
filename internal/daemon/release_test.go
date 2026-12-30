@@ -332,7 +332,7 @@ func TestDispatchNormalizesDeliveryFromOldAndNewClients(t *testing.T) {
 		})
 	}
 	_, _, _, d := setupTestEnv(t, nil)
-	if _, err := d.DispatchRun(context.Background(), model.DispatchRequest{Project: "dispatch", IssueID: "9", Task: model.TaskImplement, Harness: "claude", MergePolicy: "auto"}); err == nil {
+	if _, err := d.DispatchRun(context.Background(), model.DispatchRequest{Project: "dispatch", Source: "github", IssueID: "9", Task: model.TaskImplement, Harness: "claude", MergePolicy: "auto"}); err == nil {
 		t.Fatal("expected an unknown merge policy to be refused")
 	}
 }

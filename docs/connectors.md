@@ -14,14 +14,14 @@ dispatch connector add jira --command /usr/local/bin/dispatch-connector-jira --p
 dispatch project set app --source jira=PROJ
 dispatch issue ls --project app
 dispatch issue create --project app --source jira --title "Fix webhook retry" --field severity=high
-dispatch run start --project app --issue PROJ-12
+dispatch run start --project app --issue jira:PROJ-12
 ```
 
 `dispatch connector ls` shows every connector and whether it is ready (it also runs each external connector's `describe` check; `dispatch doctor` lists readiness without running any connector), and `dispatch connector remove <name>` drops one. After adding or removing a connector, run `dispatch daemon stop` so the daemon loads the change on its next start.
 
-## How dispatch picks a source
+## Naming an issue
 
-`--source` always wins. Without it, dispatch asks every connector whether the ID looks like one of its issues (`42` is GitHub, `ENG-12` is Linear, external connectors declare an `id_pattern`). An ID that already exists as a dispatch issue, such as `D-3`, is always that issue. Connectors the project uses are asked first, and the others only when none of those match. If two still match, the one whose project scope prefixes the ID wins: `ENG-12` goes to the source scoped to `ENG`. If that still leaves a tie, dispatch asks you to pass `--source`.
+Every issue is written as `source:id`, such as `github:42`, `linear:ENG-12`, `dispatch:D-3` or `jira:PROJ-12`. The source is the connector's name in `dispatch connector ls`. Dispatch never works out the source from the ID, so an ID without one is refused.
 
 ## Protocol version 1
 
@@ -55,7 +55,7 @@ Every request carries `protocol` (`1`) and `operation`. Requests about a project
 
 | Operation | Required | Request fields | Response |
 | --- | --- | --- | --- |
-| `describe` | yes | none | `{"protocol": 1, "name": "jira", "display_name": "Jira", "id_pattern": "[A-Z][A-Z0-9]+-[0-9]+", "capabilities": ["list", "get", "state", "scope", "create_schema", "create"]}` |
+| `describe` | yes | none | `{"protocol": 1, "name": "jira", "display_name": "Jira", "capabilities": ["list", "get", "state", "scope", "create_schema", "create"]}` |
 | `list` | yes | `project`, `state` (`open`, `closed` or `all`), `limit` | `{"issues": [Issue, ...]}` |
 | `get` | yes | `project`, `id` | `{"issue": IssueDetail}` |
 | `state` | if listed in `capabilities` | `project`, `id` | `{"closed": true}` |
@@ -63,7 +63,7 @@ Every request carries `protocol` (`1`) and `operation`. Requests about a project
 | `create_schema` | if listed in `capabilities` | `project` | `CreateSchema` (`schema_version: 1`) |
 | `create` | if listed in `capabilities` | `project`, `issue` | `{"issue": IssueDetail}` |
 
-`describe` must list `list` and `get`. `id_pattern` is a Go regular expression matched against the whole ID. Leave it out if your IDs can't be told apart, and users then pass `--source`. Dispatch checks `describe` once per process, and refuses connectors that report another protocol version.
+`describe` must list `list` and `get`. Dispatch checks `describe` once per process, and refuses connectors that report another protocol version.
 
 ```json
 Issue:       {"id": "PROJ-12", "title": "...", "state": "In Progress", "author": "ana", "created": "2d ago", "labels": ["bug"], "url": "https://..."}

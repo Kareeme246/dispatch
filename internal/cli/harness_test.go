@@ -44,7 +44,7 @@ func TestHarnessProfilesLsToggleAddAndRunStart(t *testing.T) {
 	code, out, _ = runCLI(t, baseDir, runner, nil,
 		"run", "start",
 		"--project", "demo-app",
-		"--issue", "77",
+		"--issue", "github:77",
 		"--harness", "claude-alt",
 		"--no-daemon",
 	)
@@ -74,7 +74,7 @@ func TestHarnessProfilesLsToggleAddAndRunStart(t *testing.T) {
 	code, out, _ = runCLI(t, baseDir, runner, nil,
 		"run", "start",
 		"--project", "demo-app",
-		"--issue", "78",
+		"--issue", "github:78",
 		"--harness", "claude-alt",
 		"--no-daemon",
 	)
@@ -163,7 +163,7 @@ func TestHarnessProfilesLsToggleAddAndRunStart(t *testing.T) {
 	code, out, _ = runCLI(t, baseDir, runner, nil,
 		"run", "start",
 		"--project", "demo-app",
-		"--issue", "79",
+		"--issue", "github:79",
 		"--harness", "claude-work",
 		"--no-daemon",
 	)

@@ -117,7 +117,7 @@ func (a *app) runHome(ctx context.Context) error {
 		firstProj := projects[0].Name
 		hints = append(hints,
 			fmt.Sprintf("Run 'dispatch issue ls --project %s' to browse open issues", firstProj),
-			fmt.Sprintf("Run 'dispatch run start --project %s --issue <id> --harness claude' to dispatch an agent", firstProj),
+			fmt.Sprintf("Run 'dispatch run start --project %s --issue <source>:<id> --harness claude' to dispatch an agent", firstProj),
 		)
 	}
 	if historyCount > 0 {

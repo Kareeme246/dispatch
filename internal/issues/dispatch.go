@@ -7,15 +7,12 @@ import (
 	"os"
 	"os/user"
 	"reflect"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Kareeme246/dispatch/internal/model"
 )
-
-var dispatchIdentifier = regexp.MustCompile(`^[Dd]-[0-9]+$`)
 
 const (
 	maxDispatchTitleRunes = 200
@@ -52,18 +49,6 @@ func (p *DispatchProvider) StatusNote() string {
 }
 
 func (p *DispatchProvider) Enabled(model.Project) bool { return true }
-
-func (p *DispatchProvider) MatchesID(id string) bool {
-	return dispatchIdentifier.MatchString(strings.TrimSpace(id))
-}
-
-func (p *DispatchProvider) OwnsID(project model.Project, id string) bool {
-	if p.store == nil || !p.MatchesID(id) {
-		return false
-	}
-	_, err := p.store.GetIssue(project.Name, id)
-	return err == nil
-}
 
 func (p *DispatchProvider) List(_ context.Context, project model.Project, state string, limit int) ([]model.Issue, error) {
 	if p.store == nil {

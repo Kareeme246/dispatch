@@ -81,7 +81,7 @@ func TestRenderMultiIssuePromptAndContract(t *testing.T) {
 
 	sys := RenderSystemContract(cfg, run)
 	for _, want := range []string{
-		"- Issues: `OFF-19, OFF-20, #42` (`$DISPATCH_ISSUES`)",
+		"- Issues: `linear:OFF-19, linear:OFF-20, github:42` (`$DISPATCH_ISSUES`)",
 		"Implement all 3 listed issues cleanly together",
 	} {
 		if !strings.Contains(sys, want) {

@@ -123,7 +123,7 @@ func newTrustDaemon(t *testing.T, leaseIsWorktree bool) *trustDaemon {
 
 func (td *trustDaemon) start(t *testing.T, harnessName string) model.Run {
 	t.Helper()
-	run, err := td.d.DispatchRun(context.Background(), model.DispatchRequest{Project: "dispatch", IssueID: "7", Harness: harnessName})
+	run, err := td.d.DispatchRun(context.Background(), model.DispatchRequest{Project: "dispatch", Source: "github", IssueID: "7", Harness: harnessName})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestRunPassesTrustOverrideToTheAgent(t *testing.T) {
 func TestRunTrustsLeasedWorktreeWhenProvisioningIsRetried(t *testing.T) {
 	td := newTrustDaemon(t, true)
 	td.setFailure("rex", errors.New("dial tcp: i/o timeout"))
-	run, err := td.d.DispatchRun(context.Background(), model.DispatchRequest{Project: "dispatch", IssueID: "7", Harness: "claude-work"})
+	run, err := td.d.DispatchRun(context.Background(), model.DispatchRequest{Project: "dispatch", Source: "github", IssueID: "7", Harness: "claude-work"})
 	if err != nil {
 		t.Fatal(err)
 	}

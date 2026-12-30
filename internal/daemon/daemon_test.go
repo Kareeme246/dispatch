@@ -136,6 +136,7 @@ func TestDaemonPriorityQueueAndResourceBlocking(t *testing.T) {
 	ctx := context.Background()
 	lowRun, err := d.DispatchRun(ctx, model.DispatchRequest{
 		Project:  "dispatch",
+		Source:   "github",
 		IssueID:  "10",
 		Harness:  "claude",
 		Priority: model.PriorityLow,
@@ -145,6 +146,7 @@ func TestDaemonPriorityQueueAndResourceBlocking(t *testing.T) {
 	}
 	critRun, err := d.DispatchRun(ctx, model.DispatchRequest{
 		Project:  "dispatch",
+		Source:   "github",
 		IssueID:  "11",
 		Harness:  "claude",
 		Priority: model.PriorityCritical,
@@ -247,6 +249,7 @@ func TestDaemonOSC7501StatusTransitionsEventsArtifactsAndCleanup(t *testing.T) {
 	ctx := context.Background()
 	run, err := d.DispatchRun(ctx, model.DispatchRequest{
 		Project: "dispatch",
+		Source:  "github",
 		IssueID: "42",
 		Task:    model.TaskDesignImplement,
 		Harness: "claude",
@@ -381,6 +384,7 @@ func TestDaemonCancelAndProvisionRollback(t *testing.T) {
 
 	queuedRun, err := d.DispatchRun(ctx, model.DispatchRequest{
 		Project: "dispatch",
+		Source:  "github",
 		IssueID: "98",
 		Harness: "claude",
 	})
@@ -394,6 +398,7 @@ func TestDaemonCancelAndProvisionRollback(t *testing.T) {
 
 	activeRun, err := d.DispatchRun(ctx, model.DispatchRequest{
 		Project: "dispatch",
+		Source:  "github",
 		IssueID: "99",
 		Harness: "claude",
 	})
@@ -419,6 +424,7 @@ func TestDaemonCancelAndProvisionRollback(t *testing.T) {
 
 	failRun, err := d.DispatchRun(ctx, model.DispatchRequest{
 		Project: "dispatch",
+		Source:  "github",
 		IssueID: "100",
 		Harness: "claude",
 	})
@@ -508,6 +514,7 @@ func TestDaemonRPCLifecycleAndSubscribe(t *testing.T) {
 
 	started, err := client.StartRun(ctx, model.DispatchRequest{
 		Project: "dispatch",
+		Source:  "github",
 		IssueID: "7",
 		Harness: "claude",
 	})
@@ -663,6 +670,7 @@ func TestDaemonStructuredDebugTelemetry(t *testing.T) {
 	ctx := context.Background()
 	okRun, err := d.DispatchRun(ctx, model.DispatchRequest{
 		Project: "dispatch",
+		Source:  "github",
 		IssueID: "201",
 		Harness: "claude",
 	})
@@ -711,6 +719,7 @@ func TestDaemonStructuredDebugTelemetry(t *testing.T) {
 
 	failRun, err := d.DispatchRun(ctx, model.DispatchRequest{
 		Project: "dispatch",
+		Source:  "github",
 		IssueID: "202",
 		Harness: "claude",
 	})

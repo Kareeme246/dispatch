@@ -78,7 +78,7 @@ func NewChecker(runner execx.Runner) *Checker {
 
 func (c *Checker) Track(source string, tracker IssueTracker) {
 	if tracker != nil {
-		c.trackers[normalizeSource(source)] = tracker
+		c.trackers[model.NormalizeIssueSource(source)] = tracker
 	}
 }
 
@@ -87,13 +87,13 @@ func (c *Checker) Check(ctx context.Context, project model.Project, run model.Ru
 	allIssues := run.AllIssues()
 	hasTracker := false
 	for _, it := range allIssues {
-		if c.hasIssueTracker(normalizeSource(it.Source), repo) {
+		if c.hasIssueTracker(model.NormalizeIssueSource(it.Source), repo) {
 			hasTracker = true
 			break
 		}
 	}
 	if !hasTracker && len(allIssues) == 0 {
-		hasTracker = c.hasIssueTracker(normalizeSource(run.Source), repo)
+		hasTracker = c.hasIssueTracker(model.NormalizeIssueSource(run.Source), repo)
 	}
 	if repo == "" && !hasTracker {
 		return State{}, ErrUnsupported
@@ -116,8 +116,8 @@ func (c *Checker) Check(ctx context.Context, project model.Project, run model.Ru
 		if issueID == "" {
 			continue
 		}
-		closed, trackable, err := c.checkIssueClosed(ctx, normalizeSource(it.Source), project, repo, issueID)
-		if c.reported && normalizeSource(it.Source) != model.SourceGitHub {
+		closed, trackable, err := c.checkIssueClosed(ctx, model.NormalizeIssueSource(it.Source), project, repo, issueID)
+		if c.reported && model.NormalizeIssueSource(it.Source) != model.SourceGitHub {
 			closed, trackable = slices.Contains(run.ObservedClosed, it.Key()), true
 		}
 		if err != nil {
@@ -141,7 +141,7 @@ func (c *Checker) Check(ctx context.Context, project model.Project, run model.Ru
 func (c *Checker) ClosedElsewhere(ctx context.Context, project model.Project, run model.Run) ([]string, error) {
 	closed := []string{}
 	for _, it := range run.AllIssues() {
-		source, id := normalizeSource(it.Source), model.NormalizeIssueID(it.ID)
+		source, id := model.NormalizeIssueSource(it.Source), model.NormalizeIssueID(it.ID)
 		if source == model.SourceGitHub || id == "" {
 			continue
 		}
@@ -184,14 +184,6 @@ func (c *Checker) checkIssueClosed(ctx context.Context, source string, project m
 		return false, true, err
 	}
 	return closed, true, nil
-}
-
-func normalizeSource(source string) string {
-	source = strings.ToLower(strings.TrimSpace(source))
-	if source == "" {
-		return model.SourceGitHub
-	}
-	return source
 }
 
 type prRecord struct {

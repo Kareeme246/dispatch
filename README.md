@@ -98,8 +98,8 @@ dispatch project set my-repo --source linear=ENG  # use Linear team ENG for this
 dispatch issue ls --project my-repo               # GitHub, Linear and dispatch issues together
 dispatch issue create --project my-repo --source linear --title "Add search" --priority high
 dispatch issue create --project my-repo --source linear --schema
-dispatch run start --project my-repo --issue ENG-42
-dispatch run start --project my-repo --issue ENG-42 --issue ENG-43
+dispatch run start --project my-repo --issue linear:ENG-42
+dispatch run start --project my-repo --issue linear:ENG-42 --issue linear:ENG-43
 dispatch run start --project my-repo --issue linear:ENG-42,github:12
 ```
 
@@ -113,9 +113,9 @@ No issue yet? Describe the work and dispatch creates one for you:
 dispatch run start --project my-repo --title "Bump lipgloss" --body "Fix sidebar widths"
 ```
 
-In the TUI, press `c` in a project and the dispatch wizard asks for a title and description first. The wizard always ends on a confirm step, and only `Enter` or `y` there starts the agent (an `Enter` held down or repeated from an earlier step is ignored); its draft is also auto-saved per project and restored with a visible `draft restored` state when you reopen it after cancelling. To file one without starting an agent, pick the **Dispatch** tab in the issue editor (`Shift+N`) or run `dispatch issue create --source dispatch`. These issues belong to dispatch itself: they show as `(dispatch) D-1` alongside GitHub and Linear issues, can be selected together with them (`--issue D-1,github:12`), go through the same run lifecycle, and close when their PR merges (or with `x` on the Issues tab, or `dispatch issue close D-1 --project my-repo`).
+In the TUI, press `c` in a project and the dispatch wizard asks for a title and description first. The wizard always ends on a confirm step, and only `Enter` or `y` there starts the agent (an `Enter` held down or repeated from an earlier step is ignored); its draft is also auto-saved per project and restored with a visible `draft restored` state when you reopen it after cancelling. To file one without starting an agent, pick the **Dispatch** tab in the issue editor (`Shift+N`) or run `dispatch issue create --source dispatch`. These issues belong to dispatch itself: they show as `(dispatch) D-1` alongside GitHub and Linear issues, can be selected together with them (`--issue dispatch:D-1,github:12`), go through the same run lifecycle, and close when their PR merges (or with `x` on the Issues tab, or `dispatch issue close dispatch:D-1 --project my-repo`).
 
-GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. In Settings > **connectors**, select Linear to save an API key or OAuth client ID: `o` generates a PKCE authorize URL that is shown in the modal with `y` to copy and `O` to open (the browser callback listener is not wired yet), and pressing `x` twice confirms clearing stored credentials (the modal says when nothing is stored or when `LINEAR_API_KEY` still comes from the environment). Dispatch infers the source from the issue ID (`42`, `ENG-42` or `D-1`); pass `--source` to choose. `dispatch connector ls` shows which sources are ready.
+GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. In Settings > **connectors**, select Linear to save an API key or OAuth client ID: `o` generates a PKCE authorize URL that is shown in the modal with `y` to copy and `O` to open (the browser callback listener is not wired yet), and pressing `x` twice confirms clearing stored credentials (the modal says when nothing is stored or when `LINEAR_API_KEY` still comes from the environment). Every issue is written as `source:id` (`github:42`, `linear:ENG-42` or `dispatch:D-1`), because the same ID can exist in more than one source. `dispatch connector ls` shows which sources are ready.
 
 To add another tracker, write a small executable that speaks the [connector protocol](docs/connectors.md) and register it with `dispatch connector add`. Connectors run without a shell, with a minimal environment, a timeout and capped output, and everything they return is validated and stripped of terminal escape sequences. The [security model](docs/connectors.md#security-model) has the details.
 
@@ -259,7 +259,7 @@ Everything the TUI does is also a CLI command. Output is TOON by default, with `
 ```sh
 dispatch run start \
   --project my-repo \
-  --issue 42 \
+  --issue github:42 \
   --task design+implement \
   --design-hook lavish-axi \
   --context "Reuse the existing settings modal" \
@@ -323,6 +323,27 @@ dispatch run act <run-id> open-board              # also: approve-design, open-r
 ```
 
 Approve and deny send a key only when the agent reports that it is blocked on a permission. Dispatch reads the terminal again just before it sends, and sends nothing if the prompt changed, is cut off or cannot be read. They work for Claude Code and for Codex command prompts; for other harnesses, jump to the terminal. Change the keys with `harnesses.<name>.approval.approve` and `.deny` in `~/.dispatch/config.yaml`, or turn them off with `harnesses.<name>.approval.disabled: true`.
+
+## Trace: Where and How Long Runs Worked
+
+Press `t` on the **History** tab to switch between the list of runs and the trace, which shows when your agents worked, for how long and on which machine. Each run is a row on one time axis, grouped by machine.
+
+- A solid bar is time the agent worked. It has the colour of the mark before the run, so a failed run is red. A thin line is time it waited for you (a prompt, a design or a finished turn), dashes are time its machine did not answer, dots are time in the queue. Suspended time is empty. All of this comes from the status changes in the run's log. A run without a log here gets a shaded bar from start to end, and its worked time is shown as `≤`.
+- Long stretches in which no agent worked, such as nights, are skipped. A `╱` marks the place and `+15h` above it says how much is left out.
+- `h` and `l` go to earlier and later runs, `+` and `-` change the time shown (1, 3, 7 or 30 days, or all), `Tab` groups by machine, issue or agent, and `Enter` opens the run.
+- `dispatch run trace` prints the same for scripts. Add `--json` for every period of every run.
+
+On wider terminals the trace also shows tokens and cost, but only when the agent's own files have them. Dispatch has no price table and never estimates. A total with `≥` leaves out runs without a number.
+
+| Agent | Tokens | Cost | Read from |
+| --- | --- | --- | --- |
+| Claude Code | yes | yes, once the session has ended | session files in `~/.claude/projects` |
+| Codex | yes | no | session files in `~/.codex/sessions` |
+| Pi | yes | yes | session files in `~/.pi/agent/sessions` |
+| OpenCode | yes | yes | `~/.local/share/opencode/opencode.db` (needs `sqlite3`) |
+| Antigravity | no | no | |
+
+Tokens are input that did not come from the cache, plus output. Tokens read from the cache are shown on their own in the line below the chart. The cost is the agent's own figure at API prices, so with a subscription it is not what you pay. Runs in a sandbox have no numbers. For a run on a server, the server sends the totals with the run's log files, so it needs this version of dispatch too. Only numbers are read and sent, never the conversation.
 
 ## Daemon and Recovery Lifecycle
 

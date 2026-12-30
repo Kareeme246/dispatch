@@ -12,11 +12,11 @@ import (
 	"github.com/Kareeme246/dispatch/internal/model"
 )
 
-func (d *Daemon) dispatchTargets(project model.Project, req *model.DispatchRequest) ([]resolvedDispatchIssue, *model.IssueDraft, error) {
+func (d *Daemon) dispatchTargets(req *model.DispatchRequest) ([]resolvedDispatchIssue, *model.IssueDraft, error) {
 	draft := req.NewIssue
 	if draft == nil || strings.TrimSpace(draft.Title+draft.Body) == "" {
 		req.NewIssue = nil
-		resolved, err := d.resolveDispatchIssues(project, req)
+		resolved, err := d.resolveDispatchIssues(req)
 		return resolved, nil, err
 	}
 	if len(model.NormalizeDispatchIssues(*req)) > 0 {
@@ -56,7 +56,7 @@ func (d *Daemon) createDraftIssue(ctx context.Context, project model.Project, re
 	req.IssueID = detail.ID
 	req.IssueTitle = detail.Title
 	req.NewIssue = nil
-	resolved, err := d.resolveDispatchIssues(project, req)
+	resolved, err := d.resolveDispatchIssues(req)
 	return resolved, nil, err
 }
 

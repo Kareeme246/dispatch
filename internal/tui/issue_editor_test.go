@@ -35,7 +35,6 @@ func (p *fakeCreatableProvider) Enabled(proj model.Project) bool {
 	}
 	return true
 }
-func (p *fakeCreatableProvider) MatchesID(string) bool { return false }
 func (p *fakeCreatableProvider) List(context.Context, model.Project, string, int) ([]model.Issue, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -25,8 +25,8 @@ func (d *Daemon) buildRunDispatchEnv(run model.Run, project model.Project, artif
 		env["DISPATCH_REVIEW_HOOK"] = chosen.Review
 		env["DISPATCH_MERGE_POLICY"] = string(chosen.Merge)
 	}
-	if refs := run.IssueRefs(); len(refs) > 0 {
-		env["DISPATCH_ISSUES"] = strings.Join(refs, ",")
+	if specs := run.IssueSpecs(); len(specs) > 0 {
+		env["DISPATCH_ISSUES"] = strings.Join(specs, ",")
 	}
 	if strings.TrimSpace(finishScript) != "" {
 		env["DISPATCH_FINISH_SCRIPT"] = finishScript

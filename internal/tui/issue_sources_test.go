@@ -16,8 +16,6 @@ func (p *fakeIssueProvider) DisplayName() string { return providerDisplayName(p.
 
 func (p *fakeIssueProvider) Enabled(model.Project) bool { return true }
 
-func (p *fakeIssueProvider) MatchesID(string) bool { return true }
-
 func (p *fakeIssueProvider) IssueClosed(context.Context, model.Project, string) (bool, error) {
 	return false, issues.ErrUnsupported
 }

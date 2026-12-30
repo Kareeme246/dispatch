@@ -15,8 +15,6 @@ import (
 var (
 	ErrUnsupported   = errors.New("not supported by this connector")
 	ErrUnknownSource = errors.New("unknown issue source")
-	ErrAmbiguousID   = errors.New("issue ID matches more than one source")
-	ErrUnresolvedID  = errors.New("no issue source recognizes this ID")
 	connectorName    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}[a-z0-9]$`)
 )
 
@@ -67,7 +65,6 @@ type Provider interface {
 	Available() bool
 	StatusNote() string
 	Enabled(project model.Project) bool
-	MatchesID(id string) bool
 	List(ctx context.Context, project model.Project, state string, limit int) ([]model.Issue, error)
 	Get(ctx context.Context, project model.Project, id string) (*model.IssueDetail, error)
 	IssueClosed(ctx context.Context, project model.Project, id string) (bool, error)
@@ -198,95 +195,10 @@ func (r *Registry) Names() []string {
 	return append([]string(nil), r.order...)
 }
 
-func (r *Registry) Resolve(project model.Project, source, id string) (Provider, error) {
-	if key := strings.ToLower(strings.TrimSpace(source)); key != "" {
-		p, ok := r.Get(key)
-		if !ok {
-			return nil, fmt.Errorf("%w %q (valid: %s)", ErrUnknownSource, source, strings.Join(r.order, ", "))
-		}
-		return p, nil
+func (r *Registry) Lookup(source string) (Provider, error) {
+	p, ok := r.Get(source)
+	if !ok {
+		return nil, fmt.Errorf("%w %q (valid: %s)", ErrUnknownSource, source, strings.Join(r.order, ", "))
 	}
-	var enabled, unused []Provider
-	for _, p := range r.All() {
-		if !p.Enabled(project) {
-			unused = append(unused, p)
-			continue
-		}
-		if p.MatchesID(id) {
-			enabled = append(enabled, p)
-		}
-	}
-	if len(enabled) > 1 {
-		if p := ownerMatch(project, enabled, id); p != nil {
-			return p, nil
-		}
-		if p := scopePrefixMatch(project, enabled, id); p != nil {
-			return p, nil
-		}
-	}
-	switch {
-	case len(enabled) == 1:
-		return enabled[0], nil
-	case len(enabled) > 1:
-		return nil, fmt.Errorf("%w %q (%s); pass --source", ErrAmbiguousID, id, providerNames(enabled))
-	}
-	var matching []Provider
-	for _, p := range unused {
-		if p.MatchesID(id) {
-			matching = append(matching, p)
-		}
-	}
-	switch {
-	case len(matching) == 1:
-		return matching[0], nil
-	case len(matching) > 1:
-		return nil, fmt.Errorf("%w %q (%s); pass --source", ErrAmbiguousID, id, providerNames(matching))
-	default:
-		return nil, fmt.Errorf("%w %q; pass --source", ErrUnresolvedID, id)
-	}
-}
-
-type idOwner interface {
-	OwnsID(project model.Project, id string) bool
-}
-
-func ownerMatch(project model.Project, candidates []Provider, id string) Provider {
-	var found Provider
-	for _, p := range candidates {
-		owner, ok := Unwrap(p).(idOwner)
-		if !ok || !owner.OwnsID(project, strings.TrimSpace(id)) {
-			continue
-		}
-		if found != nil {
-			return nil
-		}
-		found = p
-	}
-	return found
-}
-
-func scopePrefixMatch(project model.Project, candidates []Provider, id string) Provider {
-	var found Provider
-	for _, p := range candidates {
-		scope, _ := project.SourceScope(p.Name())
-		if prefix, _, ok := strings.Cut(scope, "/"); ok {
-			scope = strings.TrimSpace(prefix)
-		}
-		if scope == "" || !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(id)), strings.ToUpper(scope)+"-") {
-			continue
-		}
-		if found != nil {
-			return nil
-		}
-		found = p
-	}
-	return found
-}
-
-func providerNames(ps []Provider) string {
-	names := make([]string, 0, len(ps))
-	for _, p := range ps {
-		names = append(names, p.Name())
-	}
-	return strings.Join(names, ", ")
+	return p, nil
 }

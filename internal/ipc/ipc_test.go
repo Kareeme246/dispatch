@@ -171,7 +171,7 @@ func TestClientRPCRoundTripAndErrors(t *testing.T) {
 		t.Fatalf("unexpected snapshot: %+v err=%v", snap, err)
 	}
 
-	started, err := client.StartRun(ctx, model.DispatchRequest{Project: "dispatch", IssueID: "42", Harness: "claude"})
+	started, err := client.StartRun(ctx, model.DispatchRequest{Project: "dispatch", Source: "github", IssueID: "42", Harness: "claude"})
 	if err != nil || started.ID != sampleRun.ID {
 		t.Fatalf("unexpected start run: %+v err=%v", started, err)
 	}

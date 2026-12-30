@@ -22,7 +22,7 @@ func TestRunStartContextReachesRunAndPrompt(t *testing.T) {
 			if code, out, _ := runCLI(t, baseDir, runner, nil, "project", "add", repoDir); code != 0 {
 				t.Fatalf("project add failed (%d): %s", code, out)
 			}
-			code, out, _ := runCLI(t, baseDir, runner, nil, "run", "start", "--project", "demo-app", "--issue", "42",
+			code, out, _ := runCLI(t, baseDir, runner, nil, "run", "start", "--project", "demo-app", "--issue", "github:42",
 				"--harness", "claude", "--no-daemon", "--json", flag, " Use the new API.\nKeep it small. ")
 			if code != 0 {
 				t.Fatalf("run start failed (%d): %s", code, out)
@@ -59,7 +59,7 @@ func TestRunStartRejectsConflictingAgyEffort(t *testing.T) {
 	if code, out, _ := runCLI(t, baseDir, runner, nil, "project", "add", repoDir); code != 0 {
 		t.Fatalf("project add failed (%d): %s", code, out)
 	}
-	code, out, _ := runCLI(t, baseDir, runner, nil, "run", "start", "--project", "demo-app", "--issue", "42",
+	code, out, _ := runCLI(t, baseDir, runner, nil, "run", "start", "--project", "demo-app", "--issue", "github:42",
 		"--harness", "agy", "--model", "gemini-4-neon-high", "--effort", "low", "--no-daemon")
 	if code != 2 || !strings.Contains(out, "conflicts with effort") {
 		t.Fatalf("expected a usage error, got %d: %s", code, out)

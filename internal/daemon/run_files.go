@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/ipc"
+	"github.com/Kareeme246/dispatch/internal/usage"
 )
 
 var errNotARunFile = errors.New("this run has no such file")
@@ -20,7 +21,7 @@ func isRunLog(name string) bool {
 }
 
 func isRunFileName(name string) bool {
-	if isRunLog(name) || name == ipc.LastOutput || name == ipc.SandboxBlocked {
+	if isRunLog(name) || name == ipc.LastOutput || name == ipc.SandboxBlocked || name == usage.FileName {
 		return true
 	}
 	dir, base := path.Split(name)
@@ -66,7 +67,7 @@ func (d *Daemon) runFiles(runID string) ([]ipc.RunFile, error) {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	names := []string{ipc.EventsLog, ipc.DebugLog, ipc.LastOutput, ipc.SandboxBlocked}
+	names := []string{ipc.EventsLog, ipc.DebugLog, ipc.LastOutput, ipc.SandboxBlocked, usage.FileName}
 	if info, err := root.Lstat(ipc.ArtifactDir); err == nil && info.IsDir() {
 		dir, err := root.Open(ipc.ArtifactDir)
 		if err != nil {

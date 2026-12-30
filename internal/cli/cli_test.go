@@ -380,7 +380,7 @@ func TestIssueAndHarnessCommands(t *testing.T) {
 		t.Errorf("unexpected issue ls output:\n%s", out)
 	}
 
-	code, out, _ = runCLI(t, baseDir, runner, nil, "issue", "view", "42", "--project", "demo-app")
+	code, out, _ = runCLI(t, baseDir, runner, nil, "issue", "view", "github:42", "--project", "demo-app")
 	if code != 0 {
 		t.Fatalf("issue view failed (%d): %s", code, out)
 	}

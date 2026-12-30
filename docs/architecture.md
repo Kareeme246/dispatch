@@ -105,9 +105,25 @@ State-based, so nothing can be lost:
 
 Mapping: `assigned_host` becomes the server alias, an empty Rex host becomes the server's Rex label, run and artifact dirs stay the master's own. If the mirror is finished with a merged PR, its `D-` issues are closed in the same transaction.
 
-**Files.** Logs and artifacts live on the server. `run.files {id}` lists `events.jsonl`, `debug.jsonl`, `last_output.txt` and the regular files directly in the artifact dir (no symlinks) with size, and a SHA-256 for everything but the two logs. `run.file {id, name, offset}` returns at most 256 KB. The master copies them into its own run dir: the two logs are continued from the size it already has (and fetched again from the start if the server's is smaller), other files that differ are written to a temporary file and renamed. Files over 20 MB are listed but not copied. One copy per run at a time.
+**Files.** Logs and artifacts live on the server. `run.files {id}` lists `events.jsonl`, `debug.jsonl`, `last_output.txt`, `usage.json` and the regular files directly in the artifact dir (no symlinks) with size, and a SHA-256 for everything but the two logs. `run.file {id, name, offset}` returns at most 256 KB. The master copies them into its own run dir: the two logs are continued from the size it already has (and fetched again from the start if the server's is smaller), other files that differ are written to a temporary file and renamed. Files over 20 MB are listed but not copied. One copy per run at a time.
 
 This happens when a run becomes blocked, idle, parked or finished (the list is read again until nothing changes, because an agent may still be writing), followed by a `run.updated` event so open views refresh, and on request (`run.sync_files`) before `run logs`, `run inspect` and `artifact` commands. All existing readers then keep working, also offline. Screen actions on a mirror are logged in the master's daemon log. A loopback Lavish board of a server run opens on the master through a Rex forward, once per board; a non-loopback board URL (such as a Tailscale link from a sandboxed server run) is opened directly without a Rex forward.
+
+## Token counts
+
+The trace view and `dispatch run trace` show only what a harness recorded itself. `internal/usage` reads it from the harness's files on the machine that ran the agent, for the session in `harness_session_id`:
+
+- **Claude Code**: the `cost-state` line that ends `projects/<dir>/<session>.jsonl`. It is the total of the whole session with its sub-agents and earlier resumes, and the only place with a cost. If answers follow it, or it is missing, the session is still open: then the usage of every message is added up, once per message ID because one message spans several lines, together with the files in `<session>/subagents`, and there is no cost.
+- **Codex**: the last `thread_token_usage` of the session's rollout and of each rollout that names it as its session (sub-agents). Older versions only have `total_token_usage`, which is used for the main rollout. `input_tokens` includes cached input, so that is subtracted.
+- **Pi**: the usage on every entry of the session file, compactions and branch summaries included.
+- **OpenCode**: the totals on the session's row and on those of its child sessions, through the `sqlite3` command.
+- **Antigravity**: left out. It stores a count per answer, but as a binary record without field names or documentation, so a reader would rest on a guess.
+
+A cost of zero counts as not recorded. A review agent in its own Rex block is a separate session and is not counted.
+
+These files are internal to each harness and can change. A reader that does not find what it knows returns nothing, and the number is left out. Claude Code deletes its session files after 30 days unless `cleanupPeriodDays` says otherwise.
+
+A server writes the totals to `usage.json` in the run dir when the master asks for `run.files`, so they arrive with the other files. The transcript never leaves the server. An older master ignores the extra file, and an older server does not send it.
 
 ## Commands
 

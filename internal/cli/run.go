@@ -25,7 +25,7 @@ func (a *app) newRunCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "run",
 		Short:   "Dispatch, inspect, focus, resume, cancel, and clean up agent runs",
-		Example: "dispatch run start --project app --issue 42 --harness claude\ndispatch run ls\ndispatch run inspect <run-id>\ndispatch run logs <run-id> --full\ndispatch run resume <run-id>",
+		Example: "dispatch run start --project app --issue github:42 --harness claude\ndispatch run ls\ndispatch run inspect <run-id>\ndispatch run logs <run-id> --full\ndispatch run resume <run-id>",
 		Args:    groupArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.renderHelp(cmd)
@@ -57,14 +57,14 @@ func (a *app) newRunCmd() *cobra.Command {
 		Use:   "start",
 		Short: "Queue and dispatch a coding agent run for an issue, or for a new dispatch issue",
 		Example: strings.Join([]string{
-			"dispatch run start --project app --issue 42 --task design --design-hook native-plan --harness claude",
-			"dispatch run start --project app --issue 42 --task implement --review adversarial --merge human --subagents 2-5 --harness claude",
-			"dispatch run start --project app --issue OFF-19 --issue OFF-20 --harness claude",
+			"dispatch run start --project app --issue github:42 --task design --design-hook native-plan --harness claude",
+			"dispatch run start --project app --issue github:42 --task implement --review adversarial --merge human --subagents 2-5 --harness claude",
+			"dispatch run start --project app --issue linear:OFF-19 --issue linear:OFF-20 --harness claude",
 			"dispatch run start --project app --issue linear:OFF-19,github:42 --harness claude",
 			"dispatch run start --project app --title \"Bump lipgloss\" --body \"Fix sidebar widths\" --harness claude",
 		}, "\n"),
 		Args: exactArgs(0, "dispatch run start accepts flags only, no positional arguments",
-			"Run 'dispatch run start --project <name> --issue <id> --harness claude'",
+			"Run 'dispatch run start --project <name> --issue <source>:<id> --harness claude'",
 		),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.initRuntime(); err != nil {
@@ -84,7 +84,7 @@ func (a *app) newRunCmd() *cobra.Command {
 			if projectName == "" {
 				return usageError("missing required flag --project",
 					"Run 'dispatch project ls' to list registered projects",
-					"Run 'dispatch run start --project <name> --issue <id> --harness claude'",
+					"Run 'dispatch run start --project <name> --issue <source>:<id> --harness claude'",
 				)
 			}
 			target, err := a.prepareStartTarget(cmd, projectName, startIssue)
@@ -506,7 +506,7 @@ func (a *app) newRunCmd() *cobra.Command {
 
 	resumeCmd := a.newRunResumeCmd()
 
-	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), a.newRunLogsCmd(), focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunReleaseCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), a.newRunShellCmd(), cancelCmd, cleanupCmd)
+	cmd.AddCommand(startCmd, lsCmd, inspectCmd, a.newRunWaitCmd(), a.newRunLogsCmd(), a.newRunTraceCmd(), focusCmd, resumeCmd, proxyCmd, a.newRunReviewCmd(), a.newRunSuspendCmd(), a.newRunReleaseCmd(), a.newRunCloseCmd(), a.newRunFinishCmd(), a.newRunActionsCmd(), a.newRunActCmd(), a.newRunShellCmd(), cancelCmd, cleanupCmd)
 	return cmd
 }
 
@@ -572,7 +572,7 @@ func (a *app) newQueueCmd() *cobra.Command {
 					"Run 'dispatch queue ls' to show all fields",
 				)
 			}
-			hints := []string{"Run 'dispatch run start --project <name> --issue <id> --harness claude' to enqueue a run"}
+			hints := []string{"Run 'dispatch run start --project <name> --issue <source>:<id> --harness claude' to enqueue a run"}
 			if len(runs) > 0 {
 				hints = append([]string{
 					fmt.Sprintf("Run 'dispatch queue reprioritize %s --priority critical' to bump priority", runs[0].ID),
@@ -845,7 +845,7 @@ func (a *app) newHarnessCmd() *cobra.Command {
 				Help(
 					"Run 'dispatch harness toggle <name> --disable' to enable or disable a harness profile",
 					"Run 'dispatch harness add <name> --adapter claude --env CLAUDE_CONFIG_DIR=~/.claude-work' to add a profile",
-					"Run 'dispatch run start --project <name> --issue <id> --harness claude' to dispatch with a harness",
+					"Run 'dispatch run start --project <name> --issue <source>:<id> --harness claude' to dispatch with a harness",
 				)
 			return a.writeDoc(doc)
 		},
@@ -1016,7 +1016,7 @@ func (a *app) newHarnessCmd() *cobra.Command {
 			}
 			doc.Help(
 				"Run 'dispatch harness ls' to view all harness profiles",
-				fmt.Sprintf("Run 'dispatch run start --project <name> --issue <id> --harness %s' to dispatch with this profile", name),
+				fmt.Sprintf("Run 'dispatch run start --project <name> --issue <source>:<id> --harness %s' to dispatch with this profile", name),
 			)
 			return a.writeOutput(payload, doc)
 		},

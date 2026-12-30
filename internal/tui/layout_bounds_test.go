@@ -126,6 +126,11 @@ func TestFullRenderBoundsAcrossStatesAndModals(t *testing.T) {
 			m.activePane = paneMain
 			m.mainTab = tabHistory
 		}},
+		{name: "trace", setup: func(t *testing.T, m *Model) {
+			m.activePane = paneMain
+			m.mainTab = tabHistory
+			readTrace(t, m, "t")
+		}},
 		{name: "agents", setup: func(_ *testing.T, m *Model) {
 			m.activePane = paneMain
 			m.mainTab = tabAgents

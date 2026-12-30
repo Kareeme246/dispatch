@@ -270,7 +270,7 @@ func ValidIssueID(id string) bool {
 func IssueRef(source, id string) string {
 	id = strings.TrimSpace(id)
 	src := strings.ToLower(strings.TrimSpace(source))
-	if id == "" || (src != "" && src != SourceGitHub) {
+	if id == "" || src != SourceGitHub {
 		return id
 	}
 	return "#" + strings.TrimPrefix(id, "#")

@@ -34,7 +34,7 @@ func RenderSystemContract(cfg *config.Config, run model.Run) string {
 		fmt.Fprintf(&b, "- Branch: `%s` (`$DISPATCH_BRANCH`)\n", run.Branch)
 	}
 	if run.IsMultiIssue() {
-		fmt.Fprintf(&b, "- Issues: `%s` (`$DISPATCH_ISSUES`)\n", strings.Join(run.IssueRefs(), ", "))
+		fmt.Fprintf(&b, "- Issues: `%s` (`$DISPATCH_ISSUES`)\n", strings.Join(run.IssueSpecs(), ", "))
 	}
 	if run.WorktreePath != "" {
 		fmt.Fprintf(&b, "- Worktree: `%s`\n", run.WorktreePath)
@@ -74,7 +74,7 @@ func RenderSystemContract(cfg *config.Config, run model.Run) string {
 }
 
 func RenderTaskPrompt(run model.Run, detail *model.IssueDetail) string {
-	source := firstNonEmpty(run.Source, detailSource(detail), "github")
+	source := firstNonEmpty(run.Source, detailSource(detail))
 	issueID := firstNonEmpty(run.IssueID, detailID(detail))
 	issueTitle := firstNonEmpty(detailTitle(detail), run.IssueTitle)
 	project := firstNonEmpty(run.Project, detailProject(detail))

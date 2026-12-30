@@ -62,6 +62,7 @@ func (m *Model) selectMainTab(tab mainTab) tea.Cmd {
 		m.runCursors[cur] = [2]int{m.agentCursor, m.agentOffset}
 	}
 	m.mainTab = tab
+	m.trace = nil
 	restore := tabAgents
 	if tab == tabHistory {
 		restore = tabHistory

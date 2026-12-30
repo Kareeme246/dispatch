@@ -185,6 +185,7 @@ type Model struct {
 	pruneModal      *pruneModal
 	messagesOverlay *messagesOverlay
 	palette         *paletteState
+	trace           *traceView
 	held            heldKey
 	showHelp        bool
 	helpScroll      int
@@ -612,6 +613,12 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case updateCheckDoneMsg:
 		return m.handleUpdateCheckDone(msg)
+
+	case traceReadMsg:
+		return m, m.handleTraceRead(msg)
+
+	case traceTickMsg:
+		return m, m.handleTraceTick(msg)
 
 	case sandboxCheckedMsg:
 		return m.handleSandboxChecked(msg)
