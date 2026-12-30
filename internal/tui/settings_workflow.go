@@ -10,6 +10,7 @@ import (
 	"github.com/Kareeme246/dispatch/internal/config"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
+	"github.com/Kareeme246/dispatch/internal/tools"
 )
 
 const settingsTabWorkflow settingsTab = settingsTabConnectors + 1
@@ -43,6 +44,36 @@ func (m *harnessSettingsModal) dispatchSettingsTab(keyMsg tea.KeyMsg) (bool, boo
 		c, ch, lo, cmd := m.updateWorkflowTab(keyMsg)
 		return c, ch, lo, cmd, true
 	case settingsTabAbout:
+		switch keyMsg.String() {
+		case "c":
+			m.busy = true
+			m.busyText = "Checking for dispatch updates..."
+			m.statusMsg = ""
+			ctx, seq := m.req.begin(requestTimeoutQuick)
+			return false, false, false, checkUpdateCmdWithContext(ctx, "settings", seq, m.toolMgr, m.dispatchCachePath(), m.dispatchVersion(), true, nil), true
+		case "u", "enter":
+			if !m.dispatchUpdateAvailable() {
+				switch {
+				case m.updateNotice == nil:
+					m.statusMsg = "Check for updates first - press c to check"
+				case !tools.IsComparableVersion(m.dispatchVersion()):
+					m.statusMsg = fmt.Sprintf("Latest release is %s - this build has no release version", m.updateNotice.LatestVersion)
+				default:
+					m.statusMsg = fmt.Sprintf("dispatch is up to date (latest release %s)", m.updateNotice.LatestVersion)
+				}
+				return false, false, false, nil, true
+			}
+			info := m.dispatchInstallInfo()
+			if !info.CanSelfUpdate {
+				if command := strings.TrimSpace(info.UpdateCommand); command != "" {
+					m.statusMsg = "Copied update command"
+					return false, false, false, m.copyCommand(command), true
+				}
+				m.statusMsg = "No update command is available for this install"
+				return false, false, false, nil, true
+			}
+			return false, false, false, m.triggerDispatchUpdate(), true
+		}
 		return false, false, false, nil, true
 	default:
 		return false, false, false, nil, false

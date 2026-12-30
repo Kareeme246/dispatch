@@ -4,12 +4,11 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/Kareeme246/dispatch/internal/tools"
 )
 
 const minCrumbWidth = 4
 
-func fitWorkspaceHeader(st styles, width int, offline string, includeVersion bool, version string, buildLeft func(leftBudget int) string) string {
+func fitWorkspaceHeader(st styles, width int, offline string, includeVersion bool, version string, updateAvail bool, buildLeft func(leftBudget int) string) string {
 	if width <= 0 {
 		return ""
 	}
@@ -22,9 +21,8 @@ func fitWorkspaceHeader(st styles, width int, offline string, includeVersion boo
 	}
 	left := buildLeft(leftBudget)
 	if includeVersion {
-		label := displayVersion(tools.ShortVersion(version))
-		if label != "" {
-			badge := st.syncTag.Render(label)
+		badge := renderVersionBadge(st, version, updateAvail)
+		if badge != "" {
 			badgeW := lipgloss.Width(badge)
 			leftW := lipgloss.Width(left)
 			need := leftW + badgeW + 2
@@ -98,7 +96,7 @@ func (m *Model) appendCrumb(tabs string, leftBudget int) string {
 
 func (m *Model) renderMainHeader(lay layoutMetrics, focused bool) string {
 	offline := m.daemonStatusTag(lay.mainInnerW)
-	return fitWorkspaceHeader(m.styles, lay.mainInnerW, offline, true, m.version, func(leftBudget int) string {
+	return fitWorkspaceHeader(m.styles, lay.mainInnerW, offline, true, m.version, m.updateAvailable(), func(leftBudget int) string {
 		if m.hasFocusView() {
 			return m.appendCrumb(m.renderTabs(focused), leftBudget)
 		}

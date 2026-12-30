@@ -26,12 +26,22 @@ func displayVersion(version string) string {
 	return v
 }
 
-func renderTopRightHeader(st styles, left string, width int, version string) string {
+func renderVersionBadge(st styles, version string, updateAvail bool) string {
 	verLabel := displayVersion(tools.ShortVersion(version))
-	if verLabel == "" || width <= 0 {
+	if verLabel == "" {
+		return ""
+	}
+	if updateAvail {
+		return st.overlayWarn.Render(verLabel + " ↑")
+	}
+	return st.syncTag.Render(verLabel)
+}
+
+func renderTopRightHeader(st styles, left string, width int, version string, updateAvail bool) string {
+	badge := renderVersionBadge(st, version, updateAvail)
+	if badge == "" || width <= 0 {
 		return left
 	}
-	badge := st.syncTag.Render(verLabel)
 	leftW := lipgloss.Width(left)
 	badgeW := lipgloss.Width(badge)
 	if leftW+badgeW+2 > width {
@@ -99,7 +109,18 @@ func (m *harnessSettingsModal) renderAboutTab(st styles, innerWidth int) ([]stri
 	}
 	body = append(body, renderAboutRow(st, innerWidth, "repo", st.overlayMuted.Render("https://github.com/"+tools.RepoSlug)))
 
-	return body, "q/e tab", ""
+	hint := "q/e tab · c check"
+	primary := ""
+	if m.dispatchUpdateAvailable() {
+		if info.CanSelfUpdate {
+			hint = "q/e tab · u update · c check"
+			primary = " ↵ update "
+		} else if strings.TrimSpace(info.UpdateCommand) != "" {
+			hint = "q/e tab · u copy command · c check"
+			primary = " ↵ copy command "
+		}
+	}
+	return body, hint, primary
 }
 
 func renderAboutRow(st styles, innerWidth int, label string, styledValue string) string {

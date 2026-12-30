@@ -177,6 +177,9 @@ func (d *Daemon) runSandboxBoardBridgeLoop(ctx context.Context, runID string) {
 			OnBoardEnded: func(_ context.Context) {
 				d.clearSandboxBoardURL(runID)
 			},
+			OnBoardChanged: func(_ context.Context) {
+				d.TriggerPoll()
+			},
 		})
 		stopStream()
 		_ = stream.Close()
@@ -260,7 +263,7 @@ func (d *Daemon) recordSandboxBoardURL(runID, boardURL string) {
 	if err != nil {
 		return
 	}
-	d.checkLavishBoard(saved, boardURL)
+	d.checkLavishBoard(saved, boardURL, d.lavishBoardState(saved, boardURL))
 	d.TriggerPoll()
 }
 
