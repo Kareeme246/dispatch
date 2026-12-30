@@ -60,6 +60,8 @@ Servers never update by themselves. One that shows `needs-update` finishes its r
 
 If the machine is gone for good, `dispatch server remove worker1 --force` cancels its runs.
 
+A server clones a project from its `origin` remote. A project without one runs only on the master. If you add a remote later, the next dispatch picks it up.
+
 While the **master** is away, servers still finish runs whose pull request merges. A run that ends by closing a Linear issue waits for the master, which holds the Linear key.
 
 [Architecture](/dispatch/docs/servers/architecture) explains how this works.

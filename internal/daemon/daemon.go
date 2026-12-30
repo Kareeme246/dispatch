@@ -389,6 +389,7 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 	if err != nil {
 		return model.Run{}, fmt.Errorf("load project %q: %w", req.Project, err)
 	}
+	project = d.withCurrentRemote(ctx, project)
 
 	resolvedIssues, draft, err := d.dispatchTargets(&req)
 	if err != nil {
@@ -419,6 +420,9 @@ func (d *Daemon) DispatchRun(ctx context.Context, req model.DispatchRequest) (mo
 	req.TargetHost = strings.TrimSpace(req.TargetHost)
 	if req.TargetHost == "" {
 		req.TargetHost = "auto"
+	}
+	if err := d.checkTargetCanClone(project, req.TargetHost); err != nil {
+		return model.Run{}, err
 	}
 
 	req.Harness = strings.TrimSpace(req.Harness)

@@ -120,6 +120,10 @@ func (d *Daemon) placeRun(ctx context.Context, snap *model.ResourceSnapshot, run
 		default:
 			if _, why, fit := placeOnServer(h.Alias, run, status, tartCounts[h.Alias]); !fit {
 				excluded[h.Alias] = why
+			} else if project, err := d.runProject(run); err == nil {
+				if why := cannotClone(project, h.Alias); why != "" {
+					excluded[h.Alias] = why
+				}
 			}
 			placing.Scheduler = resources.WithLimit(placing.Scheduler, h, status.Server.MaxRuns)
 		}

@@ -51,6 +51,8 @@ To run agents on another machine too, see [Master and Servers](#master-and-serve
 
 The machine you work on is the **master**. It holds your projects, issues and queue, and decides what runs where. A **server** is another machine that runs agents for it. A server has its own dispatch daemon: once it has a run, it starts it, follows it, checks its PR, and cleans up by itself, also while the master sleeps or is offline. The master shows its runs next to your own. There is one master for now, with as many servers as you like. [Architecture & Sync](https://offlinestudios.net/dispatch/docs/servers/architecture) explains how it works.
 
+A server clones a project from its `origin` remote, so a project without one runs only on the master. If you add a remote later, the next dispatch picks it up.
+
 ### Set up a server
 
 The server needs `git`, [Rex](https://www.superlogical.com/rex), `treehouse`, `gh` (signed in) and at least one coding agent, and Rex must be able to reach it from the master (`rex -S <host> whoami`). macOS and Linux work, on Intel and ARM.
