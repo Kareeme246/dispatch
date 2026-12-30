@@ -64,7 +64,8 @@ while :; do sleep 1; done
 			Task:         model.TaskDesign,
 			DesignHook:   "lavish-axi",
 			Sandbox:      model.RunSandbox{Provider: "none"},
-			Status:       model.RunWorking,
+			Status:       model.RunBlocked,
+			StatusMsg:    awaitingLavishReviewPrefix + url,
 			ArtifactDir:  filepath.Join(t.TempDir(), id),
 			Actions: []model.RunAction{
 				{Kind: model.ActionOpenBoard, Label: "open board", Pending: true, URL: url},
@@ -104,6 +105,9 @@ while :; do sleep 1; done
 	if act, ok := resA.Run.Action(model.ActionOpenBoard); !ok || act.URL != wantA {
 		t.Fatalf("open-board resA.Run action = %+v, want URL %q", act, wantA)
 	}
+	if resA.Run.StatusMsg != awaitingLavishReviewPrefix+wantA {
+		t.Fatalf("open-board resA.Run StatusMsg = %q, want %q", resA.Run.StatusMsg, awaitingLavishReviewPrefix+wantA)
+	}
 
 	// Second remote run on the same remote port 4387 gets its own ephemeral forwarded URL.
 	resB, err := d.RunAction(ctx, ipc.RunActionParams{ID: runB.ID, Kind: model.ActionOpenBoard})
@@ -112,6 +116,9 @@ while :; do sleep 1; done
 	}
 	if resB.URL != wantB {
 		t.Fatalf("open-board run-b URL = %q, want %q", resB.URL, wantB)
+	}
+	if resB.Run.StatusMsg != awaitingLavishReviewPrefix+wantB {
+		t.Fatalf("open-board resB.Run StatusMsg = %q, want %q", resB.Run.StatusMsg, awaitingLavishReviewPrefix+wantB)
 	}
 
 	// Non-loopback Tailscale board URL is left untouched without creating a Rex forward.
@@ -122,6 +129,9 @@ while :; do sleep 1; done
 	if resC.URL != tailscaleC {
 		t.Fatalf("open-board run-c URL = %q, want %q", resC.URL, tailscaleC)
 	}
+	if resC.Run.StatusMsg != awaitingLavishReviewPrefix+tailscaleC {
+		t.Fatalf("open-board resC.Run StatusMsg = %q, want %q", resC.Run.StatusMsg, awaitingLavishReviewPrefix+tailscaleC)
+	}
 
 	// Stored mirror URLs remain raw remote loopback targets (so future opens reuse the same forward).
 	storedA, err := st.GetRun(runA.ID)
@@ -131,14 +141,28 @@ while :; do sleep 1; done
 	if got := syncedBoardURL(storedA); got != rawA {
 		t.Fatalf("stored run-a board URL mutated to %q, want %q", got, rawA)
 	}
+	if storedA.StatusMsg != awaitingLavishReviewPrefix+rawA {
+		t.Fatalf("stored run-a StatusMsg mutated to %q, want %q", storedA.StatusMsg, awaitingLavishReviewPrefix+rawA)
+	}
 
 	// shownBoardURL rewrites a copy without mutating the caller's Actions slice.
 	shownA := d.shownBoardURL(storedA)
 	if got := syncedBoardURL(shownA); got != wantA {
 		t.Fatalf("shownBoardURL run-a = %q, want %q", got, wantA)
 	}
+	if shownA.StatusMsg != awaitingLavishReviewPrefix+wantA {
+		t.Fatalf("shownBoardURL run-a StatusMsg = %q, want %q", shownA.StatusMsg, awaitingLavishReviewPrefix+wantA)
+	}
 	if got := syncedBoardURL(storedA); got != rawA {
 		t.Fatalf("shownBoardURL mutated caller slice to %q", got)
+	}
+	if storedA.StatusMsg != awaitingLavishReviewPrefix+rawA {
+		t.Fatalf("shownBoardURL mutated caller StatusMsg to %q", storedA.StatusMsg)
+	}
+	noActions := storedA
+	noActions.Actions = nil
+	if got := d.shownBoardURL(noActions).StatusMsg; got != awaitingLavishReviewPrefix+wantA {
+		t.Fatalf("shownBoardURL without actions StatusMsg = %q, want %q", got, awaitingLavishReviewPrefix+wantA)
 	}
 
 	// Calling open-board again hits the same forward key without starting another Rex forward.
@@ -170,7 +194,7 @@ while :; do sleep 1; done
 		select {
 		case ev := <-ch:
 			if ev.Type == "run.updated" && ev.Run != nil && ev.Run.ID == runA.ID {
-				if got := syncedBoardURL(*ev.Run); got == wantA {
+				if got := syncedBoardURL(*ev.Run); got == wantA && ev.Run.StatusMsg == awaitingLavishReviewPrefix+wantA {
 					sawRunA = true
 				}
 			}

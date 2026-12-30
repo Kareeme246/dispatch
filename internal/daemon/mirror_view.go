@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/ipc"
@@ -89,7 +90,7 @@ func syncedBoardURL(run model.Run) string {
 }
 
 func (d *Daemon) shownBoardURL(run model.Run) model.Run {
-	if d.actions == nil || len(run.Actions) == 0 {
+	if d.actions == nil {
 		return run
 	}
 	var actions []model.RunAction
@@ -108,6 +109,11 @@ func (d *Daemon) shownBoardURL(run model.Run) model.Run {
 	}
 	if actions != nil {
 		run.Actions = actions
+	}
+	if rawURL, ok := strings.CutPrefix(run.StatusMsg, awaitingLavishReviewPrefix); ok && isLoopbackURL(rawURL) {
+		if fwdURL := d.activeForwardURL(run.ID, rawURL); fwdURL != "" && fwdURL != rawURL {
+			run.StatusMsg = awaitingLavishReviewPrefix + fwdURL
+		}
 	}
 	return run
 }
