@@ -684,19 +684,19 @@ func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidt
 }
 
 func (m *Model) targetProjectForSettings() *model.Project {
-	switch {
-	case m.projectInfo != nil:
+	if m.projectInfo != nil {
 		cp := m.projectInfo.project
 		return &cp
-	case m.activePane == paneProjects && m.projectCursor >= 1 && m.projectCursor <= len(m.projects):
-		cp := m.projects[m.projectCursor-1]
-		return &cp
-	default:
-		if p, ok := m.selectedProject(); ok {
-			return &p
-		}
-		return nil
 	}
+	if m.activePane == paneProjects {
+		if proj, ok := m.sidebarProjectAt(m.projectCursor); ok {
+			return &proj
+		}
+	}
+	if p, ok := m.selectedProject(); ok {
+		return &p
+	}
+	return nil
 }
 
 func (m *Model) openSettings() tea.Cmd {

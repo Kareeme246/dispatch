@@ -35,8 +35,8 @@ func (m *Model) loadProjectsFromStore() {
 	for i, p := range m.projects {
 		if p.Name == m.selectedProjectName {
 			found = true
-			if m.projectCursor > len(m.projects) {
-				m.projectCursor = i + 1
+			if m.projectCursor > len(m.projects)+1 {
+				m.projectCursor = i + 2
 			}
 			break
 		}

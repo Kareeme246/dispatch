@@ -162,7 +162,7 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 
 	case actFocusList:
 		if m.activePane == paneProjects {
-			if m.projectCursor >= 2 && m.projectCursor <= len(m.projects)+1 {
+			if m.projectCursor >= 1 && m.projectCursor <= len(m.projects)+1 {
 				return m, m.triggerEnter()
 			}
 			m.activePane = paneMain
