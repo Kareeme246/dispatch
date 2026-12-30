@@ -1,0 +1,19 @@
+────────────────────────────────────────────────────────────────────────────────
+
+ Run the bash command: curl -sI https://example.com
+
+ $ curl -sI https://example.com
+
+────────────────────────────────────────────────────────────────────────────────
+
+ Allow bash?
+ {"command":"curl -sI https://example.com"}
+
+ → Yes
+   No
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────────────────────────
+~/repo
+↑3.8k ↓137 R256 CH6.3% $0.001 0.4%/1.0M (auto)        deepseek-v4.1-flash • high

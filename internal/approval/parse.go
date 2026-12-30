@@ -9,6 +9,7 @@ import (
 const (
 	maxQuestionLines  = 4
 	maxAgyStatusLines = 4
+	maxPiStatusLines  = 4
 )
 
 var (
@@ -35,6 +36,11 @@ var (
 	agyHeading  = regexp.MustCompile(`^Requesting permission for:$`)
 	agyRule     = regexp.MustCompile(`^─{20,}$`)
 	agyClipped  = regexp.MustCompile(`^\s*⋯ \(\d+ lines? hidden\)$`)
+
+	piFooter = regexp.MustCompile(`^ ↑↓ navigate  enter select  escape/ctrl\+c cancel$`)
+	piYes    = regexp.MustCompile(`^ → Yes$`)
+	piNo     = regexp.MustCompile(`^   No$`)
+	piRule   = regexp.MustCompile(`^─{20,}$`)
 )
 
 func parseClaude(lines []string) ([]string, []string, error) {
@@ -203,6 +209,66 @@ func findAgyFooter(lines []string) int {
 	}
 	for i := len(lines) - 1; i >= limit; i-- {
 		if agyFooter.MatchString(lines[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
+// parsePi matches pi's ExtensionSelectorComponent rendered by ctx.ui.confirm(title, message).
+// It requires "→ Yes" to be highlighted so Approve ("enter") can never accidentally select "No".
+func parsePi(lines []string) ([]string, []string, error) {
+	bottom := findPiBottomRule(lines)
+	if bottom < 0 {
+		return nil, nil, ErrNoPrompt
+	}
+	footer := lastNonBlank(lines[:bottom])
+	if footer < 0 || !piFooter.MatchString(lines[footer]) {
+		return nil, nil, ErrNoPrompt
+	}
+	noIdx := lastNonBlank(lines[:footer])
+	if noIdx <= 0 || !piNo.MatchString(lines[noIdx]) {
+		return nil, nil, ErrNoPrompt
+	}
+	yesIdx := noIdx - 1
+	if !piYes.MatchString(lines[yesIdx]) {
+		return nil, nil, ErrNoPrompt
+	}
+	bodyEnd := lastNonBlank(lines[:yesIdx])
+	if bodyEnd < 0 {
+		return nil, nil, ErrNoPrompt
+	}
+	top := -1
+	for i := bodyEnd; i >= 0; i-- {
+		if piRule.MatchString(lines[i]) {
+			top = i
+			break
+		}
+	}
+	if top < 0 {
+		return nil, nil, ErrClipped
+	}
+	bodyStart := top + 1
+	for bodyStart <= bodyEnd && lines[bodyStart] == "" {
+		bodyStart++
+	}
+	if bodyStart > bodyEnd {
+		return nil, nil, ErrNoPrompt
+	}
+	text := make([]string, 0, bodyEnd-bodyStart+1)
+	for _, line := range lines[bodyStart : bodyEnd+1] {
+		text = append(text, strings.TrimPrefix(line, " "))
+	}
+	return text, lines[top : bottom+1], nil
+}
+
+func findPiBottomRule(lines []string) int {
+	limit := len(lines) - 1 - maxPiStatusLines
+	if limit < 0 {
+		limit = 0
+	}
+	for i := len(lines) - 1; i >= limit; i-- {
+		if piRule.MatchString(lines[i]) {
 			return i
 		}
 	}

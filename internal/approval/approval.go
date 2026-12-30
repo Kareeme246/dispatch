@@ -39,6 +39,7 @@ var profiles = map[string]Profile{
 	"claude": {Adapter: "claude", App: "claude-code", Keys: Keys{Approve: []string{"1"}, Deny: []string{"escape"}}, parse: parseClaude},
 	"codex":  {Adapter: "codex", App: "codex", Keys: Keys{Approve: []string{"y"}, Deny: []string{"escape"}}, parse: parseCodex},
 	"agy":    {Adapter: "agy", App: "antigravity", Keys: Keys{Approve: []string{"1"}, Deny: []string{"escape"}}, parse: parseAgy},
+	"pi":     {Adapter: "pi", App: "pi", Keys: Keys{Approve: []string{"enter"}, Deny: []string{"escape"}}, parse: parsePi},
 }
 
 func ForAdapter(adapter string) (Profile, bool) {
