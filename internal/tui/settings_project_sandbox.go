@@ -89,7 +89,7 @@ func (m *harnessSettingsModal) viewProjectSandboxPicker(st styles, boxWidth, inn
 	p := m.project
 	body := []string{
 		st.overlaySection.Render(truncateText(" "+p.project.Name+" · sandbox provider", innerWidth)),
-		st.overlaySubtitle.Render(truncateText(" override the sandbox for this project (cannot weaken a global sandbox to none)", innerWidth)),
+		overlayNote(st.overlaySubtitle, " override the sandbox for this project (cannot weaken a global sandbox to none)", innerWidth),
 		"",
 	}
 	for i, c := range projectSandboxChoices {

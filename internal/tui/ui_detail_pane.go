@@ -6,7 +6,12 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-func layoutDetailPane(st styles, width int, height int, header []string, body []string, scroll *int) []string {
+const detailMinBodyRows = 4
+
+func layoutDetailPane(st styles, width int, height int, header []string, body []string, scroll *int) (lines []string, overflow bool) {
+	if len(header) > 1 && height-len(header) < detailMinBodyRows {
+		header, body = header[:1], append(append([]string(nil), header[1:]...), body...)
+	}
 	available := maxInt(1, height-len(header))
 	bodyRows := available
 	showIndicator := false
@@ -19,7 +24,7 @@ func layoutDetailPane(st styles, width int, height int, header []string, body []
 	end := minInt(len(body), *scroll+bodyRows)
 
 	clamp := lipgloss.NewStyle().MaxWidth(width).MaxHeight(1)
-	lines := make([]string, 0, height)
+	lines = make([]string, 0, height)
 	for _, l := range header {
 		lines = append(lines, clamp.Render(l))
 	}
@@ -32,5 +37,5 @@ func layoutDetailPane(st styles, width int, height int, header []string, body []
 	if showIndicator {
 		lines[height-1] = clamp.Render(st.syncTag.Render(fmt.Sprintf("↕ lines %d-%d of %d", *scroll+1, end, len(body))))
 	}
-	return lines[:height]
+	return lines[:height], len(body) > available
 }

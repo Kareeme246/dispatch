@@ -819,6 +819,7 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 
 	target := e.currentTarget()
 	body := make([]string, 0, 18)
+	focusLine, cursorLine := 0, 0
 
 	if len(e.sources) > 1 {
 		source := truncateText("Source "+e.activeSource().DisplayName(), innerWidth-4)
@@ -831,6 +832,7 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 
 	titleLabel := " Title *"
 	if target.kind == editorFocusTitle {
+		focusLine = len(body)
 		body = append(body, st.overlaySection.Render(titleLabel))
 	} else {
 		body = append(body, st.overlayMuted.Render(titleLabel))
@@ -839,6 +841,7 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 
 	bodyLabel := " Description (markdown)"
 	if target.kind == editorFocusBody {
+		focusLine = len(body)
 		body = append(body, st.overlaySection.Render(bodyLabel))
 	} else {
 		body = append(body, st.overlayMuted.Render(bodyLabel))
@@ -847,8 +850,15 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 	if maxHeight > 0 && maxHeight < 30 {
 		bodyHeight = 3
 	}
+	if maxHeight > 0 && maxHeight < shortBelowHeight {
+		bodyHeight = 2
+	}
 	e.bodyInput.SetHeight(bodyHeight)
-	body = append(body, renderOverlayTextareaField(st, &e.bodyInput, innerWidth, target.kind == editorFocusBody)...)
+	bodyRows := renderOverlayTextareaField(st, &e.bodyInput, innerWidth, target.kind == editorFocusBody)
+	if target.kind == editorFocusBody {
+		cursorLine = len(body) + textareaCursorRow(&e.bodyInput)
+	}
+	body = append(body, bodyRows...)
 
 	for i := range e.fields {
 		f := &e.fields[i]
@@ -858,6 +868,7 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 			label += " *"
 		}
 		if focused {
+			focusLine = len(body)
 			body = append(body, st.overlaySection.Render(label))
 		} else {
 			body = append(body, st.overlayMuted.Render(label))
@@ -866,7 +877,11 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 		case issues.FieldTypeSelect:
 			body = append(body, renderSelectFieldRow(st, f, innerWidth, focused))
 		case issues.FieldTypeMultiline:
-			body = append(body, renderOverlayTextareaField(st, &f.area, innerWidth, focused)...)
+			areaRows := renderOverlayTextareaField(st, &f.area, innerWidth, focused)
+			if focused {
+				cursorLine = len(body) + textareaCursorRow(&f.area)
+			}
+			body = append(body, areaRows...)
 		default:
 			body = append(body, renderOverlayFormField(st, &f.input, innerWidth, focused))
 			if len(f.spec.Options) > 0 {
@@ -914,6 +929,8 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 		minBodyLines: 12,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
+		focusLine:    focusLine,
+		cursorLine:   cursorLine,
 	})
 }
 

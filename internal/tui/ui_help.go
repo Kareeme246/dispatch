@@ -18,11 +18,15 @@ func renderHelpSection(st styles, title string, rows []helpRow, keyCol int, widt
 	lines := []string{st.overlaySection.Render(" " + title)}
 	aboutWidth := maxInt(10, width-keyCol-2)
 	for _, row := range rows {
-		lines = append(lines,
-			st.overlayLine.Render(" ")+
-				st.overlayAuto.Render(padRight(truncateText(row.keys, keyCol-1), keyCol))+
-				st.overlayLine.Render(truncateText(row.about, aboutWidth)),
-		)
+		keys := row.keys
+		for _, about := range wrapText(row.about, aboutWidth) {
+			lines = append(lines,
+				st.overlayLine.Render(" ")+
+					st.overlayAuto.Render(padRight(truncateText(keys, keyCol-1), keyCol))+
+					st.overlayLine.Render(about),
+			)
+			keys = ""
+		}
 	}
 	return lines
 }
@@ -94,7 +98,7 @@ func renderHelpOverlay(st styles, km keyMap, keysPath string, maxWidth int, maxH
 			"override " + filepath.Base(keysPath) + " in " + keysDir,
 			"in [keys.main] [keys.detail] [keys.inbox] [keys.trace] [keys.wizard]",
 			"set an action to \"no_op\" to unbind it",
-			"needs a terminal of at least 60x14",
+			fmt.Sprintf("needs a terminal of at least %dx%d", minTerminalWidth, minTerminalHeight),
 			"sidebar ● marks another project with waiting runs",
 		} {
 			for _, line := range wrapText(note, maxInt(1, width-2)) {
@@ -155,7 +159,7 @@ func renderHelpOverlay(st styles, km keyMap, keysPath string, maxWidth int, maxH
 	}
 
 	hint := ""
-	maxBody := maxInt(4, maxHeight-8)
+	maxBody := maxInt(3, overlayRoom(maxHeight))
 	if len(body) > maxBody {
 		*scroll = maxInt(0, minInt(*scroll, len(body)-maxBody))
 		move := keyHint(pairText(km.first(ctxMain, actMoveDown), km.first(ctxMain, actMoveUp)), "scroll")

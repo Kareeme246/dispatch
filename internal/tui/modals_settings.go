@@ -26,6 +26,7 @@ const (
 )
 
 type harnessSettingsModal struct {
+	fullHeight                   bool
 	cfg                          *config.Config
 	reg                          *harness.Registry
 	toolMgr                      *tools.Manager

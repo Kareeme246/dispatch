@@ -104,6 +104,8 @@ type runProxiedMsg struct {
 type layoutMetrics struct {
 	width            int
 	height           int
+	stacked          bool
+	headRows         int
 	paneOuterH       int
 	paneInnerH       int
 	leftOuterW       int

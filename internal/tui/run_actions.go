@@ -38,6 +38,7 @@ type closeConfirmModal struct {
 	reason     string
 	canSuspend bool
 	canSave    bool
+	scroll     int
 }
 
 func newCloseConfirmModal(run model.Run, reason string) *closeConfirmModal {
@@ -78,6 +79,7 @@ func (c *closeConfirmModal) update(msg tea.Msg) (closeConfirmOutcome, bool) {
 	case "esc":
 		return closeConfirmCancel, true
 	default:
+		scrollOverlay(km.String(), &c.scroll)
 		return closeConfirmNone, false
 	}
 }
@@ -126,7 +128,7 @@ func (c *closeConfirmModal) view(st styles, maxWidth int, maxHeight int) string 
 	if c.canSuspend {
 		options = append(options, overlayOption{"s", "Suspend and keep the " + kind, "suspend"})
 	}
-	rows, hint := overlayOptions(st, options, maxHeight)
+	rows, hint := overlayOptions(st, options, innerWidth, maxHeight)
 	body = append(body, rows...)
 
 	return renderOverlayFrame(st, overlaySpec{
@@ -139,6 +141,7 @@ func (c *closeConfirmModal) view(st styles, maxWidth int, maxHeight int) string 
 		minBodyLines: 8,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
+		scroll:       &c.scroll,
 	})
 }
 

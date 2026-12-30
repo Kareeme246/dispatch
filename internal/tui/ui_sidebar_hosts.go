@@ -9,6 +9,10 @@ import (
 )
 
 func (m *Model) renderSidebarHosts(width int, rows int) []string {
+	selected := m.activePane == paneProjects && m.projectCursor == m.sidebarAddHostIdx()
+	if rows < 3 {
+		return []string{m.renderAddRow(cmdAddHost, width, selected)}
+	}
 	lines := []string{
 		m.styles.dividerMuted.Render(strings.Repeat("─", width)),
 		m.styles.sectionLabel.MaxWidth(width).MaxHeight(1).Render(truncateText("hosts", width)),
@@ -30,7 +34,6 @@ func (m *Model) renderSidebarHosts(width int, rows int) []string {
 		more := fmt.Sprintf("  +%d more hosts", moreCount)
 		lines = append(lines, m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText(more, width)))
 	}
-	selected := m.activePane == paneProjects && m.projectCursor == m.sidebarAddHostIdx()
 	return append(lines, m.renderAddRow(cmdAddHost, width, selected))
 }
 

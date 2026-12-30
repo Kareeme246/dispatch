@@ -243,6 +243,7 @@ func (m *harnessSettingsModal) viewServers(st styles, boxWidth, innerWidth, maxH
 		cancelLabel:  page.cancel,
 		minBodyLines: settingsMinBodyLines,
 		fixedBody:    true,
+		fullHeight:   m.fullHeight,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
 		focusLine:    onboardingFocusLine(page.body),
@@ -255,7 +256,7 @@ func (m *harnessSettingsModal) viewWorkflowSubView(st styles, boxWidth, innerWid
 		return m.viewServers(st, boxWidth, innerWidth, maxHeight, spinnerFrame)
 	}
 	statusLines := m.settingsStatusLines(st, innerWidth, spinnerFrame)
-	body := m.workflow.sandboxForm.renderLines(st, innerWidth, "edit sandbox provider, memory, cpus, Tart macOS VM limits, and allowed hosts")
+	body := m.workflow.sandboxForm.renderLines(st, innerWidth, "edit sandbox provider, memory, cpus, Tart VM limits, and allowed hosts")
 	statusLines = append(statusLines, m.workflow.sandboxForm.statusLines(st, innerWidth)...)
 	hint := m.workflow.sandboxForm.hint()
 	primary := " ctrl+s save "

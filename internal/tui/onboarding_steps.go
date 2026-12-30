@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
@@ -368,13 +367,13 @@ func (m *onboardingModal) renderAddHarnessBody(st styles, innerWidth int) ([]str
 	if m.harnessField == 1 {
 		adapterLbl = st.overlaySection.Render(" ▸ base adapter")
 	}
-	envLbl := st.overlaySubtitle.Render("   env override (optional, e.g. CLAUDE_CONFIG_DIR=~/.claude-work)")
+	envLbl := overlayNote(st.overlaySubtitle, "   env override (optional, e.g. CLAUDE_CONFIG_DIR=~/.claude-work)", innerWidth)
 	if m.harnessField == 2 {
-		envLbl = st.overlaySection.Render(" ▸ env override (optional, e.g. CLAUDE_CONFIG_DIR=~/.claude-work)")
+		envLbl = overlayNote(st.overlaySection, " ▸ env override (optional, e.g. CLAUDE_CONFIG_DIR=~/.claude-work)", innerWidth)
 	}
 	body := []string{
 		st.overlaySection.Render(" add harness profile"),
-		st.overlaySubtitle.Render(truncateText(" create a named profile saved to ~/.dispatch/config.yaml", innerWidth)),
+		overlayNote(st.overlaySubtitle, " create a named profile saved to ~/.dispatch/config.yaml", innerWidth),
 		"",
 		nameLbl,
 		renderOverlayFormField(st, &m.harnessNameInput, innerWidth, m.harnessField == 0),
@@ -405,5 +404,5 @@ func (m *onboardingModal) serversPage(st styles, innerWidth, maxHeight int, spin
 }
 
 func onboardingFocusLine(body []string) int {
-	return slices.IndexFunc(body, func(line string) bool { return strings.Contains(line, "▸ ") })
+	return overlayFocusLine(body)
 }

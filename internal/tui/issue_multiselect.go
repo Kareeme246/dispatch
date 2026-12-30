@@ -189,7 +189,7 @@ func (m *Model) dispatchTogether() string {
 
 func (m *Model) issuesHeader(leftBudget int) (header string, capsShown bool) {
 	st := m.styles
-	tabs := m.renderTabs(m.activePane == paneMain)
+	tabs := m.renderTabs(m.activePane == paneMain, leftBudget)
 	badge := ""
 	switch {
 	case m.issuesLoading() && len(m.issues) > 0:

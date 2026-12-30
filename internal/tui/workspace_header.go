@@ -56,6 +56,13 @@ func (m *Model) mainHintRow(width int) string {
 		return ""
 	}
 	var hints []string
+	if m.computeLayout().stacked && !m.traceOpen() {
+		scope := "overview"
+		if proj, ok := m.selectedProject(); ok {
+			scope = proj.Name
+		}
+		hints = append(hints, truncateText(scope, maxInt(minCrumbWidth, width/3)))
+	}
 	if m.hasFocusView() {
 		hints = append(hints, m.hintFor(cmdBack, m.app()))
 	}
@@ -70,8 +77,8 @@ func (m *Model) mainHintRow(width int) string {
 	return m.styles.rowMuted.MaxWidth(width).MaxHeight(1).Render(truncateText(joinHints(hints...), width))
 }
 
-func (m *Model) runsHeader(_ int) string {
-	return m.renderTabs(m.activePane == paneMain)
+func (m *Model) runsHeader(leftBudget int) string {
+	return m.renderTabs(m.activePane == paneMain, leftBudget)
 }
 
 func (m *Model) headerBudget() int {
@@ -98,7 +105,7 @@ func (m *Model) renderMainHeader(lay layoutMetrics, focused bool) string {
 	offline := m.daemonStatusTag(lay.mainInnerW)
 	return fitWorkspaceHeader(m.styles, lay.mainInnerW, offline, true, m.version, m.updateAvailable(), func(leftBudget int) string {
 		if m.hasFocusView() {
-			return m.appendCrumb(m.renderTabs(focused), leftBudget)
+			return m.appendCrumb(m.renderTabs(focused, 0), leftBudget)
 		}
 		if m.isIssuesTab() {
 			header, _ := m.issuesHeader(leftBudget)

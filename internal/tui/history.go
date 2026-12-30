@@ -87,7 +87,7 @@ func (m *Model) tabLabel(tab mainTab) string {
 	}
 }
 
-func (m *Model) renderTabs(focused bool) string {
+func (m *Model) renderTabs(focused bool, maxWidth int) string {
 	tabs := m.mainTabs()
 	items := make([]tabItem, 0, len(tabs))
 	for _, tab := range tabs {
@@ -96,7 +96,7 @@ func (m *Model) renderTabs(focused bool) string {
 			active: tab == m.currentTab(),
 		})
 	}
-	return renderPaneTabBar(m.styles, items, focused)
+	return renderPaneTabBar(m.styles, items, focused, maxWidth)
 }
 
 func (m *Model) activeAgentCount() int {

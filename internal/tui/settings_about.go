@@ -95,7 +95,7 @@ func (m *harnessSettingsModal) renderAboutTab(st styles, innerWidth int) ([]stri
 
 	body := []string{
 		st.overlaySection.Render(" about dispatch"),
-		st.overlaySubtitle.Render(truncateText(" version, build metadata, and installation details", innerWidth)),
+		overlayNote(st.overlaySubtitle, " version, build metadata, and installation details", innerWidth),
 		"",
 		renderAboutRow(st, innerWidth, "version", verStyled),
 		renderAboutRow(st, innerWidth, "commit", st.overlayLine.Render(m.dispatchCommit())),

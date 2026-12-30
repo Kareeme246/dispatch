@@ -40,6 +40,7 @@ func newIssueWizard(
 const (
 	maxIssueTitleRunes = 200
 	maxIssueBodyRunes  = 16000
+	issueStepMinRows   = 6
 )
 
 func newIssueBodyInput() textarea.Model {
@@ -226,4 +227,24 @@ func (w *dispatchWizard) renderIssueStep(st styles, width int, budget int) []str
 		lines = append(lines, "   "+st.errorLine.Render(truncateText(w.issueErr, maxInt(10, width-3))))
 	}
 	return lines
+}
+
+func (w *dispatchWizard) renderFocusedIssueField(st styles, width, room int) []string {
+	fieldW := maxInt(16, width-4)
+	var notes []string
+	if w.issueErr != "" {
+		notes = append(notes, "   "+st.errorLine.Render(truncateText(w.issueErr, maxInt(10, width-3))))
+	}
+	if w.draftRestored {
+		notes = append(notes, "   "+st.overlayAuto.Render("↺ draft restored"))
+	}
+	if !w.bodyFocus {
+		return append([]string{
+			"   " + st.stepCurrent.Render("title"),
+			"   " + renderPaneFormField(st, &w.titleInput, fieldW, true),
+		}, notes...)
+	}
+	lines := []string{"   " + st.stepCurrent.Render("description (optional)")}
+	rows := maxInt(1, room-len(lines)-len(notes))
+	return append(append(lines, renderPaneTextArea(st, &w.bodyInput, fieldW, rows, true)...), notes...)
 }

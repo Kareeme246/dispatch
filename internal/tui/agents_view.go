@@ -140,6 +140,9 @@ func (m *Model) resourceErrLines(width int) []string {
 		return nil
 	}
 	wrapped := wrapText("▲ "+warning, width)
+	if m.height < shortBelowHeight {
+		wrapped = []string{truncateText("▲ "+warning, width)}
+	}
 	out := make([]string, 0, len(wrapped))
 	for _, l := range wrapped {
 		out = append(out, m.styles.errorLine.Render(l))
@@ -156,7 +159,7 @@ func (m *Model) runsPaneListWidth(lay layoutMetrics) int {
 }
 
 func (m *Model) runsViewportRows(lay layoutMetrics) int {
-	return maxInt(1, lay.paneInnerH-3-len(m.resourceErrLines(m.runsPaneListWidth(lay))))
+	return maxInt(1, lay.paneInnerH-lay.headRows-len(m.resourceErrLines(m.runsPaneListWidth(lay))))
 }
 
 func (m *Model) issuesViewportRows(lay layoutMetrics) int {
@@ -578,8 +581,9 @@ func (m *Model) renderRunsPane(lay layoutMetrics, focused bool, divStyle lipglos
 		hintRow = m.mainHintRow(width)
 	}
 	lines := []string{hintRow, clamp.Render(header), listDiv.Render(strings.Repeat("─", width))}
+	lines = lines[len(lines)-lay.headRows:]
 	lines = append(lines, m.resourceErrLines(width)...)
-	rows := maxInt(1, lay.paneInnerH-len(lines))
+	rows := m.runsViewportRows(lay)
 	switch {
 	case inboxOnly:
 		lines = append(lines, m.renderInbox(width, rows)...)
@@ -593,7 +597,7 @@ func (m *Model) renderRunsPane(lay layoutMetrics, focused bool, divStyle lipglos
 	}
 	lines = lines[:lay.paneInnerH]
 	if inboxW > 0 {
-		m.joinInbox(lines, width, inboxW)
+		m.joinInbox(lines, width, inboxW, lay.headRows)
 	}
 	content := strings.Join(lines, "\n")
 	return lipgloss.NewStyle().Padding(0, paneGutter).Width(lay.mainOuterW).MaxWidth(lay.mainOuterW).Height(lay.paneOuterH).MaxHeight(lay.paneOuterH).Render(content)

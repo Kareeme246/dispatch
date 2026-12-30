@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -81,9 +80,10 @@ func (m *harnessSettingsModal) renderSettingsOverlay(
 		cancelLabel:  cancelLabel,
 		minBodyLines: settingsMinBodyLines,
 		fixedBody:    true,
+		fullHeight:   m.fullHeight,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
-		focusLine:    slices.IndexFunc(body, func(line string) bool { return strings.Contains(line, "▸ ") }),
+		focusLine:    overlayFocusLine(body),
 	})
 }
 
@@ -178,16 +178,17 @@ func (m *harnessSettingsModal) settingsStatusLines(st styles, innerWidth int, sp
 		out = append(out, st.overlayLine.Render(" ")+renderStatusIconWith(st, model.RunWorking, spinnerFrame)+st.overlayLine.Render(" ")+st.overlaySubtitle.Render(truncateText(m.busyText, maxInt(10, innerWidth-4))))
 	}
 	if m.statusMsg != "" {
-		out = append(out, st.overlayDone.Render(" "+truncateText(m.statusMsg, maxInt(10, innerWidth-2))))
+		out = append(out, overlayStatus(st.overlayDone, " "+m.statusMsg, innerWidth))
 	}
 	if m.errText != "" {
-		out = append(out, st.overlayErr.Render(" "+truncateText(m.errText, maxInt(10, innerWidth-2))))
+		out = append(out, overlayStatus(st.overlayErr, " "+m.errText, innerWidth))
 	}
 	return out
 }
 
 func (m *harnessSettingsModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame string) string {
 	boxWidth, innerWidth := resolveOverlayWidths(settingsModalWidth, maxWidth)
+	m.fullHeight = maxWidth < stackedBelowWidth
 
 	if m.adding {
 		return m.viewAddHarnessForm(st, boxWidth, innerWidth, maxHeight, spinnerFrame)
@@ -234,7 +235,7 @@ func (m *harnessSettingsModal) view(st styles, maxWidth int, maxHeight int, spin
 func (m *harnessSettingsModal) renderHarnessesTab(st styles, innerWidth int) ([]string, string, string) {
 	body := []string{
 		st.overlaySection.Render(" harnesses"),
-		st.overlaySubtitle.Render(truncateText(" enabled harnesses appear in the dispatch wizard", innerWidth)),
+		overlayNote(st.overlaySubtitle, " enabled harnesses appear in the dispatch wizard", innerWidth),
 		"",
 	}
 	if len(m.items) == 0 {
@@ -252,7 +253,7 @@ func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]stri
 	info := m.dispatchInstallInfo()
 	body := []string{
 		st.overlaySection.Render(" tools & updates"),
-		st.overlaySubtitle.Render(truncateText(" manage dispatch updates, machines, and companion cli tools", innerWidth)),
+		overlayNote(st.overlaySubtitle, " manage dispatch updates, machines, and companion cli tools", innerWidth),
 		"",
 		renderDispatchToolRow(st, innerWidth, m.toolCursor == 0, m.dispatchVersion(), info, m.updateNotice),
 	}
@@ -322,7 +323,7 @@ func (m *harnessSettingsModal) renderConnectorsTab(st styles, innerWidth int) ([
 	c := m.connectors
 	body := []string{
 		st.overlaySection.Render(" connectors"),
-		st.overlaySubtitle.Render(truncateText(" issue source connectors and authentication", innerWidth)),
+		overlayNote(st.overlaySubtitle, " issue source connectors and authentication", innerWidth),
 		"",
 	}
 	if c == nil || len(c.items) == 0 {
@@ -343,7 +344,7 @@ func (m *harnessSettingsModal) renderConnectorsTab(st styles, innerWidth int) ([
 		body = append(body,
 			"",
 			st.overlaySection.Render(" linear auth"),
-			st.overlayMuted.Render(truncateText(" oauth client id: "+clientStatus+" · callback: "+oauth.RedirectURI, innerWidth)),
+			overlayNote(st.overlayMuted, " oauth client id: "+clientStatus+" · callback: "+oauth.RedirectURI, innerWidth),
 		)
 		hint = "j/k move · q/e tab · a api key · c client id · o oauth · x clear"
 		primaryLabel = " ↵ api key "
@@ -376,14 +377,14 @@ func (m *harnessSettingsModal) viewAddHarnessForm(st styles, boxWidth, innerWidt
 	if m.formField == 1 {
 		adapterLbl = st.overlaySection.Render(" ▸ base adapter")
 	}
-	envLbl := st.overlaySubtitle.Render("   env override (optional, e.g. CLAUDE_CONFIG_DIR=~/.claude-work)")
+	envLbl := overlayNote(st.overlaySubtitle, "   env override (optional, e.g. CLAUDE_CONFIG_DIR=~/.claude-work)", innerWidth)
 	if m.formField == 2 {
-		envLbl = st.overlaySection.Render(" ▸ env override (optional, e.g. CLAUDE_CONFIG_DIR=~/.claude-work)")
+		envLbl = overlayNote(st.overlaySection, " ▸ env override (optional, e.g. CLAUDE_CONFIG_DIR=~/.claude-work)", innerWidth)
 	}
 
 	body := []string{
 		st.overlaySection.Render(" add harness profile"),
-		st.overlaySubtitle.Render(truncateText(" create a named profile saved to ~/.dispatch/config.yaml", innerWidth)),
+		overlayNote(st.overlaySubtitle, " create a named profile saved to ~/.dispatch/config.yaml", innerWidth),
 		"",
 		nameLbl,
 		renderOverlayFormField(st, &m.nameInput, innerWidth, m.formField == 0),
@@ -421,7 +422,7 @@ func (m *harnessSettingsModal) viewConnectorsForm(st styles, boxWidth, innerWidt
 	}
 	body := []string{
 		st.overlaySection.Render(title),
-		st.overlaySubtitle.Render(truncateText(subtitle, innerWidth)),
+		overlayNote(st.overlaySubtitle, subtitle, innerWidth),
 		"",
 		st.overlaySection.Render(" ▸" + label),
 		renderOverlayFormField(st, &c.input, innerWidth, true),

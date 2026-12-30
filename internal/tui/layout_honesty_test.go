@@ -12,7 +12,7 @@ import (
 
 func TestComputeLayoutNeverSubstitutesDimensions(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)
-	for _, sz := range []struct{ w, h int }{{50, 12}, {40, 10}, {80, 24}, {60, 14}} {
+	for _, sz := range []struct{ w, h int }{{31, 12}, {30, 7}, {80, 24}, {60, 14}, {32, 8}} {
 		m.width = sz.w
 		m.height = sz.h
 		lay := m.computeLayout()
@@ -23,7 +23,7 @@ func TestComputeLayoutNeverSubstitutesDimensions(t *testing.T) {
 }
 
 func TestMinimumTerminalContractShowsOnlyCenteredMessage(t *testing.T) {
-	for _, sz := range []struct{ w, h int }{{50, 12}, {40, 10}, {59, 20}, {80, 13}} {
+	for _, sz := range []struct{ w, h int }{{31, 12}, {30, 7}, {31, 20}, {80, 7}} {
 		m, _, _, _ := newTestHarnessModel(t)
 		m.width = sz.w
 		m.height = sz.h
@@ -46,7 +46,7 @@ func TestMinimumTerminalContractShowsOnlyCenteredMessage(t *testing.T) {
 		if nonBlank != 1 {
 			t.Fatalf("%dx%d: expected one centered message line, got %d:\n%s", sz.w, sz.h, nonBlank, out)
 		}
-		if !strings.Contains(out, "terminal too small") || !strings.Contains(out, "60x14") {
+		if !strings.Contains(out, "terminal too small") || !strings.Contains(out, "32x8") {
 			t.Fatalf("%dx%d: missing minimum copy:\n%s", sz.w, sz.h, out)
 		}
 	}
@@ -200,7 +200,7 @@ func TestLayoutDetailPaneReservesIndicatorRowAndShowsLastLine(t *testing.T) {
 	st := defaultStyles()
 	body := []string{"line1", "line2", "line3", "line4", "line5", "LAST_LINE"}
 	scroll := 999
-	lines := layoutDetailPane(st, 40, 5, []string{"header"}, body, &scroll)
+	lines, _ := layoutDetailPane(st, 40, 5, []string{"header"}, body, &scroll)
 	plain := xansi.Strip(strings.Join(lines, "\n"))
 	if !strings.Contains(plain, "LAST_LINE") {
 		t.Fatalf("LAST_LINE hidden at max scroll (scroll=%d):\n%s", scroll, plain)

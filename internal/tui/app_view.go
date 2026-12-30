@@ -26,21 +26,34 @@ func (m *Model) computeLayout() layoutMetrics {
 		leftOuterW = maxInt(16, usableW-30)
 	}
 	mainOuterW := usableW - leftOuterW
+	stacked := w < stackedBelowWidth
+	if stacked {
+		leftOuterW, mainOuterW = w, w
+	}
 
+	headRows := 3
+	if h < shortBelowHeight {
+		headRows = 2
+	}
 	bodyH := maxInt(1, h-1)
 	paneOuterH := bodyH
 	paneInnerH := bodyH
 
 	hostSectionRows := m.sidebarHostSectionRows(paneInnerH)
-	projectsListRows := maxInt(1, paneInnerH-3-hostSectionRows)
-	agentsListRows := maxInt(2, paneInnerH-3)
+	projectsListRows := maxInt(1, paneInnerH-headRows-hostSectionRows)
+	agentsListRows := maxInt(2, paneInnerH-headRows)
 
 	previewRows := maxInt(5, paneInnerH/3)
-	issuesListRows := maxInt(2, paneInnerH-3-previewRows)
+	if h < shortBelowHeight {
+		previewRows = 0
+	}
+	issuesListRows := maxInt(2, paneInnerH-headRows-previewRows)
 
 	return layoutMetrics{
 		width:            w,
 		height:           h,
+		stacked:          stacked,
+		headRows:         headRows,
 		paneOuterH:       paneOuterH,
 		paneInnerH:       paneInnerH,
 		leftOuterW:       leftOuterW,
@@ -59,6 +72,9 @@ const issuesTabLabel = "issues"
 const sidebarHostRowsPerHost = 2
 
 func (m *Model) sidebarHostSectionRows(paneInnerH int) int {
+	if m.height < shortBelowHeight {
+		return 1
+	}
 	hostRows := maxInt(1, len(m.hosts)*sidebarHostRowsPerHost)
 	maxHostRows := maxInt(sidebarHostRowsPerHost, (paneInnerH-5)/2)
 	if hostRows > maxHostRows {
@@ -85,9 +101,14 @@ func (m *Model) render() string {
 	}
 
 	var body string
-	if m.traceOpen() {
+	switch {
+	case m.traceOpen():
 		body = m.renderTrace(lay)
-	} else {
+	case lay.stacked && m.showsSidebar():
+		body = m.renderProjectsPane(lay)
+	case lay.stacked:
+		body = m.renderMainPane(lay)
+	default:
 		body = lipgloss.JoinHorizontal(lipgloss.Top, m.renderProjectsPane(lay), m.renderColumnSeparator(lay.paneOuterH), m.renderMainPane(lay))
 	}
 	footer := m.renderFooter(lay.width)
@@ -97,6 +118,10 @@ func (m *Model) render() string {
 		return m.renderPaletteOver(screen, lay)
 	}
 	return screen
+}
+
+func (m *Model) showsSidebar() bool {
+	return m.activePane == paneProjects && m.wizard == nil && !m.hasFocusView()
 }
 
 func (m *Model) renderColumnSeparator(height int) string {
@@ -126,7 +151,9 @@ func (m *Model) renderProjectsPane(lay layoutMetrics) string {
 	attentionCounts := m.projectAttentionCounts(time.Now())
 
 	lines := make([]string, 0, lay.paneInnerH)
-	lines = append(lines, "")
+	if lay.headRows > 2 {
+		lines = append(lines, "")
+	}
 	lines = append(lines, titleStyle.MaxWidth(lay.leftInnerW).MaxHeight(1).Render(truncateText("projects", lay.leftInnerW)))
 	lines = append(lines, divStyle.Render(strings.Repeat("─", lay.leftInnerW)))
 
@@ -211,7 +238,9 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 	header := m.renderMainHeader(lay, focused)
 
 	lines := make([]string, 0, lay.paneInnerH)
-	lines = append(lines, m.mainHintRow(lay.mainInnerW))
+	if lay.headRows > 2 {
+		lines = append(lines, m.mainHintRow(lay.mainInnerW))
+	}
 	lines = append(lines, header)
 	lines = append(lines, divStyle.Render(strings.Repeat("─", lay.mainInnerW)))
 	lines = append(lines, m.resourceErrLines(lay.mainInnerW)...)

@@ -24,14 +24,38 @@ func (w *dispatchWizard) cliPreview(width, room int) []string {
 	}
 	lines := wrapText("cli: "+formatDispatchCLI(preview), width)
 
-	options := len(w.optionsForStep(w.currentStep()))
-	body := w.stepIdx + 1 + max(1, min(options, cliPreviewOptions))
-	limit := max(cliPreviewMinLines, room-body-1)
+	step := 1 + w.minStepRows(width)
+	limit := min(max(cliPreviewMinLines, room-w.stepIdx-step-1), room-step-1)
+	if limit <= 0 {
+		return nil
+	}
 	if len(lines) > limit {
 		lines = lines[:limit]
 		lines[limit-1] = truncateText(lines[limit-1]+" …", width)
 	}
 	return lines
+}
+
+func countTrue(flags ...bool) int {
+	count := 0
+	for _, flag := range flags {
+		if flag {
+			count++
+		}
+	}
+	return count
+}
+
+func (w *dispatchWizard) minStepRows(width int) int {
+	notices := countTrue(w.submitting, w.submitErr != "", w.defaultNotice != "")
+	switch w.currentStep() {
+	case stepIssue:
+		return issueStepMinRows + notices + countTrue(w.issueErr != "", w.draftRestored)
+	case stepContext:
+		return len(contextQuestionLines(width)) + contextFieldMinRows + notices
+	default:
+		return max(1, min(len(w.optionsForStep(w.currentStep())), cliPreviewOptions))
+	}
 }
 
 func formatDispatchCLI(req model.DispatchRequest) string {

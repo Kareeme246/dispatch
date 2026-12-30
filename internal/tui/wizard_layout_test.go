@@ -119,7 +119,7 @@ func TestWizardShowsMoreIndicatorWhenOptionsOverflow(t *testing.T) {
 	w.steps = stepsForTask(model.TaskImplement)
 	w.stepIdx = slices.Index(w.steps, stepHarness)
 	w.syncCursorForCurrentStep()
-	lines := w.renderVerticalAccordion(defaultStyles(), 35, 9, "")
+	lines := w.renderVerticalAccordion(defaultStyles(), 35, 7, "")
 	plain := xansi.Strip(strings.Join(lines, "\n"))
 	if !strings.Contains(plain, "more") || !strings.Contains(plain, "of 6 options") {
 		t.Fatalf("expected more-options indicator when harness options overflow:\n%s", plain)

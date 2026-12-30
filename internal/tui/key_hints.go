@@ -283,6 +283,10 @@ func (m *Model) inboxHints() []string {
 	width, rows := m.inboxArea()
 	if m.layoutInbox(width, rows).maxScroll > 0 {
 		hints = append(hints, m.hintFor(cmdScroll, m.app()))
+		lay := m.computeLayout()
+		if run, ok := m.inboxRun(); ok && (lay.stacked || lay.height < shortBelowHeight) {
+			hints = append(hints, m.hintFor(cmdRunApprove, m.forRun(run)), m.hintFor(cmdRunDeny, m.forRun(run)))
+		}
 	}
 	return hints
 }
@@ -341,10 +345,12 @@ func (f footerLine) fit(width, gap int) (left, right string) {
 			return left, right
 		case f.settings != "":
 			f.settings = ""
-		case len(f.selection) > 1, len(f.selection) == 1 && len(f.fixed) > 0:
+		case len(f.selection) > 1:
 			f.selection = f.selection[:len(f.selection)-1]
 		case len(f.fixed) > 1:
 			f.fixed = f.fixed[:len(f.fixed)-1]
+		case len(f.selection) == 1 && len(f.fixed) > 0:
+			f.selection = nil
 		default:
 			return truncateText(left, width), truncateText(right, width)
 		}

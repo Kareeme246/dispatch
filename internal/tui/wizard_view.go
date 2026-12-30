@@ -125,16 +125,25 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 		st.paneTitleAct.Render(truncateText(headerPlain, width)),
 		st.dividerActive.Render(strings.Repeat("─", width)),
 	}
+	short := height < shortBelowHeight-1
+	if short {
+		header = header[:1]
+	}
 
 	cliWrapped := w.cliPreview(width, height-len(header))
 	footer := make([]string, 0, len(cliWrapped)+1)
-	footer = append(footer, st.dividerMuted.Render(strings.Repeat("─", width)))
+	if len(cliWrapped) > 0 {
+		footer = append(footer, st.dividerMuted.Render(strings.Repeat("─", width)))
+	}
 	for i, cl := range cliWrapped {
 		if i == 0 && strings.HasPrefix(cl, "cli: ") {
 			footer = append(footer, st.detailLabel.Render("cli: ")+st.toastCLI.Render(strings.TrimPrefix(cl, "cli: ")))
 		} else {
 			footer = append(footer, st.toastCLI.Render(cl))
 		}
+	}
+	if short {
+		footer = nil
 	}
 
 	bodyH := maxInt(4, height-len(header)-len(footer))
@@ -145,6 +154,10 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 		lbl := fmt.Sprintf("%-11s", w.stepTitle(step))
 		val := truncateText(w.chosenValue(step), maxInt(8, width-16))
 		completed = append(completed, " "+st.stepDone.Render("✓")+"  "+st.rowMuted.Render(lbl)+" "+st.detailValue.Render(val))
+	}
+
+	if short {
+		completed = nil
 	}
 
 	curStep := w.currentStep()
@@ -173,8 +186,13 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 	}
 
 	upcomingCount := maxInt(0, len(w.steps)-w.stepIdx-1)
-	if curStep == stepIssue {
-		active = append(active, w.renderIssueStep(st, width, maxInt(6, bodyH-len(completed)-len(active)-upcomingCount))...)
+	if short {
+		upcomingCount = 0
+	}
+	if short && curStep == stepIssue {
+		active = append(active, w.renderFocusedIssueField(st, width, bodyH-len(active))...)
+	} else if curStep == stepIssue {
+		active = append(active, w.renderIssueStep(st, width, maxInt(issueStepMinRows, bodyH-len(completed)-len(active)-upcomingCount))...)
 	}
 	if curStep == stepContext {
 		active = append(active, w.renderContextStep(st, width, bodyH-len(completed)-len(active)-upcomingCount)...)
@@ -190,6 +208,9 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 			"   "+st.stepCurrent.Render("custom model id"),
 			"   "+renderPaneFormField(st, &w.customModelInput, maxInt(16, width-4), true),
 		)
+		if short {
+			customLines = customLines[1:]
+		}
 		if w.customModelErr != "" {
 			customLines = append(customLines, "   "+st.errorLine.Render(truncateText(w.customModelErr, maxInt(10, width-3))))
 		}

@@ -133,8 +133,9 @@ func (m *projectInfoView) render(st styles, _ keyMap, innerWidth int, height int
 		}
 	}
 
-	m.overflow = len(body) > maxInt(1, height-len(headerLines))
-	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
+	lines, overflow := layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
+	m.overflow = overflow
+	return lines
 }
 
 func expandTilde(p string) string {
