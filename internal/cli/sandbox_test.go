@@ -150,6 +150,9 @@ func TestCommandsOnAServerKeepTheAgentKeysHere(t *testing.T) {
 			t.Fatalf("no %q in %s", want, line)
 		}
 	}
+	if code, out := run("sandbox", "setup", "openshell", "--host", "server1", "--rebuild-images"); code != 0 || !strings.Contains(strings.Join(ran, " "), "--rebuild-images") || strings.Contains(strings.Join(ran, " "), "--replace-credentials") {
+		t.Fatalf("code %d, ran %q:\n%s", code, ran, out)
+	}
 	ran = nil
 	if code, out := run("sandbox", "setup", "openshell", "--host", "worker1"); code != 1 || ran != nil || !strings.Contains(out, "dispatch server setup worker1") {
 		t.Fatalf("code %d, ran %q:\n%s", code, ran, out)

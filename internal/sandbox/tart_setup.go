@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 )
 
-func (t *Tart) Setup(ctx context.Context, agents []string, dir string, replace bool) ([]Step, error) {
+func (t *Tart) Setup(ctx context.Context, agents []string, dir string, opts SetupOptions) ([]Step, error) {
 	if t.goos != "darwin" || t.goarch != "arm64" {
 		return nil, setupError{"tart macOS VMs require Apple Silicon macOS"}
 	}
@@ -41,7 +41,15 @@ func (t *Tart) Setup(ctx context.Context, agents []string, dir string, replace b
 	}
 	baseImage := settings.TartBase()
 	for _, agent := range agents {
-		if image, own := tartImageFor(settings, agent); !own {
+		image, own := tartImageFor(settings, agent)
+		if own {
+			continue
+		}
+		needed, err := buildNeeded(opts.RebuildImages, func() CheckResult { return t.checkImage(ctx, agent, image, own) })
+		if err != nil {
+			return nil, err
+		}
+		if needed {
 			steps = append(steps, Step{
 				ID:    "image",
 				Title: "Build the " + agent + " macOS Tart template VM",
@@ -52,14 +60,20 @@ func (t *Tart) Setup(ctx context.Context, agents []string, dir string, replace b
 	secrets := []string{"github"}
 	secrets = append(secrets, agents...)
 	for _, secret := range secrets {
-		ok, err := t.hasSecret(ctx, tartSecretService(secret))
-		if replace || err != nil || !ok {
-			steps = append(steps, Step{
-				ID:    secret,
-				Title: "Store the " + secret + " credential in macOS Keychain for Tart VMs",
-				Argv:  script("tart-credential.sh", secret),
-			})
+		if !opts.ReplaceCredentials {
+			stored, err := t.hasSecret(ctx, tartSecretService(secret))
+			if err != nil {
+				return nil, setupError{"the " + secret + " credential could not be checked: " + err.Error()}
+			}
+			if stored {
+				continue
+			}
 		}
+		steps = append(steps, Step{
+			ID:    secret,
+			Title: "Store the " + secret + " credential in macOS Keychain for Tart VMs",
+			Argv:  script("tart-credential.sh", secret),
+		})
 	}
 	return steps, nil
 }

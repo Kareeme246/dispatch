@@ -50,7 +50,13 @@ func (a *app) initMaster(ctx context.Context) error {
 }
 
 func (a *app) step(message string) {
-	_, _ = fmt.Fprintln(a.stderr, message+"...")
+	a.note(message + "...")
+}
+
+func (a *app) note(message string) {
+	a.noteMu.Lock()
+	defer a.noteMu.Unlock()
+	_, _ = fmt.Fprintln(a.stderr, message)
 }
 
 func (a *app) newServerSetupCmd() *cobra.Command {
@@ -63,7 +69,8 @@ func (a *app) newServerSetupCmd() *cobra.Command {
 			"Run 'dispatch server setup worker1' to set one up",
 		),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
+			ctx, release := a.interruptible(cmd.Context())
+			defer release()
 			if err := a.initMaster(ctx); err != nil {
 				return err
 			}
@@ -77,7 +84,7 @@ func (a *app) newServerSetupCmd() *cobra.Command {
 }
 
 func (a *app) setupServer(ctx context.Context, name string) error {
-	retry := fmt.Sprintf("Run 'dispatch server setup %s' again after fixing it; it continues where it stopped", name)
+	retry := fmt.Sprintf("Run 'dispatch server setup %s' again; it continues where it stopped", name)
 	target, rexHost := a.hosts.ResolveSSHTarget(ctx, name)
 	if hc, known := a.hosts.Find(name); known {
 		name = hc.Alias
@@ -94,6 +101,9 @@ func (a *app) setupServer(ctx context.Context, name string) error {
 	a.step("Connecting to " + rexHost)
 	machine, err := a.reachMachine(ctx, name, rexHost)
 	if err != nil {
+		if ctx.Err() != nil {
+			return runtimeError(unchangedByInterrupt(name), retry)
+		}
 		return runtimeError(err, fmt.Sprintf("Check that 'rex -S %s whoami' works", rexHost), retry)
 	}
 	defer machine.cleanup(ctx)
@@ -101,17 +111,23 @@ func (a *app) setupServer(ctx context.Context, name string) error {
 	if err != nil {
 		return runtimeError(err, retry)
 	}
-	hc, err := a.saveServer(ctx, name, target, rexHost, report.Socket)
+	hc, err := a.saveServer(context.WithoutCancel(ctx), name, target, rexHost, report.Socket)
 	if err != nil {
 		return runtimeError(fmt.Errorf("save config: %w", err), retry)
 	}
 	a.step("Waiting for the link")
 	server, err := a.waitForLink(ctx, hc.Alias, report.Version)
+	if ctx.Err() != nil {
+		return runtimeError(installedButInterrupted(hc.Alias, report.Version), retry)
+	}
 	if err != nil {
 		return runtimeError(err, retry, "Run 'dispatch server ls' to see the state of the link")
 	}
 	imported, err := a.client.ImportToServer(ctx, hc.Alias)
 	if err != nil {
+		if ctx.Err() != nil {
+			return runtimeError(fmt.Errorf("interrupted; %s is set up, but earlier runs may not have been handed over", hc.Alias), retry)
+		}
 		return runtimeError(fmt.Errorf("hand over earlier runs: %w", err), retry)
 	}
 	for _, failed := range imported.Failed {
@@ -264,7 +280,8 @@ func (a *app) newServerUpdateCmd() *cobra.Command {
 		Example: "dispatch server update worker1\ndispatch server update --all",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
+			ctx, release := a.interruptible(cmd.Context())
+			defer release()
 			if all == (len(args) == 1) {
 				return usageError("pass either a server name or --all", "Run 'dispatch server update --all'", "Run 'dispatch server ls' to list servers")
 			}
@@ -300,16 +317,22 @@ func (a *app) updateServers(ctx context.Context, targets []config.HostConfig) er
 	failed := false
 	for _, hc := range targets {
 		res := serverUpdate{Alias: hc.Alias}
-		if version, err := a.updateServer(ctx, hc); err != nil {
+		version, err := "", errors.New("not updated: interrupted")
+		if ctx.Err() == nil {
+			version, err = a.updateServer(ctx, hc)
+		}
+		res.Updated, res.Version = version != "", version
+		if err != nil {
 			res.Error, failed = err.Error(), true
-		} else {
-			res.Updated, res.Version = true, version
 		}
 		results = append(results, res)
 		rows = append(rows, []string{res.Alias, strconv.FormatBool(res.Updated), res.Version, res.Error})
 	}
-	doc := axi.NewDoc().Table("updated", []string{"alias", "updated", "version", "error"}, rows).
-		Help("Run 'dispatch server ls' to see every server")
+	hints := []string{"Run 'dispatch server ls' to see every server"}
+	if failed && ctx.Err() != nil {
+		hints = append(hints, "Run the update again to finish it; it is safe to repeat")
+	}
+	doc := axi.NewDoc().Table("updated", []string{"alias", "updated", "version", "error"}, rows).Help(hints...)
 	if err := a.writeOutput(results, doc); err != nil {
 		return err
 	}
@@ -324,6 +347,9 @@ func (a *app) updateServer(ctx context.Context, hc config.HostConfig) (string, e
 	a.step("Connecting to " + rexHost)
 	machine, err := a.reachMachine(ctx, hc.Alias, rexHost)
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", unchangedByInterrupt(hc.Alias)
+		}
 		return "", err
 	}
 	defer machine.cleanup(ctx)
@@ -331,11 +357,17 @@ func (a *app) updateServer(ctx context.Context, hc config.HostConfig) (string, e
 	if err != nil {
 		return "", err
 	}
-	if _, err := a.saveServer(ctx, hc.Alias, target, rexHost, report.Socket); err != nil {
+	if _, err := a.saveServer(context.WithoutCancel(ctx), hc.Alias, target, rexHost, report.Socket); err != nil {
 		return "", fmt.Errorf("save config: %w", err)
 	}
 	server, err := a.waitForLink(ctx, hc.Alias, report.Version)
-	return server.Version, err
+	if ctx.Err() != nil {
+		return report.Version, installedButInterrupted(hc.Alias, report.Version)
+	}
+	if err != nil {
+		return "", err
+	}
+	return server.Version, nil
 }
 
 func (a *app) newServerRemoveCmd() *cobra.Command {

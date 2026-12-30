@@ -82,3 +82,34 @@ func TestOSRunnerWaitDelayBoundsTimedOutCommandWithLingeringChild(t *testing.T) 
 		t.Fatalf("expected timed out command to return promptly after WaitDelay, took %v", elapsed)
 	}
 }
+
+func TestOwnProcessGroupIsInterruptedOnlyByItsContext(t *testing.T) {
+	dir := t.TempDir()
+	ready, said := filepath.Join(dir, "ready"), filepath.Join(dir, "said")
+	script := "trap 'echo interrupted >" + said + "; exit 0' INT; ps -o pgid= -p $$ >" + ready + "; while :; do sleep 0.05; done"
+	ctx, cancel := context.WithCancel(OwnProcessGroup(context.Background()))
+	defer cancel()
+	go func() {
+		for range 500 {
+			if raw, err := os.ReadFile(ready); err == nil && strings.TrimSpace(string(raw)) != "" {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
+	_, _, err := NewOSRunner().Run(ctx, "", "sh", "-c", script)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+	raw, err := os.ReadFile(ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group, err := strconv.Atoi(strings.TrimSpace(string(raw))); err != nil || group == syscall.Getpgrp() {
+		t.Fatalf("the child shares the terminal's process group: %q %v", raw, err)
+	}
+	if raw, err := os.ReadFile(said); err != nil || string(raw) != "interrupted\n" {
+		t.Fatalf("the child must get SIGINT and time to clean up: %q %v", raw, err)
+	}
+}

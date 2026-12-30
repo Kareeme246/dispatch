@@ -10,6 +10,7 @@ type CheckResult struct {
 	OK      bool   `json:"ok"`
 	Message string `json:"message"`
 	Fix     string `json:"fix,omitempty"`
+	Missing bool   `json:"-"`
 }
 
 func passed(id, message string) CheckResult {
@@ -18,6 +19,10 @@ func passed(id, message string) CheckResult {
 
 func failed(id, message, fix string) CheckResult {
 	return CheckResult{ID: id, Message: message, Fix: fix}
+}
+
+func missing(id, message, fix string) CheckResult {
+	return CheckResult{ID: id, Message: message, Fix: fix, Missing: true}
 }
 
 func (c CheckResult) Problem() string {

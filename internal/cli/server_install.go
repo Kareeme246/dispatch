@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,7 +25,9 @@ const (
 	remoteStepTimeout   = 2 * time.Minute
 	remoteUploadTimeout = 15 * time.Minute
 	remoteCleanTimeout  = 15 * time.Second
-	stagedName          = ".dispatch.new"
+	remoteSwapTimeout   = 5 * time.Minute
+	stagedPrefix        = ".dispatch.new"
+	staleStagedMinutes  = 24 * 60
 )
 
 type remoteMachine struct {
@@ -35,6 +38,7 @@ type remoteMachine struct {
 	goos    string
 	goarch  string
 	tmpDir  string
+	staged  string
 	stepSeq int
 }
 
@@ -128,7 +132,11 @@ func (m *remoteMachine) cleanup(ctx context.Context) {
 	if m == nil || m.tmpDir == "" {
 		return
 	}
-	out, _, _ := m.runRex(context.WithoutCancel(ctx), remoteCleanTimeout, "run", "-s", link.DispatchSession, "--wait", "--focus=false", "--", "rm", "-rf", m.tmpDir)
+	args := []string{"run", "-s", link.DispatchSession, "--wait", "--focus=false", "--", "rm", "-rf", m.tmpDir}
+	if m.staged != "" {
+		args = append(args, m.staged)
+	}
+	out, _, _ := m.runRex(context.WithoutCancel(ctx), remoteCleanTimeout, args...)
 	m.closeBlock(ctx, parseBlockID(out))
 }
 
@@ -203,26 +211,35 @@ func (m *remoteMachine) binDir() string {
 	return path.Join(m.home, ".local", "bin")
 }
 
+func staleStagedSweep(binDir string, minutes int) string {
+	return "find " + shellWord(binDir) + " -maxdepth 1 -name " + shellWord(stagedPrefix+"*") + " -cmin +" + strconv.Itoa(minutes) + " -exec rm -f {} +"
+}
+
 func (m *remoteMachine) upload(ctx context.Context, binary string) error {
-	if _, err := m.exec(ctx, "mkdir -p "+shellWord(m.binDir())); err != nil {
+	prepare := "mkdir -p " + shellWord(m.binDir()) + " && { " + staleStagedSweep(m.binDir(), staleStagedMinutes) + "; true; }"
+	if _, err := m.exec(ctx, prepare); err != nil {
 		return fmt.Errorf("prepare %s on %s: %w", m.binDir(), m.alias, err)
 	}
-	staged := path.Join(m.binDir(), stagedName)
-	stdout, stderr, err := m.runRex(ctx, remoteUploadTimeout, "cp", "-s", link.DispatchSession, binary, ":"+staged)
+	m.staged = path.Join(m.binDir(), stagedPrefix+"-"+randomHex(8))
+	stdout, stderr, err := m.runRex(ctx, remoteUploadTimeout, "cp", "-s", link.DispatchSession, binary, ":"+m.staged)
 	if err != nil {
 		return fmt.Errorf("copy dispatch to %s: %w", m.alias, remoteFailure(stdout, stderr, err))
 	}
-	if _, err := m.exec(ctx, "chmod 755 "+shellWord(staged)); err != nil {
+	if _, err := m.exec(ctx, "chmod 755 "+shellWord(m.staged)); err != nil {
 		return fmt.Errorf("mark dispatch executable on %s: %w", m.alias, err)
 	}
 	return nil
 }
 
-func (m *remoteMachine) join(ctx context.Context, binary, master string, check bool) (joinReport, error) {
-	script := shellWord(path.Join(m.binDir(), binary)) + " server join --json --master " + shellWord(master)
+func joinScript(binary, master string, check bool) string {
+	script := shellWord(binary) + " server join --json --master " + shellWord(master)
 	if check {
 		script += " --check"
 	}
+	return script
+}
+
+func (m *remoteMachine) join(ctx context.Context, script string) (joinReport, error) {
 	var report joinReport
 	out, err := m.exec(ctx, script)
 	if err != nil {
@@ -242,6 +259,21 @@ func (a *app) installServer(ctx context.Context, m *remoteMachine, step func(str
 	if err != nil {
 		return joinReport{}, err
 	}
+	report, err := a.stageServer(ctx, m, master, step)
+	if ctx.Err() != nil {
+		return report, unchangedByInterrupt(m.alias)
+	}
+	if err != nil {
+		return report, err
+	}
+	report, err = a.swapServer(ctx, m, master, step)
+	if err != nil && ctx.Err() != nil {
+		return report, fmt.Errorf("interrupted, and %w", err)
+	}
+	return report, err
+}
+
+func (a *app) stageServer(ctx context.Context, m *remoteMachine, master string, step func(string)) (joinReport, error) {
 	dir, err := os.MkdirTemp("", "dispatch-server-")
 	if err != nil {
 		return joinReport{}, err
@@ -255,25 +287,39 @@ func (a *app) installServer(ctx context.Context, m *remoteMachine, step func(str
 	if err := m.upload(ctx, binary); err != nil {
 		return joinReport{}, err
 	}
-	staged := shellWord(path.Join(m.binDir(), stagedName))
 	step("Checking " + m.alias)
-	report, err := m.join(ctx, stagedName, master, true)
-	if err == nil && len(report.Problems) > 0 {
-		err = fmt.Errorf("%s is not ready: %s", m.alias, strings.Join(report.Problems, "; "))
-	}
+	report, err := m.join(ctx, joinScript(m.staged, master, true))
 	if err != nil {
-		_, _ = m.exec(ctx, "rm -f "+staged)
 		return report, err
 	}
+	return report, notReady(m.alias, report)
+}
+
+func (a *app) swapServer(ctx context.Context, m *remoteMachine, master string, step func(string)) (joinReport, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), remoteSwapTimeout)
+	defer cancel()
 	step("Starting the service on " + m.alias)
-	if _, err := m.exec(ctx, "mv -f "+staged+" "+shellWord(path.Join(m.binDir(), "dispatch"))); err != nil {
-		return report, fmt.Errorf("replace dispatch on %s: %w", m.alias, err)
+	target := path.Join(m.binDir(), "dispatch")
+	report, err := m.join(ctx, "mv -f "+shellWord(m.staged)+" "+shellWord(target)+" && "+joinScript(target, master, false))
+	if err != nil {
+		return report, fmt.Errorf("replace and restart dispatch on %s: %w", m.alias, err)
 	}
-	report, err = m.join(ctx, "dispatch", master, false)
-	if err == nil && len(report.Problems) > 0 {
-		err = fmt.Errorf("%s is not ready: %s", m.alias, strings.Join(report.Problems, "; "))
+	return report, notReady(m.alias, report)
+}
+
+func notReady(alias string, report joinReport) error {
+	if len(report.Problems) == 0 {
+		return nil
 	}
-	return report, err
+	return fmt.Errorf("%s is not ready: %s", alias, strings.Join(report.Problems, "; "))
+}
+
+func unchangedByInterrupt(alias string) error {
+	return fmt.Errorf("interrupted; dispatch on %s was not changed", alias)
+}
+
+func installedButInterrupted(alias, version string) error {
+	return fmt.Errorf("interrupted; dispatch %s is installed and running on %s, but the link was not checked", version, alias)
 }
 
 func (a *app) saveServer(ctx context.Context, name, target, rexHost, socket string) (config.HostConfig, error) {

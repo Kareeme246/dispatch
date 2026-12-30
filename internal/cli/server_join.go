@@ -17,7 +17,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const serviceStartWait = 30 * time.Second
+const (
+	serviceStartWait = 30 * time.Second
+	serverJoinLock   = "server-join.lock"
+)
 
 type joinReport struct {
 	Version   string   `json:"version"`
@@ -97,6 +100,16 @@ func (a *app) hostService(ctx context.Context) (service.Service, error) {
 	}, nil
 }
 
+func (a *app) reloadConfig() error {
+	fresh, err := config.Load(a.cfg.BaseDir)
+	if err != nil {
+		return err
+	}
+	fresh.AppVersion, fresh.AppCommit, fresh.AppDate = a.cfg.AppVersion, a.cfg.AppCommit, a.cfg.AppDate
+	*a.cfg = *fresh
+	return nil
+}
+
 func (a *app) joinMaster(ctx context.Context, master string, check bool) (joinReport, error) {
 	svc, err := a.hostService(ctx)
 	if err != nil {
@@ -104,6 +117,16 @@ func (a *app) joinMaster(ctx context.Context, master string, check bool) (joinRe
 	}
 	if err := os.Setenv("PATH", svc.Path); err != nil {
 		return joinReport{}, err
+	}
+	if !check {
+		release, err := a.cfg.Lock(serverJoinLock, true)
+		if err != nil {
+			return joinReport{}, err
+		}
+		defer release()
+		if err := a.reloadConfig(); err != nil {
+			return joinReport{}, err
+		}
 	}
 	report := joinReport{Version: a.opts.Version, Socket: a.cfg.SocketPath(), Harnesses: []string{}, Warnings: []string{}}
 	report.Problems, err = a.joinProblems(ctx, master, &report)
@@ -192,6 +215,14 @@ func (a *app) waitForDaemon(ctx context.Context) error {
 }
 
 func (a *app) leaveMaster(ctx context.Context, master string) error {
+	release, err := a.cfg.Lock(serverJoinLock, true)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := a.reloadConfig(); err != nil {
+		return err
+	}
 	if !a.cfg.IsServer() {
 		return nil
 	}

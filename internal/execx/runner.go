@@ -45,6 +45,7 @@ func (r *OSRunner) Run(ctx context.Context, dir string, name string, args ...str
 func (r *OSRunner) RunWithoutEnv(ctx context.Context, dir string, unset []string, name string, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.WaitDelay = r.waitDelay()
+	applyProcessGroup(ctx, cmd)
 	if dir != "" {
 		cmd.Dir = dir
 	}

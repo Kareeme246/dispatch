@@ -3,7 +3,6 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -100,13 +99,12 @@ func (o *OpenShell) checkImage(ctx context.Context, agent, image string, own boo
 		return passed("image", "your image "+image)
 	}
 	docker := tool{name: "docker", runner: o.tool.runner}
-	_, err := docker.output(ctx, commandLimit, nil, "image", "inspect", "--format", "{{.Id}}", image)
-	var exit *ExitError
-	if errors.As(err, &exit) && strings.Contains(strings.ToLower(exit.Stderr), "no such") {
-		return failed("image", "the sandbox image is missing or out of date", setupFix(agent))
-	}
+	out, err := docker.output(ctx, commandLimit, nil, "image", "ls", "--quiet", image)
 	if err != nil {
 		return failed("image", "docker does not answer: "+err.Error(), "start Docker")
+	}
+	if strings.TrimSpace(string(out)) == "" {
+		return missing("image", "the sandbox image is missing or out of date", setupFix(agent))
 	}
 	return passed("image", "image "+image)
 }

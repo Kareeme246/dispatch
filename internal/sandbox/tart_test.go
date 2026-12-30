@@ -95,7 +95,7 @@ func TestTartCheckReportsPlatformToolSoftnetImageAndCredentials(t *testing.T) {
 	if got := Problem(nonRootSUID.Check(context.Background(), "claude")); !strings.Contains(got, "chown root:wheel") {
 		t.Fatalf("expected non-root SUID failure, got %q", got)
 	}
-	if steps, err := nonRootSUID.Setup(context.Background(), []string{"claude"}, t.TempDir(), false); err != nil || len(steps) == 0 || steps[0].ID != "softnet" {
+	if steps, err := nonRootSUID.Setup(context.Background(), []string{"claude"}, t.TempDir(), SetupOptions{}); err != nil || len(steps) == 0 || steps[0].ID != "softnet" {
 		t.Fatalf("expected softnet setup step for non-root SUID, steps=%+v err=%v", steps, err)
 	}
 
@@ -205,24 +205,58 @@ func TestTartRestartStopsVMWhenWaitReadyFails(t *testing.T) {
 	}
 }
 
-func TestTartSetupBuildsExpectedSteps(t *testing.T) {
+func TestTartSetupPlansOnlyWhatIsMissing(t *testing.T) {
+	img := builtTartImage("claude", (config.SandboxConfig{}).TartBase())
+	built := `[{"Source":"local","Name":"` + img + `","State":"stopped","Running":false}]`
+	cases := map[string]struct {
+		listed string
+		stored bool
+		opts   SetupOptions
+		want   []string
+	}{
+		"nothing yet":         {listed: `[]`, want: []string{"image", "github", "claude"}},
+		"all is ready":        {listed: built, stored: true, want: []string{}},
+		"rebuild":             {listed: built, stored: true, opts: SetupOptions{RebuildImages: true}, want: []string{"image"}},
+		"replace credentials": {listed: built, stored: true, opts: SetupOptions{ReplaceCredentials: true}, want: []string{"github", "claude"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			tart := listingTart(tc.listed, nil)
+			tart.hasSecret = func(context.Context, string) (bool, error) { return tc.stored, nil }
+			steps, err := tart.Setup(context.Background(), []string{"claude"}, t.TempDir(), tc.opts)
+			must(t, err)
+			if got := stepIDs(steps); !slices.Equal(got, tc.want) {
+				t.Fatalf("steps %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTartSetupPlansNothingWhenItCannotAsk(t *testing.T) {
+	noList := listingTart("", errors.New("no answer"))
+	noList.hasSecret = func(context.Context, string) (bool, error) { return true, nil }
+	noKeychain := listingTart(`[]`, nil)
+	noKeychain.hasSecret = func(context.Context, string) (bool, error) { return false, errors.New("no answer") }
+	for name, tart := range map[string]*Tart{"tart list": noList, "keychain": noKeychain} {
+		steps, err := tart.Setup(context.Background(), []string{"claude"}, t.TempDir(), SetupOptions{})
+		if err == nil || !strings.Contains(err.Error(), "no answer") || len(steps) != 0 {
+			t.Fatalf("%s: steps %q, error %v", name, stepIDs(steps), err)
+		}
+	}
+}
+
+func listingTart(listed string, listErr error) *Tart {
 	f := &tartFakeRunner{
 		handle: func(_ context.Context, call Call) error {
-			if strings.Join(call.Args, " ") == "--version" {
+			switch strings.Join(call.Args, " ") {
+			case "--version":
 				_, _ = io.WriteString(call.Stdout, "2.22.0\n")
+			case "list --format json":
+				_, _ = io.WriteString(call.Stdout, listed)
+				return listErr
 			}
 			return nil
 		},
 	}
-	tt := tartWith(f, config.SandboxConfig{Provider: modelProviderTart})
-	tt.hasSecret = func(context.Context, string) (bool, error) { return false, nil }
-	steps, err := tt.Setup(context.Background(), []string{"claude"}, t.TempDir(), false)
-	must(t, err)
-	ids := []string{}
-	for _, s := range steps {
-		ids = append(ids, s.ID)
-	}
-	if strings.Join(ids, ",") != "image,github,claude" {
-		t.Fatalf("unexpected setup steps: %v", ids)
-	}
+	return tartWith(f, config.SandboxConfig{Provider: modelProviderTart})
 }
