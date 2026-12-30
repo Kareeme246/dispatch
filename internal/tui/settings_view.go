@@ -252,21 +252,36 @@ func (m *harnessSettingsModal) renderToolsTab(st styles, innerWidth int) ([]stri
 	info := m.dispatchInstallInfo()
 	body := []string{
 		st.overlaySection.Render(" tools & updates"),
-		st.overlaySubtitle.Render(truncateText(" manage dispatch updates and companion cli tools", innerWidth)),
+		st.overlaySubtitle.Render(truncateText(" manage dispatch updates, machines, and companion cli tools", innerWidth)),
 		"",
 		renderDispatchToolRow(st, innerWidth, m.toolCursor == 0, m.dispatchVersion(), info, m.updateNotice),
-	}
-	if behind := m.servers.behindSummary(len(m.servers.remotes())); behind != "" {
-		body = append(body, st.overlayWarn.Render(" "+truncateText("remote servers · "+behind+" · manage in workflow", maxInt(10, innerWidth-2))))
 	}
 	for i, t := range m.tools {
 		body = append(body, renderToolCheckRow(st, t, innerWidth, m.toolCursor == i+1))
 	}
 	body = append(body, "", renderReplayOnboardingRow(st, innerWidth, m.toolCursor == len(m.tools)+1))
+	remotes := m.servers.remotes()
+	if len(remotes) > 0 {
+		body = append(body, m.renderMachinesSummaryRow(st, innerWidth, m.toolCursor == len(m.tools)+2))
+		for _, r := range m.servers.rows() {
+			ver := r.versionText()
+			if ver == "" {
+				ver = r.stateText()
+			}
+			style := st.overlayMuted
+			if r.behind() {
+				style = st.overlayWarn
+			}
+			line := fmt.Sprintf("   %s · %s", r.alias, ver)
+			body = append(body, style.Render(truncateText(line, maxInt(10, innerWidth-2))))
+		}
+	}
 	primaryLabel := " ↵ update "
 	switch {
 	case m.toolCursor == len(m.tools)+1:
 		primaryLabel = " ↵ replay onboarding "
+	case len(remotes) > 0 && m.toolCursor == len(m.tools)+2:
+		primaryLabel = " ↵ manage machines "
 	case m.toolCursor == 0:
 		switch {
 		case info.CanSelfUpdate:

@@ -626,7 +626,7 @@ func (m *Model) joinInbox(lines []string, width, inboxW int) {
 	if m.inboxFocused() {
 		div = st.dividerActive
 	}
-	title := renderTopRightHeader(st, m.inboxTitle(), inboxW, m.version)
+	title := renderTopRightHeader(st, m.inboxTitle(), inboxW, m.version, m.updateAvailable())
 	right := append([]string{"", title, div.Render(strings.Repeat("─", inboxW))}, m.renderInbox(inboxW, len(lines)-3)...)
 	for i := range lines {
 		pad := strings.Repeat(" ", maxInt(0, width-lipgloss.Width(lines[i])))

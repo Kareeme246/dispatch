@@ -68,6 +68,7 @@ const (
 	actAddProject           keyAction = "add_project"
 	actWizardSetDefault     keyAction = "wizard_set_default"
 	actWizardFinishDefaults keyAction = "wizard_finish_defaults"
+	actUpdateDispatch       keyAction = "update_dispatch"
 )
 
 var defaultKeyBindings = map[keyContext]map[string]keyAction{
@@ -96,6 +97,7 @@ var defaultKeyBindings = map[keyContext]map[string]keyAction{
 		"x":      actClose,
 		"P":      actPrune,
 		"r":      actRefresh,
+		"U":      actUpdateDispatch,
 		",":      actSettings,
 		"n":      actAddHost,
 		"A":      actAddProject,

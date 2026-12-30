@@ -122,7 +122,7 @@ func TestOfflineTagFitsInInboxOpenAndNarrowBuilder(t *testing.T) {
 		t.Fatalf("expected inbox to stay open at width 160:\n%s", view)
 	}
 
-	header := fitWorkspaceHeader(m.styles, 40, m.daemonStatusTag(40), false, "", func(leftBudget int) string {
+	header := fitWorkspaceHeader(m.styles, 40, m.daemonStatusTag(40), false, "", false, func(leftBudget int) string {
 		return lipgloss.NewStyle().MaxWidth(leftBudget).Render("agents 2 issues history long crumb")
 	})
 	plain := strings.TrimRight(xansi.Strip(header), " ")

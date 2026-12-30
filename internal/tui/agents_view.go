@@ -548,7 +548,7 @@ func (m *Model) renderRunsPane(lay layoutMetrics, focused bool, divStyle lipglos
 	}
 
 	offline := m.daemonStatusTag(width)
-	header := fitWorkspaceHeader(m.styles, width, offline, inboxW == 0, m.version, func(leftBudget int) string {
+	header := fitWorkspaceHeader(m.styles, width, offline, inboxW == 0, m.version, m.updateAvailable(), func(leftBudget int) string {
 		if inboxOnly {
 			return m.inboxTitle()
 		}

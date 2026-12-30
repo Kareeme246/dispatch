@@ -706,6 +706,7 @@ func (m *Model) openSettings() tea.Cmd {
 		m.settingsModal.version = m.version
 	}
 	m.settingsModal.updateNotice = m.updateNotice
+	m.settingsModal.updatingDispatch = &m.updatingDispatch
 	m.settingsModal.copyText = m.copyText
 	m.settingsModal.servers = m.servers
 	m.settingsModal.workflow.sandbox = m.sandboxSettings()

@@ -292,6 +292,19 @@ func (m *harnessSettingsModal) renderSandboxFormRow(st styles, innerWidth int, s
 	return renderOverlayCheckRow(st, innerWidth, checkNone, label, len(label), desc, st.overlayMuted.Render(desc), selected)
 }
 
+func (m *harnessSettingsModal) renderMachinesSummaryRow(st styles, innerWidth int, selected bool) string {
+	remotes := m.servers.remotes()
+	state := checkEnabledState
+	style := st.overlayMuted
+	desc := fmt.Sprintf("%d configured · enter to update", len(remotes))
+	if behind := m.servers.behindSummary(len(remotes)); behind != "" {
+		state, style, desc = checkWarnState, st.overlayWarn, behind+" · enter to update"
+	}
+	label := "machines"
+	desc = truncateText("· "+desc, maxInt(8, innerWidth-len(label)-10))
+	return renderOverlayCheckRow(st, innerWidth, state, label, len(label), desc, style.Render(desc), selected)
+}
+
 func (m *harnessSettingsModal) renderServersRow(st styles, innerWidth int, selected bool) string {
 	remotes := m.servers.remotes()
 	state := checkDisabledState

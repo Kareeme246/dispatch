@@ -21,7 +21,7 @@ dispatch update --check        # Check for a newer release and show the command 
 dispatch update                # Update in place, or print the command to run when dispatch must not do it itself
 ```
 
-Dispatch displays the current version in the top-right of the TUI (with full build metadata in Settings → **about**), checks for newer releases in the background (cached for 24 hours in `~/.dispatch/update-check.json`), and surfaces a subtle notice in the TUI footer, Settings → **tools**, and `dispatch status` / `dispatch version` / `dispatch doctor`. It detects how `dispatch` was installed so updates never shadow an existing binary:
+Dispatch displays the current version in the top-right of the TUI (switching to `vX.Y.Z ↑` when an update is available, with full build metadata in Settings → **about**), checks for newer releases in the background (cached for 24 hours in `~/.dispatch/update-check.json`), and surfaces a notice in the TUI footer, Settings → **tools**, Settings → **about**, and `dispatch status` / `dispatch version` / `dispatch doctor`. Press `⇧U` on the main screen (`update_dispatch` in `[keys.main]`) to check for updates, self-update directly when supported (also shown in the footer update pill), or open Settings → **tools** otherwise; in Settings → **about**, press `c` to check and `u`/`Enter` to update or copy the update command when an update is available. It detects how `dispatch` was installed so updates never shadow an existing binary:
 
 - **Shell script (`install.sh`)**: updates the running binary's directory (`DISPATCH_INSTALL_DIR`) with the verified release archive (or prints the exact command if the directory is not writable).
 - **Go install (`go install`)**: runs `go install` for the latest release into the running binary's directory when `go` is on `PATH`, instead of dropping a second binary in `~/.local/bin`.
@@ -75,7 +75,7 @@ dispatch config set scheduler.host_limits.worker1 6   # how many runs worker1 ta
 dispatch server remove worker1        # stop using it; refused while it has unfinished runs
 ```
 
-A server with another protocol version shows `needs-update`. It finishes what it has and takes nothing new until you update it. Servers are never updated automatically: when a server is behind this machine's release version (development builds are not flagged as behind), Settings > **tools** and Settings > **workflow** show a behind summary, and the TUI refuses to downgrade a server running a newer release. Press `Esc` during a TUI setup or update to stop it gracefully.
+A server with another protocol version shows `needs-update`. It finishes what it has and takes nothing new until you update it. Servers are never updated automatically: when remote servers are configured, Settings > **tools** lists each machine's version inline under a selectable **machines** row (`Enter` opens **remote servers** to update one or all), and both Settings > **tools** and Settings > **workflow** show a behind summary when a server is behind this machine's release version (development builds are not flagged as behind). The TUI refuses to downgrade a server running a newer release. Press `Esc` during a TUI setup or update to stop it gracefully.
 
 ### When a server is offline
 

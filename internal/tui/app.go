@@ -130,7 +130,8 @@ type Model struct {
 	version      string
 	updateNotice *tools.UpdateNotice
 
-	installedUpdate string
+	installedUpdate  string
+	updatingDispatch bool
 
 	styles  styles
 	spinner spinner.Model
@@ -647,7 +648,19 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleServerEvent(msg)
 
 	case toolActionDoneMsg:
+		if msg.action == "self-update" {
+			m.updatingDispatch = false
+		}
 		m.noteSelfUpdate(msg.selfUpdate)
+		if msg.source == "main" {
+			okMsg, errMsg := formatSelfUpdateResult(msg.selfUpdate, msg.err)
+			if errMsg != "" {
+				m.setToast(errMsg, true)
+			} else if okMsg != "" {
+				m.setToast(okMsg, false)
+			}
+			return m, nil
+		}
 		if msg.source != "settings" && m.onboardingModal != nil {
 			_, _, cmd := m.onboardingModal.update(msg)
 			return m, cmd

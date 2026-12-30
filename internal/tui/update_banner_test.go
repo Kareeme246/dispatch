@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Kareeme246/dispatch/internal/issues"
 	"github.com/Kareeme246/dispatch/internal/tools"
+	xansi "github.com/charmbracelet/x/ansi"
 )
 
 func TestTUIUpdateBannerAndSettingsToolsDetail(t *testing.T) {
@@ -166,15 +168,53 @@ func TestTUITopRightVersionAndSettingsAboutTab(t *testing.T) {
 		}
 	}
 
-	for _, unwanted := range []string{"↵", "c check", "u update", "o setup"} {
-		if strings.Contains(aboutView, unwanted) {
-			t.Errorf("about tab is display only but shows %q:\n%s", unwanted, aboutView)
+	for _, wanted := range []string{"↵ copy command", "u copy command", "c check"} {
+		if !strings.Contains(aboutView, wanted) {
+			t.Errorf("expected %q in settings about view:\n%s", wanted, aboutView)
 		}
 	}
-	for _, key := range []string{"c", "enter", "u", "o"} {
-		if cmd := sendKey(m, key); cmd != nil || m.settingsModal == nil || m.settingsModal.busy || m.settingsModal.statusMsg != "" {
-			t.Fatalf("expected %q to do nothing on the about tab", key)
-		}
+	if cmd := sendKey(m, "u"); cmd == nil || m.settingsModal.statusMsg != "Copied update command" {
+		t.Fatalf("expected u on about tab to copy update command, got cmd=%v status=%q", cmd != nil, m.settingsModal.statusMsg)
+	}
+	if cmd := sendKey(m, "o"); cmd != nil {
+		t.Fatalf("expected o to do nothing on the about tab")
+	}
+	if cmd := sendKey(m, "c"); cmd == nil || !m.settingsModal.busy {
+		t.Fatalf("expected c on about tab to check for updates, got cmd=%v busy=%v", cmd != nil, m.settingsModal.busy)
+	}
+}
+
+func TestUpdateIconAndQuickUpdateAction(t *testing.T) {
+	m, _, runner, _ := newTestHarnessModel(t)
+	useScriptInstall(m, runner, "v0.9.0")
+	m.updateNotice = &tools.UpdateNotice{
+		CurrentVersion: "v0.4.0",
+		LatestVersion:  "v0.9.0",
+		UpdateAvail:    true,
+		CanSelfUpdate:  true,
+	}
+
+	badge := renderVersionBadge(m.styles, m.version, m.updateAvailable())
+	wantBadge := m.styles.overlayWarn.Render("v0.4.0 ↑")
+	if badge != wantBadge {
+		t.Fatalf("expected warning-styled update icon on version badge, got %q, want %q", badge, wantBadge)
+	}
+	plainBadge := xansi.Strip(renderVersionBadge(m.styles, m.version, false))
+	if plainBadge != "v0.4.0" {
+		t.Fatalf("expected plain version badge without update, got %q", plainBadge)
+	}
+
+	footer := xansi.Strip(m.renderFooter(120))
+	if !strings.Contains(footer, "↑ v0.9.0") || !strings.Contains(footer, "update ⇧U") {
+		t.Fatalf("expected quick update action in footer pill, got %q", footer)
+	}
+
+	cmd := sendKey(m, "U")
+	if cmd == nil {
+		t.Fatal("expected U to trigger quick dispatch update")
+	}
+	if !strings.Contains(m.toastText, "Updating dispatch") {
+		t.Fatalf("expected updating toast, got %q", m.toastText)
 	}
 }
 
@@ -267,4 +307,203 @@ func TestTUIDevBuildsCheckOnlyOnRequest(t *testing.T) {
 	if !m.settingsModal.dispatchUpdateAvailable() || m.updateNotice != nil {
 		t.Fatalf("expected the result only in settings: modal=%+v footer=%+v", m.settingsModal.updateNotice, m.updateNotice)
 	}
+}
+
+func TestTUIQuickUpdateReviewEdgeCases(t *testing.T) {
+	t.Run("dev build main check points to settings", func(t *testing.T) {
+		m, _, _, _ := newTestHarnessModel(t)
+		m.version = "v0.4.0-3-gabc1234"
+		_, _ = m.Update(updateCheckDoneMsg{
+			source: "main",
+			notice: &tools.UpdateNotice{
+				CurrentVersion: m.version,
+				LatestVersion:  "v0.5.0",
+				UpdateAvail:    true,
+				CanSelfUpdate:  true,
+			},
+		})
+		if m.updateNotice != nil {
+			t.Fatalf("expected dev build to leave m.updateNotice nil, got %+v", m.updateNotice)
+		}
+		if !strings.Contains(m.toastText, "open settings (,)") || strings.Contains(m.toastText, "press ⇧U") {
+			t.Fatalf("unexpected dev build toast: %q", m.toastText)
+		}
+	})
+
+	t.Run("non-comparable and unchecked versions are not reported up to date", func(t *testing.T) {
+		m, _, _, _ := newTestHarnessModel(t)
+		m.version = "abc1234"
+		_, _ = m.Update(updateCheckDoneMsg{
+			source: "main",
+			notice: &tools.UpdateNotice{
+				CurrentVersion: "abc1234",
+				LatestVersion:  "v0.5.0",
+				UpdateAvail:    false,
+			},
+		})
+		if strings.Contains(m.toastText, "up to date") || !strings.Contains(m.toastText, "no release version") {
+			t.Fatalf("unexpected non-comparable main toast: %q", m.toastText)
+		}
+
+		sendKey(m, ",")
+		for m.settingsModal.tab != settingsTabAbout {
+			sendKey(m, "e")
+		}
+		sendKey(m, "u")
+		if strings.Contains(m.settingsModal.statusMsg, "up to date") || !strings.Contains(m.settingsModal.statusMsg, "press c to check") {
+			t.Fatalf("unexpected unchecked about status: %q", m.settingsModal.statusMsg)
+		}
+
+		m.settingsModal.updateNotice = &tools.UpdateNotice{
+			CurrentVersion: "abc1234",
+			LatestVersion:  "v0.5.0",
+			UpdateAvail:    false,
+		}
+		sendKey(m, "enter")
+		if strings.Contains(m.settingsModal.statusMsg, "up to date") || !strings.Contains(m.settingsModal.statusMsg, "no release version") {
+			t.Fatalf("unexpected non-comparable about status: %q", m.settingsModal.statusMsg)
+		}
+
+		m.settingsModal.version = "0.4.0"
+		m.settingsModal.updateNotice = &tools.UpdateNotice{
+			CurrentVersion: "0.4.0",
+			LatestVersion:  "v0.5.0",
+			UpdateAvail:    false,
+		}
+		sendKey(m, "u")
+		if m.settingsModal.statusMsg != "dispatch is up to date (latest release v0.5.0)" {
+			t.Fatalf("unexpected comparable about status: %q", m.settingsModal.statusMsg)
+		}
+	})
+
+	t.Run("unbound keys omit empty key hints in main toasts", func(t *testing.T) {
+		m, _, _, _ := newTestHarnessModel(t)
+		m.version = "0.4.0"
+		delete(m.keys.bindings[ctxMain], "U")
+		_, _ = m.Update(updateCheckDoneMsg{
+			source: "main",
+			notice: &tools.UpdateNotice{
+				CurrentVersion: "0.4.0",
+				LatestVersion:  "v0.5.0",
+				UpdateAvail:    true,
+				CanSelfUpdate:  true,
+			},
+		})
+		if m.toastText != "Update available: v0.5.0" {
+			t.Fatalf("unexpected unbound update_dispatch toast: %q", m.toastText)
+		}
+
+		delete(m.keys.bindings[ctxMain], ",")
+		_, _ = m.Update(updateCheckDoneMsg{
+			source: "main",
+			notice: &tools.UpdateNotice{
+				CurrentVersion: "0.4.0",
+				LatestVersion:  "v0.5.0",
+				UpdateAvail:    true,
+				CanSelfUpdate:  false,
+			},
+		})
+		if m.toastText != "Update available: v0.5.0 — open settings to update" {
+			t.Fatalf("unexpected unbound settings toast: %q", m.toastText)
+		}
+	})
+
+	t.Run("non-self-update quick action returns settings init cmd", func(t *testing.T) {
+		m, _, _, _ := newTestHarnessModel(t)
+		m.issueProviders = []issues.Provider{&scopeListingProvider{
+			scopedIssueProvider: &scopedIssueProvider{fakeIssueProvider: &fakeIssueProvider{
+				name:      "linear",
+				available: true,
+			}},
+			scopes: []issues.ScopeOption{{Scope: "OFF", Label: "team: OFF", Kind: "team"}},
+		}}
+		m.activePane = paneProjects
+		m.projectCursor = 1
+		m.updateNotice = &tools.UpdateNotice{
+			CurrentVersion: "0.4.0",
+			LatestVersion:  "v0.5.0",
+			UpdateAvail:    true,
+			CanSelfUpdate:  false,
+		}
+		cmd := sendKey(m, "U")
+		if cmd == nil {
+			t.Fatal("expected openSettings init cmd to be returned")
+		}
+		if m.settingsModal == nil || m.settingsModal.tab != settingsTabTools || m.settingsModal.toolCursor != 0 {
+			t.Fatalf("expected settings modal on tools row 0, got %+v", m.settingsModal)
+		}
+	})
+
+	t.Run("quick update guards concurrent self-updates", func(t *testing.T) {
+		m, _, runner, _ := newTestHarnessModel(t)
+		useScriptInstall(m, runner, "v0.9.0")
+		m.updateNotice = &tools.UpdateNotice{
+			CurrentVersion: "v0.4.0",
+			LatestVersion:  "v0.9.0",
+			UpdateAvail:    true,
+			CanSelfUpdate:  true,
+		}
+		first := sendKey(m, "U")
+		if first == nil || !m.updatingDispatch {
+			t.Fatalf("expected first U to start update and set in-flight flag, cmd=%v updating=%v", first != nil, m.updatingDispatch)
+		}
+		second := sendKey(m, "U")
+		if second != nil {
+			t.Fatal("expected second U while updating not to start another command")
+		}
+		if !strings.Contains(m.toastText, "already in progress") {
+			t.Fatalf("expected in-progress toast, got %q", m.toastText)
+		}
+		sendKey(m, ",")
+		for m.settingsModal.tab != settingsTabTools {
+			sendKey(m, "e")
+		}
+		if cmd := sendKey(m, "u"); cmd != nil {
+			t.Fatal("expected settings tools u while main update in flight not to start another command")
+		}
+		if !strings.Contains(m.settingsModal.statusMsg, "already in progress") {
+			t.Fatalf("expected settings tools in-progress status, got %q", m.settingsModal.statusMsg)
+		}
+		m.settingsModal.statusMsg = ""
+		for m.settingsModal.tab != settingsTabAbout {
+			sendKey(m, "e")
+		}
+		if cmd := sendKey(m, "u"); cmd != nil {
+			t.Fatal("expected settings about u while main update in flight not to start another command")
+		}
+		if !strings.Contains(m.settingsModal.statusMsg, "already in progress") {
+			t.Fatalf("expected settings about in-progress status, got %q", m.settingsModal.statusMsg)
+		}
+		_, _ = m.Update(toolActionDoneMsg{
+			source:     "main",
+			action:     "self-update",
+			selfUpdate: &tools.SelfUpdateResult{Updated: true, LatestVersion: "v0.9.0", Method: string(tools.InstallMethodScript)},
+		})
+		if m.updatingDispatch {
+			t.Fatal("expected updatingDispatch cleared on toolActionDoneMsg")
+		}
+
+		m.settingsModal.updateNotice = &tools.UpdateNotice{
+			CurrentVersion: "v0.4.0",
+			LatestVersion:  "v0.10.0",
+			UpdateAvail:    true,
+			CanSelfUpdate:  true,
+		}
+		settingsUpdate := sendKey(m, "u")
+		if settingsUpdate == nil || !m.updatingDispatch || !m.settingsModal.busy {
+			t.Fatalf("expected settings about u to start update and set shared flag, cmd=%v updating=%v busy=%v", settingsUpdate != nil, m.updatingDispatch, m.settingsModal.busy)
+		}
+		sendKey(m, "esc")
+		if m.settingsModal.busy || !m.updatingDispatch {
+			t.Fatalf("expected esc cancel to clear busy while keeping updatingDispatch until completion, busy=%v updating=%v", m.settingsModal.busy, m.updatingDispatch)
+		}
+		_, _ = m.Update(toolActionDoneMsg{
+			source: "settings",
+			action: "self-update",
+			err:    context.Canceled,
+		})
+		if m.updatingDispatch {
+			t.Fatal("expected updatingDispatch cleared on settings self-update toolActionDoneMsg")
+		}
+	})
 }
