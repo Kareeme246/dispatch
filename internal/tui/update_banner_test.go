@@ -194,9 +194,10 @@ func TestUpdateIconAndQuickUpdateAction(t *testing.T) {
 		CanSelfUpdate:  true,
 	}
 
-	badge := xansi.Strip(renderVersionBadge(m.styles, m.version, m.updateAvailable()))
-	if badge != "v0.4.0 ↑" {
-		t.Fatalf("expected update icon on version badge, got %q", badge)
+	badge := renderVersionBadge(m.styles, m.version, m.updateAvailable())
+	wantBadge := m.styles.overlayWarn.Render("v0.4.0 ↑")
+	if badge != wantBadge {
+		t.Fatalf("expected warning-styled update icon on version badge, got %q, want %q", badge, wantBadge)
 	}
 	plainBadge := xansi.Strip(renderVersionBadge(m.styles, m.version, false))
 	if plainBadge != "v0.4.0" {
@@ -453,6 +454,26 @@ func TestTUIQuickUpdateReviewEdgeCases(t *testing.T) {
 		if !strings.Contains(m.toastText, "already in progress") {
 			t.Fatalf("expected in-progress toast, got %q", m.toastText)
 		}
+		sendKey(m, ",")
+		for m.settingsModal.tab != settingsTabTools {
+			sendKey(m, "e")
+		}
+		if cmd := sendKey(m, "u"); cmd != nil {
+			t.Fatal("expected settings tools u while main update in flight not to start another command")
+		}
+		if !strings.Contains(m.settingsModal.statusMsg, "already in progress") {
+			t.Fatalf("expected settings tools in-progress status, got %q", m.settingsModal.statusMsg)
+		}
+		m.settingsModal.statusMsg = ""
+		for m.settingsModal.tab != settingsTabAbout {
+			sendKey(m, "e")
+		}
+		if cmd := sendKey(m, "u"); cmd != nil {
+			t.Fatal("expected settings about u while main update in flight not to start another command")
+		}
+		if !strings.Contains(m.settingsModal.statusMsg, "already in progress") {
+			t.Fatalf("expected settings about in-progress status, got %q", m.settingsModal.statusMsg)
+		}
 		_, _ = m.Update(toolActionDoneMsg{
 			source:     "main",
 			action:     "self-update",
@@ -460,6 +481,29 @@ func TestTUIQuickUpdateReviewEdgeCases(t *testing.T) {
 		})
 		if m.updatingDispatch {
 			t.Fatal("expected updatingDispatch cleared on toolActionDoneMsg")
+		}
+
+		m.settingsModal.updateNotice = &tools.UpdateNotice{
+			CurrentVersion: "v0.4.0",
+			LatestVersion:  "v0.10.0",
+			UpdateAvail:    true,
+			CanSelfUpdate:  true,
+		}
+		settingsUpdate := sendKey(m, "u")
+		if settingsUpdate == nil || !m.updatingDispatch || !m.settingsModal.busy {
+			t.Fatalf("expected settings about u to start update and set shared flag, cmd=%v updating=%v busy=%v", settingsUpdate != nil, m.updatingDispatch, m.settingsModal.busy)
+		}
+		sendKey(m, "esc")
+		if m.settingsModal.busy || !m.updatingDispatch {
+			t.Fatalf("expected esc cancel to clear busy while keeping updatingDispatch until completion, busy=%v updating=%v", m.settingsModal.busy, m.updatingDispatch)
+		}
+		_, _ = m.Update(toolActionDoneMsg{
+			source: "settings",
+			action: "self-update",
+			err:    context.Canceled,
+		})
+		if m.updatingDispatch {
+			t.Fatal("expected updatingDispatch cleared on settings self-update toolActionDoneMsg")
 		}
 	})
 }

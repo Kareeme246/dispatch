@@ -247,12 +247,19 @@ func (m *harnessSettingsModal) handleDispatchUpdateKey(key string) (tea.Cmd, boo
 }
 
 func (m *harnessSettingsModal) triggerDispatchUpdate() tea.Cmd {
+	if m.updatingDispatch != nil && *m.updatingDispatch {
+		m.statusMsg = "Dispatch update already in progress..."
+		return nil
+	}
 	info := m.dispatchInstallInfo()
 	if !info.CanSelfUpdate {
 		m.statusMsg = "dispatch does not update this install itself - press enter to copy update command"
 		return nil
 	}
 	ctx, seq := m.req.begin(requestTimeoutTool)
+	if m.updatingDispatch != nil {
+		*m.updatingDispatch = true
+	}
 	m.busy = true
 	m.busyText = "Updating dispatch..."
 	m.statusMsg = ""

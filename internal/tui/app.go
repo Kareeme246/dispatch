@@ -648,9 +648,11 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleServerEvent(msg)
 
 	case toolActionDoneMsg:
+		if msg.action == "self-update" {
+			m.updatingDispatch = false
+		}
 		m.noteSelfUpdate(msg.selfUpdate)
 		if msg.source == "main" {
-			m.updatingDispatch = false
 			okMsg, errMsg := formatSelfUpdateResult(msg.selfUpdate, msg.err)
 			if errMsg != "" {
 				m.setToast(errMsg, true)

@@ -36,6 +36,7 @@ type harnessSettingsModal struct {
 	version                      string
 	installInfo                  tools.InstallInfo
 	updateNotice                 *tools.UpdateNotice
+	updatingDispatch             *bool
 	connectors                   *connectorSettingsState
 	servers                      *serverActions
 	project                      *projectSettingsState
