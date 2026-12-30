@@ -185,6 +185,7 @@ type Model struct {
 	pruneModal      *pruneModal
 	messagesOverlay *messagesOverlay
 	palette         *paletteState
+	trace           *traceView
 	held            heldKey
 	showHelp        bool
 	helpScroll      int
@@ -261,32 +262,32 @@ func newModelWithDeps(cfg *config.Config, st *store.Store, runner execx.Runner, 
 	}
 
 	m := &Model{
-		cfg:                   cfg,
-		store:                 st,
-		runner:                runner,
-		daemon:                api,
-		issueReg:              issueReg,
-		harnessReg:            harnessReg,
-		hostsMgr:              hostsMgr,
-		rexClient:             rexClient,
-		toolMgr:               toolMgr,
-		viewerBlock:           strings.TrimSpace(os.Getenv("REX_BLOCK")),
-		version:               strings.TrimSpace(cfg.AppVersion),
-		styles:                stylesForConfig(cfg),
-		spinner:               sp,
-		width:                 120,
-		height:                36,
-		activePane:            paneProjects,
-		issueProviders:        issueReg.All(),
-		issuesCache:           make(map[string][]model.Issue),
-		issueDetailCache:      make(map[string]*model.IssueDetail),
-		issueDetailStates:     make(map[string]issueDetailFetchState),
-		selectedIssueByKey:    make(map[string]string),
-		selectedIssuesByProj:  make(map[string][]string),
-		issuesPending:         make(map[string]bool),
-		issuesErrs:            make(map[string]string),
-		runCursors:            make(map[mainTab][2]int),
-		harnesses:             harnessReg.DetectLocal(context.Background()),
+		cfg:                  cfg,
+		store:                st,
+		runner:               runner,
+		daemon:               api,
+		issueReg:             issueReg,
+		harnessReg:           harnessReg,
+		hostsMgr:             hostsMgr,
+		rexClient:            rexClient,
+		toolMgr:              toolMgr,
+		viewerBlock:          strings.TrimSpace(os.Getenv("REX_BLOCK")),
+		version:              strings.TrimSpace(cfg.AppVersion),
+		styles:               stylesForConfig(cfg),
+		spinner:              sp,
+		width:                120,
+		height:               36,
+		activePane:           paneProjects,
+		issueProviders:       issueReg.All(),
+		issuesCache:          make(map[string][]model.Issue),
+		issueDetailCache:     make(map[string]*model.IssueDetail),
+		issueDetailStates:    make(map[string]issueDetailFetchState),
+		selectedIssueByKey:   make(map[string]string),
+		selectedIssuesByProj: make(map[string][]string),
+		issuesPending:        make(map[string]bool),
+		issuesErrs:           make(map[string]string),
+		runCursors:           make(map[mainTab][2]int),
+		harnesses:            harnessReg.DetectLocal(context.Background()),
 	}
 
 	m.copyText = copyToClipboardCmd
@@ -612,6 +613,12 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case updateCheckDoneMsg:
 		return m.handleUpdateCheckDone(msg)
+
+	case traceReadMsg:
+		return m, m.handleTraceRead(msg)
+
+	case traceTickMsg:
+		return m, m.handleTraceTick(msg)
 
 	case sandboxCheckedMsg:
 		return m.handleSandboxChecked(msg)

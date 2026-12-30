@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Kareeme246/dispatch/internal/debuglog"
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 	"github.com/Kareeme246/dispatch/internal/sandbox"
@@ -105,7 +106,18 @@ func (d *Daemon) runFilesFor(ctx context.Context, params ipc.RunFilesParams) ([]
 	if params.Refresh {
 		d.refreshFromSandbox(ctx, params.ID)
 	}
+	d.saveUsage(ctx, params.ID)
 	return d.runFiles(params.ID)
+}
+
+func (d *Daemon) saveUsage(ctx context.Context, runID string) {
+	run, err := d.store.GetRun(runID)
+	if err != nil {
+		return
+	}
+	if err := d.usage.Save(ctx, run); err != nil {
+		d.logger.LogRun(run.RunDir, debuglog.Entry{Level: "warn", Component: "harness", RunID: run.ID, Action: "harness.usage", Error: err.Error()})
+	}
 }
 
 func (d *Daemon) refreshFromSandbox(ctx context.Context, runID string) {

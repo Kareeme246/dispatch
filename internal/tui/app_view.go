@@ -84,10 +84,12 @@ func (m *Model) render() string {
 		return modal
 	}
 
-	leftPane := m.renderProjectsPane(lay)
-	mainPane := m.renderMainPane(lay)
-	sep := m.renderColumnSeparator(lay.paneOuterH)
-	body := lipgloss.JoinHorizontal(lipgloss.Top, leftPane, sep, mainPane)
+	var body string
+	if m.traceOpen() {
+		body = m.renderTrace(lay)
+	} else {
+		body = lipgloss.JoinHorizontal(lipgloss.Top, m.renderProjectsPane(lay), m.renderColumnSeparator(lay.paneOuterH), m.renderMainPane(lay))
+	}
 	footer := m.renderFooter(lay.width)
 
 	screen := lipgloss.JoinVertical(lipgloss.Left, body, footer)
@@ -268,12 +270,16 @@ func (m *Model) renderMainPane(lay layoutMetrics) string {
 
 func (m *Model) focusViewCrumb() string {
 	switch {
+	case m.runDetail != nil && m.trace != nil:
+		return "Trace › Run " + formatRunIssueBadge(m.runDetail.run)
 	case m.runDetail != nil:
 		return "Run " + formatRunIssueBadge(m.runDetail.run)
 	case m.issueDetail != nil:
 		return "Issue " + formatIssueBadge(m.issueDetail.issue.Source, m.issueDetail.issue.ID)
 	case m.projectInfo != nil:
 		return "Project " + m.projectInfo.project.Name
+	case m.trace != nil:
+		return "Trace"
 	}
 	return ""
 }

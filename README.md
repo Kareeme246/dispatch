@@ -324,6 +324,27 @@ dispatch run act <run-id> open-board              # also: approve-design, open-r
 
 Approve and deny send a key only when the agent reports that it is blocked on a permission. Dispatch reads the terminal again just before it sends, and sends nothing if the prompt changed, is cut off or cannot be read. They work for Claude Code and for Codex command prompts; for other harnesses, jump to the terminal. Change the keys with `harnesses.<name>.approval.approve` and `.deny` in `~/.dispatch/config.yaml`, or turn them off with `harnesses.<name>.approval.disabled: true`.
 
+## Trace: Where and How Long Runs Worked
+
+Press `t` on the **History** tab to look back at when your agents worked, for how long and on which machine. Each run is a row on one time axis, grouped by machine.
+
+- A solid bar is time the agent worked. A thin line is time it waited for you (a prompt, a design or a finished turn), dashes are time its machine did not answer, dots are time in the queue. Suspended time is empty. All of this comes from the status changes in the run's log. A run without a log here gets a shaded bar from start to end, and its worked time is shown as `≤`.
+- Long stretches in which no agent worked, such as nights, are skipped. A `╱` marks the place and `+15h` above it says how much is left out.
+- `h` and `l` go to earlier and later runs, `+` and `-` change the time shown (1, 3, 7 or 30 days, or all), `Tab` groups by machine, issue or agent, and `Enter` opens the run. `Esc` goes back.
+- `dispatch run trace` prints the same for scripts. Add `--json` for every period of every run.
+
+On wider terminals the trace also shows tokens and cost, but only when the agent's own files have them. Dispatch has no price table and never estimates. A total with `≥` leaves out runs without a number.
+
+| Agent | Tokens | Cost | Read from |
+| --- | --- | --- | --- |
+| Claude Code | yes | yes, once the session has ended | session files in `~/.claude/projects` |
+| Codex | yes | no | session files in `~/.codex/sessions` |
+| Pi | yes | yes | session files in `~/.pi/agent/sessions` |
+| OpenCode | yes | yes | `~/.local/share/opencode/opencode.db` (needs `sqlite3`) |
+| Antigravity | no | no | |
+
+Tokens are input that did not come from the cache, plus output. Tokens read from the cache are shown on their own in the line below the chart. The cost is the agent's own figure at API prices, so with a subscription it is not what you pay. Runs in a sandbox have no numbers. For a run on a server, the server sends the totals with the run's log files, so it needs this version of dispatch too. Only numbers are read and sent, never the conversation.
+
 ## Daemon and Recovery Lifecycle
 
 - **Auto-start**: `dispatch` and `dispatch run start` start `dispatch daemon` in the background (logs in `~/.dispatch/daemon.log`).

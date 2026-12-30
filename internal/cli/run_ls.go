@@ -54,17 +54,9 @@ func (a *app) newRunLsCmd() *cobra.Command {
 				return usageError("--history and --all cannot be combined", "Run 'dispatch run ls --history'")
 			}
 
-			var runs []model.Run
-			var err error
-			if a.client.Ping(ctx) {
-				runs, err = a.client.ListRuns(ctx, strings.TrimSpace(lsProject), status)
-			} else {
-				runs, err = a.store.ListRuns(store.RunFilter{Project: strings.TrimSpace(lsProject), Status: status})
-			}
+			runs, err := a.listRuns(ctx, lsProject, status)
 			if err != nil {
-				return runtimeError(fmt.Errorf("list runs: %w", err),
-					"Run 'dispatch daemon status' to inspect daemon health",
-				)
+				return err
 			}
 			runs = selectRunScope(runs, status, lsHistory, lsAll)
 			if a.jsonOut {
@@ -132,6 +124,23 @@ func (a *app) newRunLsCmd() *cobra.Command {
 	lsCmd.Flags().BoolVar(&lsHistory, "history", false, "List finished, failed and cancelled runs, newest first")
 	lsCmd.Flags().BoolVar(&lsAll, "all", false, "List every run, live and historical")
 	return lsCmd
+}
+
+func (a *app) listRuns(ctx context.Context, project string, status model.RunStatus) ([]model.Run, error) {
+	project = strings.TrimSpace(project)
+	list := func() ([]model.Run, error) {
+		if a.client.Ping(ctx) {
+			return a.client.ListRuns(ctx, project, status)
+		}
+		return a.store.ListRuns(store.RunFilter{Project: project, Status: status})
+	}
+	runs, err := list()
+	if err != nil {
+		return nil, runtimeError(fmt.Errorf("list runs: %w", err),
+			"Run 'dispatch daemon status' to inspect daemon health",
+		)
+	}
+	return runs, nil
 }
 
 func selectRunScope(runs []model.Run, status model.RunStatus, history, all bool) []model.Run {

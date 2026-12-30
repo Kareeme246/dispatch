@@ -128,6 +128,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if ctx == ctxInbox {
 		return m, m.handleInboxAction(action)
 	}
+	if ctx == ctxTrace {
+		return m, m.handleTraceAction(action)
+	}
 	return m.runMainAction(action)
 }
 
@@ -216,6 +219,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 
 	case actInbox:
 		return m, m.jumpToInbox()
+
+	case actTrace:
+		return m, m.openTrace()
 
 	case actFocusInbox:
 		if len(m.inboxRuns()) > 0 {

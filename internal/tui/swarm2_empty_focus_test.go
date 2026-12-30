@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,21 +9,6 @@ import (
 	"github.com/Kareeme246/dispatch/internal/ipc"
 	"github.com/Kareeme246/dispatch/internal/model"
 )
-
-func customFilterKeyModel(t *testing.T) *Model {
-	t.Helper()
-	m, _, _, _ := newTestHarnessModel(t)
-	keysPath := filepath.Join(t.TempDir(), "keys.toml")
-	if err := os.WriteFile(keysPath, []byte("[keys.main]\nF = \"toggle_filter\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	km, warnings := loadKeyMap(keysPath)
-	if len(warnings) != 0 {
-		t.Fatalf("unexpected key warnings: %v", warnings)
-	}
-	m.keys = km
-	return m
-}
 
 func TestEmptyStatesWrapCleanly(t *testing.T) {
 	m, _, _, _ := newTestHarnessModel(t)

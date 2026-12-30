@@ -25,6 +25,10 @@ func (s styles) highlighted(style lipgloss.Style) lipgloss.Style {
 		Background(lipgloss.Color(background))
 }
 
+func (s styles) onRowSelected(style lipgloss.Style) lipgloss.Style {
+	return style.Background(lipgloss.Color(s.theme.Surface1))
+}
+
 func (s styles) highlightedRow() styles {
 	row := s
 	row.theme.PanelBg = s.theme.Surface1
