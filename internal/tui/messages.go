@@ -176,7 +176,7 @@ func (m *Model) renderMessagesOverlay(maxWidth, maxHeight int) string {
 	st := m.styles
 	o := m.messagesOverlay
 	boxWidth, inner := resolveOverlayWidths(overlayWidthWide, maxWidth)
-	rows := maxInt(4, minInt(20, maxHeight-9))
+	rows := maxInt(3, minInt(20, overlayRoom(maxHeight)-1))
 
 	var body []string
 	start, end := 0, 0

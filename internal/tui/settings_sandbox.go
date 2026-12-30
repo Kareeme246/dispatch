@@ -144,7 +144,7 @@ func (m *harnessSettingsModal) renderSandboxSection(st styles, innerWidth int, s
 	desc = truncateText(desc, maxInt(8, innerWidth-len(label)-10))
 	lines := []string{renderOverlayCheckRow(st, innerWidth, state, label, len(label), desc, st.overlayMuted.Render(desc), selected)}
 	muted := func(text string) {
-		lines = append(lines, st.overlayMuted.Render(truncateText("     "+text, innerWidth)))
+		lines = append(lines, overlayNote(st.overlayMuted, "     "+text, innerWidth))
 	}
 	if m.workflow.sandbox.problem != "" {
 		wrapped := wrapText(m.workflow.sandbox.problem, maxInt(10, innerWidth-6))

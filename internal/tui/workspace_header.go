@@ -56,6 +56,13 @@ func (m *Model) mainHintRow(width int) string {
 		return ""
 	}
 	var hints []string
+	if m.computeLayout().stacked && !m.traceOpen() {
+		scope := "overview"
+		if proj, ok := m.selectedProject(); ok {
+			scope = proj.Name
+		}
+		hints = append(hints, truncateText(scope, maxInt(minCrumbWidth, width/3)))
+	}
 	if m.hasFocusView() {
 		hints = append(hints, m.hintFor(cmdBack, m.app()))
 	}

@@ -36,7 +36,7 @@ To disable automatic background update checks, set `DISPATCH_NO_UPDATE_CHECK=1` 
 
 ## Quick Start
 
-The TUI needs a terminal of at least 60x14. Smaller terminals show a centered `terminal too small` message instead of the dashboard.
+The TUI needs a terminal of at least 32x8, so it also works in Rex on a phone. Under 72 columns it shows one pane at a time: `Enter` opens a project and `Esc` goes back to the project list. Under 14 rows, for example with the on-screen keyboard open, it leaves out titles and spacing to keep more rows for content. The layout follows the terminal size, so you can fold, unfold or rotate the device at any time. Smaller terminals show a centered `terminal too small` message instead of the dashboard.
 
 ```sh
 dispatch                       # Open the TUI

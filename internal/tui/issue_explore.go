@@ -69,8 +69,9 @@ func (m *issueDetailView) render(st styles, km keyMap, innerWidth int, height in
 		body = append(body, issueCommentLines(st, m.detail.Comments, innerWidth)...)
 	}
 
-	m.overflow = len(body) > maxInt(1, height-len(headerLines))
-	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
+	lines, overflow := layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
+	m.overflow = overflow
+	return lines
 }
 
 func issueCommentLines(st styles, comments []model.IssueComment, width int) []string {

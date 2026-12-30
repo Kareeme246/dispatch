@@ -283,7 +283,7 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 	case onboardStepTools:
 		body = append(body,
 			st.overlaySection.Render(" companion tools & live boards"),
-			st.overlaySubtitle.Render(truncateText(" verify companion cli tools on PATH (lavish-axi powers live host and sandbox boards)", innerWidth)),
+			overlayNote(st.overlaySubtitle, " verify companion cli tools on PATH (lavish-axi powers live host and sandbox boards)", innerWidth),
 			"",
 		)
 		if len(m.tools) == 0 {
@@ -303,7 +303,7 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 		} else {
 			body = append(body,
 				st.overlaySection.Render(" harnesses & accounts"),
-				st.overlaySubtitle.Render(truncateText(" toggle detected harnesses or add a named profile", innerWidth)),
+				overlayNote(st.overlaySubtitle, " toggle detected harnesses or add a named profile", innerWidth),
 				"",
 			)
 			if len(m.harnesses) == 0 {
@@ -336,11 +336,11 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 		}
 		body = append(body,
 			st.overlaySection.Render(title),
-			st.overlaySubtitle.Render(truncateText(sub, innerWidth)),
+			overlayNote(st.overlaySubtitle, sub, innerWidth),
 			"",
 			renderOverlayChoiceRow(st, innerWidth, "open directory explorer to add a project", true),
 			"",
-			overlayPadLine(st, st.overlayMuted.Render("   tip: configure per-project sandbox overrides (such as tart) in settings → project"), innerWidth),
+			overlayNote(st.overlayMuted, "   tip: configure per-project sandbox overrides (such as tart) in settings → project", innerWidth),
 		)
 		hint = "q back"
 		primary = " ↵ add project "
@@ -357,10 +357,10 @@ func (m *onboardingModal) view(st styles, maxWidth int, maxHeight int, spinnerFr
 		statusLines = append(statusLines, st.overlayLine.Render(" ")+renderStatusIconWith(st, model.RunWorking, spinnerFrame)+st.overlayLine.Render(" ")+st.overlaySubtitle.Render(truncateText(m.busyText, maxInt(10, innerWidth-4))))
 	}
 	if m.statusMsg != "" {
-		statusLines = append(statusLines, st.overlayDone.Render(" "+truncateText(m.statusMsg, maxInt(10, innerWidth-2))))
+		statusLines = append(statusLines, overlayStatus(st.overlayDone, " "+m.statusMsg, innerWidth))
 	}
 	if m.errText != "" {
-		statusLines = append(statusLines, st.overlayErr.Render(" "+truncateText(m.errText, maxInt(10, innerWidth-2))))
+		statusLines = append(statusLines, overlayStatus(st.overlayErr, " "+m.errText, innerWidth))
 	}
 	if m.step == onboardStepSandboxes {
 		statusLines = append(statusLines, m.sandboxForm.statusLines(st, innerWidth)...)

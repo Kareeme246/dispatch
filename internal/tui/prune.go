@@ -30,6 +30,7 @@ type pruneModal struct {
 	errMsg        string
 	statusMsg     string
 	cancel        context.CancelFunc
+	scroll        int
 }
 
 func newPruneModal() *pruneModal {
@@ -170,6 +171,7 @@ func (m *Model) updatePruneModal(msg tea.Msg) (tea.Model, tea.Cmd) {
 		pm.seq++
 		return m, m.runPruneCmd(pm.seq, pm.params(true))
 	default:
+		scrollOverlay(km.String(), &pm.scroll)
 		return m, nil
 	}
 }
@@ -262,7 +264,7 @@ func (p *pruneModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame s
 		if on {
 			state = "[x]"
 		}
-		return overlayCapRow(st, key, state+" "+label)
+		return overlayCapRow(st, key, state+" "+label, innerWidth, 4)
 	}
 
 	var body []string
@@ -277,7 +279,7 @@ func (p *pruneModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame s
 		)
 	}
 	if p.statusMsg != "" {
-		body = append(body, st.overlayDone.Render(" "+truncateText(p.statusMsg, innerWidth-2)), "")
+		body = append(body, overlayNote(st.overlayDone, " "+p.statusMsg, innerWidth), "")
 	}
 
 	switch {
@@ -286,7 +288,7 @@ func (p *pruneModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame s
 	case p.loading:
 		body = append(body, st.overlayMuted.Render(" "+spinnerFrame+" Scanning runs, retained worktrees, pools, and daemon.log..."))
 	case p.errMsg != "":
-		body = append(body, st.overlayErr.Render(" "+truncateText("Error: "+p.errMsg, innerWidth-1)))
+		body = append(body, overlayNote(st.overlayErr, " "+"Error: "+p.errMsg, innerWidth))
 	case p.preview != nil:
 		res := p.preview
 		returned := 0
@@ -304,9 +306,9 @@ func (p *pruneModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame s
 			runSummary += fmt.Sprintf("  (save to branch: %d)", saved)
 		}
 		body = append(body,
-			st.overlayLine.Render(" "+truncateText(runSummary, innerWidth-1)),
-			st.overlayLine.Render(" "+truncateText(fmt.Sprintf("Orphan run dirs: %d  ·  sandboxes: %d  ·  daemon.log reclaim: %s", len(res.OrphanDirs), len(res.Sandboxes), formatHumanBytes(res.DaemonLog.ReclaimedBytes)), innerWidth-1)),
-			st.overlayDone.Render(" "+truncateText("Estimated local reclaim: "+formatHumanBytes(res.ReclaimedBytes), innerWidth-1)),
+			overlayNote(st.overlayLine, " "+runSummary, innerWidth),
+			overlayNote(st.overlayLine, " "+fmt.Sprintf("Orphan run dirs: %d  ·  sandboxes: %d  ·  daemon.log reclaim: %s", len(res.OrphanDirs), len(res.Sandboxes), formatHumanBytes(res.DaemonLog.ReclaimedBytes)), innerWidth),
+			overlayNote(st.overlayDone, " "+"Estimated local reclaim: "+formatHumanBytes(res.ReclaimedBytes), innerWidth),
 		)
 		if len(res.Pools) > 0 {
 			body = append(body, "")
@@ -315,18 +317,18 @@ func (p *pruneModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame s
 				switch {
 				case !pool.Reachable:
 					line += "offline (" + pool.Error + ")"
-					body = append(body, st.overlayWarn.Render(" "+truncateText(line, innerWidth-1)))
+					body = append(body, overlayNote(st.overlayWarn, " "+line, innerWidth))
 				case pool.Error != "":
 					line += "error: " + pool.Error
-					body = append(body, st.overlayErr.Render(" "+truncateText(line, innerWidth-1)))
+					body = append(body, overlayNote(st.overlayErr, " "+line, innerWidth))
 				default:
 					line += pool.Summary
-					body = append(body, st.overlayMuted.Render(" "+truncateText(line, innerWidth-1)))
+					body = append(body, overlayNote(st.overlayMuted, " "+line, innerWidth))
 				}
 			}
 		}
 		if len(res.Skipped) > 0 {
-			body = append(body, "", st.overlayWarn.Render(" "+truncateText(fmt.Sprintf("Skipped %d run(s) for safety (pending cleanup or dirty worktree)", len(res.Skipped)), innerWidth-1)))
+			body = append(body, "", overlayNote(st.overlayWarn, " "+fmt.Sprintf("Skipped %d run(s) for safety (pending cleanup or dirty worktree)", len(res.Skipped)), innerWidth))
 		}
 		if !p.canExecute() {
 			body = append(body, "", st.overlayMuted.Render(" Nothing to prune with current filters."))
@@ -355,6 +357,7 @@ func (p *pruneModal) view(st styles, maxWidth int, maxHeight int, spinnerFrame s
 		minBodyLines: 12,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
+		scroll:       &p.scroll,
 	})
 }
 

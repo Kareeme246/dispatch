@@ -9,8 +9,11 @@ import (
 )
 
 const (
-	minTerminalWidth  = 60
-	minTerminalHeight = 14
+	minTerminalWidth  = 32
+	minTerminalHeight = 8
+
+	stackedBelowWidth = 72
+	shortBelowHeight  = 14
 )
 
 func renderTerminalTooSmall(width, height int) string {

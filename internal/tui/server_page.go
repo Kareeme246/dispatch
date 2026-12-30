@@ -69,12 +69,12 @@ func (s *serverActions) pageBody(st styles, in serverPageInput, rows []serverRow
 		}
 		body = append(body,
 			st.overlaySection.Render(" remote rex servers"),
-			st.overlaySubtitle.Render(truncateText(subtitle, in.innerWidth)),
+			overlayNote(st.overlaySubtitle, subtitle, in.innerWidth),
 			"",
 		)
 	}
 	if len(rows) == 0 {
-		body = append(body, st.overlayMuted.Render(truncateText("   no remote servers configured yet", in.innerWidth)))
+		body = append(body, overlayNote(st.overlayMuted, "   no remote servers configured yet", in.innerWidth))
 	}
 	body = append(body, renderServerRows(st, in.innerWidth, rows, in.cursor)...)
 	switch {

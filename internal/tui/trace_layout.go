@@ -35,6 +35,7 @@ var traceRanges = []struct {
 const (
 	defaultTraceRange  = 2
 	traceNumbersWidth  = 108
+	traceWorkedWidth   = 40
 	traceAsideWidth    = 148
 	traceRoomyRows     = 16
 	traceDetailedRows  = 22
@@ -259,7 +260,7 @@ func (m *Model) traceScreen(lay layoutMetrics) *traceScreen {
 	if lay.paneInnerH >= traceDetailedRows {
 		s.detailRows = 4
 	}
-	s.listRows = maxInt(1, lay.paneInnerH-4-s.axisRows-1-s.detailRows)
+	s.listRows = maxInt(1, lay.paneInnerH-lay.headRows-1-s.axisRows-1-s.detailRows)
 	s.planLines()
 
 	s.columns = v.columns(s)
@@ -359,6 +360,9 @@ func (s *traceScreen) startsBadly(line int) bool {
 }
 
 func (v *traceView) columns(s *traceScreen) []traceColumn {
+	if s.width < traceWorkedWidth {
+		return nil
+	}
 	columns := []traceColumn{{title: "worked", width: 8, run: func(t trace.Trace) string { return trace.Worked(t) }, total: func(members []trace.Trace) string { return trace.Worked(members...) }}}
 	if s.width < traceNumbersWidth {
 		return columns

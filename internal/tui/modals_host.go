@@ -244,7 +244,7 @@ func (m *registerHostModal) update(msg tea.Msg) (closed bool, result *hosts.Regi
 func (m *registerHostModal) viewPick(st styles, innerWidth int, spinnerFrame string) ([]string, string) {
 	body := []string{
 		st.overlaySection.Render(" discovered machines"),
-		st.overlaySubtitle.Render(truncateText(" choose a machine, or enter its address manually", innerWidth)),
+		overlayNote(st.overlaySubtitle, " choose a machine, or enter its address manually", innerWidth),
 		"",
 	}
 	for i, c := range m.candidates {
@@ -267,7 +267,7 @@ func (m *registerHostModal) viewPick(st styles, innerWidth int, spinnerFrame str
 			for _, line := range wrapText("discovery failed: "+m.discoverErr, maxInt(10, innerWidth-4)) {
 				body = append(body, st.overlayErr.Render("   "+line))
 			}
-			body = append(body, st.overlayLine.Render("  ")+overlayCapRow(st, "r", "retry"))
+			body = append(body, st.overlayLine.Render("  ")+overlayCapRow(st, "r", "retry", innerWidth, 0))
 		} else if len(m.candidates) == 0 {
 			body = append(body, st.overlayMuted.Render("   no new machines found on rex or tailscale"))
 		}
@@ -307,7 +307,7 @@ func (m *registerHostModal) view(st styles, maxWidth int, maxHeight int, spinner
 	case hostStepAlias:
 		body = append(body,
 			st.overlaySection.Render(" host alias"),
-			st.overlaySubtitle.Render(truncateText(" name for this machine (used everywhere in dispatch and rex)", innerWidth)),
+			overlayNote(st.overlaySubtitle, " name for this machine (used everywhere in dispatch and rex)", innerWidth),
 			"",
 			st.overlaySection.Render(" ▸ alias"),
 			renderOverlayFormField(st, &m.aliasInput, innerWidth, true),
@@ -317,7 +317,7 @@ func (m *registerHostModal) view(st styles, maxWidth int, maxHeight int, spinner
 	case hostStepEndpoint:
 		body = append(body,
 			st.overlayDone.Render(" ✓ "+truncateText(strings.TrimSpace(m.aliasInput.Value()), innerWidth-4)),
-			st.overlaySubtitle.Render(truncateText(" address (ssh://user@host or https://host-rex.ts.net)", innerWidth)),
+			overlayNote(st.overlaySubtitle, " address (ssh://user@host or https://host-rex.ts.net)", innerWidth),
 			"",
 			st.overlaySection.Render(" ▸ address"),
 			renderOverlayFormField(st, &m.endpointInput, innerWidth, true),
@@ -334,12 +334,12 @@ func (m *registerHostModal) view(st styles, maxWidth int, maxHeight int, spinner
 				strings.TrimSpace(m.aliasInput.Value()),
 				strings.TrimSpace(m.endpointInput.Value()),
 			), innerWidth-4)),
-			st.overlaySubtitle.Render(truncateText(" projects root on the remote host, or leave it empty", innerWidth)),
+			overlayNote(st.overlaySubtitle, " projects root on the remote host, or leave it empty", innerWidth),
 			"",
 			st.overlaySection.Render(" ▸ projects root (optional)"),
 			renderOverlayFormField(st, &m.rootInput, innerWidth, true),
 			"",
-			overlayPadLine(st, st.overlayLine.Render("  ")+overlayCapRow(st, "tab", toggleState.box()+" run rex server install"), innerWidth),
+			st.overlayLine.Render("  ")+overlayCapRow(st, "tab", toggleState.box()+" run rex server install", innerWidth-2, 0),
 		)
 		hint = ""
 		primary = " ↵ add host "
@@ -355,7 +355,7 @@ func (m *registerHostModal) view(st styles, maxWidth int, maxHeight int, spinner
 		statusLines = append(statusLines, st.overlayLine.Render(" ")+renderStatusIconWith(st, model.RunWorking, spinnerFrame)+st.overlayLine.Render(" ")+st.overlaySubtitle.Render("adding host..."))
 	}
 	if m.errText != "" {
-		statusLines = append(statusLines, st.overlayErr.Render(" "+truncateText(m.errText, maxInt(10, innerWidth-2))))
+		statusLines = append(statusLines, overlayStatus(st.overlayErr, " "+m.errText, innerWidth))
 	}
 
 	return renderOverlayFrame(st, overlaySpec{

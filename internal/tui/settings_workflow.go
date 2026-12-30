@@ -135,7 +135,7 @@ func (m *harnessSettingsModal) updateWorkflowTab(keyMsg tea.KeyMsg) (bool, bool,
 func (m *harnessSettingsModal) renderWorkflowTab(st styles, innerWidth int) ([]string, string, string) {
 	body := []string{
 		st.overlaySection.Render(" workflow & review"),
-		st.overlaySubtitle.Render(truncateText(" configure how agent review pipelines launch", innerWidth)),
+		overlayNote(st.overlaySubtitle, " configure how agent review pipelines launch", innerWidth),
 		"",
 	}
 	enabled := m.workflow != nil && m.workflow.cfg != nil && m.workflow.cfg.Hooks.SplitReviewBlock
@@ -162,7 +162,7 @@ func (m *harnessSettingsModal) renderWorkflowTab(st styles, innerWidth int) ([]s
 			cursor == 0,
 		),
 		"",
-		st.overlayMuted.Render(truncateText(" runs no-mistakes in a right split pane alongside the agent block", innerWidth)),
+		overlayNote(st.overlayMuted, " runs no-mistakes in a right split pane alongside the agent block", innerWidth),
 		"",
 		m.renderDeliveryDefaultRow(st, innerWidth, workflowRowReview, cursor),
 		m.renderDeliveryDefaultRow(st, innerWidth, workflowRowMerge, cursor),
@@ -175,7 +175,7 @@ func (m *harnessSettingsModal) renderWorkflowTab(st styles, innerWidth int) ([]s
 		st.overlaySection.Render(" appearance & setup"),
 		renderIssueMetaRow(st, innerWidth, m.workflow != nil && m.workflow.cfg != nil && m.workflow.cfg.UI.IssueMetaStyle == config.IssueMetaLabel, cursor == workflowRowIssueMeta),
 		"",
-		st.overlayMuted.Render(truncateText(" ui.issue_meta_style: badge fills chips, label colors glyph and text", innerWidth)),
+		overlayNote(st.overlayMuted, " ui.issue_meta_style: badge fills chips, label colors glyph and text", innerWidth),
 		"",
 		renderReplayOnboardingRow(st, innerWidth, cursor == workflowRowReplayOnboarding),
 	)

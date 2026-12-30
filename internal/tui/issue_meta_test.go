@@ -87,7 +87,7 @@ func TestFitHintsKeepsHelpKey(t *testing.T) {
 		68: "enter jump · s suspend · x close · i details ? keys · ^P commands",
 		60: "enter jump · s suspend · x close ? keys · ^P commands",
 		34: "enter jump ? keys · ^P commands",
-		20: "? keys · ^P commands",
+		20: "enter jump ? keys",
 		12: "? keys",
 	} {
 		got := line.spread(width)

@@ -9,13 +9,13 @@ import (
 )
 
 const (
-	paletteMaxRows   = 20
-	paletteChrome    = 6
-	paletteTallView  = 30
-	paletteTitlePad  = 3
-	paletteRightMin  = 12
-	paletteScreenGap = 4
-	paletteNoteGap   = 3
+	paletteMaxRows     = 20
+	paletteChrome      = 6
+	paletteTallView    = 30
+	paletteShortChrome = 4
+	paletteTitlePad    = 3
+	paletteRightMin    = 12
+	paletteNoteGap     = 3
 )
 
 type paletteLine struct {
@@ -32,8 +32,12 @@ func (m *Model) renderPaletteOver(screen string, lay layoutMetrics) string {
 	if lay.height >= paletteTallView {
 		top = 3
 	}
-	boxWidth := minInt(overlayWidthStandard, lay.width-paletteScreenGap)
-	box := m.renderPalette(boxWidth, lay.height-top-1)
+	room := lay.height - top - 1
+	if lay.height < shortBelowHeight {
+		top, room = 0, lay.height
+	}
+	boxWidth, _ := resolveOverlayWidths(overlayWidthStandard, lay.width)
+	box := m.renderPalette(boxWidth, room)
 	canvas := lipgloss.NewCanvas(lay.width, lay.height)
 	canvas.Compose(lipgloss.NewCompositor(
 		lipgloss.NewLayer(strings.Join(lines, "\n")),
@@ -46,7 +50,12 @@ func (m *Model) renderPalette(boxWidth, maxHeight int) string {
 	st, p := m.styles, m.palette
 	inner := boxWidth - 2
 	entries := m.paletteEntries()
-	rows := maxInt(1, minInt(paletteMaxRows, maxHeight-paletteChrome))
+	short := m.height < shortBelowHeight
+	chrome := paletteChrome
+	if short {
+		chrome = paletteShortChrome
+	}
+	rows := maxInt(1, minInt(paletteMaxRows, maxHeight-chrome))
 	list, more := m.paletteWindow(entries, inner, rows)
 
 	lines := []string{m.renderPaletteInput(inner), renderOverlayRule(st, inner)}
@@ -64,7 +73,14 @@ func (m *Model) renderPalette(boxWidth, maxHeight int) string {
 	} else if entry, ok := findEntry(entries, p.selected); ok && entry.cli != "" {
 		foot = st.overlayMuted.Render(" cli: ") + st.overlayAuto.Render(truncateText(entry.cli, inner-7))
 	}
-	lines = append(lines, rule, overlayPadLine(st, foot, inner))
+	switch {
+	case !short:
+		lines = append(lines, rule, overlayPadLine(st, foot, inner))
+	case p.note != "":
+		lines[1] = overlayPadLine(st, foot, inner)
+	default:
+		lines[1] = rule
+	}
 	return st.overlayBox.Width(boxWidth).Render(strings.Join(lines, "\n"))
 }
 

@@ -551,7 +551,7 @@ func (m *harnessSettingsModal) renderProjectTab(st styles, innerWidth int) ([]st
 	}
 	body := []string{
 		st.overlaySection.Render(truncateText(" project · "+p.project.Name, innerWidth)),
-		st.overlaySubtitle.Render(truncateText(" configure issue sources and sandbox override for this repository", innerWidth)),
+		overlayNote(st.overlaySubtitle, " configure issue sources and sandbox override for this repository", innerWidth),
 		"",
 	}
 	for i, prov := range p.providers {
@@ -620,7 +620,7 @@ func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidt
 		}
 		body := []string{
 			st.overlaySection.Render(truncateText(" "+p.project.Name+" · custom "+name+" scope", innerWidth)),
-			st.overlaySubtitle.Render(truncateText(subtitle, innerWidth)),
+			overlayNote(st.overlaySubtitle, subtitle, innerWidth),
 			"",
 			st.overlaySection.Render(" ▸" + label),
 			renderOverlayFormField(st, &p.input, innerWidth, true),
@@ -643,11 +643,11 @@ func (m *harnessSettingsModal) viewProjectSubView(st styles, boxWidth, innerWidt
 	}
 	body := []string{
 		st.overlaySection.Render(truncateText(" "+p.project.Name+" · "+name+" scope", innerWidth)),
-		st.overlaySubtitle.Render(truncateText(subtitle, innerWidth)),
+		overlayNote(st.overlaySubtitle, subtitle, innerWidth),
 		"",
 	}
 	if name == model.SourceLinear && prov != nil && !prov.Available() {
-		body = append(body, st.overlayMuted.Render(truncateText(" set a linear api key in the connectors tab to browse projects", innerWidth)), "")
+		body = append(body, overlayNote(st.overlayMuted, " set a linear api key in the connectors tab to browse projects", innerWidth), "")
 	} else if p.loading[name] {
 		body = append(body, st.overlayLine.Render(" ")+renderStatusIconWith(st, model.RunWorking, spinnerFrame)+st.overlayLine.Render(" ")+st.overlaySubtitle.Render("loading "+name+" scopes..."), "")
 	} else if loadErr := p.loadErr[name]; loadErr != "" {

@@ -819,6 +819,7 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 
 	target := e.currentTarget()
 	body := make([]string, 0, 18)
+	focusLine := 0
 
 	if len(e.sources) > 1 {
 		source := truncateText("Source "+e.activeSource().DisplayName(), innerWidth-4)
@@ -831,6 +832,7 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 
 	titleLabel := " Title *"
 	if target.kind == editorFocusTitle {
+		focusLine = len(body)
 		body = append(body, st.overlaySection.Render(titleLabel))
 	} else {
 		body = append(body, st.overlayMuted.Render(titleLabel))
@@ -839,6 +841,7 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 
 	bodyLabel := " Description (markdown)"
 	if target.kind == editorFocusBody {
+		focusLine = len(body) + 1
 		body = append(body, st.overlaySection.Render(bodyLabel))
 	} else {
 		body = append(body, st.overlayMuted.Render(bodyLabel))
@@ -846,6 +849,9 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 	bodyHeight := 5
 	if maxHeight > 0 && maxHeight < 30 {
 		bodyHeight = 3
+	}
+	if maxHeight > 0 && maxHeight < shortBelowHeight {
+		bodyHeight = 2
 	}
 	e.bodyInput.SetHeight(bodyHeight)
 	body = append(body, renderOverlayTextareaField(st, &e.bodyInput, innerWidth, target.kind == editorFocusBody)...)
@@ -858,6 +864,10 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 			label += " *"
 		}
 		if focused {
+			focusLine = len(body)
+			if f.spec.Type == issues.FieldTypeMultiline {
+				focusLine++
+			}
 			body = append(body, st.overlaySection.Render(label))
 		} else {
 			body = append(body, st.overlayMuted.Render(label))
@@ -914,6 +924,7 @@ func (e *issueEditorModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 		minBodyLines: 12,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
+		focusLine:    focusLine,
 	})
 }
 

@@ -8,6 +8,14 @@ import { Callout, TablePanel } from "../../../components/docs";
 
 Run `dispatch` to open the TUI. It shows the keys that work on the selected row, <kbd>?</kbd> lists them all, and <kbd>Ctrl+P</kbd> searches every command.
 
+## On a phone
+
+Dispatch fits the terminal it runs in, so it works in Rex on a phone and follows along when you fold, unfold or rotate it.
+
+- Under 72 columns it shows one pane at a time. <kbd>Enter</kbd> opens a project, <kbd>Esc</kbd> goes back to the project list.
+- Under 14 rows, for example with the on-screen keyboard open, it leaves out titles and spacing. Dialogs keep their buttons and scroll with <kbd>j</kbd> <kbd>k</kbd>.
+- The smallest size is 32 columns by 8 rows.
+
 ## Main screen
 
 The last column is the action name to use in [`keys.toml`](#customize-keys).

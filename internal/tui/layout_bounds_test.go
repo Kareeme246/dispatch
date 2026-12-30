@@ -21,8 +21,15 @@ var layoutSizes = []struct {
 	{"standard", 80, 24},
 	{"minimum-ish", 60, 20},
 	{"minimum", 60, 14},
-	{"below-width", 50, 12},
-	{"below-both", 40, 10},
+	{"unfolded", 84, 40},
+	{"phone", 46, 42},
+	{"phone-keyboard", 46, 18},
+	{"phone-large-text", 34, 28},
+	{"phone-landscape", 96, 17},
+	{"phone-landscape-keyboard", 96, 8},
+	{"smallest", 32, 8},
+	{"below-width", 31, 12},
+	{"below-both", 30, 7},
 }
 
 func guardRuns() []model.Run {
@@ -116,11 +123,13 @@ func guardPruneModal() *pruneModal {
 	return p
 }
 
-func TestFullRenderBoundsAcrossStatesAndModals(t *testing.T) {
-	cases := []struct {
-		name  string
-		setup func(t *testing.T, m *Model)
-	}{
+type layoutCase struct {
+	name  string
+	setup func(t *testing.T, m *Model)
+}
+
+func layoutCases() []layoutCase {
+	return []layoutCase{
 		{name: "overview-history", setup: func(_ *testing.T, m *Model) {
 			m.clearProjectSelection()
 			m.activePane = paneMain
@@ -283,11 +292,44 @@ func TestFullRenderBoundsAcrossStatesAndModals(t *testing.T) {
 			}
 			m.messagesOverlay = &messagesOverlay{cursor: 1}
 		}},
+		{name: "agents-waiting", setup: func(_ *testing.T, m *Model) {
+			m.activePane, m.mainTab = paneMain, tabAgents
+			pushRuns(m, append(guardRuns(), permissionRun("run-ask", "OFF-21", testPrompt, "h1", time.Minute), boardRun("run-board", time.Hour))...)
+		}},
+		{name: "needs-you-card", setup: func(_ *testing.T, m *Model) {
+			m.activePane, m.mainTab = paneMain, tabAgents
+			pushRuns(m, permissionRun("run-ask", "OFF-21", testPrompt, "h1", time.Minute))
+			m.focusInbox()
+		}},
+		{name: "trace-runs", setup: func(t *testing.T, m *Model) {
+			for _, r := range weekOfRuns() {
+				addTracedRun(t, m.store, r)
+			}
+			m.loadRunsFromStore()
+			m.activePane, m.mainTab = paneMain, tabHistory
+			m.clampAgentCursor()
+			readTrace(t, m, "t")
+		}},
+		{name: "palette", setup: func(_ *testing.T, m *Model) {
+			m.activePane, m.mainTab = paneMain, tabAgents
+			sendKey(m, "ctrl+p")
+		}},
+		{name: "settings-sandbox-form", setup: func(_ *testing.T, m *Model) {
+			m.openSettings()
+			m.settingsModal.tab = settingsTabWorkflow
+			sendKey(m, "f")
+		}},
+		{name: "toast", setup: func(_ *testing.T, m *Model) {
+			m.setToast("Dispatch failed: the host mac-studio is not reachable over Rex right now", true)
+		}},
 		{name: "help", setup: func(_ *testing.T, m *Model) {
 			m.showHelp = true
 		}},
 	}
+}
 
+func TestFullRenderBoundsAcrossStatesAndModals(t *testing.T) {
+	cases := layoutCases()
 	for _, sz := range layoutSizes {
 		t.Run(sz.name, func(t *testing.T) {
 			for _, tc := range cases {
@@ -308,7 +350,7 @@ func TestFullRenderBoundsAcrossStatesAndModals(t *testing.T) {
 					}
 					if sz.w < minTerminalWidth || sz.h < minTerminalHeight {
 						plain := xansi.Strip(out)
-						if !strings.Contains(plain, "terminal too small") || !strings.Contains(plain, "60x14") {
+						if !strings.Contains(plain, "terminal too small") || !strings.Contains(plain, "32x8") {
 							t.Fatalf("%dx%d: expected terminal too small copy:\n%s", sz.w, sz.h, plain)
 						}
 						if strings.Contains(plain, "projects") && strings.Contains(plain, "hosts") {

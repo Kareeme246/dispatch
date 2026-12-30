@@ -22,6 +22,7 @@ type runCloser interface {
 type releaseConfirmModal struct {
 	run     model.Run
 	blocker string
+	scroll  int
 }
 
 func mergeSummary(policy model.MergePolicy) string {
@@ -64,6 +65,8 @@ func (m *Model) updateReleaseConfirm(msg tea.Msg) tea.Cmd {
 		return m.closeRun(dialog.run, false)
 	case "esc":
 		m.releaseConfirm = nil
+	default:
+		scrollOverlay(km.String(), &dialog.scroll)
 	}
 	return nil
 }
@@ -164,7 +167,7 @@ func (c *releaseConfirmModal) view(st styles, maxWidth int, maxHeight int) strin
 	for _, line := range wrapText(text.explain, textBudget) {
 		body = append(body, st.overlayLine.Render(" "+line))
 	}
-	rows, hint := overlayOptions(st, []overlayOption{{"d", text.stop, "stop tracking PR"}}, maxHeight)
+	rows, hint := overlayOptions(st, []overlayOption{{"d", text.stop, "stop tracking PR"}}, innerWidth, maxHeight)
 	body = append(body, rows...)
 	subtitle := formatRunIssueBadge(c.run) + " · " + c.run.ID
 	if c.run.Project != "" {
@@ -180,5 +183,6 @@ func (c *releaseConfirmModal) view(st styles, maxWidth int, maxHeight int) strin
 		minBodyLines: 8,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
+		scroll:       &c.scroll,
 	})
 }

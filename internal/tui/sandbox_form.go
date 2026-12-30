@@ -353,7 +353,7 @@ func (f *sandboxForm) renderLines(st styles, innerWidth int, subtitle string) []
 
 	body := []string{
 		st.overlaySection.Render(" sandbox setup"),
-		st.overlaySubtitle.Render(truncateText(" "+subtitle, innerWidth)),
+		overlayNote(st.overlaySubtitle, " "+subtitle, innerWidth),
 		"",
 		labelFor(sandboxFieldProvider, "provider"),
 		st.overlayLine.Render("   ") + renderOverlayTabBar(st, providerTabs, maxInt(8, innerWidth-3)),
@@ -406,7 +406,7 @@ func (f *sandboxForm) statusLines(st styles, innerWidth int) []string {
 		}
 	}
 	if cmdStr := f.setupCommand(); cmdStr != "" {
-		out = append(out, st.overlayMuted.Render(truncateText(" interactive setup: "+cmdStr, innerWidth)))
+		out = append(out, overlayNote(st.overlayMuted, " interactive setup: "+cmdStr, innerWidth))
 	}
 	return out
 }

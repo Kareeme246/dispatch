@@ -434,7 +434,7 @@ func (m *addProjectModal) view(st styles, maxWidth int, maxHeight int) string {
 		statusLines = append(statusLines, st.overlaySubtitle.Render(" ⠋ inspecting git repository..."))
 	}
 	if m.errText != "" {
-		statusLines = append(statusLines, st.overlayErr.Render(" "+truncateText(m.errText, maxInt(10, innerWidth-2))))
+		statusLines = append(statusLines, overlayStatus(st.overlayErr, " "+m.errText, innerWidth))
 	}
 	primaryLabel := " ↵ add project "
 	cancelLabel := " esc back "
@@ -448,7 +448,7 @@ func (m *addProjectModal) view(st styles, maxWidth int, maxHeight int) string {
 	if m.manualMode {
 		body := []string{
 			st.overlaySection.Render(" manual repository path"),
-			st.overlaySubtitle.Render(truncateText(" enter the local path to a git repository (~ is expanded)", innerWidth)),
+			overlayNote(st.overlaySubtitle, " enter the local path to a git repository (~ is expanded)", innerWidth),
 			"",
 			st.overlaySection.Render(" ▸ path"),
 			renderOverlayFormField(st, &m.input, innerWidth, true),
@@ -493,7 +493,7 @@ func (m *addProjectModal) view(st styles, maxWidth int, maxHeight int) string {
 				if selected {
 					body = append(body, renderOverlayChoiceRow(st, innerWidth, e.name, true))
 				} else {
-					body = append(body, overlayPadLine(st, st.overlayMuted.Render(truncateText("   "+e.name, innerWidth)), innerWidth))
+					body = append(body, overlayPadLine(st, overlayNote(st.overlayMuted, "   "+e.name, innerWidth), innerWidth))
 				}
 			case entryDir:
 				if e.isGit {

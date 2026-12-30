@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -54,9 +55,26 @@ func renderOverlayTabBar(st styles, items []tabItem, maxWidths ...int) string {
 		bar = build(true)
 	}
 	if maxWidth > 0 && lipgloss.Width(bar) > maxWidth {
-		bar = xansi.Truncate(bar, maxWidth, "…")
+		active := slices.IndexFunc(items, func(item tabItem) bool { return item.active })
+		cut := ""
+		for active > 0 && lipgloss.Width(cut+tabsThrough(items, active)) > maxWidth-2 {
+			items, active, cut = items[1:], active-1, "… "
+		}
+		bar = xansi.Truncate(st.overlayLine.Render(cut)+build(true), maxWidth, "…")
 	}
 	return bar
+}
+
+func tabsThrough(items []tabItem, last int) string {
+	labels := make([]string, 0, last+1)
+	for _, item := range items[:last+1] {
+		if item.badge {
+			labels = append(labels, "● "+item.label)
+			continue
+		}
+		labels = append(labels, item.label)
+	}
+	return strings.Join(labels, " ")
 }
 
 func renderPaneTabBar(st styles, items []tabItem, paneFocused bool) string {

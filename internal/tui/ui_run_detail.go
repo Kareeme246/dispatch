@@ -679,6 +679,7 @@ func (m *runDetailView) render(st styles, km keyMap, innerWidth int, height int,
 		appendSection(m.renderErrorWithCopy(st, km, innerWidth))
 	}
 
-	m.overflow = len(body) > maxInt(1, height-len(headerLines))
-	return layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
+	lines, overflow := layoutDetailPane(st, innerWidth, height, headerLines, body, &m.scroll)
+	m.overflow = overflow
+	return lines
 }

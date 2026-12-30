@@ -14,6 +14,9 @@ const (
 	overlayWidthStandard = 76
 	overlayRoomyHeight   = 18
 	overlayWidthWide     = 96
+	overlayStatusLines   = 3
+	overlayChromeRows    = 8
+	overlayShortChrome   = 5
 )
 
 type overlaySpec struct {
@@ -38,7 +41,9 @@ func resolveOverlayWidths(preferred int, maxWidth int) (int, int) {
 	if boxWidth <= 0 {
 		boxWidth = overlayWidthStandard
 	}
-	if maxWidth > 0 && maxWidth-4 < boxWidth {
+	if maxWidth > 0 && maxWidth < stackedBelowWidth {
+		boxWidth = minInt(boxWidth, maxWidth)
+	} else if maxWidth > 0 && maxWidth-4 < boxWidth {
 		boxWidth = maxInt(1, maxWidth-4)
 	}
 	return boxWidth, maxInt(1, boxWidth-2)
@@ -69,15 +74,88 @@ func renderOverlayRule(st styles, innerWidth int) string {
 	return st.overlayRule.Render(strings.Repeat("─", innerWidth))
 }
 
-func overlayCapRow(st styles, key, label string) string {
-	return st.overlayLine.Render(" ") + st.capFor(capText(key), label, st.overlayLine)
+func overlayCapRow(st styles, key, label string, innerWidth, hang int) string {
+	lines := wrapText(label, maxInt(1, innerWidth-hang-lipgloss.Width(st.capFor(capText(key), "", st.overlayLine))-1))
+	for i, line := range lines {
+		lead := " "
+		if i > 0 {
+			lead += strings.Repeat(" ", hang)
+		}
+		if i == len(lines)-1 {
+			lines[i] = st.overlayLine.Render(lead) + st.capFor(capText(key), line, st.overlayLine)
+			continue
+		}
+		lines[i] = st.overlayLine.Render(lead + line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func overlayNote(style lipgloss.Style, text string, innerWidth int) string {
+	if lipgloss.Width(text) <= innerWidth && !strings.Contains(text, "\n") {
+		return style.Render(text)
+	}
+	body := strings.TrimLeft(text, " ")
+	lead := text[:len(text)-len(body)]
+	lines := wrapText(body, maxInt(1, innerWidth-lipgloss.Width(lead)))
+	for i, line := range lines {
+		lines[i] = style.Render(lead + line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func overlayStatus(style lipgloss.Style, text string, innerWidth int) string {
+	lines := strings.Split(overlayNote(style, text, innerWidth-1), "\n")
+	if len(lines) > overlayStatusLines {
+		rest := strings.TrimSpace(xansi.Strip(strings.Join(lines[overlayStatusLines-1:], " ")))
+		lines = append(lines[:overlayStatusLines-1], style.Render(" "+truncateText(rest, maxInt(1, innerWidth-2))))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func splitOverlayRows(rows []string, focus int, dropBlank bool) ([]string, int) {
+	out := make([]string, 0, len(rows))
+	at := focus
+	for i, row := range rows {
+		if row == "" && dropBlank {
+			if i < focus {
+				at--
+			}
+			continue
+		}
+		parts := strings.Split(row, "\n")
+		if i < focus {
+			at += len(parts) - 1
+		}
+		out = append(out, parts...)
+	}
+	return out, at
+}
+
+func overlayRoom(maxHeight int) int {
+	if maxHeight < shortBelowHeight {
+		return maxHeight - overlayShortChrome
+	}
+	return maxHeight - overlayChromeRows
+}
+
+func scrollOverlay(key string, scroll *int) {
+	switch key {
+	case "j", "down":
+		*scroll++
+	case "k", "up":
+		*scroll = maxInt(0, *scroll-1)
+	}
+}
+
+func overlayFocusLine(body []string) int {
+	return slices.IndexFunc(body, func(line string) bool { return strings.Contains(line, "▸ ") })
 }
 
 type overlayOption struct {
 	key, label, short string
 }
 
-func overlayOptions(st styles, options []overlayOption, maxHeight int) (rows []string, hint string) {
+func overlayOptions(st styles, options []overlayOption, innerWidth, maxHeight int) (rows []string, hint string) {
 	if len(options) == 0 {
 		return nil, ""
 	}
@@ -86,11 +164,13 @@ func overlayOptions(st styles, options []overlayOption, maxHeight int) (rows []s
 		for _, option := range options {
 			hints = append(hints, keyHint(option.key, option.short))
 		}
-		return nil, joinHints(hints...)
+		if hint = joinHints(hints...); lipgloss.Width(hint) < innerWidth {
+			return nil, hint
+		}
 	}
 	rows = append(rows, "")
 	for _, option := range options {
-		rows = append(rows, overlayCapRow(st, option.key, option.label))
+		rows = append(rows, overlayCapRow(st, option.key, option.label, innerWidth, 0))
 	}
 	return rows, ""
 }
@@ -133,17 +213,27 @@ func overlayHintLine(hint string, width int, buttons ...string) string {
 	return joinHints(parts...)
 }
 
-func renderActionBar(st styles, innerWidth int, primaryLabel string, cancelLabel string) string {
+func overlayButtons(st styles, maxWidth int, primaryLabel, cancelLabel string) string {
 	primaryLabel, cancelLabel = overlayButton(primaryLabel), overlayButton(cancelLabel)
-	var row string
+	gap := "  "
+	if lipgloss.Width(primaryLabel+gap+cancelLabel) > maxWidth {
+		primaryLabel, cancelLabel, gap = strings.TrimSpace(primaryLabel), strings.TrimSpace(cancelLabel), " "
+	}
 	switch {
 	case primaryLabel != "" && cancelLabel != "":
-		row = st.overlayBtnPrim.Render(primaryLabel) + st.overlayLine.Render("  ") + st.overlayBtnSec.Render(cancelLabel)
+		return st.overlayBtnPrim.Render(primaryLabel) + st.overlayLine.Render(gap) + st.overlayBtnSec.Render(cancelLabel)
 	case primaryLabel != "":
-		row = st.overlayBtnPrim.Render(primaryLabel)
+		return st.overlayBtnPrim.Render(primaryLabel)
 	case cancelLabel != "":
-		row = st.overlayBtnSec.Render(cancelLabel)
+		return st.overlayBtnSec.Render(cancelLabel)
 	default:
+		return ""
+	}
+}
+
+func renderActionBar(st styles, innerWidth int, primaryLabel string, cancelLabel string) string {
+	row := overlayButtons(st, innerWidth, primaryLabel, cancelLabel)
+	if row == "" {
 		return ""
 	}
 	rw := lipgloss.Width(row)
@@ -153,6 +243,54 @@ func renderActionBar(st styles, innerWidth int, primaryLabel string, cancelLabel
 	left := (innerWidth - rw) / 2
 	right := innerWidth - rw - left
 	return st.overlayLine.Render(strings.Repeat(" ", left)) + row + st.overlayLine.Render(strings.Repeat(" ", right))
+}
+
+func overlayHead(st styles, spec overlaySpec, innerWidth int, short bool) []string {
+	title, subtitle := "", ""
+	if spec.title != "" {
+		title = st.overlayTitle.Render(" " + truncateText(spec.title, innerWidth-1))
+	}
+	if spec.subtitle != "" {
+		subtitle = st.overlaySubtitle.Render(" " + truncateText(spec.subtitle, innerWidth-1))
+	}
+	tabs := ""
+	if len(spec.tabs) > 0 {
+		tabs = renderOverlayTabBar(st, spec.tabs, innerWidth)
+	}
+	if short {
+		if tabs != "" {
+			return []string{overlayPadLine(st, tabs, innerWidth)}
+		}
+		return []string{overlayPadLine(st, title+st.overlayLine.Render(" ")+subtitle, innerWidth)}
+	}
+	var lines []string
+	for _, line := range []string{title, subtitle, tabs} {
+		if line != "" {
+			lines = append(lines, overlayPadLine(st, line, innerWidth))
+		}
+	}
+	return append(lines, renderOverlayRule(st, innerWidth), overlayBlankLine(st, innerWidth))
+}
+
+func overlayActions(st styles, spec overlaySpec, innerWidth int, short bool) []string {
+	bar := renderActionBar(st, innerWidth, spec.primaryLabel, spec.cancelLabel)
+	hint := st.overlayHint.Render(truncateText(" "+spec.hint, innerWidth))
+	if short && spec.hint != "" && bar != "" {
+		beside := overlayButtons(st, innerWidth, spec.primaryLabel, spec.cancelLabel)
+		if gap := innerWidth - lipgloss.Width(hint) - lipgloss.Width(beside) - 1; gap > 1 {
+			return []string{overlayPadLine(st, hint+st.overlayLine.Render(strings.Repeat(" ", gap))+beside, innerWidth)}
+		}
+	}
+	var lines []string
+	if spec.hint != "" {
+		lines = append(lines, overlayPadLine(st, hint, innerWidth))
+	} else if spec.fixedBody && !short {
+		lines = append(lines, overlayBlankLine(st, innerWidth))
+	}
+	if bar != "" {
+		lines = append(lines, bar)
+	}
+	return lines
 }
 
 func renderOverlayFrame(st styles, spec overlaySpec) string {
@@ -167,30 +305,26 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 		minBody = 8
 	}
 
-	lines := make([]string, 0, minBody+10)
-	if spec.title != "" {
-		lines = append(lines, overlayPadLine(st, st.overlayTitle.Render(" "+truncateText(spec.title, innerWidth-1)), innerWidth))
+	short := spec.maxHeight > 0 && spec.maxHeight < shortBelowHeight
+	if spec.fixedBody && boxWidth < stackedBelowWidth && spec.maxHeight > 0 {
+		minBody = spec.maxHeight
 	}
-	if spec.subtitle != "" {
-		lines = append(lines, overlayPadLine(st, st.overlaySubtitle.Render(" "+truncateText(spec.subtitle, innerWidth-1)), innerWidth))
+	focusLine := spec.focusLine
+	if focusLine == 0 {
+		focusLine = overlayFocusLine(spec.body)
 	}
-	if len(spec.tabs) > 0 {
-		lines = append(lines, overlayPadLine(st, renderOverlayTabBar(st, spec.tabs, innerWidth), innerWidth))
-	}
-	lines = append(lines, renderOverlayRule(st, innerWidth))
-	lines = append(lines, overlayBlankLine(st, innerWidth))
+	spec.body, focusLine = splitOverlayRows(spec.body, focusLine, short)
+	spec.statusLines, _ = splitOverlayRows(spec.statusLines, 0, short)
+
+	lines := overlayHead(st, spec, innerWidth, short)
+	actions := overlayActions(st, spec, innerWidth, short)
 
 	preLines := len(lines)
 	postLines := 0
 	if st.overlayToast != "" && slices.ContainsFunc(spec.statusLines, func(line string) bool { return strings.Contains(line, st.overlayToast) }) {
 		st.overlayToast = ""
 	}
-	if spec.hint != "" || spec.fixedBody {
-		postLines++
-	}
-	if spec.primaryLabel != "" || spec.cancelLabel != "" {
-		postLines++
-	}
+	postLines += len(actions)
 	if st.overlayToast != "" {
 		postLines++
 	}
@@ -228,7 +362,7 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 		visibleBody = bodyAvailable - 1
 		showIndicator = true
 	}
-	scroll := maxInt(0, minInt(spec.focusLine+2-visibleBody, len(bodyLines)-visibleBody))
+	scroll := maxInt(0, minInt(focusLine+2-visibleBody, len(bodyLines)-visibleBody))
 	if spec.scroll != nil {
 		maxScroll := maxInt(0, len(bodyLines)-visibleBody)
 		scroll = maxInt(0, minInt(*spec.scroll, maxScroll))
@@ -245,8 +379,11 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 		content = append(content, overlayPadLine(st, b, innerWidth))
 	}
 	if showIndicator {
-		indicator := st.syncTag.Render(fmt.Sprintf("↕ lines %d-%d of %d", scroll+1, end, len(bodyLines)))
-		content = append(content, overlayPadLine(st, indicator, innerWidth))
+		indicator := fmt.Sprintf("↕ lines %d-%d of %d", scroll+1, end, len(bodyLines))
+		if spec.scroll != nil && !strings.Contains(spec.hint, "scroll") {
+			indicator = joinHints(indicator, "j/k scroll")
+		}
+		content = append(content, overlayPadLine(st, st.syncTag.Render(indicator), innerWidth))
 	} else {
 		for len(content) < padTarget {
 			content = append(content, overlayBlankLine(st, innerWidth))
@@ -270,14 +407,7 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 		lines = append(lines, overlayPadLine(st, style.Render(" "+truncateText(label, maxInt(4, innerWidth-2))), innerWidth))
 	}
 
-	if spec.hint != "" {
-		lines = append(lines, overlayPadLine(st, st.overlayHint.Render(truncateText(" "+spec.hint, innerWidth)), innerWidth))
-	} else if spec.fixedBody {
-		lines = append(lines, overlayBlankLine(st, innerWidth))
-	}
-	if spec.primaryLabel != "" || spec.cancelLabel != "" {
-		lines = append(lines, renderActionBar(st, innerWidth, spec.primaryLabel, spec.cancelLabel))
-	}
+	lines = append(lines, actions...)
 
 	if spec.maxHeight > 0 {
 		maxContent := maxInt(1, spec.maxHeight-2)

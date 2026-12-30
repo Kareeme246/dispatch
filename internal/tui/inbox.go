@@ -164,9 +164,9 @@ func (m *Model) syncInbox(byUser bool) {
 func (m *Model) inboxArea() (width, rows int) {
 	lay := m.computeLayout()
 	if m.inboxWide() {
-		return m.inboxWidth(lay.mainInnerW), lay.paneInnerH - 3
+		return m.inboxWidth(lay.mainInnerW), lay.paneInnerH - lay.headRows
 	}
-	return lay.mainInnerW, lay.paneInnerH - 3
+	return lay.mainInnerW, lay.paneInnerH - lay.headRows
 }
 
 func (m *Model) handleInboxAction(action keyAction) tea.Cmd {

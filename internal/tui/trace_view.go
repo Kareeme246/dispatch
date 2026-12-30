@@ -53,6 +53,7 @@ func (m *Model) renderTrace(lay layoutMetrics) string {
 
 	lines := make([]string, 0, lay.paneInnerH)
 	lines = append(lines, m.mainHintRow(s.width), m.renderTraceHeader(s.width), m.styles.dividerActive.Render(strings.Repeat("─", s.width)))
+	lines = lines[len(lines)-lay.headRows:]
 	switch {
 	case !m.trace.loaded:
 		lines = append(lines, m.styles.rowMuted.Render(truncateText(traceLoadingText, s.width)))
