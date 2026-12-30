@@ -28,6 +28,7 @@ type runProbeOutcome struct {
 	capturedTail   string
 	session        sessionProbe
 	boardURL       string
+	boardState     lavishReviewState
 	actions        []model.RunAction
 }
 
@@ -117,7 +118,7 @@ func (d *Daemon) probeRun(ctx context.Context, r model.Run, now time.Time) (runP
 	state.Message = singleLine(state.Message)
 	out := runProbeOutcome{runID: r.ID, blockID: r.RexBlockID, state: state, session: d.probeSessionID(ctx, r, now, state.ProcessExited)}
 	if !state.ProcessExited && !state.Status.IsTerminal() {
-		out.boardURL, out.actions = d.probeActions(ctx, r, "", state)
+		out.boardURL, out.boardState, out.actions = d.probeActions(ctx, r, "", state)
 	}
 	if state.ProcessExited {
 		if full, tail, cerr := d.rex.CaptureTail(ctx, "", r.RexBlockID, maxCapturedOutputLines, maxCapturedOutputBytes); cerr == nil {
@@ -192,7 +193,7 @@ func (d *Daemon) applyProbeOutcome(ctx context.Context, out runProbeOutcome, now
 	run = d.applyLiveStateLocked(run, out, now)
 	d.pollMu.Unlock()
 	if out.boardURL != "" {
-		d.checkLavishBoard(run, out.boardURL)
+		d.checkLavishBoard(run, out.boardURL, out.boardState)
 	}
 	return false
 }
@@ -249,6 +250,10 @@ func (d *Daemon) applyLiveStateLocked(run model.Run, out runProbeOutcome, now ti
 	status := out.state.Status
 	statusMsg := out.state.Message
 	app := out.state.App
+	if status == "" && isDaemonLavishBlock(run) && boardStateNotWaiting(out.boardState) {
+		status = model.RunWorking
+		statusMsg = string(model.RunWorking)
+	}
 
 	statusChanged := status != "" && status != run.Status
 	msgChanged := statusMsg != "" && statusMsg != run.StatusMsg

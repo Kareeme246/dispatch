@@ -61,8 +61,9 @@ type BridgeConfig struct {
 	ArtifactDir   string
 	SyncArtifacts func(context.Context) error
 	CopyIn        func(context.Context, map[string]sandbox.File) error
-	OnBoardURL    func(context.Context, string)
-	OnBoardEnded  func(context.Context)
+	OnBoardURL     func(context.Context, string)
+	OnBoardEnded   func(context.Context)
+	OnBoardChanged func(context.Context)
 }
 
 func RunBridge(ctx context.Context, stream io.ReadWriter, cfg BridgeConfig) error {
@@ -233,6 +234,9 @@ func handleBridgeRequest(ctx context.Context, frame bridgeFrame, cfg BridgeConfi
 	}
 	if parsed.kind == "end" && res.ExitCode == 0 && cfg.OnBoardEnded != nil {
 		cfg.OnBoardEnded(runCtx)
+	}
+	if (parsed.kind == "poll" || parsed.kind == "reply") && res.ExitCode == 0 && cfg.OnBoardChanged != nil {
+		cfg.OnBoardChanged(runCtx)
 	}
 	return bridgeResponse{
 		ExitCode: res.ExitCode,
