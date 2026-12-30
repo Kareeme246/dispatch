@@ -10,6 +10,8 @@ import (
 
 const MaxMessageBytes = 16 << 10
 
+var ErrMessageTooLong = fmt.Errorf("the message is over the limit of %d bytes", MaxMessageBytes)
+
 var messageLineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
 func CleanMessage(text string) (string, error) {
@@ -20,7 +22,7 @@ func CleanMessage(text string) (string, error) {
 	case strings.TrimSpace(text) == "":
 		return "", errors.New("the message is empty")
 	case len(text) > MaxMessageBytes:
-		return "", fmt.Errorf("the message is over the limit of %d bytes", MaxMessageBytes)
+		return "", ErrMessageTooLong
 	}
 	return text, nil
 }

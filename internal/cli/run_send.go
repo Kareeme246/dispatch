@@ -36,6 +36,9 @@ func (a *app) newRunSendCmd() *cobra.Command {
 				if err != nil {
 					return usageError(fmt.Sprintf("read the message from stdin: %v", err), hints...)
 				}
+				if len(data) > 2*model.MaxMessageBytes {
+					return usageError(model.ErrMessageTooLong.Error()+". Nothing was sent", hints...)
+				}
 				text = string(data)
 			}
 			text, err := model.CleanMessage(text)

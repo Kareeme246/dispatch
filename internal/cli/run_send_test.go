@@ -68,10 +68,10 @@ func TestRunSend(t *testing.T) {
 	}
 }
 
-func TestRunSendReadsStdin(t *testing.T) {
-	baseDir, sent := startSendDaemon(t, sentReply)
+func useStdin(t *testing.T, content string) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "message.txt")
-	if err := os.WriteFile(path, []byte("- one\r\n- two\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	stdin, err := os.Open(path)
@@ -81,11 +81,28 @@ func TestRunSendReadsStdin(t *testing.T) {
 	before := os.Stdin
 	os.Stdin = stdin
 	t.Cleanup(func() { os.Stdin = before; _ = stdin.Close() })
+}
+
+func TestRunSendReadsStdin(t *testing.T) {
+	baseDir, sent := startSendDaemon(t, sentReply)
+	useStdin(t, "- one\r\n- two\n")
 	if code, out, errOut := runCLI(t, baseDir, newFakeRunner(), nil, "run", "send", "run-1", "-"); code != 0 {
 		t.Fatalf("(%d): %s%s", code, out, errOut)
 	}
 	if got := <-sent; got.Text != "- one\n- two\n" {
 		t.Fatalf("sent %+v", got)
+	}
+}
+
+func TestRunSendSaysWhenStdinIsTooLong(t *testing.T) {
+	baseDir, sent := startSendDaemon(t, sentReply)
+	useStdin(t, strings.Repeat("\u0436", 20<<10))
+	code, out, errOut := runCLI(t, baseDir, newFakeRunner(), nil, "run", "send", "run-1", "-")
+	if code != 2 || !strings.Contains(out+errOut, "over the limit of 16384 bytes. Nothing was sent") {
+		t.Fatalf("(%d): %s%s", code, out, errOut)
+	}
+	if len(sent) != 0 {
+		t.Fatalf("sent %+v", <-sent)
 	}
 }
 
