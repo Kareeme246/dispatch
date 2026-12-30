@@ -44,6 +44,7 @@ func (d *Daemon) handleReleaseRPC(ctx context.Context, req ipc.Request) ipc.Resp
 	if err != nil {
 		return errResponse(err)
 	}
+	res.Run = d.shown(res.Run)
 	return okResponse(res)
 }
 

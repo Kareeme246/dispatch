@@ -119,6 +119,7 @@ func (d *Daemon) resumeEverywhere(ctx context.Context, params ipc.ResumeAllParam
 	if err != nil {
 		return res, err
 	}
+	res.Resumed = d.shownRuns(res.Resumed)
 	links := d.serverLinks()
 	answers := make([]ipc.ResumeAllResult, len(links))
 	var wg sync.WaitGroup

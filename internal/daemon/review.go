@@ -66,6 +66,7 @@ func (d *Daemon) handleStartReviewRPC(ctx context.Context, req ipc.Request) ipc.
 	if err != nil {
 		return errResponse(err)
 	}
+	res.Run = d.shown(res.Run)
 	return okResponse(res)
 }
 

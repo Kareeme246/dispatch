@@ -171,8 +171,7 @@ func (d *Daemon) handoffSettled(run model.Run, action string, err error) error {
 		return err
 	}
 	d.logHandoff(run, action, run.StatusMsg, nil)
-	shown := d.shown(run)
-	d.broadcastEvent("run.updated", &shown)
+	d.broadcastEvent("run.updated", &run)
 	if !run.IsMirror() {
 		d.TriggerTick()
 	}

@@ -117,8 +117,7 @@ func (d *Daemon) broadcastShownRun(runID string) {
 	if err != nil {
 		return
 	}
-	shown := d.shown(fresh)
-	d.broadcastEvent("run.updated", &shown)
+	d.broadcastEvent("run.updated", &fresh)
 }
 
 func (d *Daemon) openMirrorBoard(run model.Run, url string) {

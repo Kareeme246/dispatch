@@ -1005,7 +1005,7 @@ func (d *Daemon) dispatchRPC(ctx context.Context, req ipc.Request) (ipc.Response
 		if err != nil {
 			return errResponse(err), false
 		}
-		return okResponse(run), false
+		return okResponse(d.shown(run)), false
 
 	case "run.cleanup":
 		var params ipc.CleanupRunParams
@@ -1016,7 +1016,7 @@ func (d *Daemon) dispatchRPC(ctx context.Context, req ipc.Request) (ipc.Response
 		if err != nil {
 			return errResponse(err), false
 		}
-		return okResponse(run), false
+		return okResponse(d.shown(run)), false
 
 	case "run.resume":
 		var params ipc.RunIDParams
@@ -1027,7 +1027,7 @@ func (d *Daemon) dispatchRPC(ctx context.Context, req ipc.Request) (ipc.Response
 		if err != nil {
 			return errResponse(err), false
 		}
-		return okResponse(run), false
+		return okResponse(d.shown(run)), false
 
 	case "queue.reprioritize":
 		var params ipc.ReprioritizeParams

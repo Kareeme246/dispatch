@@ -98,8 +98,7 @@ func (d *Daemon) copySettled(ctx context.Context, sl *serverLink, client *ipc.Cl
 		d.logRun(run, debuglog.Entry{Level: "warn", Component: "files", RunID: run.ID, Host: run.Owner, Action: "files.copy", Error: err.Error()})
 		_ = d.links.pause(ctx, handoffRetryDelay)
 	}
-	shown := d.shown(run)
-	d.broadcastEvent("run.updated", &shown)
+	d.broadcastEvent("run.updated", &run)
 }
 
 func (d *Daemon) syncRunFiles(ctx context.Context, id string) error {

@@ -76,7 +76,7 @@ func (d *Daemon) broadcastEvent(eventType string, run *model.Run) {
 	snap := d.Snapshot()
 	var runCopy *model.Run
 	if run != nil {
-		c := *run
+		c := d.shown(*run)
 		runCopy = &c
 	}
 	ev := ipc.Event{

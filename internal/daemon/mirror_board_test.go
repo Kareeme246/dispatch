@@ -304,3 +304,119 @@ exit 0
 		t.Fatalf("mirrorReply nested = status %s actions %+v, want disconnected with no actions", gotWrapped.Run.Status, gotWrapped.Run.Actions)
 	}
 }
+
+func TestBroadcastEventAndRPCReturnsShowRun(t *testing.T) {
+	binDir := t.TempDir()
+	fakeRex := filepath.Join(binDir, "rex")
+	const rawURL = "http://127.0.0.1:4387/session/a"
+	const wantURL = "http://localhost:60330/session/a"
+	script := `#!/bin/sh
+case "$*" in
+  *" forward "*)
+    echo "` + wantURL + `"
+    trap 'exit 0' TERM INT
+    while :; do sleep 1; done
+    ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(fakeRex, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	_, st, _, d := setupTestEnv(t, nil)
+	d.rex = rex.NewClient(execx.NewOSRunner())
+	defer d.closeForwards()
+
+	makeRun := func(id, owner string, status model.RunStatus) model.Run {
+		r := model.Run{
+			ID:           id,
+			Owner:        owner,
+			AssignedHost: "pro16",
+			RexHost:      "pro16",
+			RexSessionID: "sess-pro16",
+			RexBlockID:   "blk-" + id,
+			Task:         model.TaskDesign,
+			DesignHook:   "lavish-axi",
+			Sandbox:      model.RunSandbox{Provider: "none"},
+			Status:       status,
+			ArtifactDir:  filepath.Join(t.TempDir(), id),
+			Actions: []model.RunAction{
+				{Kind: model.ActionOpenBoard, Label: "open board", Pending: true, URL: rawURL},
+			},
+			CreatedAt: time.Now().UTC(),
+			UpdatedAt: time.Now().UTC(),
+		}
+		if err := os.MkdirAll(r.ArtifactDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(r.ArtifactDir, "board-url.txt"), []byte(rawURL+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := st.CreateRun(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+
+	remote := makeRun("run-bcast", "", model.RunWorking)
+	parkedMirror := makeRun("run-parked-mirror", "pro16", model.RunParked)
+	ctx := context.Background()
+
+	if _, err := d.RunAction(ctx, ipc.RunActionParams{ID: remote.ID, Kind: model.ActionOpenBoard}); err != nil {
+		t.Fatalf("open-board: %v", err)
+	}
+
+	ch := d.addSubscriber()
+	defer d.removeSubscriber(ch)
+
+	stored, err := st.GetRun(remote.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.broadcastEvent("run.updated", &stored)
+
+	ev := <-ch
+	if ev.Run == nil {
+		t.Fatal("expected ev.Run on run.updated event")
+	}
+	if act, ok := ev.Run.Action(model.ActionOpenBoard); !ok || act.URL != wantURL {
+		t.Fatalf("broadcast ev.Run action = %+v, want URL %q", act, wantURL)
+	}
+	if got := syncedBoardURL(stored); got != rawURL {
+		t.Fatalf("broadcastEvent mutated caller run slice to %q", got)
+	}
+	var snapURL string
+	for _, r := range ev.Snapshot.Runs {
+		if r.ID == remote.ID {
+			snapURL = syncedBoardURL(r)
+		}
+	}
+	if snapURL != wantURL {
+		t.Fatalf("broadcast ev.Snapshot URL = %q, want %q", snapURL, wantURL)
+	}
+
+	d.mirrorChanged(store.MirrorChange{Prev: parkedMirror, Run: parkedMirror})
+	mirrorEv := <-ch
+	if mirrorEv.Run == nil || mirrorEv.Run.StatusMsg != "pro16 is offline" {
+		t.Fatalf("parked mirror StatusMsg = %v, want %q", mirrorEv.Run, "pro16 is offline")
+	}
+
+	params, err := json.Marshal(ipc.RunIDParams{ID: remote.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, _ := d.dispatchRPC(ctx, ipc.Request{Method: "run.cancel", Params: params})
+	if !resp.OK {
+		t.Fatalf("run.cancel RPC error: %s", resp.Error)
+	}
+	var cancelled model.Run
+	if err := json.Unmarshal(resp.Data, &cancelled); err != nil {
+		t.Fatal(err)
+	}
+	if got := syncedBoardURL(cancelled); got != wantURL {
+		t.Fatalf("run.cancel RPC board URL = %q, want %q", got, wantURL)
+	}
+}
