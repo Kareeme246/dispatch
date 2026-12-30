@@ -1,0 +1,152 @@
+---
+title: Architecture & Sync
+description: Master-server ownership rules, idempotent hand-off, state-based mirror sync, Rex links, and failure recovery semantics.
+section: servers
+order: 2
+---
+
+import { TablePanel } from "../../../components/docs";
+
+Dispatch runs on one **master** (the machine you work on) and any number of **servers** (machines that run agents). The master decides what runs where. A server runs, tracks, finishes, and cleans up what it was given, whether or not the master is awake.
+
+## Why this architecture exists
+
+Previously, the master's daemon drove every remote step itself: worktrees over SSH, Rex polling over the network, PR checks, and cleanup. Remote hosts kept no dispatch state. While the master slept, nothing tracked remote runs, wrapped up merged PRs, returned worktrees, or started the next queued run. On wake, initial network calls failed and cleanups were dropped, and slot limits existed only in the master's local state.
+
+## Goals
+
+1. A server finishes, cleans up, and reports its runs while the master is asleep, offline, or restarted.
+2. Every run has exactly one owner that may change it.
+3. Each server enforces its own slot limit.
+4. One master today; adding masters later must not change the protocol or stored data.
+5. No new open ports and no credentials copied to servers.
+
+Out of scope for now: multiple masters, migrating a run between machines mid-flight, a highly available queue, or sharing projects and `D-` issues between masters.
+
+## Roles
+
+Same binary and daemon, selected by one config key: `role: master` (default) or `role: server`.
+
+<TablePanel>
+
+| Responsibility | Master | Server |
+| --- | --- | --- |
+| Projects, issues, connectors & credentials | Yes | No |
+| Global queue, priorities, duplicate check, host choice, load readings | Yes | No |
+| Runs agents | On itself | Yes |
+| Worktree, Rex, status, PR tracking & cleanup | Of runs it owns | Of runs it owns |
+| Slot limit, harnesses & accounts | Its own | Its own |
+| UI | All runs | Its own runs (`run start` refused) |
+
+</TablePanel>
+
+**There is no other way to run agents remotely.** All worktree, trust, session-ID, Rex polling, and cleanup code is local-only. The master reaches a server strictly through Rex: a persistent `dispatch` session carrying the socket forward, `rex cp` / `rex run` for setup, updates, and removal, and `rex -S` for screen actions such as focus, jump, split review blocks, and port forwards.
+
+## Data model
+
+Fields on `Run`:
+
+- `master_id`: the master that created the run.
+- `owner`: empty when this daemon owns the run, else the server's alias. Only a master stores a non-empty value; such a record is a **mirror**.
+- `handoff`: empty, `sending`, or `withdrawing`.
+- `handoff_epoch`: the server epoch the hand-off was sent to, and subsequently the epoch its `rev` belongs to.
+- `handoff_recover`: set when a server's epoch resets while `handoff=sending`, so the re-submit carries `recover_existing: true`.
+- `rev`: the owner's store revision at the last change.
+- `repo`: `{name, path, remote_url, git_host, owner, repo}`, frozen when the run is created.
+- `hook_prompts`: resolved design and review hook text, frozen when the run is created.
+- `observed_closed`: issues the master reports as closed (server side).
+
+In the state file: `servers` (alias → `(epoch, rev)` cursor), `epoch` (random per state file), `rev` (monotonic per run write), and `gone` (run ID → `{master_id, rev, reason, at}` kept for 30 days for pruned or withdrawn runs). `~/.dispatch/master_id` (UUID, mode `0600`) lives outside the state file so it survives state-file loss.
+
+## Ownership rules
+
+1. Only the owner mutates a run or touches its worktree and terminals.
+2. Every mutating daemon method verifies ownership **first**, before any external action. The store refuses `UpdateRun` and `DeleteRuns` on mirrors; only `ApplyMirror` and hand-off helpers write them.
+3. Owner loops (scheduler, status poll, delivery, startup reconcile, legacy migration, prune) filter explicitly for owned runs. Views, duplicate detection, and port-forward upkeep see all runs.
+4. CLI commands fall back to an in-process daemon only for the master's own runs when no daemon holds the lock. For mirrors, `prune`, and always on a server, they talk to the daemon (starting it if needed).
+5. A state change that depends on current status fails when the run cannot be read.
+6. Ownership transfers at most once — master to server — before the run starts.
+
+## Hand-off protocol
+
+A run stays in the master's queue (`owner` empty) until its target server is connected and `ready`:
+
+- **Named server**: submitted immediately, even if full; the server queues and starts it autonomously.
+- **`auto`**: submitted when the scheduler chooses that server with `require_slot: true`.
+
+Steps:
+
+1. Master saves `owner=<server>, handoff=sending, handoff_epoch=E` and calls `server.submit` with the run, `task_prompt`, initial logs (`events.jsonl`, `debug.jsonl`), `require_slot`, and `force`.
+2. In a single store transaction, the server validates: epoch match (`epoch_mismatch`), idempotency for same `master_id`, cross-master `conflict`, `gone` (`withdrawn`), `require_slot` capacity (`no_slot`), and harness availability (`no_harness`) before persisting prompt/log files and saving the run as `queued`.
+3. Accepted → master clears `handoff`. `no_slot` or `no_harness` → master clears `owner` and returns the run to the queue. `conflict` or `withdrawn` → run fails. No answer → stays `sending` and retries without duplicating elsewhere.
+4. **Epoch changed while sending**: master fetches the full server list (`reset: true`). If absent, it updates `handoff_epoch` and re-submits with `recover_existing: true` and the deterministic branch name. The server re-adopts any live Rex agent window or reuses an existing linked worktree/sandbox before starting fresh.
+5. **Cancel or close while sending**: master sets `handoff=withdrawing` and repeats `server.withdraw` until answered. If never received, the server records the ID in `gone`; if already received, the server force-closes it and returns the workspace.
+6. While `handoff` is set, all other commands on the run return a retryable error.
+
+The server clears `run_dir` and `artifact_dir`, sets `assigned_host: local`, and renders its own system prompt from `hook_prompts` and local paths on every start.
+
+## Running on a server
+
+Servers run the same daemon code as a master with four differences:
+
+- **Scheduler**: enforces local slot limits only (no load polling or remote watchers).
+- **Repo**: expands `~/` locally and clones missing repos from `remote_url`.
+- **Slot limit**: `max_runs` in server config (default `3`, `0` accepts no new runs). Manual resume of a parked run may temporarily exceed the limit.
+- **Harnesses**: uses local harness config and reports installed/enabled harnesses to the master.
+
+## State & file sync
+
+Sync is state-based so nothing can be lost:
+
+- Master long-polls `server.changes {epoch, since, wait_ms: 25000}` (40 s client deadline) returning `epoch, rev, reset, runs, gone, max_runs, slots_in_use, queued_runs, harnesses`.
+- Mirrors are applied via `ApplyMirror` (which ignores stale `rev` or mismatched `epoch`), then the `(epoch, rev)` cursor is saved.
+- Epoch mismatch triggers `reset: true` and a full list; missing live mirrors become `failed: <server> lost this run`.
+- Pruned runs in `gone` become master-owned history entries (`owner` and worktree path cleared).
+
+**Files**: `run.files {id}` lists `events.jsonl`, `debug.jsonl`, `last_output.txt`, `usage.json`, and flat regular files in the artifact directory (up to 20 MB each) with sizes and SHA-256 hashes. `run.file {id, name, offset}` streams up to 256 KB per chunk. The master appends logs incrementally and atomically replaces changed artifacts whenever a run enters `blocked`, `idle`, `parked`, or `finished`, and on demand (`run.sync_files`) before `run logs`, `run inspect`, or `artifact` commands.
+
+Loopback Lavish boards on a server open locally through a Rex forward; non-loopback board URLs (such as Tailscale MagicDNS links from sandboxed server runs) open directly.
+
+## Token counts
+
+`internal/usage` reads usage from each harness's local files on the owning machine using `harness_session_id`:
+
+- **Claude Code**: `cost-state` entry in `projects/<dir>/<session>.jsonl` (or summed per message ID + `<session>/subagents` while open).
+- **Codex**: latest `thread_token_usage` (falling back to `total_token_usage`) across main and sub-agent rollouts, subtracting cached input tokens.
+- **Pi**: summed across every session entry including compactions and branch summaries.
+- **OpenCode**: totals from session and child-session rows via `sqlite3`.
+- **Antigravity**: omitted (binary record format is undocumented).
+
+Servers write numeric totals to `usage.json` alongside run files; conversation transcripts never leave the server.
+
+## Commands & delivery
+
+The master forwards `close`, `cancel`, `suspend`, `resume`, `release`, `finish`, `review`, `cleanup`, `reprioritize`, `sandbox.open_board`, and actions `approve`, `deny`, `approve-design`. It handles `focus`, `jump`, `open-board`, `open-review`, and `forward` locally.
+
+- Servers verify GitHub PRs and issues using their own signed-in `gh`.
+- Master checks Linear, `D-`, and external connectors and sends closed IDs via `server.observe {id, closed}`.
+
+## Link transport
+
+One supervised `rex -S <server> forward new -s dispatch -L <local>:<remote socket>` per server runs inside a persistent named Rex session (`dispatch`). Local sockets live at `~/.dispatch/s/<8 hex>.sock` to stay well under macOS's 104-byte Unix socket limit.
+
+- **States**: `connecting`, `ready`, `offline`, `needs-update`.
+- **Pull-only and sleep-safe**: servers never dial the master. While the master sleeps, zero server-to-master network retries occur. On wake, the master reconnects once after `recovery.wake_grace` and catches up in one `server.changes` call.
+- **Session recovery**: if the `dispatch` Rex session is closed (`rex forward new` exits with status `3`), the supervisor recreates it and re-syncs from the saved cursor.
+- **Authentication**: Rex login + `0600` Unix socket + paired `master_id` envelope validation.
+
+## Failure matrix
+
+<TablePanel>
+
+| Event | Result |
+| --- | --- |
+| Master sleeps or shuts down | Servers keep running queues, PR tracking, and cleanup with zero retry traffic. Master catches up in one `server.changes` call on wake. |
+| User closes the `dispatch` Rex session | Master recreates `dispatch`, restores the forward, and resumes from its saved cursor. |
+| Server offline | Live mirrors display `disconnected` and never migrate. `auto` runs choose other hosts; named-host runs wait on the master. |
+| Server reboots | Background service restarts and startup recovery handles interrupted runs. |
+| Lost `server.submit` reply | Master repeats the same idempotent submit; exactly one run is created. |
+| Server loses its state file | Rebuilt from run manifests under a new epoch; in-flight hand-offs re-submit with `recover_existing` to re-adopt live agents or worktrees. |
+| Master loses its state file | Servers keep working; `server.changes` from revision `0` restores all mirrors. |
+
+</TablePanel>

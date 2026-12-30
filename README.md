@@ -2,6 +2,8 @@
 
 Dispatch is a TUI for running AI coding agents on this machine and on your own servers: dispatching, queueing, monitoring, and recovering them from one place. Servers keep working while your laptop sleeps.
 
+Read the full documentation at [offlinestudios.net/dispatch/docs](https://offlinestudios.net/dispatch/docs).
+
 ## Installation
 
 ```sh
@@ -47,7 +49,7 @@ To run agents on another machine too, see [Master and Servers](#master-and-serve
 
 ## Master and Servers
 
-The machine you work on is the **master**. It holds your projects, issues and queue, and decides what runs where. A **server** is another machine that runs agents for it. A server has its own dispatch daemon: once it has a run, it starts it, follows it, checks its PR, and cleans up by itself, also while the master sleeps or is offline. The master shows its runs next to your own. There is one master for now, with as many servers as you like. [docs/architecture.md](docs/architecture.md) explains how it works.
+The machine you work on is the **master**. It holds your projects, issues and queue, and decides what runs where. A **server** is another machine that runs agents for it. A server has its own dispatch daemon: once it has a run, it starts it, follows it, checks its PR, and cleans up by itself, also while the master sleeps or is offline. The master shows its runs next to your own. There is one master for now, with as many servers as you like. [Architecture & Sync](https://offlinestudios.net/dispatch/docs/servers/architecture) explains how it works.
 
 ### Set up a server
 
@@ -117,7 +119,7 @@ In the TUI, press `c` in a project and the dispatch wizard asks for a title and 
 
 GitHub issues come from the project's remote through `gh-axi`. Linear issues come from the team you set, and a Linear run finishes when its PR merges or its issue is completed with no PR open. In Settings > **connectors**, select Linear to save an API key or OAuth client ID: `o` generates a PKCE authorize URL that is shown in the modal with `y` to copy and `O` to open (the browser callback listener is not wired yet), and pressing `x` twice confirms clearing stored credentials (the modal says when nothing is stored or when `LINEAR_API_KEY` still comes from the environment). Every issue is written as `source:id` (`github:42`, `linear:ENG-42` or `dispatch:D-1`), because the same ID can exist in more than one source. `dispatch connector ls` shows which sources are ready.
 
-To add another tracker, write a small executable that speaks the [connector protocol](docs/connectors.md) and register it with `dispatch connector add`. Connectors run without a shell, with a minimal environment, a timeout and capped output, and everything they return is validated and stripped of terminal escape sequences. The [security model](docs/connectors.md#security-model) has the details.
+To add another tracker, write a small executable that speaks the [connector protocol](https://offlinestudios.net/dispatch/docs/automate/connectors) and register it with `dispatch connector add`. Connectors run without a shell, with a minimal environment, a timeout and capped output, and everything they return is validated and stripped of terminal escape sequences. The [security model](https://offlinestudios.net/dispatch/docs/automate/connectors#security-model) has the details.
 
 ## How Dispatch Gives Your Agents Context
 
@@ -235,7 +237,7 @@ sandbox:
     claude: my-image:1        # your own image instead of the one setup builds
 ```
 
-A changed `provider` applies to new runs only. [docs/sandbox.md](docs/sandbox.md) describes how it works.
+A changed `provider` applies to new runs only. [Sandbox Internals](https://offlinestudios.net/dispatch/docs/sandboxes/internals) describes how it works.
 
 ## Use Dispatch from Coding Agents
 

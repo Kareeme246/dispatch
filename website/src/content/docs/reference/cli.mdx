@@ -1,0 +1,233 @@
+---
+title: CLI Commands
+description: Complete reference for every top-level dispatch subcommand, global flag, and automation primitive.
+section: reference
+order: 1
+cliCommand: dispatch
+---
+
+import { ApiDisclosure, TablePanel, Terminal } from "../../../components/docs";
+
+Every `dispatch` command prints TOON by default and supports global flags `--json`, `--headless`, and `--base-dir <path>`.
+
+## Runs & queue
+
+<ApiDisclosure
+  title="dispatch run"
+  summary="Start, inspect, wait, resume, release, close, and act on agent runs"
+  tags={[{ label: "master", tone: "master" }, { label: "--json", tone: "json" }]}
+  open={true}
+>
+
+<Terminal
+  lines={[
+    "$ dispatch run start --project app --issue github:42 --host auto",
+    "$ dispatch run ls [--history] [--fields id,status,host]",
+    "$ dispatch run wait RUN_ID [--until done] [--timeout 2h]",
+    "$ dispatch run inspect RUN_ID",
+    "$ dispatch run logs RUN_ID",
+    "$ dispatch run trace",
+    "$ dispatch run actions [RUN_ID]",
+    "$ dispatch run act RUN_ID <approve|deny|approve-design|open-board|open-review|jump>",
+    "$ dispatch run suspend RUN_ID",
+    "$ dispatch run resume [RUN_ID|--interrupted|--all]",
+    "$ dispatch run release RUN_ID",
+    "$ dispatch run close RUN_ID [--force|--save-progress]",
+    "$ dispatch run cleanup RUN_ID [--save-progress]",
+    "$ dispatch run review [RUN_ID] [--intent TEXT] [--yes]",
+    "$ dispatch run finish [RUN_ID] [--wait]",
+    "$ dispatch run cancel RUN_ID",
+    "$ dispatch run focus RUN_ID",
+    "$ dispatch run proxy RUN_ID",
+    "$ dispatch run shell RUN_ID",
+  ]}
+/>
+
+</ApiDisclosure>
+
+<ApiDisclosure
+  title="dispatch queue"
+  summary="Inspect queued runs and adjust scheduling priority"
+  tags={[{ label: "master", tone: "master" }, { label: "--json", tone: "json" }]}
+>
+
+<Terminal
+  lines={[
+    "$ dispatch queue ls",
+    "$ dispatch queue reprioritize RUN_ID --priority high",
+  ]}
+/>
+
+</ApiDisclosure>
+
+<ApiDisclosure
+  title="dispatch prune"
+  summary="Dry-run or remove old runs, safe worktrees, treehouse pools, and daemon logs"
+  tags={[{ label: "--yes", tone: "flag" }, { label: "--save-progress", tone: "flag" }]}
+>
+
+<Terminal
+  lines={[
+    "$ dispatch prune",
+    "$ dispatch prune --yes --older-than 7d --save-progress --prune-orphans",
+  ]}
+/>
+
+</ApiDisclosure>
+
+## Projects, issues & connectors
+
+<ApiDisclosure
+  title="dispatch project"
+  summary="Register repositories and configure per-project issue sources and sandboxes"
+  tags={[{ label: "master", tone: "master" }]}
+>
+
+<Terminal
+  lines={[
+    "$ dispatch project ls",
+    "$ dispatch project add /path/to/repo",
+    "$ dispatch project set app --source linear=ENG",
+    "$ dispatch project set app --sandbox tart",
+  ]}
+/>
+
+</ApiDisclosure>
+
+<ApiDisclosure
+  title="dispatch issue"
+  summary="List, view, create, close, and reopen issues across all configured sources"
+  tags={[{ label: "--schema", tone: "flag" }, { label: "--json", tone: "json" }]}
+>
+
+<Terminal
+  lines={[
+    "$ dispatch issue ls --project app",
+    "$ dispatch issue view github:42 --project app",
+    "$ dispatch issue create --project app --source linear --title \"Add search\" --priority high",
+    "$ dispatch issue create --project app --source linear --schema",
+    "$ dispatch issue close dispatch:D-1 --project app",
+  ]}
+/>
+
+</ApiDisclosure>
+
+<ApiDisclosure
+  title="dispatch connector"
+  summary="Register, inspect, and remove external issue source connectors"
+  tags={[{ label: "protocol v1", tone: "config" }]}
+>
+
+<Terminal
+  lines={[
+    "$ dispatch connector ls",
+    "$ dispatch connector add jira --command /usr/local/bin/dispatch-connector-jira --pass-env JIRA_TOKEN",
+    "$ dispatch connector remove jira",
+  ]}
+/>
+
+</ApiDisclosure>
+
+## Hosts, servers & sandboxes
+
+<ApiDisclosure
+  title="dispatch host"
+  summary="Register and inspect machines reachable over SSH and Rex"
+  tags={[{ label: "--setup-rex", tone: "flag" }]}
+>
+
+<Terminal
+  lines={[
+    "$ dispatch host ls",
+    "$ dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor",
+  ]}
+/>
+
+</ApiDisclosure>
+
+<ApiDisclosure
+  title="dispatch server"
+  summary="Install, monitor, update, and remove autonomous remote Dispatch servers"
+  tags={[{ label: "master", tone: "master" }]}
+>
+
+<Terminal
+  lines={[
+    "$ dispatch server ls",
+    "$ dispatch server setup worker1",
+    "$ dispatch server update --all",
+    "$ dispatch server remove worker1 [--force]",
+  ]}
+/>
+
+</ApiDisclosure>
+
+<ApiDisclosure
+  title="dispatch sandbox"
+  summary="Set up, check, and test OpenShell, Docker (sbx), and Tart sandboxes"
+  tags={[{ label: "--host", tone: "flag" }, { label: "--rebuild-images", tone: "flag" }]}
+>
+
+<Terminal
+  lines={[
+    "$ dispatch sandbox setup <openshell|docker|tart> [--host worker1]",
+    "$ dispatch sandbox check",
+    "$ dispatch sandbox test [--harness claude]",
+  ]}
+/>
+
+</ApiDisclosure>
+
+## System, config, skills & diagnostics
+
+<ApiDisclosure
+  title="dispatch config / harness / tools / artifact"
+  summary="Inspect and update config.yaml, harnesses, companion tools, and run artifacts"
+  tags={[{ label: "config", tone: "config" }]}
+>
+
+<Terminal
+  lines={[
+    "$ dispatch config show",
+    "$ dispatch config set hooks.default_merge human",
+    "$ dispatch harness ls",
+    "$ dispatch tools ls",
+    "$ dispatch artifact open RUN_ID <file> [--lavish]",
+  ]}
+/>
+
+</ApiDisclosure>
+
+<ApiDisclosure
+  title="dispatch daemon / status / doctor / skill / update / tui / version"
+  summary="Manage the local daemon, check readiness, manage agent skills, and update dispatch"
+  tags={[{ label: "--all", tone: "flag" }]}
+>
+
+<Terminal
+  lines={[
+    "$ dispatch status",
+    "$ dispatch daemon status",
+    "$ dispatch daemon stop",
+    "$ dispatch doctor --all",
+    "$ dispatch skill setup | status | show | remove",
+    "$ dispatch update [--check]",
+    "$ dispatch tui",
+    "$ dispatch version",
+  ]}
+/>
+
+</ApiDisclosure>
+
+## Global flags
+
+<TablePanel>
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--json` | `false` | Output raw JSON instead of TOON. |
+| `--headless` | `false` | Print the text AXI dashboard instead of launching the interactive TUI. |
+| `--base-dir <path>` | `~/.dispatch` (or `$DISPATCH_HOME`) | Override the Dispatch state and configuration directory. |
+| `--tui` | `false` | Explicitly launch the interactive TUI. |
+
+</TablePanel>

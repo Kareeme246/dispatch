@@ -1,0 +1,29 @@
+{
+  "name": "dispatch-docs",
+  "type": "module",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "typecheck": "astro check",
+    "validate": "node scripts/validate-docs.mjs",
+    "check": "pnpm run typecheck && pnpm run build && pnpm run validate",
+    "new:doc": "node scripts/new-doc.mjs"
+  },
+  "dependencies": {
+    "@astrojs/sitemap": "^3.7.3",
+    "@astrojs/starlight": "^0.43.4",
+    "@fontsource-variable/instrument-sans": "^6.0.0",
+    "@fontsource/commit-mono": "^6.0.1",
+    "astro": "^7.5.5"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "typescript": "5.9.3"
+  }
+}

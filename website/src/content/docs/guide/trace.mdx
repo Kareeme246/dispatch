@@ -1,0 +1,68 @@
+---
+title: Trace & Usage
+description: Visualize when and where agents worked on a unified timeline, with exact token and cost accounting per harness.
+section: guide
+order: 3
+---
+
+import { Callout, KeyCombo, TablePanel, Terminal } from "../../../components/docs";
+
+Press <KeyCombo keys={["t"]} /> on the **History** tab (or run `dispatch run trace`) to view a timeline showing when your agents worked, how long they waited, and which machine ran them.
+
+## Reading the timeline
+
+Each run appears as a row on a shared time axis, grouped by machine, issue, or agent:
+
+- **Solid bar**: time the agent actively worked, colored by the run's outcome (for example, red for a failed run).
+- **Thin line**: time the run waited on you (a permission prompt, design approval, or finished turn).
+- **Dashes**: time the machine did not answer (`disconnected`).
+- **Dots**: time spent waiting in the queue (`queued`).
+- **Empty gap**: suspended time (`parked`).
+- **Skipped idle stretches**: long quiet spans (such as overnight) collapse with a `╱` break and a label like `+15h`.
+
+Runs without a status log fall back to a shaded start-to-end bar with worked time prefixed by `≤`.
+
+## Trace navigation
+
+<TablePanel>
+
+| Key | Action |
+| --- | --- |
+| <KeyCombo keys={["t"]} /> | Toggle between History list and Trace timeline |
+| <KeyCombo keys={["h"]} /> / <KeyCombo keys={["l"]} /> | Pan earlier and later |
+| <KeyCombo keys={["+"]} /> / <KeyCombo keys={["-"]} /> | Zoom time window (1, 3, 7, 30 days, or all) |
+| <KeyCombo keys={["Tab"]} /> | Cycle grouping: machine, issue, or agent |
+| <KeyCombo keys={["Enter"]} /> | Open the selected run detail |
+
+</TablePanel>
+
+<Terminal
+  lines={[
+    "$ dispatch run trace",
+    "$ dispatch run trace --json",
+  ]}
+/>
+
+## Tokens & cost accounting
+
+On wider terminals (and in `dispatch run trace --json`), Dispatch displays token and API-cost totals read directly from each harness's own session files. Dispatch keeps **no price table and never estimates**; totals prefixed with `≥` indicate that one or more runs lacked recorded figures.
+
+<TablePanel>
+
+| Agent | Tokens | Cost | Source |
+| --- | --- | --- | --- |
+| **Claude Code** | Yes | Yes (once session ends) | `~/.claude/projects` session files (`cost-state` + subagents) |
+| **Codex** | Yes | No | `~/.codex/sessions` rollout files |
+| **Pi** | Yes | Yes | `~/.pi/agent/sessions` session files |
+| **OpenCode** | Yes | Yes | `~/.local/share/opencode/opencode.db` (requires `sqlite3`) |
+| **Antigravity CLI** | No | No | Not read (undocumented binary record format) |
+
+</TablePanel>
+
+- **Non-cached tokens**: primary token counts show uncached input + output; cache-read tokens appear on a separate line below the chart.
+- **Cost figures**: reflect the agent's reported API pricing, which differs from flat-rate subscription billing.
+- **Remote servers**: servers read their local harness files and sync only numeric totals in `usage.json` — conversation transcripts never leave the server.
+
+<Callout type="note" title="Sandboxed runs">
+  Runs executed inside a sandbox currently report no token or cost numbers because host harness session stores are not mounted.
+</Callout>

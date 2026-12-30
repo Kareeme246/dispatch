@@ -1,0 +1,251 @@
+/* Rex-inspired calm editorial layout + Dispatch typography over Starlight */
+
+html {
+  background: var(--dp-docs-paper);
+  color: var(--dp-docs-ink);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--dp-docs-accent-soft);
+  color: var(--dp-docs-ink);
+}
+
+/* Remove Starlight right-hand TOC column so the centered editorial reading column breathes */
+.right-sidebar-container,
+.right-sidebar,
+starlight-toc,
+mobile-starlight-toc {
+  display: none !important;
+}
+
+.main-pane {
+  width: 100% !important;
+}
+
+.content-panel {
+  border-top: none !important;
+  padding-block: 0.75rem 1.75rem !important;
+}
+
+.sl-container {
+  max-width: var(--dp-docs-measure) !important;
+  margin-inline: auto !important;
+}
+
+@media (min-width: 50rem) {
+  .sidebar-pane {
+    border-inline-end: 1px solid var(--dp-docs-rule) !important;
+    background: var(--dp-docs-paper) !important;
+  }
+
+  .main-frame {
+    padding-top: calc(var(--dp-docs-nav-height) + 1.5rem) !important;
+  }
+}
+
+/* Header bar */
+header.header {
+  border-bottom: 1px solid var(--dp-docs-rule) !important;
+  background: var(--dp-docs-glass) !important;
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  padding-inline: 1.25rem !important;
+}
+
+/* Editorial prose rhythm */
+.sl-markdown-content {
+  color: var(--dp-docs-soft);
+  font-size: 0.96875rem;
+  line-height: 1.68;
+  letter-spacing: -0.004em;
+  text-wrap: pretty;
+}
+
+.sl-markdown-content h2 {
+  margin-top: 2.6rem !important;
+  margin-bottom: 0.85rem !important;
+  font-size: 1.1875rem !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.018em;
+  line-height: 1.3;
+  color: var(--dp-docs-ink);
+}
+
+.sl-markdown-content h3 {
+  margin-top: 1.85rem !important;
+  margin-bottom: 0.65rem !important;
+  font-size: 1rem !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.012em;
+  color: var(--dp-docs-ink);
+}
+
+.sl-markdown-content h4 {
+  margin-top: 1.4rem !important;
+  font-size: 0.9375rem !important;
+  font-weight: 600 !important;
+  color: var(--dp-docs-ink);
+}
+
+.sl-markdown-content strong {
+  color: var(--dp-docs-ink);
+  font-weight: 600;
+}
+
+.sl-markdown-content a:not(.dp-no-underline) {
+  color: var(--dp-docs-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--dp-docs-muted);
+  text-underline-offset: 0.2em;
+  transition: text-decoration-color 120ms ease, color 120ms ease;
+}
+
+.sl-markdown-content a:not(.dp-no-underline):hover {
+  text-decoration-color: var(--dp-docs-accent);
+  color: var(--dp-docs-accent);
+}
+
+.sl-markdown-content :not(pre) > code {
+  font-family: var(--dp-docs-mono);
+  font-size: 0.84em;
+  padding: 0.14rem 0.38rem;
+  border-radius: 0.32rem;
+  background: var(--dp-docs-wash);
+  border: 1px solid var(--dp-docs-rule);
+  color: var(--dp-docs-ink);
+}
+
+.sl-markdown-content blockquote {
+  border-inline-start: 2px solid var(--dp-docs-accent);
+  padding-inline-start: 1rem;
+  color: var(--dp-docs-soft);
+}
+
+/* Squircle Markdown Tables (Rex .table-panel style) */
+.sl-markdown-content table {
+  display: table;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--dp-docs-surface);
+  border: 1px solid var(--dp-docs-rule);
+  border-radius: var(--dp-docs-radius);
+  overflow: hidden;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  margin-block: 1.25rem;
+}
+
+.sl-markdown-content th {
+  font-weight: 500;
+  font-size: 0.8125rem;
+  color: var(--dp-docs-muted);
+  text-align: left;
+  padding: 0.65rem 0.9rem;
+  border-bottom: 1px solid var(--dp-docs-rule);
+  background: transparent;
+}
+
+.sl-markdown-content td {
+  padding: 0.65rem 0.9rem;
+  vertical-align: top;
+  color: var(--dp-docs-soft);
+  border-top: 1px solid var(--dp-docs-rule);
+}
+
+.sl-markdown-content tbody tr:first-child td {
+  border-top: none;
+}
+
+.sl-markdown-content td:first-child code {
+  white-space: nowrap;
+}
+
+/* Wide-viewport table breathing room */
+@media (min-width: 74rem) {
+  .dp-table-panel {
+    width: max-content;
+    min-width: 100%;
+    max-width: min(calc(100% + 7rem), calc(100vw - 20rem));
+  }
+}
+
+/* Expressive Code panels match our squircle surface */
+.sl-markdown-content .expressive-code {
+  margin-block: 1.25rem;
+}
+
+.sl-markdown-content .expressive-code .frame {
+  border-radius: var(--dp-docs-radius);
+  border: 1px solid var(--dp-docs-rule);
+  overflow: hidden;
+}
+
+.sl-markdown-content .expressive-code pre {
+  background: var(--dp-docs-surface) !important;
+  border: none !important;
+}
+
+/* Footer pagination cards */
+.pagination-links a {
+  border-radius: var(--dp-docs-radius) !important;
+  border: 1px solid var(--dp-docs-rule) !important;
+  background: var(--dp-docs-surface) !important;
+  box-shadow: none !important;
+  padding: 0.85rem 1.05rem !important;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.pagination-links a:hover {
+  border-color: var(--dp-docs-accent) !important;
+  background: var(--dp-docs-surface-raised) !important;
+}
+
+/* Subtle meta footer (Edit link / last updated) */
+footer.meta {
+  border-top: 1px solid var(--dp-docs-rule);
+  margin-top: 2.5rem;
+  padding-top: 1.25rem;
+  font-size: 0.8125rem;
+  color: var(--dp-docs-muted);
+}
+
+/* Search modal polish */
+site-search button[data-open-modal] {
+  width: 100% !important;
+  max-width: none !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--dp-docs-rule) !important;
+  background: var(--dp-docs-surface) !important;
+  color: var(--dp-docs-muted) !important;
+  font-size: 0.84rem !important;
+  padding: 0.42rem 0.78rem !important;
+  height: auto !important;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
+site-search button[data-open-modal]:hover {
+  border-color: var(--dp-docs-accent) !important;
+  color: var(--dp-docs-ink) !important;
+}
+
+site-search dialog {
+  border-radius: 1rem !important;
+  border: 1px solid var(--dp-docs-rule) !important;
+  background: var(--dp-docs-surface) !important;
+}
+
+/* Prevent horizontal overflow in nested blocks */
+.sl-markdown-content > * {
+  min-width: 0;
+}
+
+@media (max-width: 49.99rem) {
+  .sl-markdown-content table {
+    display: block;
+    overflow-x: auto;
+  }
+}

@@ -1,0 +1,101 @@
+---
+title: Configuration (config.yaml)
+description: Complete schema reference for ~/.dispatch/config.yaml covering scheduler, recovery, hosts, harnesses, hooks, sandboxes, and defaults.
+section: reference
+order: 2
+---
+
+import { Callout, TablePanel } from "../../../components/docs";
+
+Dispatch stores configuration in `~/.dispatch/config.yaml` (or `$DISPATCH_HOME/config.yaml`) with file mode `0600`. Use `dispatch config show` and `dispatch config set <key> <value>` rather than editing state files manually.
+
+## Full structure
+
+```yaml
+role: master
+theme: kanagawa
+
+updates:
+  check: true
+
+scheduler:
+  poll_interval: 15s
+  status_poll_interval: 3s
+  max_concurrent_per_host: 3
+  allow_busy_for_critical: true
+  host_limits:
+    worker1: 6
+  thresholds:
+    max_cpu_pct: 80
+    max_mem_pct: 85
+    disallowed_verdicts: [saturated, unreachable]
+
+recovery:
+  disconnect_timeout: 5m
+  wake_grace: 15s
+
+hooks:
+  default_design: lavish-axi
+  default_review: adversarial
+  default_merge: human
+  split_review_block: false
+
+sandbox:
+  provider: none
+  memory: 8g
+  cpus: 4
+  max_vms: 1
+  tart_base_image: ghcr.io/cirruslabs/macos-sequoia-xcode:latest
+  allow_hosts: []
+
+ui:
+  issue_meta_style: badge
+
+defaults:
+  task: implement
+  harness: claude
+  model: opus
+  effort: high
+  subagents: 2-5
+  target_host: auto
+  priority: normal
+```
+
+## Section reference
+
+<TablePanel>
+
+| Key | Type & default | Description |
+| --- | --- | --- |
+| `role` | `master` \| `server` (`master`) | Whether this daemon schedules globally (`master`) or runs handed-off runs (`server`). |
+| `max_runs` | integer (`3`) | Server-side slot limit (`0` takes no new runs). |
+| `theme` | string (`kanagawa`) | Built-in `kanagawa` or a Ghostty theme file name in your themes directory. |
+| `updates.check` | boolean (`true`) | Enables 24-hour background release checks. Overridden by `DISPATCH_NO_UPDATE_CHECK=1`. |
+| `scheduler.poll_interval` | duration (`15s`) | Queue scheduling interval. |
+| `scheduler.status_poll_interval` | duration (`3s`) | Live agent status polling interval. |
+| `scheduler.max_concurrent_per_host` | integer (`3`) | Default slot cap on the local machine. |
+| `scheduler.host_limits.<alias>` | integer (`3`) | Per-server concurrency cap forwarded to the remote server. |
+| `recovery.disconnect_timeout` | duration (`5m`) | Time a `disconnected` run waits before requesting attention and freeing its slot. |
+| `recovery.wake_grace` | duration (`15s`) | Delay after laptop wake before checking server links. |
+| `hooks.default_design` | string | Default design hook (`lavish-axi`, `native-plan`, or custom name). |
+| `hooks.default_review` | string | Default review hook (`adversarial`, `self`, or custom name). |
+| `hooks.default_merge` | `yolo` \| `human` | Default PR merge policy. |
+| `hooks.split_review_block` | boolean (`false`) | Launches adversarial review in a right split-screen Rex pane by default. |
+| `harnesses.<name>` | object | `adapter`, `binary`, `default_model`, `models`, `efforts`, `extra_args`, `env`, `approval` (`approve`, `deny`, `disabled`), `disabled`. |
+| `linear` | object | `api_key`, `api_url`, `oauth_client_id`, `oauth_redirect_uri` (also reads `LINEAR_API_KEY` and `LINEAR_OAUTH_CLIENT_ID`). |
+| `connectors.<name>` | object | `command` (absolute path), `args`, `pass_env`, `env`, `timeout` (default `30s`). |
+| `sandbox.provider` | `none` \| `docker` \| `openshell` \| `tart` | Global sandbox runtime (`none` by default). |
+| `sandbox.memory` | size (`8g`) | Memory per sandbox (e.g. `8g` or `4096m`). |
+| `sandbox.cpus` | integer (`4`) | vCPUs allocated per sandbox. |
+| `sandbox.max_vms` | `1` \| `2` | Tart macOS VM cap per host (default `1` on master, `2` on server; Apple `Virtualization.framework` limit is `2`). |
+| `sandbox.tart_base_image` | image ref | Base OCI image cloned for Tart macOS templates. |
+| `sandbox.allow_hosts` | string[] | Additional public hostnames allowed through OpenShell/Docker egress policies. |
+| `sandbox.image.<agent>` | map | Override built sandbox image per agent (`claude`, `codex`, `agy`). |
+| `ui.issue_meta_style` | `badge` \| `label` (`badge`) | Render issue state, priority, and labels as filled pills or colored text. |
+| `defaults.*` | object | Wizard defaults saved via `s` (`task`, `harness`, `model`, `effort`, `subagents`, `target_host`, `priority`). |
+
+</TablePanel>
+
+<Callout type="note" title="Environment overrides">
+  `DISPATCH_HOME` relocates `~/.dispatch`, `DISPATCH_NO_UPDATE_CHECK=1` disables release checks, and `LINEAR_API_KEY` / `LINEAR_OAUTH_CLIENT_ID` provide Linear credentials without storing them on disk.
+</Callout>

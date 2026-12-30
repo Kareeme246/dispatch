@@ -1,0 +1,113 @@
+---
+import { SECTION_LABELS, type SectionId, markdownUrl } from "../../config/navigation";
+
+const { entry, id } = Astro.locals.starlightRoute;
+const section = (entry.data.section ?? "getting-started") as SectionId;
+const showEyebrow = section !== "getting-started";
+const sectionLabel = SECTION_LABELS[section];
+const status = entry.data.status;
+const mdHref = markdownUrl(id);
+---
+
+<div class="dp-page-head">
+  <h1 id="_top" class="dp-page-title">
+    {
+      showEyebrow && (
+        <span class="dp-page-section">
+          {sectionLabel}
+          <svg
+            class="dp-page-chevron"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M9 5l7 7-7 7" />
+          </svg>
+        </span>
+      )
+    }
+    <span>{entry.data.title}</span>
+  </h1>
+
+  <div class="dp-page-meta">
+    {
+      status && status !== "stable" && (
+        <span class:list={["dp-status-chip", `is-${status}`]}>{status}</span>
+      )
+    }
+    <a class="dp-md-link" href={mdHref} title="Open raw Markdown for agents and LLMs">
+      Markdown
+    </a>
+  </div>
+</div>
+
+<style>
+  .dp-page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    padding-bottom: 0.65rem;
+  }
+
+  .dp-page-title {
+    margin: 0;
+    font-size: 1.75rem;
+    line-height: 1.18;
+    letter-spacing: -0.025em;
+    font-weight: 650;
+    color: var(--dp-docs-ink);
+  }
+
+  .dp-page-section {
+    color: var(--dp-docs-muted);
+    font-weight: 500;
+    margin-right: 0.15rem;
+  }
+
+  .dp-page-chevron {
+    display: inline-block;
+    width: 0.78em;
+    height: 0.78em;
+    vertical-align: -0.08em;
+    margin-inline: 0.08em;
+  }
+
+  .dp-page-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+  }
+
+  .dp-status-chip {
+    font-family: var(--dp-docs-mono);
+    font-size: 0.72rem;
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    background: var(--dp-docs-yellow-soft);
+    color: var(--dp-docs-yellow);
+  }
+
+  .dp-md-link {
+    font-family: var(--dp-docs-mono);
+    font-size: 0.75rem;
+    color: var(--dp-docs-muted);
+    text-decoration: none;
+    padding: 0.18rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--dp-docs-rule);
+    background: var(--dp-docs-surface);
+    transition: color 120ms ease, border-color 120ms ease;
+  }
+
+  .dp-md-link:hover {
+    color: var(--dp-docs-ink);
+    border-color: var(--dp-docs-accent);
+  }
+</style>

@@ -1,0 +1,79 @@
+---
+title: Run Lifecycle
+description: Every run state from queued to finished, how the scheduler assigns hosts, and how PR delivery and recovery work.
+section: concepts
+order: 1
+---
+
+import { Callout, StatusBadge, TablePanel, Terminal } from "../../../components/docs";
+
+Every agent run moves through a well-defined state machine tracked by the owning dispatch daemon.
+
+## Run statuses
+
+<TablePanel>
+
+| Status | Meaning |
+| --- | --- |
+| <StatusBadge status="queued" /> | Waiting for an available host slot. |
+| <StatusBadge status="provisioning" /> | Leasing a git worktree (or starting a sandbox) and opening a Rex terminal. Transient connection errors retry up to 2 times. |
+| <StatusBadge status="working" /> | The agent is actively running. |
+| <StatusBadge status="blocked" /> | The agent is waiting on you — a permission prompt, a design approval, or a review gate. |
+| <StatusBadge status="idle" /> | The agent finished its turn and is waiting for further input or delivery completion. |
+| <StatusBadge status="disconnected" /> | Its server is offline or Rex stopped answering. The run keeps going and reconnects automatically. If Rex stays unreachable past `recovery.disconnect_timeout` (default `5m`), the run requests attention and frees its slot. |
+| <StatusBadge status="parked" /> | The agent stopped before delivering (suspended, crashed/exited, or terminal closed). Crash output and exit code are captured, the dead terminal is cleared, and the workspace is kept for manual resume or close. |
+| <StatusBadge status="awaiting-merge" /> | You released the agent while its PR is open. Its host slot is free and its worktree is kept while Dispatch tracks the PR; it becomes `finished` on merge or `cancelled` if closed unmerged. |
+| <StatusBadge status="finished" /> | Delivered: its PR merged, its issue closed with no PR open, or the agent reported completion. |
+| <StatusBadge status="failed" /> | Provisioning or execution failed and nothing remains to resume. |
+| <StatusBadge status="cancelled" /> | Cancelled, closed before delivery, or work discarded. |
+
+</TablePanel>
+
+## Delivery & automatic cleanup
+
+Dispatch watches each run's pull request right after an agent transitions from `working` or `blocked` to `idle`, and sweeps again every 45 seconds.
+
+Once the PR merges (or the issue closes with no open PR) and the agent is not working, Dispatch closes the Rex terminal, returns the worktree when nothing would be lost, and moves the run to the **History** tab (`dispatch run ls --history`). Worktrees with uncommitted or unpushed commits are preserved and the run explains why.
+
+Delivery depends on the run's merge policy (`--merge`):
+
+- **`yolo`**: once the agent opens and merges its PR, it runs `dispatch run finish --wait` (or `sh "$DISPATCH_FINISH_SCRIPT" --wait`). Dispatch verifies that the worktree is clean, CI checks pass, and the PR merged before closing the session.
+- **`human`**: the agent leaves the PR open and stops. Dispatch closes the session automatically when a human merges the PR. You can also free the agent's slot early with `dispatch run release <run-id>`, moving the run into `awaiting-merge` while keeping the worktree ready for `dispatch run resume <run-id>` if review comments arrive.
+
+## How queued runs get a host
+
+The daemon rechecks the queue every `scheduler.poll_interval` (default `15s`) with fresh load readings, and immediately whenever a run is queued, reprioritized, starts, or frees a slot. Higher priority (`critical` → `high` → `normal` → `low`) runs first, then oldest.
+
+- **Named host (`--host worker1`)**: waits for that host and never migrates. A connected server receives the run immediately and queues it locally, so it starts even if your laptop sleeps.
+- **`auto` (`--host auto`)**: picks the host with the most headroom across CPU, memory, and free run slots. Skips hosts that are busy, not set up as a server, offline, or missing the required harness (or sandbox readiness).
+- **One start at a time per host**: each host provisions one run at a time so subsequent placements observe updated load and a slow machine cannot stall others.
+- **Load readings**: if `resource-monitor-axi` fails, Dispatch reuses the last reading for up to 2 minutes before falling back to local placement only.
+- **Slot limits**: each host takes up to 3 concurrent runs by default. Runs waiting on you still hold their slot; suspend one (`dispatch run suspend`) to free it. Limit changes take effect without restarting the daemon.
+
+<Terminal
+  lines={[
+    "$ dispatch config set scheduler.max_concurrent_per_host 4",
+    "$ dispatch config set scheduler.host_limits.worker1 6",
+    "$ dispatch queue ls",
+  ]}
+/>
+
+## Recovery, resume & pruning
+
+<Terminal
+  lines={[
+    "$ dispatch run suspend RUN_ID",
+    "$ dispatch run resume RUN_ID",
+    "$ dispatch run resume --interrupted",
+    "$ dispatch run close RUN_ID --save-progress",
+    "$ dispatch prune --yes",
+  ]}
+/>
+
+- **Deterministic resume**: Dispatch records each run's `harness_session_id` so `dispatch run resume` targets that exact session with recovery context, falling back to `--continue` or the original prompt when no session ID was saved.
+- **Snapshot before discarding**: passing `--save-progress` to `run close`, `run cleanup`, or `prune` snapshots uncommitted or unpushed work onto a `dispatch/saved/...` git branch before returning the worktree.
+- **Pruning**: `dispatch prune` is a dry run by default; pass `--yes` to remove old terminal runs and files, return safe retained worktrees, prune unused `treehouse` pools locally and on connected servers, and trim `~/.dispatch/daemon.log`.
+
+<Callout type="warning" title="Offline servers">
+  Commands targeting a run owned by an offline server fail cleanly without mutating state. Wait until `dispatch server ls` reports `ready`, or remove a decommissioned host with `dispatch server remove <name> --force`.
+</Callout>

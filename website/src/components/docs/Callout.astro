@@ -1,0 +1,87 @@
+---
+interface Props {
+  type?: "note" | "tip" | "warning" | "danger";
+  title?: string;
+}
+
+const { type = "note", title } = Astro.props;
+const defaultTitles = {
+  note: "Note",
+  tip: "Tip",
+  warning: "Warning",
+  danger: "Important",
+} as const;
+const heading = title ?? defaultTitles[type];
+---
+
+<aside class:list={["dp-callout", `is-${type}`]} role="note">
+  <div class="dp-callout-title">{heading}</div>
+  <div class="dp-callout-body">
+    <slot />
+  </div>
+</aside>
+
+<style>
+  .dp-callout {
+    margin-block: 1.25rem;
+    padding: 0.9rem 1.05rem;
+    border-radius: var(--dp-docs-radius);
+    background: var(--dp-docs-surface);
+    border: 1px solid var(--dp-docs-rule);
+    border-left-width: 3px;
+  }
+
+  .dp-callout.is-note {
+    border-left-color: var(--dp-docs-accent);
+  }
+
+  .dp-callout.is-tip {
+    border-left-color: var(--dp-docs-green);
+  }
+
+  .dp-callout.is-warning {
+    border-left-color: var(--dp-docs-yellow);
+  }
+
+  .dp-callout.is-danger {
+    border-left-color: var(--dp-docs-red);
+  }
+
+  .dp-callout-title {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    margin-bottom: 0.35rem;
+    color: var(--dp-docs-ink);
+  }
+
+  .dp-callout.is-note .dp-callout-title {
+    color: var(--dp-docs-accent);
+  }
+
+  .dp-callout.is-tip .dp-callout-title {
+    color: var(--dp-docs-green);
+  }
+
+  .dp-callout.is-warning .dp-callout-title {
+    color: var(--dp-docs-yellow);
+  }
+
+  .dp-callout.is-danger .dp-callout-title {
+    color: var(--dp-docs-red);
+  }
+
+  .dp-callout-body {
+    font-size: 0.9125rem;
+    line-height: 1.6;
+    color: var(--dp-docs-soft);
+  }
+
+  .dp-callout-body :global(> :first-child) {
+    margin-top: 0;
+  }
+
+  .dp-callout-body :global(> :last-child) {
+    margin-bottom: 0;
+  }
+</style>

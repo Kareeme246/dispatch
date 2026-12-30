@@ -1,0 +1,153 @@
+---
+export interface ApiTag {
+  label: string;
+  tone?: "default" | "flag" | "config" | "env" | "master" | "json";
+}
+
+interface Props {
+  title: string;
+  summary?: string;
+  tags?: readonly ApiTag[];
+  open?: boolean;
+}
+
+const { title, summary, tags = [], open = false } = Astro.props;
+---
+
+<details class="dp-api" open={open}>
+  <summary class="dp-api-summary">
+    <svg
+      class="dp-api-chevron"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6 3.5 10.5 8 6 12.5" />
+    </svg>
+    <code class="dp-api-name">{title}</code>
+    {
+      tags.length > 0 && (
+        <span class="dp-api-tags">
+          {tags.map((tag) => (
+            <span class:list={["dp-api-tag", `is-${tag.tone ?? "default"}`]}>
+              {tag.label}
+            </span>
+          ))}
+        </span>
+      )
+    }
+    {summary && <span class="dp-api-desc">{summary}</span>}
+  </summary>
+  <div class="dp-api-body">
+    <slot />
+  </div>
+</details>
+
+<style>
+  .dp-api {
+    border-top: 1px solid var(--dp-docs-rule);
+    margin-block: 0;
+  }
+
+  .dp-api:last-of-type {
+    border-bottom: 1px solid var(--dp-docs-rule);
+  }
+
+  .dp-api-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.65rem;
+    padding: 0.8rem 0.25rem;
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+  }
+
+  .dp-api-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .dp-api-chevron {
+    width: 0.8rem;
+    height: 0.8rem;
+    color: var(--dp-docs-muted);
+    flex-shrink: 0;
+    transition: transform 150ms ease;
+  }
+
+  .dp-api[open] > .dp-api-summary .dp-api-chevron {
+    transform: rotate(90deg);
+  }
+
+  .dp-api-name {
+    font-family: var(--dp-docs-mono);
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--dp-docs-ink);
+    background: none;
+    border: none;
+    padding: 0;
+  }
+
+  .dp-api-tags {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .dp-api-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    font-family: var(--dp-docs-mono);
+    font-size: 0.7rem;
+    line-height: 1.3;
+    background: var(--dp-docs-wash);
+    color: var(--dp-docs-soft);
+  }
+
+  .dp-api-tag.is-flag {
+    background: var(--dp-docs-accent-soft);
+    color: var(--dp-docs-accent);
+  }
+
+  .dp-api-tag.is-config {
+    background: var(--dp-docs-teal-soft);
+    color: var(--dp-docs-teal);
+  }
+
+  .dp-api-tag.is-env {
+    background: var(--dp-docs-warm-soft);
+    color: var(--dp-docs-warm);
+  }
+
+  .dp-api-tag.is-master {
+    background: var(--dp-docs-mauve-soft);
+    color: var(--dp-docs-mauve);
+  }
+
+  .dp-api-tag.is-json {
+    background: var(--dp-docs-green-soft);
+    color: var(--dp-docs-green);
+  }
+
+  .dp-api-desc {
+    color: var(--dp-docs-muted);
+    font-size: 0.85rem;
+    margin-left: auto;
+  }
+
+  .dp-api-body {
+    padding: 0.15rem 0 1.2rem 1.45rem;
+  }
+
+  .dp-api-body :global(> :first-child) {
+    margin-top: 0;
+  }
+</style>

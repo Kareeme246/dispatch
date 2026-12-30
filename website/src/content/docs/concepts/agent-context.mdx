@@ -1,0 +1,75 @@
+---
+title: Agent Context & Hooks
+description: The four context layers every run receives, design and review hooks, merge policies, and split-screen review blocks.
+section: concepts
+order: 2
+---
+
+import { Callout, TablePanel, Terminal } from "../../../components/docs";
+
+Every dispatched agent starts with a clean, structured contract so it knows its task, branch, artifact directory, and delivery rules without scraping `~/.dispatch` files.
+
+## Four layers of context
+
+1. **Environment variables**: injected into the agent's shell (or sandbox environment):
+   - `$DISPATCH_RUN_ID`, `$DISPATCH_PROJECT`, `$DISPATCH_TASK`, `$DISPATCH_ISSUES`
+   - `$DISPATCH_ARTIFACT_DIR`, `$DISPATCH_BRANCH`, `$DISPATCH_REPO`, `$DISPATCH_FINISH_SCRIPT`
+   - `$DISPATCH_DESIGN_HOOK`, `$DISPATCH_REVIEW_HOOK`, `$DISPATCH_MERGE_POLICY`
+   - `$DISPATCH_HARNESS_SESSION_ID` (when available) and `$DISPATCH_SPLIT_REVIEW_BLOCK` (when enabled)
+   - Harness profile variables such as `CLAUDE_CONFIG_DIR`
+2. **Workflow contract**: a thin system prompt pointing the agent at the skills and CLIs it may use (`lavish-axi`, `no-mistakes`, `gh-axi`), its sub-agent budget (`--subagents`), and any extra `--context` you supplied.
+3. **Task prompt (`prompt.md`)**: a clean, issue-only prompt containing the fetched issue title, body, and comments, explicitly marked as untrusted issue content.
+4. **Telemetry & artifacts**: live status streamed through `rex events`, interactive Lavish boards opened via `dispatch run act <run-id> open-board`, and deliverables indexed from `$DISPATCH_ARTIFACT_DIR/`.
+
+Every run stores its prompts, `events.jsonl`, `debug.jsonl`, and artifacts in `~/.dispatch/runs/<project>/<run-id>/`.
+
+## Design, review & merge hooks
+
+Tasks that implement code separate **design**, **review**, and **merge** into independent controls. Defaults live under `hooks.*` in `~/.dispatch/config.yaml` and in Settings (`,` → **workflow**).
+
+<TablePanel>
+
+| Flag | Built-in values | Default config key |
+| --- | --- | --- |
+| `--task` | `implement`, `design`, `design+implement` | `defaults.task` |
+| `--design-hook` | `lavish-axi` (interactive HTML board), `native-plan` (in-session plan), or a custom entry under `hooks.design` | `hooks.default_design` |
+| `--review` | `adversarial` (`no-mistakes` review pipeline), `self` (agent reviews its own diff), or a custom entry under `hooks.review` | `hooks.default_review` |
+| `--merge` | `yolo` (agent merges after review & CI pass), `human` (PR stays open for human review) | `hooks.default_merge` |
+
+</TablePanel>
+
+<Terminal
+  lines={[
+    "$ dispatch config set hooks.default_merge human",
+    "$ dispatch config set hooks.default_review adversarial",
+    "$ dispatch config set hooks.split_review_block true",
+  ]}
+/>
+
+<Callout type="note" title="Backwards compatibility">
+  Older configs using `hooks.default_delivery`, `hooks.delivery`, or `--delivery adversarial|human-review|direct-pr` continue to work and map onto review hooks automatically.
+</Callout>
+
+## Split-screen review blocks
+
+When `hooks.split_review_block` is enabled (or `--split-review` is passed to `dispatch run start`), adversarial `no-mistakes` reviews launch in a right-hand split-screen Rex pane beside the agent's terminal instead of inline.
+
+You can also open a split review block on demand for any active non-sandboxed run with `dispatch run review [run-id]` or by pressing `R` in the TUI.
+
+## Custom hooks
+
+Define reusable design or review hooks in `~/.dispatch/config.yaml`:
+
+```yaml
+hooks:
+  default_design: lavish-axi
+  default_review: adversarial
+  default_merge: human
+  review:
+    - name: security-audit
+      label: Security Audit
+      description: Run threat model checks before opening a PR
+      prompt: Audit every auth, input validation, and secret-handling path in the diff before opening a PR.
+```
+
+The resolved hook prompt text is frozen on the run record (`hook_prompts`) when the run is created, so servers render the exact same contract even if you edit `config.yaml` later.

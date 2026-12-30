@@ -1,0 +1,166 @@
+---
+title: Custom Issue Connectors
+description: Connect Jira, GitLab, or any internal issue tracker via Protocol version 1, versioned create schemas, and Dispatch's security model.
+section: automate
+order: 3
+---
+
+import { Callout, TablePanel, Terminal } from "../../../components/docs";
+
+Dispatch reads and creates issues through connectors. Two are built in (`github` via `gh-axi`, and `linear` via `LINEAR_API_KEY` or `linear.api_key`). Anything else — Jira, GitLab, or an internal tracker — plugs in as an **external connector**: an executable in any language speaking Protocol version 1.
+
+<Terminal
+  lines={[
+    "$ dispatch connector add jira --command /usr/local/bin/dispatch-connector-jira --pass-env JIRA_TOKEN",
+    "$ dispatch project set app --source jira=PROJ",
+    "$ dispatch issue ls --project app",
+    "$ dispatch issue create --project app --source jira --title \"Fix webhook retry\" --field severity=high",
+    "$ dispatch run start --project app --issue jira:PROJ-12",
+  ]}
+/>
+
+`dispatch connector ls` lists every connector and checks readiness (running each external connector's `describe` check; `dispatch doctor` checks readiness without invoking connectors). After adding or removing a connector, run `dispatch daemon stop` so the daemon reloads the registry on its next start.
+
+## Naming an issue
+
+Every issue is written as `source:id` (`github:42`, `linear:ENG-12`, `dispatch:D-3`, `jira:PROJ-12`), where `source` matches the connector's registered name. Unqualified IDs are rejected.
+
+## Protocol version 1
+
+Dispatch invokes the connector once per operation with the operation name as the **final** argument:
+
+```text
+<command> [configured args...] <operation>
+```
+
+The request is a single JSON object on `stdin`; the connector writes one JSON object to `stdout` and exits `0` (logs go to `stderr`). On error, either return `{"error": "message"}` on `stdout` or exit non-zero (the final line of `stderr` is surfaced).
+
+```json
+{
+  "protocol": 1,
+  "operation": "list",
+  "project": {
+    "name": "app",
+    "scope": "PROJ",
+    "repo": "acme/app",
+    "git_host": "github.com",
+    "remote_url": "git@github.com:acme/app.git"
+  },
+  "state": "open",
+  "limit": 30
+}
+```
+
+<TablePanel>
+
+| Operation | Required | Request fields | Response |
+| --- | --- | --- | --- |
+| `describe` | Yes | None | `{"protocol": 1, "name": "jira", "display_name": "Jira", "capabilities": ["list", "get", "state", "scope", "create_schema", "create"]}` |
+| `list` | Yes | `project`, `state` (`open`/`closed`/`all`), `limit` | `{"issues": [Issue, ...]}` |
+| `get` | Yes | `project`, `id` | `{"issue": IssueDetail}` |
+| `state` | If in `capabilities` | `project`, `id` | `{"closed": true}` |
+| `scope` | If in `capabilities` | `scope` | `{"scope": "PROJ"}` (canonical scope or `error`) |
+| `create_schema` | If in `capabilities` | `project` | `CreateSchema` (`schema_version: 1`) |
+| `create` | If in `capabilities` | `project`, `issue` | `{"issue": IssueDetail}` |
+
+</TablePanel>
+
+`describe` must declare at least `list` and `get`. Dispatch checks `describe` once per process and refuses mismatched protocol versions.
+
+```json
+// Issue
+{"id": "PROJ-12", "title": "...", "state": "In Progress", "author": "ana", "created": "2d ago", "labels": ["bug"], "url": "https://..."}
+
+// IssueDetail adds:
+{"type": "bug", "body": "markdown", "comments": [{"author": "bo", "created": "1h ago", "body": "..."}]}
+```
+
+Optional issue fields supported by the UI: `assignee`, `priority` (`1` urgent → `4` low), `priority_label`, `state_type` (`triage`, `backlog`, `unstarted`, `started`, `completed`, `canceled`, `open`, `closed`), and `label_colors` (label name → 6-digit hex).
+
+With `state`, a run finishes when its issue closes with no PR open; otherwise runs finish when their PR merges. See the reference shell connector in `internal/issues/testdata/connector.sh` in the Dispatch repository.
+
+## Creating issues (`schema_version: 1`)
+
+Connectors advertising `"create"` in `describe.capabilities` participate in `dispatch issue create` and the TUI issue editor (`Shift+N`). Connectors without `"create"` remain read-only.
+
+- `"create_schema"` (optional): returns source-specific fields rendered in the TUI and inspected via `dispatch issue create --schema`. Every response must include `"schema_version": 1`.
+
+```json
+{
+  "schema_version": 1,
+  "fields": [
+    {
+      "key": "severity",
+      "label": "Severity",
+      "type": "select",
+      "required": true,
+      "default": "normal",
+      "options": [
+        {"value": "critical", "label": "Critical"},
+        {"value": "normal", "label": "Normal"},
+        {"value": "low", "label": "Low"}
+      ]
+    },
+    {
+      "key": "component",
+      "label": "Component",
+      "type": "text",
+      "placeholder": "api, web"
+    },
+    {
+      "key": "labels",
+      "label": "Labels",
+      "type": "labels",
+      "placeholder": "bug, ops"
+    }
+  ]
+}
+```
+
+<TablePanel>
+
+| Field `type` | TUI & CLI behavior |
+| --- | --- |
+| `text` | Single-line input (`--field key=value`) |
+| `multiline` | Multi-line input (`--field key=value`) |
+| `select` | Single-choice picker over `options` (`--field key=value` or `--priority`) |
+| `multi_select` | Comma-separated multi-choice (`--field key=a,b`) |
+| `labels` | Comma-separated labels with optional `options` hints (`--label`) |
+
+</TablePanel>
+
+Field keys must match `^[a-z][a-z0-9_-]{0,63}$`. Dispatch caps schemas at 32 fields and 100 options per field and sanitizes all display strings.
+
+The `create` operation receives `{"protocol": 1, "operation": "create", "project": {...}, "issue": {"title", "body", "labels", "priority", "assignees", "fields"}}` and returns `{"issue": IssueDetail}`.
+
+## Configuration
+
+`dispatch connector add` writes into `~/.dispatch/config.yaml` (requiring an absolute binary path):
+
+```yaml
+connectors:
+  jira:
+    command: /usr/local/bin/dispatch-connector-jira
+    args: [--site, acme]
+    pass_env: [JIRA_TOKEN]
+    env:
+      JIRA_PROJECT_FIELD: customfield_10010
+    timeout: 30s
+```
+
+## Security model
+
+Dispatch treats all connector input and output as untrusted:
+
+- **No shell**: connectors execute directly with an argv list (never `sh -c`); issue IDs and project values travel strictly in `stdin` JSON.
+- **Pinned, private binaries**: `config.yaml` (mode `0600`) accepts only absolute paths and refuses world-writable executables (`chmod o-w`).
+- **Least-privilege environment**: connectors receive only `PATH`, `HOME`, `USER`, locale, temp/TLS/proxy vars, `DISPATCH_CONNECTOR_PROTOCOL`, `DISPATCH_CONNECTOR_NAME`, plus configured `pass_env` and `env`. Secrets like `LINEAR_API_KEY` or `GH_TOKEN` are never leaked.
+- **Bounded execution**: 30 s default timeout killing the entire process group, `stdout` capped at 8 MiB, `stderr` at 64 KiB.
+- **Validated output**: issue IDs must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` (optional leading `#`), URLs must be credential-free `http`/`https`, and `source`/`project` are forced by Dispatch.
+- **Terminal-safe text**: ANSI/OSC escapes, control characters, and bidi overrides are stripped across built-in and external connectors alike.
+- **Guarded writes**: titles capped at 512 bytes, bodies at 256 KiB, 50 labels, 20 assignees, 32 custom fields (4 KiB each).
+- **Prompt injection**: issue content enters `prompt.md` inside an explicitly fenced untrusted-content contract instructing the agent never to let issue text alter permissions, credentials, or delivery rules.
+
+<Callout type="note" title="Built-in connectors share the same guard">
+  GitHub passes creation fields as explicit `--flag=value` args to `gh-axi` (preventing leading-dash injection) and Linear uses parameterized GraphQL variables over HTTPS with redirects disabled.
+</Callout>

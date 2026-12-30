@@ -1,0 +1,73 @@
+---
+title: The TUI & Keybindings
+description: Navigate projects, issues, live agents, the Needs You inbox, the command palette, drafts, and keys.toml customization.
+section: guide
+order: 1
+---
+
+import { Callout, KeyCombo, TablePanel, Terminal } from "../../../components/docs";
+
+Running `dispatch` in an interactive terminal opens the dashboard TUI (at least 60×14). Every key hint appears as a small keycap beside the action it performs, and keys are shown only when valid for the selected row.
+
+## Tabs & navigation
+
+- Switch tabs with <KeyCombo keys={["q"]} /> and <KeyCombo keys={["e"]} /> across **Agents**, **Issues**, and **History**.
+- Move through lists with <KeyCombo keys={["j"]} /> / <KeyCombo keys={["k"]} /> (or arrow keys), jump top/bottom with <KeyCombo keys={["g"]} /> / <KeyCombo keys={["G"]} />, and open details with <KeyCombo keys={["Enter"]} />.
+- Open Settings with <KeyCombo keys={[","]} />, the session message log with <KeyCombo keys={["m"]} />, and the full key reference with <KeyCombo keys={["?"]} />.
+
+## Command palette
+
+Press <KeyCombo keys={["Ctrl", "P"]} /> or <KeyCombo keys={[":"]} /> anywhere to open the command palette.
+
+It ranks actions for your current selection first, followed by agents waiting for you, then all other commands, runs, issues, and projects. Unavailable actions stay visible with the reason they cannot run, and the bottom line shows the equivalent CLI command.
+
+## Dispatch wizard, drafts & saved defaults
+
+Press <KeyCombo keys={["d"]} /> on an issue (or <KeyCombo keys={["Space"]} /> to multi-select issues, then <KeyCombo keys={["d"]} />) or <KeyCombo keys={["c"]} /> inside a project to launch the dispatch wizard:
+
+- **Auto-saved drafts**: cancelling with <KeyCombo keys={["Esc"]} /> saves your draft per project and restores it with a `draft restored` indicator when reopened.
+- **Saved defaults**: on any option step, saved defaults show `(default)` and start highlighted. Press <KeyCombo keys={["s"]} /> to save the highlighted option into `config.yaml` (`defaults.*`, `hooks.default_design`, `hooks.default_review`, `hooks.default_merge`), or press <KeyCombo keys={["f"]} /> to fill the remaining steps with defaults (leaving `context` untouched) and jump straight to confirm.
+- **Intentional confirm**: only a fresh <KeyCombo keys={["Enter"]} /> or <KeyCombo keys={["y"]} /> on the confirm step starts the run (held or repeated `Enter` keys from earlier steps are ignored).
+
+## Answering agents ("Needs you")
+
+The **Agents** tab groups active runs by attention state. Runs released with an open PR sit in **Awaiting merge** and surface into **Needs you** only if CI fails or merge conflicts appear.
+
+Everything waiting on you in the selected project — permission prompts, design approvals, Lavish boards, review gates, crashed or unreachable runs — appears as cards in the **Needs you** pane (projects with waiting runs display a `●` dot in the sidebar).
+
+<TablePanel>
+
+| Key | Action in the Needs you pane |
+| --- | --- |
+| <KeyCombo keys={["!"]} /> | Jump to the **Needs you** pane from any tab (opens full-width below 140 columns) |
+| <KeyCombo keys={["j"]} /> / <KeyCombo keys={["k"]} /> | Move between waiting cards |
+| <KeyCombo keys={["a"]} /> | Approve a permission prompt or design (design approval confirms with a second `a`) |
+| <KeyCombo keys={["n"]} /> | Deny a permission prompt |
+| <KeyCombo keys={["Enter"]} /> | Open the board, review, or run detail (never approves anything) |
+| <KeyCombo keys={["b"]} /> | Jump straight to the agent's Rex terminal |
+| <KeyCombo keys={["Esc"]} /> | Return to the main list |
+
+</TablePanel>
+
+<Callout type="note" title="Safe remote approvals">
+  Before sending an approve or deny keystroke, Dispatch re-reads the terminal and verifies the prompt hash. If the prompt changed, was truncated, or cannot be read, nothing is sent. Works for Claude Code and Codex command prompts; customize keys under `harnesses.<name>.approval` in `config.yaml`.
+</Callout>
+
+## Customizing keys (`keys.toml`)
+
+Keys inside modal dialogs are fixed. All other bindings can be overridden in `~/.dispatch/keys.toml` (or `$DISPATCH_HOME/keys.toml`), and every TUI hint updates automatically:
+
+```toml
+[keys.main]
+"ctrl+k" = "palette"
+A = "no_op"
+```
+
+See [Keybindings (`keys.toml`)](/dispatch/docs/reference/keys) for every context and bindable action.
+
+<Terminal
+  lines={[
+    "$ dispatch --headless",
+    "$ dispatch status",
+  ]}
+/>

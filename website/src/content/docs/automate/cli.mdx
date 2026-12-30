@@ -1,0 +1,81 @@
+---
+title: CLI Automation
+description: Script every Dispatch workflow from the shell with TOON tables, --json output, --fields filtering, and wait primitives.
+section: automate
+order: 1
+---
+
+import { Callout, TablePanel, Terminal } from "../../../components/docs";
+
+Everything the TUI does is also a first-class CLI command. Output defaults to **TOON** (a compact, human- and agent-readable table format with `help[]` next-step hints), with `--json` and `--fields` for structured automation.
+
+## Dispatching runs from the CLI
+
+<Terminal
+  lines={[
+    "$ dispatch run start \\",
+    "  --project my-repo \\",
+    "  --issue github:42 \\",
+    "  --task design+implement \\",
+    "  --design-hook lavish-axi \\",
+    "  --context \"Reuse the existing settings modal\" \\",
+    "  --harness claude-work \\",
+    "  --model opus \\",
+    "  --effort high \\",
+    "  --subagents 2-5 \\",
+    "  --host auto \\",
+    "  --priority high \\",
+    "  --review adversarial \\",
+    "  --merge human \\",
+    "  --split-review",
+  ]}
+/>
+
+Common scripting flags on `dispatch run start`:
+
+- `--issue source:id` — repeatable or comma-separated (`linear:ENG-12,github:42`) for multi-issue runs.
+- `--title` / `--body` / `--body-file PATH` (`-` for stdin) — create and dispatch a native `dispatch:D-*` issue in one step.
+- `--idempotency-key KEY` — makes retries safe; repeating the same key returns the existing run instead of spawning a duplicate.
+- `--force` — explicitly allow a second concurrent run for the same issue and task.
+
+## Waiting & inspecting runs
+
+<Terminal
+  lines={[
+    "$ dispatch run wait RUN_ID",
+    "$ dispatch run wait RUN_ID --until done --timeout 2h",
+    "$ dispatch run inspect RUN_ID --json",
+    "$ dispatch run ls --fields id,project,status,host,pr",
+    "$ dispatch status --headless",
+  ]}
+/>
+
+`dispatch run wait` blocks until a run needs attention (`blocked`, `idle`), parks (`parked`), awaits merge (`awaiting-merge`), stays `disconnected` past `recovery.disconnect_timeout`, or finishes. Pass `--until done` to block until delivery completes.
+
+## Acting on waiting runs
+
+<Terminal
+  lines={[
+    "$ dispatch run actions",
+    "$ dispatch run actions RUN_ID",
+    "$ dispatch run act RUN_ID approve --prompt HASH",
+    "$ dispatch run act RUN_ID open-board",
+  ]}
+/>
+
+<TablePanel>
+
+| Action (`dispatch run act`) | Purpose |
+| --- | --- |
+| `approve --prompt <hash>` | Approve a pending permission prompt after verifying its hash against the live terminal. |
+| `deny --prompt <hash>` | Deny a pending permission prompt after verifying its hash. |
+| `approve-design` | Approve a design-phase gate so the agent moves to implementation. |
+| `open-board` | Open the run's live Lavish board (automatically proxied for remote or sandboxed runs). |
+| `open-review` | Open the active split-review block or review output. |
+| `jump` | Focus the agent's terminal window in Rex. |
+
+</TablePanel>
+
+<Callout type="tip" title="Global output flags">
+  Every subcommand accepts `--json` for raw JSON output, `--headless` to force non-TUI output, and `--base-dir <path>` to target an alternate Dispatch home directory.
+</Callout>

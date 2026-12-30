@@ -1,0 +1,117 @@
+:root,
+:root[data-theme="dark"] {
+  --dp-docs-sans: "Instrument Sans Variable", "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --dp-docs-mono: "Commit Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --dp-docs-paper: #14151a;
+  --dp-docs-surface: #1d1f27;
+  --dp-docs-surface-raised: #272a36;
+  --dp-docs-ink: #ece8dc;
+  --dp-docs-soft: rgba(236, 232, 220, 0.72);
+  --dp-docs-muted: #8b8a82;
+  --dp-docs-faint: #3c3f4d;
+  --dp-docs-rule: rgba(236, 232, 220, 0.11);
+  --dp-docs-wash: rgba(236, 232, 220, 0.065);
+  --dp-docs-glass: rgba(20, 21, 26, 0.84);
+
+  --dp-docs-accent: #7e9cd8;
+  --dp-docs-accent-soft: rgba(126, 156, 216, 0.14);
+  --dp-docs-warm: #ffa066;
+  --dp-docs-warm-soft: rgba(255, 160, 102, 0.14);
+  --dp-docs-green: #98bb6c;
+  --dp-docs-green-soft: rgba(152, 187, 108, 0.14);
+  --dp-docs-teal: #7fb4ca;
+  --dp-docs-teal-soft: rgba(127, 180, 202, 0.14);
+  --dp-docs-yellow: #c0a36e;
+  --dp-docs-yellow-soft: rgba(192, 163, 110, 0.14);
+  --dp-docs-mauve: #957fb8;
+  --dp-docs-mauve-soft: rgba(149, 127, 184, 0.14);
+  --dp-docs-red: #e46876;
+  --dp-docs-red-soft: rgba(228, 104, 118, 0.14);
+  --dp-docs-studio-dot: #b5421c;
+
+  --dp-docs-nav-height: 3.5rem;
+  --dp-docs-measure: clamp(39rem, calc(39rem + (100vw - 88rem) * 0.25), 46rem);
+  --dp-docs-radius: 0.75rem;
+  --dp-docs-radius-sm: 0.45rem;
+
+  /* Starlight token bridge */
+  --sl-font: var(--dp-docs-sans);
+  --sl-font-mono: var(--dp-docs-mono);
+  --sl-nav-height: var(--dp-docs-nav-height);
+  --sl-sidebar-width: 15.5rem;
+  --sl-content-width: 46rem;
+  --sl-color-bg: var(--dp-docs-paper);
+  --sl-color-bg-nav: var(--dp-docs-glass);
+  --sl-color-bg-sidebar: var(--dp-docs-paper);
+  --sl-color-bg-inline-code: var(--dp-docs-wash);
+  --sl-color-bg-accent: var(--dp-docs-accent);
+  --sl-color-hairline-light: var(--dp-docs-rule);
+  --sl-color-hairline: var(--dp-docs-rule);
+  --sl-color-hairline-shade: var(--dp-docs-rule);
+  --sl-color-white: var(--dp-docs-ink);
+  --sl-color-gray-1: var(--dp-docs-ink);
+  --sl-color-gray-2: var(--dp-docs-soft);
+  --sl-color-gray-3: var(--dp-docs-muted);
+  --sl-color-gray-4: var(--dp-docs-faint);
+  --sl-color-gray-5: var(--dp-docs-surface-raised);
+  --sl-color-gray-6: var(--dp-docs-surface);
+  --sl-color-black: #0b0b0d;
+  --sl-color-text: var(--dp-docs-soft);
+  --sl-color-text-accent: var(--dp-docs-accent);
+  --sl-color-text-invert: #14151a;
+  --sl-color-accent-low: var(--dp-docs-accent-soft);
+  --sl-color-accent: var(--dp-docs-accent);
+  --sl-color-accent-high: #b8ccf0;
+}
+
+:root[data-theme="light"] {
+  --dp-docs-paper: #f6f5f0;
+  --dp-docs-surface: #ffffff;
+  --dp-docs-surface-raised: #eceae2;
+  --dp-docs-ink: #1f1f28;
+  --dp-docs-soft: rgba(31, 31, 40, 0.72);
+  --dp-docs-muted: #6f6e66;
+  --dp-docs-faint: #cfcdc4;
+  --dp-docs-rule: rgba(31, 31, 40, 0.11);
+  --dp-docs-wash: rgba(31, 31, 40, 0.055);
+  --dp-docs-glass: rgba(246, 245, 240, 0.86);
+
+  --dp-docs-accent: #4d699b;
+  --dp-docs-accent-soft: rgba(77, 105, 155, 0.1);
+  --dp-docs-warm: #c86419;
+  --dp-docs-warm-soft: rgba(200, 100, 25, 0.1);
+  --dp-docs-green: #4d7340;
+  --dp-docs-green-soft: rgba(77, 115, 64, 0.1);
+  --dp-docs-teal: #2e737b;
+  --dp-docs-teal-soft: rgba(46, 115, 123, 0.1);
+  --dp-docs-yellow: #946c1c;
+  --dp-docs-yellow-soft: rgba(148, 108, 28, 0.1);
+  --dp-docs-mauve: #6e5294;
+  --dp-docs-mauve-soft: rgba(110, 82, 148, 0.1);
+  --dp-docs-red: #c34043;
+  --dp-docs-red-soft: rgba(195, 64, 67, 0.1);
+
+  --sl-color-bg: var(--dp-docs-paper);
+  --sl-color-bg-nav: var(--dp-docs-glass);
+  --sl-color-bg-sidebar: var(--dp-docs-paper);
+  --sl-color-bg-inline-code: var(--dp-docs-wash);
+  --sl-color-bg-accent: var(--dp-docs-accent);
+  --sl-color-hairline-light: var(--dp-docs-rule);
+  --sl-color-hairline: var(--dp-docs-rule);
+  --sl-color-hairline-shade: var(--dp-docs-rule);
+  --sl-color-white: var(--dp-docs-ink);
+  --sl-color-gray-1: var(--dp-docs-ink);
+  --sl-color-gray-2: var(--dp-docs-soft);
+  --sl-color-gray-3: var(--dp-docs-muted);
+  --sl-color-gray-4: var(--dp-docs-faint);
+  --sl-color-gray-5: var(--dp-docs-surface-raised);
+  --sl-color-gray-6: var(--dp-docs-surface);
+  --sl-color-black: #ffffff;
+  --sl-color-text: var(--dp-docs-soft);
+  --sl-color-text-accent: var(--dp-docs-accent);
+  --sl-color-text-invert: #ffffff;
+  --sl-color-accent-low: var(--dp-docs-accent-soft);
+  --sl-color-accent: var(--dp-docs-accent);
+  --sl-color-accent-high: #2c436b;
+}

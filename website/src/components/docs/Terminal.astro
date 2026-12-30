@@ -1,0 +1,213 @@
+---
+interface Props {
+  command?: string;
+  lines?: string[];
+  title?: string;
+}
+
+const { command, lines, title } = Astro.props;
+
+const rawLines = lines
+  ? lines
+  : command
+    ? command.split("\n")
+    : [];
+
+interface ParsedLine {
+  kind: "command" | "output" | "comment" | "blank";
+  text: string;
+}
+
+const parsed: ParsedLine[] = rawLines.map((line) => {
+  if (line.trim() === "") {
+    return { kind: "blank", text: "" };
+  }
+  if (line.startsWith("$ ")) {
+    return { kind: "command", text: line.slice(2) };
+  }
+  if (line.startsWith("#")) {
+    return { kind: "comment", text: line };
+  }
+  if (command && !lines) {
+    return { kind: "command", text: line };
+  }
+  return { kind: "output", text: line };
+});
+
+const copyPayload = parsed
+  .filter((item) => item.kind === "command")
+  .map((item) => item.text)
+  .join("\n");
+---
+
+<div class="dp-terminal not-content" data-dp-terminal>
+  {
+    title && (
+      <div class="dp-terminal-head">
+        <span>{title}</span>
+      </div>
+    )
+  }
+  <div class="dp-terminal-body">
+    <pre><code>{parsed.map((item, i) => (
+      <>
+        {item.kind === "command" && (
+          <><span class="dp-prompt">$ </span><span class="dp-cmd">{item.text}</span></>
+        )}
+        {item.kind === "output" && <span class="dp-out">{item.text}</span>}
+        {item.kind === "comment" && <span class="dp-comment">{item.text}</span>}
+        {i < parsed.length - 1 ? "\n" : ""}
+      </>
+    ))}</code></pre>
+    {
+      copyPayload && (
+        <button
+          type="button"
+          class="dp-copy-btn"
+          aria-label="Copy command"
+          data-copy-text={copyPayload}
+        >
+          <svg
+            class="dp-copy-idle"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="5.5" y="5.5" width="8" height="8" rx="1.8" />
+            <path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1" />
+          </svg>
+          <svg
+            class="dp-copy-done"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3.5 8.5l3 3 6-7" />
+          </svg>
+        </button>
+      )
+    }
+  </div>
+</div>
+
+<script>
+  for (const btn of document.querySelectorAll<HTMLButtonElement>(
+    "[data-dp-terminal] .dp-copy-btn",
+  )) {
+    if (btn.dataset.wired) continue;
+    btn.dataset.wired = "1";
+    btn.addEventListener("click", async () => {
+      const text = btn.dataset.copyText ?? "";
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.setAttribute("data-copied", "true");
+        setTimeout(() => btn.removeAttribute("data-copied"), 1500);
+      } catch {
+        // Clipboard unavailable
+      }
+    });
+  }
+</script>
+
+<style>
+  .dp-terminal {
+    margin-block: 1.25rem;
+    background: var(--dp-docs-surface);
+    border: 1px solid var(--dp-docs-rule);
+    border-radius: var(--dp-docs-radius);
+    overflow: hidden;
+  }
+
+  .dp-terminal-head {
+    padding: 0.45rem 0.95rem;
+    border-bottom: 1px solid var(--dp-docs-rule);
+    font-family: var(--dp-docs-mono);
+    font-size: 0.75rem;
+    color: var(--dp-docs-muted);
+  }
+
+  .dp-terminal-body {
+    position: relative;
+  }
+
+  .dp-terminal pre {
+    margin: 0;
+    padding: 0.9rem 2.75rem 0.9rem 1.05rem;
+    overflow-x: auto;
+    font-family: var(--dp-docs-mono);
+    font-size: 0.84rem;
+    line-height: 1.6;
+    background: transparent;
+    border: none;
+  }
+
+  .dp-terminal code {
+    font-family: inherit;
+    background: none;
+    border: none;
+    padding: 0;
+  }
+
+  .dp-prompt {
+    color: var(--dp-docs-muted);
+    user-select: none;
+  }
+
+  .dp-cmd {
+    color: var(--dp-docs-ink);
+  }
+
+  .dp-out {
+    color: var(--dp-docs-muted);
+  }
+
+  .dp-comment {
+    color: var(--dp-docs-muted);
+    font-style: italic;
+  }
+
+  .dp-copy-btn {
+    position: absolute;
+    top: 0.55rem;
+    right: 0.55rem;
+    width: 1.85rem;
+    height: 1.85rem;
+    display: grid;
+    place-items: center;
+    border-radius: 999px;
+    border: 1px solid var(--dp-docs-rule);
+    background: var(--dp-docs-paper);
+    color: var(--dp-docs-muted);
+    cursor: pointer;
+    transition: color 120ms ease, border-color 120ms ease;
+  }
+
+  .dp-copy-btn:hover {
+    color: var(--dp-docs-ink);
+    border-color: var(--dp-docs-accent);
+  }
+
+  .dp-copy-btn svg {
+    width: 0.95rem;
+    height: 0.95rem;
+  }
+
+  .dp-copy-done,
+  .dp-copy-btn[data-copied] .dp-copy-idle {
+    display: none;
+  }
+
+  .dp-copy-btn[data-copied] .dp-copy-done {
+    display: block;
+    color: var(--dp-docs-green);
+  }
+</style>

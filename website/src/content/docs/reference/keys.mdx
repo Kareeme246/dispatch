@@ -1,0 +1,74 @@
+---
+title: Keybindings (keys.toml)
+description: Override TUI keybindings across main, detail, inbox, and wizard contexts in ~/.dispatch/keys.toml.
+section: reference
+order: 3
+---
+
+import { Callout, TablePanel } from "../../../components/docs";
+
+Customize non-modal TUI keybindings in `~/.dispatch/keys.toml` (or `$DISPATCH_HOME/keys.toml`). Every inline key hint in the TUI reflects your overrides automatically. Set any key to `"no_op"` to disable it.
+
+```toml
+[keys.main]
+"ctrl+k" = "palette"
+A = "no_op"
+
+[keys.wizard]
+s = "wizard_set_default"
+f = "wizard_finish_defaults"
+```
+
+## Contexts
+
+Dispatch reads four TOML sections:
+
+- `[keys.main]` — primary dashboard (sidebar, Agents, Issues, and History tabs)
+- `[keys.detail]` — run detail and issue detail views
+- `[keys.inbox]` — **Needs you** attention pane
+- `[keys.wizard]` — dispatch wizard steps
+
+<Callout type="note" title="Fixed modal keys">
+  Keys inside confirmation dialogs, text inputs, and settings forms are intentionally fixed so recovery actions remain predictable.
+</Callout>
+
+## Default bindings (`[keys.main]`)
+
+<TablePanel>
+
+| Default key | Action | Description |
+| --- | --- | --- |
+| `q` / `e` | `prev_tab` / `next_tab` | Switch between Agents, Issues, and History tabs |
+| `j`, `down` / `k`, `up` | `move_down` / `move_up` | Move selection down or up |
+| `g` / `G` | `top` / `bottom` | Jump to top or bottom of list |
+| `h`, `left`, `esc` / `l`, `right` | `back` / `focus_list` | Move focus between project sidebar and main list |
+| `enter` | `open` | Open selected run, issue, or card |
+| `space` | `select_issue` | Toggle issue in multi-select set |
+| `d` | `dispatch` | Dispatch selected issue(s) |
+| `c` | `new_agent` | Create and dispatch an ad-hoc task |
+| `N` / `I` | `create_issue` / `explore_issue` | Open issue editor / inspect full issue |
+| `o` / `i` | `open_browser` / `info` | Open in browser / show info |
+| `b` | `jump_to_block` | Jump to the agent's Rex terminal |
+| `s` / `u` | `suspend` / `resume` | Suspend active run / resume parked run |
+| `p` / `R` | `proxy` / `start_review` | Proxy remote board / open split review block |
+| `x` / `P` | `close` / `prune` | Close or release run / open prune dialog |
+| `!` / `tab` | `inbox` / `focus_inbox` | Open or focus the Needs you pane |
+| `t` | `trace` | Toggle History Trace timeline view |
+| `m` / `r` | `messages` / `refresh` | Session message log / force refresh |
+| `,` / `n` / `A` | `settings` / `add_host` / `add_project` | Open settings / add host / add project |
+| `:`, `ctrl+p` | `palette` | Open command palette |
+| `?` / `ctrl+c` | `help` / `quit` | Key reference / quit TUI |
+
+</TablePanel>
+
+## Detail, Inbox & Wizard actions
+
+<TablePanel>
+
+| Section | Default key | Action |
+| --- | --- | --- |
+| `[keys.detail]` | `esc`, `j`/`k`, `ctrl+d`/`ctrl+u`, `g`/`G`, `b`/`f`, `R`, `s`, `u`, `x`, `v`, `d`, `o`, `y`, `m`, `,`, `:`, `ctrl+p` | Navigation, `toggle_debug` (`v`), `copy_error` (`y`), run lifecycle actions |
+| `[keys.inbox]` | `tab`/`esc`/`h`, `j`/`k`, `J`/`K`, `a`, `n`, `enter`, `b`, `i`, `u`, `x`, `:`, `ctrl+p` | `approve` (`a`), `deny` (`n`), `scroll_down`/`scroll_up` (`J`/`K`), jump & manage |
+| `[keys.wizard]` | `s`, `f` | `wizard_set_default` (`s`), `wizard_finish_defaults` (`f`) |
+
+</TablePanel>

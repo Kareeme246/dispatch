@@ -1,0 +1,89 @@
+---
+title: Installation & Quick Start
+description: Install dispatch via shell script or Go, run the guided setup, and keep dispatch updated without shadowing binaries.
+section: getting-started
+order: 2
+---
+
+import { Callout, KeyCombo, TabItem, Tabs, Terminal } from "../../components/docs";
+
+Install `dispatch` on macOS or Linux (Apple Silicon, Intel, and ARM64 are supported).
+
+## Install
+
+<Tabs syncKey="install-method">
+  <TabItem label="Shell script">
+    <Terminal
+      lines={[
+        "$ curl -fsSL https://raw.githubusercontent.com/Kareeme246/dispatch/main/install.sh | sh",
+      ]}
+    />
+    The installer downloads the verified release archive, places `dispatch` in `~/.local/bin` (or `DISPATCH_INSTALL_DIR`), and runs `dispatch skill setup` so your installed coding agents learn how to use Dispatch. Set `DISPATCH_SKIP_AGENT_SETUP=1` to skip agent setup.
+  </TabItem>
+  <TabItem label="Go install">
+    <Terminal
+      lines={[
+        "$ go install github.com/Kareeme246/dispatch/cmd/dispatch@latest",
+      ]}
+    />
+  </TabItem>
+  <TabItem label="From source">
+    <Terminal
+      lines={[
+        "$ git clone https://github.com/Kareeme246/dispatch.git",
+        "$ cd dispatch",
+        "$ make dev",
+      ]}
+    />
+    `make dev` compiles your working tree to `~/.local/bin/dispatch` and restarts the local daemon. Development builds append `-dirty` to `dispatch version` when uncommitted changes are present.
+  </TabItem>
+</Tabs>
+
+## First launch & onboarding
+
+The TUI requires a terminal of at least **60×14** columns and rows. Smaller terminals display a centered `terminal too small` notice until resized.
+
+<Terminal
+  lines={[
+    "$ dispatch",
+    "$ dispatch doctor --all",
+  ]}
+/>
+
+On first launch (before onboarding is completed and with no projects registered), `dispatch` opens a **5-step guided setup walkthrough** covering:
+
+1. Companion tools and live design boards (`lavish-axi`)
+2. Coding agent harnesses and named profiles
+3. Sandboxed agent runtimes (`openshell`, `docker`, or `tart`)
+4. Remote [Rex](https://www.superlogical.com/rex) servers
+5. Local git repositories to register as projects
+
+Re-run onboarding at any time with existing settings preserved via **replay onboarding** in Settings (<KeyCombo keys={[","]} />) → **workflow** or **tools**, or press <KeyCombo keys={["o"]} /> on the project, harnesses, tools, or workflow tabs.
+
+## Updating
+
+<Terminal
+  lines={[
+    "$ dispatch update --check",
+    "$ dispatch update",
+  ]}
+/>
+
+Dispatch shows its current version in the top-right corner of the TUI (with full build metadata in Settings → **about**) and checks for newer releases in the background every 24 hours (cached in `~/.dispatch/update-check.json`).
+
+Dispatch detects how the running binary was installed so updates never shadow an existing binary:
+
+- **Shell script (`install.sh`)**: replaces the binary in its existing install directory using the verified release archive, or prints the exact command when the directory is not writable.
+- **Go install (`go install`)**: installs the latest release into the running binary's directory when `go` is on `PATH`.
+- **Homebrew**: never overwrites Cellar files; reports the available version and prints `brew upgrade dispatch`.
+- **Source checkouts / `go run` / renamed binaries**: prints the update command and modifies nothing.
+
+<Callout type="note" title="Disabling background update checks">
+  Set `DISPATCH_NO_UPDATE_CHECK=1` in your environment or run `dispatch config set updates.check false`. Development builds never show unsolicited update notices.
+</Callout>
+
+## Next steps
+
+- Learn how runs move from queue to merged PR in [Run Lifecycle](/dispatch/docs/concepts/run-lifecycle).
+- Connect remote worker machines in [Remote Servers Setup](/dispatch/docs/servers/setup).
+- Configure GitHub, Linear, or external trackers in [Issue Sources](/dispatch/docs/guide/issue-sources).

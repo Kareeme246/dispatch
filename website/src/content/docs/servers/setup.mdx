@@ -1,0 +1,79 @@
+---
+title: Remote Servers Setup
+description: Turn any macOS or Linux machine into an autonomous Dispatch server over Rex with zero open ports or copied credentials.
+section: servers
+order: 1
+---
+
+import { Callout, TablePanel, Terminal } from "../../../components/docs";
+
+The machine you work on is the **master**. A **server** is another macOS or Linux machine (Intel or ARM) running its own dispatch daemon. Once the master hands a run to a server, that server runs the agent, watches its pull request, and cleans up autonomously — even while your laptop sleeps or goes offline.
+
+## Prerequisites
+
+Each remote server needs:
+
+- `git`
+- [Rex](https://www.superlogical.com/rex), reachable from the master (`rex -S <host> whoami`)
+- `treehouse`
+- `gh` (signed in to GitHub)
+- At least one supported coding agent harness
+
+No network port is opened and no credentials are copied from the master — the master talks to the server strictly over a Rex Unix-socket forward.
+
+## Register and set up a server
+
+<Terminal
+  lines={[
+    "$ dispatch host register worker1 ssh://worker1.local --setup-rex --add-monitor",
+    "$ dispatch server setup worker1",
+    "$ dispatch server ls",
+  ]}
+/>
+
+In the TUI, onboarding and Settings (`,` → **workflow** → **remote servers**) show each server's live version, slots, and link state, and let you add hosts, set up a `not set up` host (`s`), update one (`u`) or all (`U`), or copy the CLI command (`y`).
+
+`dispatch server setup`:
+
+1. Verifies every prerequisite before changing anything on the remote host.
+2. Uploads the matching `dispatch` release binary into `~/.local/bin` via `rex cp`.
+3. Installs and starts the background service (`launchd` user agent on macOS, `systemd` user unit on Linux).
+4. Hands over any older runs left on that host so they can be resumed or cleaned up.
+
+Setup is idempotent and safe to re-run or interrupt with `Ctrl+C` (the first `Ctrl+C` cleans up gracefully; a second quits immediately).
+
+<Callout type="warning" title="Headless login notes">
+  On macOS, `launchd` user agents start when the user logs in — enable automatic login on headless Macs. On Linux, setup requests systemd lingering so the service survives logout and reports if the host refused it.
+</Callout>
+
+## Updating, slot limits & removal
+
+<Terminal
+  lines={[
+    "$ dispatch server update --all",
+    "$ dispatch config set scheduler.host_limits.worker1 6",
+    "$ dispatch server remove worker1",
+  ]}
+/>
+
+- **Protocol updates**: a server running another protocol version shows `needs-update`. It finishes active runs and accepts nothing new until updated. Agents live inside Rex and keep running across updates.
+- **No silent auto-updates**: Settings → **tools** and Settings → **workflow** flag behind servers, and the TUI refuses to downgrade a server running a newer release.
+- **Slot limits**: defaults to 3 concurrent runs (`0` accepts no new runs; `default` resets to 3). Servers enforce their own limit even while the master is away.
+
+## When a server is offline
+
+<TablePanel>
+
+| Behavior | What happens while offline |
+| --- | --- |
+| Live runs | Shown as `disconnected` with their last known state. They keep running on the server and are never restarted elsewhere. |
+| Mutating commands | Fail with `worker1 is offline; try again when it is back` without altering state. |
+| Logs & artifacts | Copies already synced to the master remain readable offline. |
+| Queue placement | New `auto` runs route to other ready hosts; runs explicitly naming `worker1` wait on the master. |
+| Decommissioned host | Run `dispatch server remove worker1 --force` to cancel its runs on the master. |
+
+</TablePanel>
+
+While the master sleeps, servers finish runs whose PRs merge. A run that closes via a Linear issue with no PR waits until the master reconnects, because only the master holds Linear credentials.
+
+For the full ownership, hand-off, epoch, and sync protocol, read [Architecture & Sync](/dispatch/docs/servers/architecture).
