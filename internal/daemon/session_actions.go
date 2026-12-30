@@ -515,7 +515,7 @@ func (d *Daemon) closeNonProvisioningRun(ctx context.Context, run model.Run, for
 		}
 	case hasState && stateErr == nil && state.Delivered():
 		run = applyPR(run, state)
-		d.closeDispatchIssues(run, state)
+		d.closeDeliveredIssues(run, state)
 		run.Status = model.RunFinished
 		run.StatusMsg = "delivered: " + state.Summary()
 		run.ErrorMsg = ""

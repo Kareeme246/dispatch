@@ -331,6 +331,9 @@ func (st *persistedState) adopt(run *model.Run, ref ServerRef, epoch string, rec
 	}
 	if delivered(*run) && !delivered(prev) {
 		st.closeInternalIssues(*run)
+		if prev.Status != "" {
+			st.queueIssueCloses(trackerCloses(*run))
+		}
 	}
 }
 

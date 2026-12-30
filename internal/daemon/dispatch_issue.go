@@ -60,9 +60,12 @@ func (d *Daemon) createDraftIssue(ctx context.Context, project model.Project, re
 	return resolved, nil, err
 }
 
-func (d *Daemon) closeDispatchIssues(run model.Run, state delivery.State) {
+func (d *Daemon) closeDeliveredIssues(run model.Run, state delivery.State) {
 	if state.PRState != delivery.PRMerged || d.cfg.IsServer() {
 		return
+	}
+	if err := d.store.QueueIssueCloses(run); err != nil {
+		d.logger.LogRun(run.RunDir, debuglog.Entry{Level: "warn", Component: "dispatch", RunID: run.ID, Action: "issue.close", Error: err.Error()})
 	}
 	for _, it := range run.AllIssues() {
 		if !issues.IsInternal(it.Source) {

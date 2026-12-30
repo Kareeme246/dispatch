@@ -106,7 +106,7 @@ Files sync through `run.files` (names, sizes, hashes) and `run.file` (256 KB chu
 
 </TablePanel>
 
-Servers check GitHub with their own `gh`. The master checks Linear, Dispatch issues, and connectors, and reports closed ones with `server.observe`.
+Servers check GitHub with their own `gh`. The master checks Linear, Dispatch issues, and connectors, and reports closed ones with `server.observe`. When a pull request merges, the master also closes the run's Linear and Dispatch issues, so for a server's run this happens once the master is back.
 
 ## Connection
 
