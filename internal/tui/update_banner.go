@@ -96,7 +96,7 @@ func (m *Model) handleUpdateCheckDone(msg updateCheckDoneMsg) (tea.Model, tea.Cm
 	case notice.UpdateAvail && notice.CanSelfUpdate:
 		s.statusMsg = fmt.Sprintf("Update available: %s", notice.LatestVersion)
 	case notice.UpdateAvail:
-		s.statusMsg = fmt.Sprintf("Update available: %s - use the command above", notice.LatestVersion)
+		s.statusMsg = fmt.Sprintf("Update available: %s - press enter to copy update command", notice.LatestVersion)
 	case !tools.IsComparableVersion(notice.CurrentVersion):
 		s.statusMsg = fmt.Sprintf("Latest release is %s - this build has no release version", notice.LatestVersion)
 	default:
@@ -182,7 +182,7 @@ func (m *harnessSettingsModal) handleDispatchUpdateKey(key string) (tea.Cmd, boo
 func (m *harnessSettingsModal) triggerDispatchUpdate() tea.Cmd {
 	info := m.dispatchInstallInfo()
 	if !info.CanSelfUpdate {
-		m.statusMsg = "dispatch does not update this install itself - use the command above"
+		m.statusMsg = "dispatch does not update this install itself - press enter to copy update command"
 		return nil
 	}
 	ctx, seq := m.req.begin(requestTimeoutTool)
@@ -202,8 +202,8 @@ func formatSelfUpdateResult(res *tools.SelfUpdateResult, err error) (string, str
 		}
 		return fmt.Sprintf("Updated dispatch (%s) - restart TUI/daemon", res.Method), ""
 	}
-	if !res.CanSelfUpdate && res.UpdateCommand != "" {
-		return fmt.Sprintf("Run: %s", res.UpdateCommand), ""
+	if !res.CanSelfUpdate {
+		return "dispatch does not update this install itself - press enter to copy update command", ""
 	}
 	if res.Output != "" {
 		return res.Output, ""

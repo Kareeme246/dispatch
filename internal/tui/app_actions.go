@@ -340,10 +340,6 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 func (m *Model) moveCursor(pane paneID, delta int) tea.Cmd {
 	switch pane {
 	case paneProjects:
-		total := len(m.projects) + 2
-		if total <= 0 {
-			return nil
-		}
 		m.projectCursor += delta
 		m.clampProjectCursor()
 		return nil

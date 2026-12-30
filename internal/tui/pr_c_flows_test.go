@@ -424,7 +424,7 @@ func TestCreateAndDispatchSelectsCreatedProjectAndOpensWizard(t *testing.T) {
 	m := newEditorTestModel(t, provider)
 	m.selectedProjectName = ""
 	m.activePane = paneProjects
-	m.projectCursor = 2
+	m.projectCursor = 3
 	pumpCmd(m, sendKey(m, "N"))
 	if m.issueEditor == nil || m.issueEditor.project.Name != "beta" {
 		t.Fatalf("expected editor to open for sidebar project beta, got %+v", m.issueEditor)
