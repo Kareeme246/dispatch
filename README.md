@@ -59,7 +59,7 @@ dispatch server setup worker1
 dispatch server ls                    # link, version, slots in use and queue
 ```
 
-In the TUI, you can also add remote Rex servers and copy `dispatch server setup <alias>` from onboarding or Settings > **workflow** > **remote servers**.
+In the TUI, onboarding and Settings > **workflow** > **remote servers** show each remote server's live version, slots and link state, and let you add hosts, set up a `not set up` host (`s`), update one (`u`) or all (`U`), or copy the CLI command (`y`).
 
 Setup checks the machine first and changes nothing if something is missing. It then installs the same dispatch version in `~/.local/bin`, starts it as a background service, and hands over runs an older dispatch left on that host. Run it again at any time; it continues where it stopped. No port is opened and no credentials are copied: the master reaches the server through Rex. Ctrl+C is safe during setup and update: they clean up first, and once the new version is being put in place they finish the restart before they stop. A second Ctrl+C quits at once.
 
@@ -75,7 +75,7 @@ dispatch config set scheduler.host_limits.worker1 6   # how many runs worker1 ta
 dispatch server remove worker1        # stop using it; refused while it has unfinished runs
 ```
 
-A server with another protocol version shows `needs-update`. It finishes what it has and takes nothing new until you update it.
+A server with another protocol version shows `needs-update`. It finishes what it has and takes nothing new until you update it. Servers are never updated automatically: when a server is behind this machine's release version (development builds are not flagged as behind), Settings > **tools** and Settings > **workflow** show a behind summary, and the TUI refuses to downgrade a server running a newer release. Press `Esc` during a TUI setup or update to stop it gracefully.
 
 ### When a server is offline
 
