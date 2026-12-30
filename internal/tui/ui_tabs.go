@@ -55,14 +55,20 @@ func renderOverlayTabBar(st styles, items []tabItem, maxWidths ...int) string {
 		bar = build(true)
 	}
 	if maxWidth > 0 && lipgloss.Width(bar) > maxWidth {
-		active := slices.IndexFunc(items, func(item tabItem) bool { return item.active })
-		cut := ""
-		for active > 0 && lipgloss.Width(cut+tabsThrough(items, active)) > maxWidth-2 {
-			items, active, cut = items[1:], active-1, "… "
-		}
+		var cut string
+		items, cut = dropLeadingTabs(items, maxWidth, 0)
 		bar = xansi.Truncate(st.overlayLine.Render(cut)+build(true), maxWidth, "…")
 	}
 	return bar
+}
+
+func dropLeadingTabs(items []tabItem, maxWidth, padding int) ([]tabItem, string) {
+	active := slices.IndexFunc(items, func(item tabItem) bool { return item.active })
+	cut := ""
+	for active > 0 && lipgloss.Width(cut+tabsThrough(items, active))+padding*(active+1) > maxWidth-2 {
+		items, active, cut = items[1:], active-1, "… "
+	}
+	return items, cut
 }
 
 func tabsThrough(items []tabItem, last int) string {
@@ -77,7 +83,16 @@ func tabsThrough(items []tabItem, last int) string {
 	return strings.Join(labels, " ")
 }
 
-func renderPaneTabBar(st styles, items []tabItem, paneFocused bool) string {
+func renderPaneTabBar(st styles, items []tabItem, paneFocused bool, maxWidth int) string {
+	bar := joinPaneTabs(st, items, paneFocused)
+	if maxWidth <= 0 || lipgloss.Width(bar) <= maxWidth {
+		return bar
+	}
+	items, cut := dropLeadingTabs(items, maxWidth, st.tabActive.GetHorizontalPadding())
+	return xansi.Truncate(st.rowMuted.Render(cut)+joinPaneTabs(st, items, paneFocused), maxWidth, "…")
+}
+
+func joinPaneTabs(st styles, items []tabItem, paneFocused bool) string {
 	parts := make([]string, 0, len(items))
 	for _, item := range items {
 		label := item.label

@@ -35,6 +35,7 @@ type overlaySpec struct {
 	maxHeight    int
 	scroll       *int
 	focusLine    int
+	cursorLine   int
 }
 
 func resolveOverlayWidths(preferred int, maxWidth int) (int, int) {
@@ -150,6 +151,16 @@ func scrollOverlay(key string, scroll *int) {
 
 func overlayFocusLine(body []string) int {
 	return slices.IndexFunc(body, func(line string) bool { return strings.Contains(line, "▸ ") })
+}
+
+func overlayInputLine(st styles, body []string, focusLine int) int {
+	bar := st.fieldBarActive.Render("┃")
+	for i := maxInt(0, focusLine); i < len(body); i++ {
+		if strings.Contains(body[i], bar) {
+			return i
+		}
+	}
+	return focusLine
 }
 
 type overlayOption struct {
@@ -318,6 +329,11 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 	if focusLine == 0 {
 		focusLine = overlayFocusLine(spec.body)
 	}
+	cursorLine, focusRows := spec.cursorLine, 3
+	if cursorLine == 0 {
+		cursorLine, focusRows = overlayInputLine(st, spec.body, focusLine), 2
+	}
+	_, cursorLine = splitOverlayRows(spec.body, cursorLine, short)
 	spec.body, focusLine = splitOverlayRows(spec.body, focusLine, short)
 	spec.statusLines, _ = splitOverlayRows(spec.statusLines, 0, short)
 
@@ -361,7 +377,8 @@ func renderOverlayFrame(st styles, spec overlaySpec) string {
 		visibleBody = bodyAvailable - 1
 		showIndicator = true
 	}
-	scroll := maxInt(0, minInt(focusLine+minInt(0, 2-visibleBody), len(bodyLines)-visibleBody))
+	scroll := maxInt(focusLine+minInt(0, focusRows-visibleBody), cursorLine+1-visibleBody)
+	scroll = maxInt(0, minInt(scroll, len(bodyLines)-visibleBody))
 	if spec.scroll != nil {
 		maxScroll := maxInt(0, len(bodyLines)-visibleBody)
 		scroll = maxInt(0, minInt(*spec.scroll, maxScroll))

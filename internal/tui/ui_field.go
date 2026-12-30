@@ -63,6 +63,16 @@ func renderOverlayTextareaField(st styles, ta *textarea.Model, innerWidth int, f
 	return out
 }
 
+func textareaCursorRow(ta *textarea.Model) int {
+	view := *ta
+	view.SetVirtualCursor(false)
+	cursor := view.Cursor()
+	if cursor == nil {
+		return 0
+	}
+	return maxInt(0, minInt(cursor.Y, view.Height()-1))
+}
+
 func textareaFieldRows(st styles, ta *textarea.Model, boxW int, bar string, focused bool) []string {
 	ta.SetStyles(st.textareaStyles)
 	ta.SetWidth(maxInt(8, boxW-2))

@@ -132,7 +132,9 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 
 	cliWrapped := w.cliPreview(width, height-len(header))
 	footer := make([]string, 0, len(cliWrapped)+1)
-	footer = append(footer, st.dividerMuted.Render(strings.Repeat("─", width)))
+	if len(cliWrapped) > 0 {
+		footer = append(footer, st.dividerMuted.Render(strings.Repeat("─", width)))
+	}
 	for i, cl := range cliWrapped {
 		if i == 0 && strings.HasPrefix(cl, "cli: ") {
 			footer = append(footer, st.detailLabel.Render("cli: ")+st.toastCLI.Render(strings.TrimPrefix(cl, "cli: ")))
@@ -190,7 +192,7 @@ func (w *dispatchWizard) renderVerticalAccordion(st styles, width int, height in
 	if short && curStep == stepIssue {
 		active = append(active, w.renderFocusedIssueField(st, width, bodyH-len(active))...)
 	} else if curStep == stepIssue {
-		active = append(active, w.renderIssueStep(st, width, maxInt(6, bodyH-len(completed)-len(active)-upcomingCount))...)
+		active = append(active, w.renderIssueStep(st, width, maxInt(issueStepMinRows, bodyH-len(completed)-len(active)-upcomingCount))...)
 	}
 	if curStep == stepContext {
 		active = append(active, w.renderContextStep(st, width, bodyH-len(completed)-len(active)-upcomingCount)...)

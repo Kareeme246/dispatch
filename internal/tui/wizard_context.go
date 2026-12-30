@@ -13,6 +13,7 @@ const (
 	contextQuestion     = "would you like to add additional context?"
 	maxContextRunes     = 16000
 	maxContextFieldRow  = 8
+	contextFieldMinRows = 2
 	contextPreviewRunes = 24
 )
 
@@ -57,13 +58,17 @@ func (w *dispatchWizard) updateContextStep(msg tea.Msg) (done bool, cancelled bo
 	return false, false, model.DispatchRequest{}, cmd
 }
 
+func contextQuestionLines(width int) []string {
+	return wrapText(contextQuestion, maxInt(10, width-3))
+}
+
 func (w *dispatchWizard) renderContextStep(st styles, width int, budget int) []string {
-	questionLines := wrapText(contextQuestion, maxInt(10, width-3))
+	questionLines := contextQuestionLines(width)
 	out := make([]string, 0, len(questionLines)+maxContextFieldRow)
 	for _, line := range questionLines {
 		out = append(out, "   "+st.stepCurrent.Render(line))
 	}
-	rows := minInt(maxContextFieldRow, maxInt(2, budget-len(out)))
+	rows := minInt(maxContextFieldRow, maxInt(contextFieldMinRows, budget-len(out)))
 	return append(out, renderPaneTextArea(st, &w.contextInput, maxInt(16, width-4), rows, true)...)
 }
 

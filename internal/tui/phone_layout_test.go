@@ -281,3 +281,143 @@ func TestSettingsFillTheHeightOnlyOnPhones(t *testing.T) {
 		}
 	}
 }
+
+func TestFocusedInputStaysVisibleInSmallDialogs(t *testing.T) {
+	const profile = "ZEBRA=1"
+	text := "one\ntwo\nzebra"
+	cases := []struct {
+		name, want string
+		setup      func(m *Model)
+	}{
+		{"settings profile", profile, func(m *Model) {
+			m.openSettings()
+			m.settingsModal.adding, m.settingsModal.formField = true, 2
+			m.settingsModal.envInput.SetValue(profile)
+		}},
+		{"onboarding profile", profile, func(m *Model) {
+			m.onboardingModal = newOnboardingModal(m.cfg, m.toolMgr, m.harnessReg)
+			m.onboardingModal.step = onboardStepHarnesses
+			m.onboardingModal.addingHarness, m.onboardingModal.harnessField = true, 2
+			m.onboardingModal.harnessEnvInput.SetValue(profile)
+		}},
+		{"issue description", "zebra", func(m *Model) {
+			m.issueEditor = guardIssueEditor(m)
+			m.issueEditor.moveFocus(1)
+			m.issueEditor.bodyInput.SetValue(text)
+			m.issueEditor.draftRestored = true
+		}},
+		{"agent message", "zebra", func(m *Model) {
+			m.openSendMessage(idleRun("run-a"))
+			m.sendMessage.input.SetValue(text)
+			m.sendMessage.errText = "could not send"
+			m.setToast("Something else happened", false)
+		}},
+	}
+	for _, tc := range cases {
+		for _, width := range []int{32, 46, 96} {
+			for height := minTerminalHeight; height <= 24; height++ {
+				m := guardModel(t)
+				tc.setup(m)
+				resize(m, width, height)
+				if view := viewText(m); !strings.Contains(view, tc.want) {
+					t.Errorf("%s at %dx%d: the focused input is hidden:\n%s", tc.name, width, height, view)
+				}
+			}
+		}
+	}
+
+	m := guardModel(t)
+	cases[0].setup(m)
+	if view := resize(m, 46, 18); !strings.Contains(view, "▸ env override") {
+		t.Errorf("the label of the focused input is hidden although it fits:\n%s", view)
+	}
+}
+
+func TestPromptIsReadOnlyWhenDrawnBelowAWarning(t *testing.T) {
+	open := func(width, height int) *Model {
+		m, _ := inboxModel(t, width, height, permissionRun("run-a", "OFF-21", strings.Repeat("line\n", 30)+"last", "h1", time.Minute))
+		m.resourceErr = "resource-monitor-axi --json failed: executable file not found in $PATH"
+		m.focusInbox()
+		return m
+	}
+	for _, size := range [][2]int{{46, 18}, {34, 14}, {34, 8}, {150, 18}} {
+		m := open(size[0], size[1])
+		drawn := false
+		for i := 0; i < 60 && !drawn; i++ {
+			drawn = strings.Contains(viewText(m), "│ last")
+			m.syncInbox(true)
+			if read := m.inbox.readHash == "h1"; read != drawn {
+				t.Fatalf("%v: prompt end drawn=%v but counted as read=%v:\n%s", size, drawn, read, viewText(m))
+			}
+			sendKey(m, "J")
+		}
+		if !drawn {
+			t.Fatalf("%v: the end of the prompt was never drawn:\n%s", size, viewText(m))
+		}
+
+		m = open(size[0], size[1])
+		drawn = false
+		approved := false
+		for i := 0; i < 60 && !approved; i++ {
+			drawn = drawn || strings.Contains(viewText(m), "│ last")
+			approved = sendKey(m, "a") != nil
+		}
+		if !approved || !drawn {
+			t.Fatalf("%v: approved=%v with the prompt end drawn=%v", size, approved, drawn)
+		}
+	}
+}
+
+func TestPhoneWorkspaceTabsKeepTheActiveTab(t *testing.T) {
+	header := func(width int, tab mainTab, online bool) string {
+		m, _ := inboxModel(t, width, 30, permissionRun("run-a", "OFF-21", testPrompt, "h1", time.Minute))
+		m.selectProjectByName("alpha")
+		m.activePane, m.mainTab = paneMain, tab
+		m.daemonTried, m.daemonOnline = true, online
+		return strings.Split(viewText(m), "\n")[1]
+	}
+	for width := minTerminalWidth; width <= 46; width++ {
+		for _, online := range []bool{true, false} {
+			for tab, label := range map[mainTab]string{tabIssues: " issues ", tabHistory: " history "} {
+				if line := header(width, tab, online); !strings.Contains(line, label) {
+					t.Errorf("width %d, online %v: %q is cut in %q", width, online, label, line)
+				}
+			}
+		}
+	}
+	if line := header(minTerminalWidth, tabHistory, false); !strings.Contains(line, "…") {
+		t.Errorf("dropped tabs leave no ellipsis: %q", line)
+	}
+	if line := header(60, tabHistory, true); !strings.Contains(line, "agents") || !strings.Contains(line, "issues") || strings.Contains(line, "…") {
+		t.Errorf("tabs that fit were changed: %q", line)
+	}
+}
+
+func TestWizardPreviewMakesRoomForTheDescription(t *testing.T) {
+	for _, width := range []int{34, 46, 60, 96} {
+		for height := minTerminalHeight; height <= 24; height++ {
+			m := guardModel(t)
+			m.activePane = paneMain
+			resize(m, width, height)
+			sendKey(m, "c")
+			if m.wizard == nil {
+				t.Fatal("no wizard opened")
+			}
+			m.wizard.titleInput.SetValue(strings.Repeat("long title ", 11))
+			sendKey(m, "tab")
+			typeText(m, "zebra")
+			view := viewText(m)
+			shown := false
+			for _, line := range strings.Split(view, "\n") {
+				_, field, ok := strings.Cut(line, "┃")
+				shown = shown || ok && strings.Contains(field, "zebra")
+			}
+			if !shown {
+				t.Errorf("%dx%d: the description being typed is off screen:\n%s", width, height, view)
+			}
+			if height == 24 && !strings.Contains(view, "cli: ") {
+				t.Errorf("%dx%d: the cli preview is gone although it fits:\n%s", width, height, view)
+			}
+		}
+	}
+}

@@ -40,6 +40,7 @@ func newIssueWizard(
 const (
 	maxIssueTitleRunes = 200
 	maxIssueBodyRunes  = 16000
+	issueStepMinRows   = 6
 )
 
 func newIssueBodyInput() textarea.Model {

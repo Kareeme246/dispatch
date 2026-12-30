@@ -184,5 +184,6 @@ func (d *sendMessageModal) view(st styles, maxWidth int, maxHeight int, spinnerV
 		minBodyLines: minBody,
 		boxWidth:     boxWidth,
 		maxHeight:    maxHeight,
+		cursorLine:   textareaCursorRow(&d.input),
 	})
 }

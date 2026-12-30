@@ -576,7 +576,7 @@ func (m *Model) renderRunsPane(lay layoutMetrics, focused bool, divStyle lipglos
 	lines := []string{hintRow, clamp.Render(header), listDiv.Render(strings.Repeat("─", width))}
 	lines = lines[len(lines)-lay.headRows:]
 	lines = append(lines, m.resourceErrLines(width)...)
-	rows := maxInt(1, lay.paneInnerH-len(lines))
+	rows := m.runsViewportRows(lay)
 	switch {
 	case inboxOnly:
 		lines = append(lines, m.renderInbox(width, rows)...)

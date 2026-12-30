@@ -166,7 +166,12 @@ func (m *Model) inboxArea() (width, rows int) {
 	if m.inboxWide() {
 		return m.inboxWidth(lay.mainInnerW), lay.paneInnerH - lay.headRows
 	}
-	return lay.mainInnerW, lay.paneInnerH - lay.headRows
+	return lay.mainInnerW, m.runsViewportRows(lay)
+}
+
+func (m *Model) inboxPage() int {
+	_, rows := m.inboxArea()
+	return maxInt(1, minInt(inboxPageLines, rows-1))
 }
 
 func (m *Model) handleInboxAction(action keyAction) tea.Cmd {
@@ -199,9 +204,9 @@ func (m *Model) handleInboxAction(action keyAction) tea.Cmd {
 	case actScrollUp:
 		scroll(-1)
 	case actPageDown:
-		scroll(inboxPageLines)
+		scroll(m.inboxPage())
 	case actPageUp:
-		scroll(-inboxPageLines)
+		scroll(-m.inboxPage())
 	case actApprove:
 		return m.approveFromInbox(run)
 	case actDeny:
@@ -253,7 +258,7 @@ func (m *Model) approveFromInbox(run model.Run) tea.Cmd {
 	}
 	act, ok := run.Action(model.ActionApprove)
 	if ok && m.inbox.readHash != act.PromptHash {
-		m.inbox.scroll += inboxPageLines
+		m.inbox.scroll += m.inboxPage()
 		width, rows := m.inboxArea()
 		m.inbox.scroll = minInt(m.inbox.scroll, m.layoutInbox(width, rows).maxScroll)
 		m.setToast("Read the whole prompt first, then "+m.approveAgain(), false)
@@ -614,7 +619,7 @@ func (m *Model) layoutInbox(width, rows int) inboxLayout {
 		hint := fmt.Sprintf("  ↕ %d%%", minInt(100, (m.inbox.scroll*100)/maxInt(1, maxScroll)))
 		out.lines[len(out.lines)-1] = m.styles.syncTag.Render(truncateText(hint, width))
 	}
-	out.promptEndShown = promptEnd >= 0 && promptEnd < last
+	out.promptEndShown = promptEnd >= offset && promptEnd < last
 	return out
 }
 
