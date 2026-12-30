@@ -25,11 +25,12 @@ const (
 	groupQueued
 	groupAwaitingMerge
 	groupParked
+	groupFailed
 	groupDone
 	groupCount
 )
 
-var agentGroupTitles = [groupCount]string{"NEEDS YOU", "WORKING", "QUEUED", "AWAITING MERGE", "PARKED", "DONE / FAILED · last 24h"}
+var agentGroupTitles = [groupCount]string{"NEEDS YOU", "WORKING", "QUEUED", "AWAITING MERGE", "PARKED", "FAILED · last 24h", "DONE · last 24h"}
 
 func agentGroupOf(run model.Run, now time.Time) (agentGroup, bool) {
 	if run.Status.IsTerminal() {
@@ -38,6 +39,9 @@ func agentGroupOf(run model.Run, now time.Time) (agentGroup, bool) {
 		}
 		if run.NeedsUser() {
 			return groupNeedsYou, true
+		}
+		if run.Status == model.RunFailed {
+			return groupFailed, true
 		}
 		return groupDone, true
 	}
@@ -72,9 +76,9 @@ func groupRuns(runs []model.Run, now time.Time) [groupCount][]model.Run {
 		}
 		return a.CreatedAt.Before(b.CreatedAt)
 	})
-	sort.SliceStable(groups[groupDone], func(i, j int) bool {
-		return runEndedAt(groups[groupDone][i]).After(runEndedAt(groups[groupDone][j]))
-	})
+	for _, ended := range [][]model.Run{groups[groupFailed], groups[groupDone]} {
+		sort.SliceStable(ended, func(i, j int) bool { return runEndedAt(ended[i]).After(runEndedAt(ended[j])) })
+	}
 	return groups
 }
 
@@ -203,6 +207,8 @@ func (s styles) groupStyle(g agentGroup) lipgloss.Style {
 		return s.tinted(s.theme.Teal)
 	case groupQueued:
 		return s.tinted(s.theme.Yellow)
+	case groupFailed:
+		return s.errorLine
 	case groupDone, groupAwaitingMerge:
 		return s.tinted(s.theme.Green)
 	default:
@@ -278,7 +284,7 @@ func runElapsed(run model.Run, g agentGroup, now time.Time) string {
 	switch {
 	case g == groupNeedsYou:
 		return sinceText(run.WaitingSince(), now)
-	case g == groupDone:
+	case g == groupDone || g == groupFailed:
 		return sinceText(runEndedAt(run), now)
 	case g == groupParked || g == groupAwaitingMerge:
 		return sinceText(run.UpdatedAt, now)
@@ -408,9 +414,7 @@ func (m *Model) agentTag(run model.Run, g agentGroup) textSeg {
 			style = st.badgeP1
 		}
 		return textSeg{run.Priority.Badge(), style}
-	case g == groupDone && run.Status == model.RunFailed:
-		return textSeg{"failed", st.errorLine}
-	case g == groupDone && run.PRNumber > 0:
+	case (g == groupDone || g == groupFailed) && run.PRNumber > 0:
 		return textSeg{formatPRBadge(run.PRNumber, run.PRState), st.prStateStyle(run.PRState)}
 	}
 	return textSeg{}
@@ -445,15 +449,18 @@ func (m *Model) renderAgentItem(run model.Run, g agentGroup, cols runColumns, wi
 	}
 
 	msg := agentMessage(run, g)
+	if g == groupFailed {
+		msg = runReason(run)
+	}
 	if m.inOverview() {
 		msg = run.Project + " · " + msg
 	}
 	msgStyle := st.rowMuted
-	if g == groupNeedsYou {
+	switch {
+	case g == groupFailed, g == groupNeedsYou && (run.Status == model.RunFailed || run.WasInterrupted()):
+		msgStyle = st.errorLine
+	case g == groupNeedsYou:
 		msgStyle = st.tinted(st.theme.Yellow)
-		if run.Status == model.RunFailed || run.WasInterrupted() {
-			msgStyle = st.errorLine
-		}
 	}
 	if pending := m.runPendingLabel(run.ID); pending != "" {
 		msg = m.spinner.View() + " " + pending
@@ -509,7 +516,7 @@ func (m *Model) withAddRow(lines []string, id commandID, width, rows int) []stri
 
 func (m *Model) agentCounts(width int) string {
 	groups := m.agentGroups()
-	labels := [groupCount]string{"needs you", "working", "queued", "awaiting merge", "parked", ""}
+	labels := [groupCount]string{"needs you", "working", "queued", "awaiting merge", "parked", "", ""}
 	order := []agentGroup{groupNeedsYou, groupWorking, groupQueued, groupAwaitingMerge, groupParked}
 	if m.inboxVisible() && m.inboxWide() {
 		order = append(order[1:], groupNeedsYou)
