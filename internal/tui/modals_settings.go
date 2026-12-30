@@ -99,7 +99,9 @@ func (m *harnessSettingsModal) reloadTools() {
 	}
 	m.tools = m.toolMgr.CheckAll()
 	m.installInfo = m.toolMgr.DetectInstall(m.dispatchVersion())
-	if m.toolCursor > len(m.tools)+1 {
+	if len(m.servers.remotes()) > 0 {
+		m.toolCursor = minInt(m.toolCursor, len(m.tools)+2)
+	} else if m.toolCursor > len(m.tools)+1 {
 		m.toolCursor = len(m.tools) + 1
 	}
 }
@@ -258,7 +260,12 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 
 	if m.tab == settingsTabTools {
 		prevCursor := m.toolCursor
-		if handleListNavKey(keyMsg.String(), &m.toolCursor, len(m.tools)+2) {
+		hasMachines := len(m.servers.remotes()) > 0
+		rowCount := len(m.tools) + 2
+		if hasMachines {
+			rowCount++
+		}
+		if handleListNavKey(keyMsg.String(), &m.toolCursor, rowCount) {
 			if m.toolCursor != prevCursor {
 				m.manualURL = ""
 				m.manualTool = ""
@@ -267,6 +274,10 @@ func (m *harnessSettingsModal) update(msg tea.Msg) (closed bool, changed bool, l
 		}
 		if m.toolCursor == len(m.tools)+1 && keyMsg.String() == "enter" {
 			return true, false, true, nil
+		}
+		if hasMachines && m.toolCursor == len(m.tools)+2 && keyMsg.String() == "enter" {
+			m.openServersSubView()
+			return false, false, false, nil
 		}
 		if cmd, handled := m.handleDispatchUpdateKey(keyMsg.String()); handled {
 			return false, false, false, cmd

@@ -70,7 +70,7 @@ func (m *Model) renderTrace(lay layoutMetrics) string {
 }
 
 func (m *Model) renderTraceHeader(width int) string {
-	return fitWorkspaceHeader(m.styles, width, m.daemonStatusTag(width), true, m.version, func(leftBudget int) string {
+	return fitWorkspaceHeader(m.styles, width, m.daemonStatusTag(width), true, m.version, m.updateAvailable(), func(leftBudget int) string {
 		return m.appendCrumb(m.renderTabs(true), leftBudget)
 	})
 }

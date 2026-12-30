@@ -43,6 +43,29 @@ func (m *harnessSettingsModal) dispatchSettingsTab(keyMsg tea.KeyMsg) (bool, boo
 		c, ch, lo, cmd := m.updateWorkflowTab(keyMsg)
 		return c, ch, lo, cmd, true
 	case settingsTabAbout:
+		switch keyMsg.String() {
+		case "c":
+			m.busy = true
+			m.busyText = "Checking for dispatch updates..."
+			m.statusMsg = ""
+			ctx, seq := m.req.begin(requestTimeoutQuick)
+			return false, false, false, checkUpdateCmdWithContext(ctx, "settings", seq, m.toolMgr, m.dispatchCachePath(), m.dispatchVersion(), true, nil), true
+		case "u", "enter":
+			if !m.dispatchUpdateAvailable() {
+				m.statusMsg = "dispatch is up to date"
+				return false, false, false, nil, true
+			}
+			info := m.dispatchInstallInfo()
+			if !info.CanSelfUpdate {
+				if command := strings.TrimSpace(info.UpdateCommand); command != "" {
+					m.statusMsg = "Copied update command"
+					return false, false, false, m.copyCommand(command), true
+				}
+				m.statusMsg = "No update command is available for this install"
+				return false, false, false, nil, true
+			}
+			return false, false, false, m.triggerDispatchUpdate(), true
+		}
 		return false, false, false, nil, true
 	default:
 		return false, false, false, nil, false

@@ -648,6 +648,15 @@ func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case toolActionDoneMsg:
 		m.noteSelfUpdate(msg.selfUpdate)
+		if msg.source == "main" {
+			okMsg, errMsg := formatSelfUpdateResult(msg.selfUpdate, msg.err)
+			if errMsg != "" {
+				m.setToast(errMsg, true)
+			} else if okMsg != "" {
+				m.setToast(okMsg, false)
+			}
+			return m, nil
+		}
 		if msg.source != "settings" && m.onboardingModal != nil {
 			_, _, cmd := m.onboardingModal.update(msg)
 			return m, cmd

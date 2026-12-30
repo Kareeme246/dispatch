@@ -18,6 +18,39 @@ type updateCheckDoneMsg struct {
 	seq    int
 }
 
+func (m *Model) updateAvailable() bool {
+	return m.updateNotice != nil && m.updateNotice.UpdateAvail
+}
+
+func (m *Model) triggerQuickDispatchUpdate() tea.Cmd {
+	if !m.updateAvailable() {
+		if m.toolMgr == nil {
+			m.setToast("Tool manager unavailable", true)
+			return nil
+		}
+		m.setToast("Checking for dispatch updates...", false)
+		return checkUpdateCmd("main", m.toolMgr, m.cfg.UpdateCheckPath(), m.version, true)
+	}
+	if !m.updateNotice.CanSelfUpdate {
+		m.openSettings()
+		if m.settingsModal != nil {
+			m.settingsModal.tab = settingsTabTools
+			m.settingsModal.toolCursor = 0
+		}
+		return nil
+	}
+	if m.toolMgr == nil {
+		m.setToast("Tool manager unavailable", true)
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), requestTimeoutTool)
+	m.setToast("Updating dispatch...", false)
+	return func() tea.Msg {
+		defer cancel()
+		return selfUpdateWithVersionCmd(ctx, "main", 0, m.toolMgr, m.version, m.cfg.UpdateCheckPath())()
+	}
+}
+
 func (m *Model) checkUpdateOnInitCmd() tea.Cmd {
 	if m.toolMgr == nil || m.cfg == nil || !m.cfg.Updates.CheckEnabled() || tools.IsDevVersion(m.version) {
 		return nil
@@ -82,6 +115,20 @@ func (m *Model) handleUpdateCheckDone(msg updateCheckDoneMsg) (tea.Model, tea.Cm
 		}
 	}
 	if m.settingsModal == nil || msg.source != "settings" {
+		if msg.source == "main" {
+			switch {
+			case notice == nil:
+				m.setToast("Could not check latest dispatch release", true)
+			case installed:
+				m.setToast(fmt.Sprintf("dispatch %s is installed - restart to use it", m.installedUpdate), false)
+			case notice.UpdateAvail && notice.CanSelfUpdate:
+				m.setToast(fmt.Sprintf("Update available: %s — press %s to update", notice.LatestVersion, keyText(m.keys.first(ctxMain, actUpdateDispatch))), false)
+			case notice.UpdateAvail:
+				m.setToast(fmt.Sprintf("Update available: %s — open settings (%s) to update", notice.LatestVersion, keyText(m.keys.first(ctxMain, actSettings))), false)
+			default:
+				m.setToast(fmt.Sprintf("dispatch is up to date (%s)", notice.LatestVersion), false)
+			}
+		}
 		return m, nil
 	}
 	s := m.settingsModal
@@ -118,6 +165,11 @@ func (m *Model) renderFooter(width int) string {
 
 func (m *Model) updatePillLabel() string {
 	label := "↑ " + m.updateNotice.LatestVersion
+	if m.updateNotice.CanSelfUpdate {
+		if hint := m.hintFor(cmdUpdateDispatch, m.app()); hint != "" {
+			label += " · " + hint
+		}
+	}
 	if hint := m.hintFor(cmdSettings, m.app()); hint != "" {
 		label += " (" + hint + ")"
 	}

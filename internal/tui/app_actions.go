@@ -197,6 +197,9 @@ func (m *Model) runMainAction(action keyAction) (tea.Model, tea.Cmd) {
 		}
 		return m, m.cycleMainTab(1)
 
+	case actUpdateDispatch:
+		return m, m.triggerQuickDispatchUpdate()
+
 	case actSettings:
 		return m, m.openSettings()
 

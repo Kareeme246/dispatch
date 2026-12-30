@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Kareeme246/dispatch/internal/tools"
+	xansi "github.com/charmbracelet/x/ansi"
 )
 
 func TestTUIUpdateBannerAndSettingsToolsDetail(t *testing.T) {
@@ -166,15 +167,52 @@ func TestTUITopRightVersionAndSettingsAboutTab(t *testing.T) {
 		}
 	}
 
-	for _, unwanted := range []string{"↵", "c check", "u update", "o setup"} {
-		if strings.Contains(aboutView, unwanted) {
-			t.Errorf("about tab is display only but shows %q:\n%s", unwanted, aboutView)
+	for _, wanted := range []string{"↵ copy command", "u copy command", "c check"} {
+		if !strings.Contains(aboutView, wanted) {
+			t.Errorf("expected %q in settings about view:\n%s", wanted, aboutView)
 		}
 	}
-	for _, key := range []string{"c", "enter", "u", "o"} {
-		if cmd := sendKey(m, key); cmd != nil || m.settingsModal == nil || m.settingsModal.busy || m.settingsModal.statusMsg != "" {
-			t.Fatalf("expected %q to do nothing on the about tab", key)
-		}
+	if cmd := sendKey(m, "u"); cmd == nil || m.settingsModal.statusMsg != "Copied update command" {
+		t.Fatalf("expected u on about tab to copy update command, got cmd=%v status=%q", cmd != nil, m.settingsModal.statusMsg)
+	}
+	if cmd := sendKey(m, "o"); cmd != nil {
+		t.Fatalf("expected o to do nothing on the about tab")
+	}
+	if cmd := sendKey(m, "c"); cmd == nil || !m.settingsModal.busy {
+		t.Fatalf("expected c on about tab to check for updates, got cmd=%v busy=%v", cmd != nil, m.settingsModal.busy)
+	}
+}
+
+func TestUpdateIconAndQuickUpdateAction(t *testing.T) {
+	m, _, runner, _ := newTestHarnessModel(t)
+	useScriptInstall(m, runner, "v0.9.0")
+	m.updateNotice = &tools.UpdateNotice{
+		CurrentVersion: "v0.4.0",
+		LatestVersion:  "v0.9.0",
+		UpdateAvail:    true,
+		CanSelfUpdate:  true,
+	}
+
+	badge := xansi.Strip(renderVersionBadge(m.styles, m.version, m.updateAvailable()))
+	if badge != "v0.4.0 ↑" {
+		t.Fatalf("expected update icon on version badge, got %q", badge)
+	}
+	plainBadge := xansi.Strip(renderVersionBadge(m.styles, m.version, false))
+	if plainBadge != "v0.4.0" {
+		t.Fatalf("expected plain version badge without update, got %q", plainBadge)
+	}
+
+	footer := xansi.Strip(m.renderFooter(120))
+	if !strings.Contains(footer, "↑ v0.9.0") || !strings.Contains(footer, "update ⇧U") {
+		t.Fatalf("expected quick update action in footer pill, got %q", footer)
+	}
+
+	cmd := sendKey(m, "U")
+	if cmd == nil {
+		t.Fatal("expected U to trigger quick dispatch update")
+	}
+	if !strings.Contains(m.toastText, "Updating dispatch") {
+		t.Fatalf("expected updating toast, got %q", m.toastText)
 	}
 }
 

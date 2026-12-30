@@ -225,13 +225,13 @@ func TestToolsTabWarnsAboutServersBehindWithoutFlaggingDevBuilds(t *testing.T) {
 		items := f.m.settingsModal.settingsTabItems()
 		return items[slices.IndexFunc(items, func(i tabItem) bool { return i.label == "tools" })].badge
 	}
-	if view := serverView(f.m); !strings.Contains(view, "remote servers · 6 servers · 2 behind v0.6.0") || !strings.Contains(view, "● tools") {
+	if view := serverView(f.m); !strings.Contains(view, "6 servers · 2 behind v0.6.0 · enter to update") || !strings.Contains(view, "worker1 · v0.5.0 → v0.6.0") || !strings.Contains(view, "● tools") {
 		t.Fatalf("view:\n%s", viewText(f.m))
 	}
 	if !f.m.settingsModal.toolsNeedAttention() || !toolsBadge() {
 		t.Fatal("tools tab has no attention dot when remote servers are behind")
 	}
-	if !strings.Contains(viewRaw(f.m), f.m.styles.overlayWarn.Render(" remote servers · 6 servers · 2 behind v0.6.0 · manage in workflow")) {
+	if !strings.Contains(viewRaw(f.m), f.m.styles.overlayWarn.Render("· 6 servers · 2 behind v0.6.0 · enter to update")) {
 		t.Fatalf("behind summary is not in the warning tone:\n%s", viewText(f.m))
 	}
 
