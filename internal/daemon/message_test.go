@@ -112,3 +112,41 @@ func TestSendToAnOlderServerSaysSo(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestNothingIsSentWhenTheProcessCannotBeRead(t *testing.T) {
+	cases := map[model.RunActionKind]string{
+		model.ActionSend:          idleStatus,
+		model.ActionApproveDesign: idleStatus,
+		model.ActionApprove:       permissionStatus,
+		model.ActionDeny:          permissionStatus,
+	}
+	for kind, status := range cases {
+		t.Run(string(kind), func(t *testing.T) {
+			agent := &fakeAgent{
+				status: status, screen: promptScreen(t, "claude-bash"), answered: true,
+				worktree: "head=abc1234\ndirty=0\nunpushed=0\ndelivered=0\n",
+			}
+			d, st, run := newActionRun(t, agent, func(r *model.Run) {
+				r.Task, r.DesignHook, r.WorktreePath = model.TaskDesignImplement, "native-plan", "/tmp/wt"
+			})
+			if err := os.WriteFile(filepath.Join(run.ArtifactDir, designSummaryFile), []byte("# plan\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before := pollRun(t, d, st, run.ID)
+			act, _ := before.Action(kind)
+			agent.mu.Lock()
+			agent.procErr = context.DeadlineExceeded
+			agent.mu.Unlock()
+			_, err := d.RunAction(context.Background(), ipc.RunActionParams{ID: run.ID, Kind: kind, PromptHash: act.PromptHash, Text: "hello"})
+			if err == nil || !strings.Contains(err.Error(), "could not check the agent. Nothing was sent") {
+				t.Fatalf("got %v", err)
+			}
+			if sent := agent.sends(); len(sent) != 0 {
+				t.Fatalf("sent %q", sent)
+			}
+			if after := pollRun(t, d, st, run.ID); after.Status != before.Status || after.SendRefusal != before.SendRefusal {
+				t.Fatalf("poll changed the run from %s %q to %s %q", before.Status, before.SendRefusal, after.Status, after.SendRefusal)
+			}
+		})
+	}
+}

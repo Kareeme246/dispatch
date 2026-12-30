@@ -165,3 +165,36 @@ func TestPastedMessageKeepsItsLines(t *testing.T) {
 		t.Fatalf("acted %+v", acts.acted)
 	}
 }
+
+func TestPasteThatCouldActAsKeysIsRefused(t *testing.T) {
+	for paste, want := range map[string]string{
+		"a\tb\x1b[31mc": "control character U+001B",
+		"broken \xff":   "not valid UTF-8",
+	} {
+		t.Run(want, func(t *testing.T) {
+			m, acts := messageModel(t, 100, 30)
+			sendKey(m, "w")
+			m.Update(tea.PasteMsg{Content: "typed "})
+			m.Update(tea.PasteMsg{Content: paste})
+			if view := viewText(m); !strings.Contains(view, want) || !strings.Contains(view, "typed") {
+				t.Fatalf("text or reason lost:\n%s", view)
+			}
+			m.Update(tea.PasteMsg{Content: "one\r\n\ttwo\rthree"})
+			if view := viewText(m); strings.Contains(view, want) {
+				t.Fatalf("the reason stayed after a good paste:\n%s", view)
+			}
+			pumpCmd(m, sendKey(m, "enter"))
+			if len(acts.acted) != 1 || acts.acted[0].Text != "typed one\n    two\nthree" {
+				t.Fatalf("acted %+v", acts.acted)
+			}
+		})
+	}
+}
+
+func TestMessageBoxNeverReadsTheClipboardItself(t *testing.T) {
+	m, _ := messageModel(t, 80, 24)
+	sendKey(m, "w")
+	if cmd := m.updateSendMessage(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl}); cmd != nil {
+		t.Fatal("ctrl+v starts a paste that skips the check")
+	}
+}

@@ -24,6 +24,7 @@ type fakeAgent struct {
 	readErr  error
 	answered bool
 	exited   bool
+	procErr  error
 	sent     [][]string
 	worktree string
 }
@@ -52,6 +53,9 @@ func (a *fakeAgent) handle(_, name string, args []string) ([]byte, []byte, error
 	case slices.Contains(args, "program_status"):
 		return []byte(a.status), nil, nil
 	case slices.Contains(args, "process"):
+		if a.procErr != nil {
+			return nil, []byte("boom"), a.procErr
+		}
 		if a.exited {
 			return []byte(`{"running":false,"last_exit":0}`), nil, nil
 		}

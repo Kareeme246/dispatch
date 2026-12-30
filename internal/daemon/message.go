@@ -15,9 +15,9 @@ func (d *Daemon) sendMessage(ctx context.Context, run model.Run, raw string) (ip
 		return ipc.RunActionResult{}, fmt.Errorf("%w. Nothing was sent", err)
 	}
 	rexHost := d.resolveRunRexHost(run)
-	before, err := d.rex.InspectBlockState(ctx, rexHost, run.RexBlockID)
+	before, err := d.checkAgent(ctx, rexHost, run.RexBlockID)
 	if err != nil {
-		return ipc.RunActionResult{}, fmt.Errorf("could not check the agent. Nothing was sent: %w", err)
+		return ipc.RunActionResult{}, err
 	}
 	if reason := d.sendRefusal(run, before); reason != "" {
 		return ipc.RunActionResult{}, fmt.Errorf("cannot message the agent: %s. Nothing was sent", reason)

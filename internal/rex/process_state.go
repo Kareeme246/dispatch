@@ -28,6 +28,7 @@ type BlockState struct {
 	BlockedOn     string
 	RequestID     string
 	ProcessExited bool
+	ProcessErr    error
 	ExitCode      *int
 	ExitError     string
 	Crashed       bool
@@ -84,6 +85,7 @@ func (c *Client) InspectBlockState(ctx context.Context, rexHost, blockID string)
 	procOut, procErr := c.run(probeCtx, rexHost, "block", "call", "-b", blockID, "process")
 	if procErr != nil {
 		if hasOSC {
+			state.ProcessErr = procErr
 			return state, nil
 		}
 		return BlockState{}, procErr
@@ -114,10 +116,11 @@ func (c *Client) InspectBlockState(ctx context.Context, rexHost, blockID string)
 		return state, nil
 	}
 
-	if hasOSC {
-		return state, nil
+	state.ProcessErr = errors.New("rex gave no readable process state")
+	if !hasOSC {
+		state.Status = model.RunWorking
 	}
-	return BlockState{Status: model.RunWorking}, nil
+	return state, nil
 }
 
 func (c *Client) BlockProcessAlive(ctx context.Context, rexHost, blockID string) (alive bool, exists bool, unreachable bool, err error) {

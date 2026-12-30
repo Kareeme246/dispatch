@@ -60,6 +60,7 @@ func (m *Model) openSendMessage(run model.Run) tea.Cmd {
 	m.setToast("", false)
 	input := newFormTextarea("Type a message", 0, 0, messageFieldRows)
 	input.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "ctrl+j", "alt+enter"))
+	input.KeyMap.Paste.SetEnabled(false)
 	m.sendMessage = &sendMessageModal{run: run, input: input}
 	return m.sendMessage.input.Focus()
 }
@@ -91,6 +92,14 @@ func (m *Model) updateSendMessage(msg tea.Msg) tea.Cmd {
 		case "enter":
 			return dialog.submit(m.daemon)
 		}
+	}
+	if paste, ok := msg.(tea.PasteMsg); ok {
+		text, err := model.CleanMessagePart(paste.Content)
+		if err != nil {
+			dialog.errText = err.Error()
+			return nil
+		}
+		msg = tea.PasteMsg{Content: text}
 	}
 	before := dialog.input.Value()
 	var cmd tea.Cmd
