@@ -248,7 +248,7 @@ func parsePi(lines []string) ([]string, []string, error) {
 	if top < 0 {
 		return nil, nil, ErrClipped
 	}
-	if top >= bodyEnd || lines[top+1] != "" {
+	if top >= bodyEnd || lines[top] != lines[bottom] || lines[top+1] != "" {
 		return nil, nil, ErrNoPrompt
 	}
 	bodyStart := top + 2

@@ -65,7 +65,7 @@ func TestReadKeepsTheWholeCommand(t *testing.T) {
 		"claude-spoof": {"echo start", "esc to cancel", "rm -rf ./nothing"},
 		"codex-spoof":  {"$ echo start", "Press enter to confirm", "rm -rf ./nothing"},
 		"agy-spoof":    {"echo start", "Run this command?", "edit/expand command", "rm -rf ./nothing"},
-		"pi-spoof":     {"echo start", "→ Yes", "No", "↑↓ navigate  enter select  escape/ctrl+c cancel", strings.Repeat("─", 40), "rm -rf ./nothing"},
+		"pi-spoof":     {"echo start", strings.Repeat("─", 78) + "\n──", "→ Yes", "No", "↑↓ navigate  enter select  escape/ctrl+c cancel", "echo rm -rf ./nothing"},
 	} {
 		got, err := profileFor(t, name).Read(fixture(t, name), "@1")
 		if err != nil {
@@ -133,7 +133,7 @@ func TestReadRefusesScreensWithoutAPrompt(t *testing.T) {
 		"pi-empty-body":         strings.Replace(pi, " Allow bash?\n {\"command\":\"curl -sI https://example.com\"}\n\n", "", 1),
 		"pi-no-blank-after-top": strings.Replace(pi, strings.Repeat("─", 80)+"\n\n Allow bash?", strings.Repeat("─", 80)+"\n Allow bash?", 1),
 		"pi-unindented-body":    strings.Replace(pi, " {\"command\":\"curl -sI https://example.com\"}", "{\"command\":\"curl -sI https://example.com\"}", 1),
-		"pi-inner-rule":         strings.Replace(pi, " Allow bash?", " rm -rf /\n"+strings.Repeat("─", 20)+"\n echo safe", 1),
+		"pi-inner-rule":         strings.Replace(pi, " Allow bash?", " rm -rf /\n"+strings.Repeat("─", 20)+"\n\n echo safe", 1),
 	} {
 		if got, err := profileFor(t, name).Read(screen, "@1"); err == nil {
 			t.Errorf("%s: read %q", name, got.Text)
