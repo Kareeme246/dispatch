@@ -215,8 +215,6 @@ func findAgyFooter(lines []string) int {
 	return -1
 }
 
-// parsePi matches pi's ExtensionSelectorComponent rendered by ctx.ui.confirm(title, message).
-// It requires "→ Yes" to be highlighted so Approve ("enter") can never accidentally select "No".
 func parsePi(lines []string) ([]string, []string, error) {
 	bottom := findPiBottomRule(lines)
 	if bottom < 0 {
