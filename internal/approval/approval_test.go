@@ -65,7 +65,7 @@ func TestReadKeepsTheWholeCommand(t *testing.T) {
 		"claude-spoof": {"echo start", "esc to cancel", "rm -rf ./nothing"},
 		"codex-spoof":  {"$ echo start", "Press enter to confirm", "rm -rf ./nothing"},
 		"agy-spoof":    {"echo start", "Run this command?", "edit/expand command", "rm -rf ./nothing"},
-		"pi-spoof":     {"echo start", "→ Yes", "No", "escape/ctrl+c cancel", "rm -rf ./nothing"},
+		"pi-spoof":     {"echo start", "→ Yes", "No", "↑↓ navigate  enter select  escape/ctrl+c cancel", strings.Repeat("─", 40), "rm -rf ./nothing"},
 	} {
 		got, err := profileFor(t, name).Read(fixture(t, name), "@1")
 		if err != nil {
@@ -80,10 +80,7 @@ func TestReadKeepsTheWholeCommand(t *testing.T) {
 }
 
 func TestReadRefusesClippedPrompts(t *testing.T) {
-	if got, err := profileFor(t, "pi-confirm").Read(strings.Replace(fixture(t, "pi-confirm"), strings.Repeat("─", 80), "", 2), "@1"); !errors.Is(err, ErrClipped) {
-		t.Errorf("pi-clipped: got %q, %v; want ErrClipped", got.Text, err)
-	}
-	for _, name := range []string{"claude-tall", "claude-narrow-tall", "codex-tall", "agy-tall"} {
+	for _, name := range []string{"claude-tall", "claude-narrow-tall", "codex-tall", "agy-tall", "pi-tall"} {
 		if got, err := profileFor(t, name).Read(fixture(t, name), "@1"); !errors.Is(err, ErrClipped) {
 			t.Errorf("%s: got %q, %v; want ErrClipped", name, got.Text, err)
 		}
@@ -129,10 +126,14 @@ func TestReadRefusesScreensWithoutAPrompt(t *testing.T) {
 		"pi-no-selected":  strings.Replace(strings.Replace(pi, " → Yes", "   Yes", 1), "   No", " → No", 1),
 		"pi-nofooter":     strings.Replace(pi, " ↑↓ navigate  enter select  escape/ctrl+c cancel", "", 1),
 		"pi-answered":     pi + "\nOutput: approved\n" + strings.Repeat("─", 80) + "\n\n" + strings.Repeat("─", 80) + "\n~/repo\n",
-		"pi-extra-option": strings.Replace(pi, "   No", "   Maybe\n   No", 1),
-		"pi-blank-opt":    strings.Replace(pi, "   No", "\n   No", 1),
-		"pi-norule":       strings.ReplaceAll(pi, strings.Repeat("─", 80), ""),
-		"pi-empty-body":   strings.Replace(pi, " Allow bash?\n {\"command\":\"curl -sI https://example.com\"}\n\n", "", 1),
+		"pi-extra-option":       strings.Replace(pi, "   No", "   Maybe\n   No", 1),
+		"pi-extra-above":        strings.Replace(pi, " → Yes", "   Other\n → Yes", 1),
+		"pi-blank-opt":          strings.Replace(pi, "   No", "\n   No", 1),
+		"pi-norule":             strings.ReplaceAll(pi, strings.Repeat("─", 80), ""),
+		"pi-empty-body":         strings.Replace(pi, " Allow bash?\n {\"command\":\"curl -sI https://example.com\"}\n\n", "", 1),
+		"pi-no-blank-after-top": strings.Replace(pi, strings.Repeat("─", 80)+"\n\n Allow bash?", strings.Repeat("─", 80)+"\n Allow bash?", 1),
+		"pi-unindented-body":    strings.Replace(pi, " {\"command\":\"curl -sI https://example.com\"}", "{\"command\":\"curl -sI https://example.com\"}", 1),
+		"pi-inner-rule":         strings.Replace(pi, " Allow bash?", " rm -rf /\n"+strings.Repeat("─", 20)+"\n echo safe", 1),
 	} {
 		if got, err := profileFor(t, name).Read(screen, "@1"); err == nil {
 			t.Errorf("%s: read %q", name, got.Text)

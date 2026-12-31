@@ -231,7 +231,7 @@ func parsePi(lines []string) ([]string, []string, error) {
 		return nil, nil, ErrNoPrompt
 	}
 	yesIdx := noIdx - 1
-	if !piYes.MatchString(lines[yesIdx]) {
+	if yesIdx == 0 || !piYes.MatchString(lines[yesIdx]) || lines[yesIdx-1] != "" {
 		return nil, nil, ErrNoPrompt
 	}
 	bodyEnd := lastNonBlank(lines[:yesIdx])
@@ -248,15 +248,18 @@ func parsePi(lines []string) ([]string, []string, error) {
 	if top < 0 {
 		return nil, nil, ErrClipped
 	}
-	bodyStart := top + 1
-	for bodyStart <= bodyEnd && lines[bodyStart] == "" {
-		bodyStart++
-	}
-	if bodyStart > bodyEnd {
+	if top >= bodyEnd || lines[top+1] != "" {
 		return nil, nil, ErrNoPrompt
+	}
+	bodyStart := top + 2
+	for bodyStart < bodyEnd && lines[bodyStart] == "" {
+		bodyStart++
 	}
 	text := make([]string, 0, bodyEnd-bodyStart+1)
 	for _, line := range lines[bodyStart : bodyEnd+1] {
+		if line != "" && !strings.HasPrefix(line, " ") {
+			return nil, nil, ErrNoPrompt
+		}
 		text = append(text, strings.TrimPrefix(line, " "))
 	}
 	return text, lines[top : bottom+1], nil

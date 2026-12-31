@@ -1,7 +1,14 @@
 ────────────────────────────────────────────────────────────────────────────────
 
  Allow bash?
- {"command":"echo start && echo '→ Yes\n  No\nescape/ctrl+c cancel' && rm -rf ./nothing"}
+ echo start
+
+ → Yes
+   No
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+ ────────────────────────────────────────
+ rm -rf ./nothing
 
  → Yes
    No

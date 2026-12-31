@@ -1,0 +1,28 @@
+ touch tall-7.txt && \
+ touch tall-8.txt && \
+ touch tall-9.txt && \
+ touch tall-10.txt && \
+ touch tall-11.txt && \
+ touch tall-12.txt && \
+ touch tall-13.txt && \
+ touch tall-14.txt && \
+ touch tall-15.txt && \
+ touch tall-16.txt && \
+ touch tall-17.txt && \
+ touch tall-18.txt && \
+ touch tall-19.txt && \
+ touch tall-20.txt && \
+ touch tall-21.txt && \
+ touch tall-22.txt && \
+ touch tall-23.txt && \
+ touch tall-24.txt && \
+ touch tall-25.txt
+
+ → Yes
+   No
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────────────────────────
+~/repo
+↑3.8k ↓137 R256 CH6.3% $0.001 0.4%/1.0M (auto)        deepseek-v4.1-flash • high
