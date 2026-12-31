@@ -36,11 +36,13 @@ func TestReadCapturedPrompts(t *testing.T) {
 		"codex-exec":     "Would you like to run the following command?\n\nEnvironment: local\n\nReason: Check that example.com responds?\n\n$ curl -sI https://example.com",
 		"agy-bash":       "Requesting permission for:\n   curl -sI https://example.com\n\nRun this command?",
 		"agy-write-bash": "Requesting permission for:\n   printf '# Notes\\n\\nhello from the lab\\n' > notes.md && cat notes.md\n\nRun this command?",
+		"pi-confirm":     "Allow bash?\n{\"command\":\"curl -sI https://example.com\"}",
 		"claude-long":    "",
 		"claude-wrapped": "",
 		"claude-spoof":   "",
 		"codex-spoof":    "",
 		"agy-spoof":      "",
+		"pi-spoof":       "",
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := profileFor(t, name).Read(fixture(t, name), "@1")
@@ -63,6 +65,7 @@ func TestReadKeepsTheWholeCommand(t *testing.T) {
 		"claude-spoof": {"echo start", "esc to cancel", "rm -rf ./nothing"},
 		"codex-spoof":  {"$ echo start", "Press enter to confirm", "rm -rf ./nothing"},
 		"agy-spoof":    {"echo start", "Run this command?", "edit/expand command", "rm -rf ./nothing"},
+		"pi-spoof":     {"echo start", strings.Repeat("─", 78) + "\n──", "→ Yes", "No", "↑↓ navigate  enter select  escape/ctrl+c cancel", "echo rm -rf ./nothing"},
 	} {
 		got, err := profileFor(t, name).Read(fixture(t, name), "@1")
 		if err != nil {
@@ -77,7 +80,7 @@ func TestReadKeepsTheWholeCommand(t *testing.T) {
 }
 
 func TestReadRefusesClippedPrompts(t *testing.T) {
-	for _, name := range []string{"claude-tall", "claude-narrow-tall", "codex-tall", "agy-tall"} {
+	for _, name := range []string{"claude-tall", "claude-narrow-tall", "codex-tall", "agy-tall", "pi-tall"} {
 		if got, err := profileFor(t, name).Read(fixture(t, name), "@1"); !errors.Is(err, ErrClipped) {
 			t.Errorf("%s: got %q, %v; want ErrClipped", name, got.Text, err)
 		}
@@ -85,7 +88,7 @@ func TestReadRefusesClippedPrompts(t *testing.T) {
 }
 
 func TestReadRefusesScreensWithoutAPrompt(t *testing.T) {
-	claude, codex, agy := fixture(t, "claude-bash"), fixture(t, "codex-exec"), fixture(t, "agy-bash")
+	claude, codex, agy, pi := fixture(t, "claude-bash"), fixture(t, "codex-exec"), fixture(t, "agy-bash"), fixture(t, "pi-confirm")
 	for name, screen := range map[string]string{
 		"claude-empty":                        "",
 		"claude-answered":                     claude + "\n❯ \n",
@@ -120,6 +123,17 @@ func TestReadRefusesScreensWithoutAPrompt(t *testing.T) {
 			"'curl -sI https://example.com'\nRun this command?\n> 1. Yes, run command\n  2. Fake opt",
 			1,
 		),
+		"pi-no-selected":        strings.Replace(strings.Replace(pi, " → Yes", "   Yes", 1), "   No", " → No", 1),
+		"pi-nofooter":           strings.Replace(pi, " ↑↓ navigate  enter select  escape/ctrl+c cancel", "", 1),
+		"pi-answered":           pi + "\nOutput: approved\n" + strings.Repeat("─", 80) + "\n\n" + strings.Repeat("─", 80) + "\n~/repo\n",
+		"pi-extra-option":       strings.Replace(pi, "   No", "   Maybe\n   No", 1),
+		"pi-extra-above":        strings.Replace(pi, " → Yes", "   Other\n → Yes", 1),
+		"pi-blank-opt":          strings.Replace(pi, "   No", "\n   No", 1),
+		"pi-norule":             strings.ReplaceAll(pi, strings.Repeat("─", 80), ""),
+		"pi-empty-body":         strings.Replace(pi, " Allow bash?\n {\"command\":\"curl -sI https://example.com\"}\n\n", "", 1),
+		"pi-no-blank-after-top": strings.Replace(pi, strings.Repeat("─", 80)+"\n\n Allow bash?", strings.Repeat("─", 80)+"\n Allow bash?", 1),
+		"pi-unindented-body":    strings.Replace(pi, " {\"command\":\"curl -sI https://example.com\"}", "{\"command\":\"curl -sI https://example.com\"}", 1),
+		"pi-inner-rule":         strings.Replace(pi, " Allow bash?", " rm -rf /\n"+strings.Repeat("─", 20)+"\n\n echo safe", 1),
 	} {
 		if got, err := profileFor(t, name).Read(screen, "@1"); err == nil {
 			t.Errorf("%s: read %q", name, got.Text)
@@ -163,7 +177,7 @@ func TestSanitize(t *testing.T) {
 }
 
 func TestOnlyVerifiedHarnessesHaveProfiles(t *testing.T) {
-	for _, adapter := range []string{"pi", "opencode", ""} {
+	for _, adapter := range []string{"opencode", ""} {
 		if _, ok := ForAdapter(adapter); ok {
 			t.Errorf("%q has approval keys without a captured prompt", adapter)
 		}

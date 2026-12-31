@@ -1,0 +1,19 @@
+────────────────────────────────────────────────────────────────────────────────
+
+ Allow bash?
+ echo start
+ ──────────────────────────────────────────────────────────────────────────────
+ ──
+ → Yes
+   No
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+ echo rm -rf ./nothing
+
+ → Yes
+   No
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────────────────────────
+~/repo
+↑3.8k ↓114 R256 CH6.2% $0.001 0.4%/1.0M (auto)        deepseek-v4.1-flash • high
